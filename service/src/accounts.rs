@@ -1,0 +1,425 @@
+//! Staff accounts: first-run setup, staff invites and roles.
+//!
+//! A town with no staff at all exposes `/setup` so the first person can create
+//! the admin account. After that every new staff member joins through a
+//! one-time invite link; only its SHA-256 hash is stored.
+
+use axum::extract::{Path, State};
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::auth::{self, StaffSession};
+use crate::{AppError, AppState};
+
+const INVITE_TTL_DAYS: i64 = 7;
+const MIN_PASSWORD_LEN: usize = 8;
+
+/// Signed-in staff member plus the role that decides which screens they see.
+#[derive(Debug, Serialize)]
+pub struct MeResponse {
+    pub id: Uuid,
+    pub display_name: String,
+    pub email: Option<String>,
+    pub role: String,
+    pub staff_role: Option<String>,
+}
+
+impl MeResponse {
+    pub async fn load(pool: &PgPool, person_id: Uuid) -> Result<Self, AppError> {
+        let row: Option<(String, Option<String>, String, Option<String>)> = sqlx::query_as(
+            "SELECT display_name, email, role, staff_role FROM people WHERE id = $1",
+        )
+        .bind(person_id)
+        .fetch_optional(pool)
+        .await?;
+        let (display_name, email, role, staff_role) = row.ok_or(AppError::PersonNotFound)?;
+        Ok(Self {
+            id: person_id,
+            display_name,
+            email,
+            role,
+            staff_role,
+        })
+    }
+}
+
+/// Attach the session cookie to a JSON response body.
+pub fn with_session_cookie(body: impl Serialize, token: &str, secure: bool) -> Response {
+    let mut response = Json(body).into_response();
+    response
+        .headers_mut()
+        .append(header::SET_COOKIE, auth::session_cookie(token, secure));
+    response
+}
+
+fn normalize_email(email: &str) -> String {
+    email.trim().to_ascii_lowercase()
+}
+
+fn valid_email(email: &str) -> bool {
+    let (local, domain) = match email.split_once('@') {
+        Some(parts) => parts,
+        None => return false,
+    };
+    !local.is_empty() && domain.contains('.') && !domain.starts_with('.')
+}
+
+fn validate_password(password: &str) -> Result<(), AppError> {
+    if password.chars().count() < MIN_PASSWORD_LEN {
+        return Err(AppError::BadRequest(format!(
+            "password must be at least {MIN_PASSWORD_LEN} characters"
+        )));
+    }
+    Ok(())
+}
+
+/// 32 random bytes encoded URL-safe; only the SHA-256 hash is stored.
+fn new_invite_token() -> (String, Vec<u8>) {
+    use base64::Engine;
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let hash = Sha256::digest(token.as_bytes()).to_vec();
+    (token, hash)
+}
+
+async fn staff_count(pool: &PgPool) -> Result<i64, AppError> {
+    Ok(sqlx::query_scalar("SELECT count(*) FROM staff_credentials")
+        .fetch_one(pool)
+        .await?)
+}
+
+pub async fn require_admin(pool: &PgPool, staff: &StaffSession) -> Result<(), AppError> {
+    let role: Option<String> = sqlx::query_scalar("SELECT staff_role FROM people WHERE id = $1")
+        .bind(staff.id)
+        .fetch_optional(pool)
+        .await?;
+    if role.as_deref() == Some("admin") {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct SetupStatus {
+    pub needs_setup: bool,
+    pub town_name: String,
+}
+
+/// `GET /setup/status`: is this a brand-new town, and what is it called?
+pub async fn setup_status(State(state): State<AppState>) -> Result<Json<SetupStatus>, AppError> {
+    let town_name: String =
+        sqlx::query_scalar("SELECT town_name FROM town_settings WHERE id = true")
+            .fetch_one(&state.pool)
+            .await?;
+    Ok(Json(SetupStatus {
+        needs_setup: staff_count(&state.pool).await? == 0,
+        town_name,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SetupRequest {
+    pub town_name: String,
+    pub name: String,
+    pub email: String,
+    pub password: String,
+}
+
+/// `POST /setup`: create the first admin, once, and sign them in.
+pub async fn setup(
+    State(state): State<AppState>,
+    Json(body): Json<SetupRequest>,
+) -> Result<Response, AppError> {
+    let town_name = body.town_name.trim();
+    let name = body.name.trim();
+    let email = normalize_email(&body.email);
+    if town_name.is_empty() {
+        return Err(AppError::BadRequest("town name is required".into()));
+    }
+    if name.is_empty() {
+        return Err(AppError::BadRequest("your name is required".into()));
+    }
+    if !valid_email(&email) {
+        return Err(AppError::BadRequest("enter a valid email address".into()));
+    }
+    validate_password(&body.password)?;
+    let password_hash = auth::hash_password(&body.password).map_err(|_| AppError::Forbidden)?;
+
+    let mut tx = state.pool.begin().await?;
+    // Serialize concurrent first-run requests so only one can win.
+    sqlx::query("SELECT pg_advisory_xact_lock(918273)")
+        .execute(&mut *tx)
+        .await?;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM staff_credentials")
+        .fetch_one(&mut *tx)
+        .await?;
+    if count > 0 {
+        return Err(AppError::Conflict("setup is already complete".into()));
+    }
+
+    let person_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO people (display_name, email, role, staff_role) \
+         VALUES ($1, $2, 'staff', 'admin') RETURNING id",
+    )
+    .bind(name)
+    .bind(&email)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO staff_credentials (person_id, password_hash) VALUES ($1, $2)")
+        .bind(person_id)
+        .bind(&password_hash)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE town_settings SET town_name = $1, updated_at = now() WHERE id = true")
+        .bind(town_name)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let token = auth::create_session(&state.pool, person_id)
+        .await
+        .map_err(|_| AppError::Forbidden)?;
+    let me = MeResponse::load(&state.pool, person_id).await?;
+    Ok(with_session_cookie(me, &token, state.cookie_secure))
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct StaffRow {
+    pub id: Uuid,
+    pub display_name: String,
+    pub email: Option<String>,
+    pub staff_role: Option<String>,
+    pub last_sign_in: Option<DateTime<Utc>>,
+}
+
+/// `GET /admin/staff` (admin session): staff members and their last sign-in.
+pub async fn list(
+    State(state): State<AppState>,
+    staff: StaffSession,
+) -> Result<Json<Vec<StaffRow>>, AppError> {
+    require_admin(&state.pool, &staff).await?;
+    let rows = sqlx::query_as::<_, StaffRow>(
+        "SELECT p.id, p.display_name, p.email, p.staff_role, \
+                (SELECT max(s.created_at) FROM sessions s WHERE s.person_id = p.id) \
+                    AS last_sign_in \
+         FROM people p JOIN staff_credentials c ON c.person_id = p.id \
+         ORDER BY p.display_name, p.email",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct InviteRequest {
+    pub email: String,
+    #[serde(default)]
+    pub role: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct InviteResponse {
+    /// The plaintext invite token: returned once and never stored.
+    pub token: String,
+    pub email: String,
+    pub role: String,
+    pub expires_at: DateTime<Utc>,
+}
+
+fn clean_role(role: Option<String>) -> Result<String, AppError> {
+    match role.as_deref().unwrap_or("staff") {
+        "admin" => Ok("admin".into()),
+        "staff" => Ok("staff".into()),
+        other => Err(AppError::BadRequest(format!("unknown role {other}"))),
+    }
+}
+
+async fn insert_invite(
+    pool: &PgPool,
+    email: &str,
+    role: &str,
+    created_by: Uuid,
+) -> Result<InviteResponse, AppError> {
+    let (token, hash) = new_invite_token();
+    let expires_at = Utc::now() + Duration::days(INVITE_TTL_DAYS);
+    sqlx::query(
+        "INSERT INTO staff_invites (token_hash, email, role, created_by, expires_at) \
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(&hash)
+    .bind(email)
+    .bind(role)
+    .bind(created_by)
+    .bind(expires_at)
+    .execute(pool)
+    .await?;
+    Ok(InviteResponse {
+        token,
+        email: email.to_string(),
+        role: role.to_string(),
+        expires_at,
+    })
+}
+
+/// `POST /admin/staff` (admin session): make a one-time invite link.
+pub async fn invite(
+    State(state): State<AppState>,
+    staff: StaffSession,
+    Json(body): Json<InviteRequest>,
+) -> Result<(axum::http::StatusCode, Json<InviteResponse>), AppError> {
+    require_admin(&state.pool, &staff).await?;
+    let email = normalize_email(&body.email);
+    if !valid_email(&email) {
+        return Err(AppError::BadRequest("enter a valid email address".into()));
+    }
+    let role = clean_role(body.role)?;
+    let invite = insert_invite(&state.pool, &email, &role, staff.id).await?;
+    Ok((axum::http::StatusCode::CREATED, Json(invite)))
+}
+
+/// `POST /admin/staff/:id/reset` (admin session): a fresh password link.
+pub async fn reset(
+    State(state): State<AppState>,
+    staff: StaffSession,
+    Path(id): Path<Uuid>,
+) -> Result<(axum::http::StatusCode, Json<InviteResponse>), AppError> {
+    require_admin(&state.pool, &staff).await?;
+    let target: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT email, staff_role FROM people WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let (email, role) = target.ok_or(AppError::PersonNotFound)?;
+    let email = email.ok_or_else(|| AppError::BadRequest("staff member has no email".into()))?;
+    let role = role.unwrap_or_else(|| "staff".into());
+    let invite = insert_invite(&state.pool, &email, &role, staff.id).await?;
+    Ok((axum::http::StatusCode::CREATED, Json(invite)))
+}
+
+/// `DELETE /admin/staff/:id` (admin session). Refuses to remove you or the
+/// last admin.
+pub async fn remove(
+    State(state): State<AppState>,
+    staff: StaffSession,
+    Path(id): Path<Uuid>,
+) -> Result<axum::http::StatusCode, AppError> {
+    require_admin(&state.pool, &staff).await?;
+    if id == staff.id {
+        return Err(AppError::Conflict(
+            "you cannot remove your own account".into(),
+        ));
+    }
+    let target: Option<Option<String>> =
+        sqlx::query_scalar("SELECT staff_role FROM people WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let target_role = target.ok_or(AppError::PersonNotFound)?;
+    if target_role.as_deref() == Some("admin") {
+        let admins: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM people p JOIN staff_credentials c ON c.person_id = p.id \
+             WHERE p.staff_role = 'admin'",
+        )
+        .fetch_one(&state.pool)
+        .await?;
+        if admins <= 1 {
+            return Err(AppError::Conflict(
+                "you cannot remove the last admin".into(),
+            ));
+        }
+    }
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("DELETE FROM sessions WHERE person_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM staff_credentials WHERE person_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM people WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AcceptInviteRequest {
+    pub token: String,
+    pub name: String,
+    pub password: String,
+}
+
+/// `POST /auth/accept-invite`: set a name and password, then sign in.
+pub async fn accept_invite(
+    State(state): State<AppState>,
+    Json(body): Json<AcceptInviteRequest>,
+) -> Result<Response, AppError> {
+    let name = body.name.trim();
+    if name.is_empty() {
+        return Err(AppError::BadRequest("your name is required".into()));
+    }
+    validate_password(&body.password)?;
+    if body.token.trim().is_empty() {
+        return Err(AppError::BadRequest("invite link is missing".into()));
+    }
+    let hash = Sha256::digest(body.token.trim().as_bytes()).to_vec();
+    let password_hash = auth::hash_password(&body.password).map_err(|_| AppError::Forbidden)?;
+
+    let mut tx = state.pool.begin().await?;
+    let invite: Option<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT id, email, role FROM staff_invites \
+         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() \
+         FOR UPDATE",
+    )
+    .bind(&hash)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (invite_id, email, role) = invite
+        .ok_or_else(|| AppError::BadRequest("this invite link is invalid or has expired".into()))?;
+    sqlx::query("UPDATE staff_invites SET used_at = now() WHERE id = $1")
+        .bind(invite_id)
+        .execute(&mut *tx)
+        .await?;
+
+    let person_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO people (display_name, email, role, staff_role) \
+         VALUES ($1, $2, 'staff', $3) \
+         ON CONFLICT (email) DO UPDATE \
+         SET display_name = EXCLUDED.display_name, role = 'staff', \
+             staff_role = EXCLUDED.staff_role \
+         RETURNING id",
+    )
+    .bind(name)
+    .bind(&email)
+    .bind(&role)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO staff_credentials (person_id, password_hash) VALUES ($1, $2) \
+         ON CONFLICT (person_id) DO UPDATE \
+         SET password_hash = EXCLUDED.password_hash, updated_at = now()",
+    )
+    .bind(person_id)
+    .bind(&password_hash)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let token = auth::create_session(&state.pool, person_id)
+        .await
+        .map_err(|_| AppError::Forbidden)?;
+    let me = MeResponse::load(&state.pool, person_id).await?;
+    Ok(with_session_cookie(me, &token, state.cookie_secure))
+}

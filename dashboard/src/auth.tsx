@@ -8,14 +8,23 @@ import {
   useState,
 } from 'react'
 import type { ReactNode } from 'react'
-import { api, UnauthorizedError } from './api'
-import type { Me } from './types'
+import { api } from './api'
+import type { Me, SetupStatus } from './types'
 
 interface AuthValue {
   /** `undefined` while the session is being checked, `null` when signed out. */
   me: Me | null | undefined
+  setup: SetupStatus | null
+  ready: boolean
   signIn: (email: string, password: string) => Promise<void>
   signOut: () => Promise<void>
+  completeSetup: (input: {
+    town_name: string
+    name: string
+    email: string
+    password: string
+  }) => Promise<void>
+  acceptInvite: (token: string, name: string, password: string) => Promise<void>
   /** Drop the local session after a 401 from any screen. */
   expire: () => void
 }
@@ -23,24 +32,44 @@ interface AuthValue {
 const AuthContext = createContext<AuthValue | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  // On the sign-in page there is nothing to check yet; probing /auth/me would
-  // only produce an expected 401 in the browser console.
-  const [me, setMe] = useState<Me | null | undefined>(() =>
-    window.location.pathname === '/signin' ? null : undefined,
-  )
+  const [me, setMe] = useState<Me | null | undefined>(undefined)
+  const [setup, setSetup] = useState<SetupStatus | null>(null)
+  const [ready, setReady] = useState(false)
 
   useEffect(() => {
-    if (window.location.pathname === '/signin') return
     let live = true
+    // The sign-in, setup and invite screens have no session yet; asking for
+    // /auth/me there would only log an expected 401.
+    const isAuthScreen = /^\/(signin|accept-invite)/.test(
+      window.location.pathname,
+    )
+
     api
-      .me()
-      .then((user) => {
-        if (live) setMe(user)
+      .setupStatus()
+      .then(async (status) => {
+        if (!live) return
+        setSetup(status)
+        if (status.needs_setup || isAuthScreen) {
+          setMe(null)
+          setReady(true)
+          return
+        }
+        try {
+          const user = await api.me()
+          if (live) setMe(user)
+        } catch {
+          if (live) setMe(null)
+        } finally {
+          if (live) setReady(true)
+        }
       })
-      .catch((error: unknown) => {
-        if (live && error instanceof UnauthorizedError) setMe(null)
-        else if (live) setMe(null)
+      .catch(() => {
+        if (!live) return
+        setSetup({ needs_setup: false, town_name: 'TownCompute' })
+        setMe(null)
+        setReady(true)
       })
+
     return () => {
       live = false
     }
@@ -59,11 +88,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  const completeSetup = useCallback(
+    async (input: {
+      town_name: string
+      name: string
+      email: string
+      password: string
+    }) => {
+      const user = await api.setup(input)
+      setMe(user)
+      setSetup((current) => ({
+        ...current,
+        needs_setup: false,
+        town_name: input.town_name.trim(),
+      }))
+    },
+    [],
+  )
+
+  const acceptInvite = useCallback(
+    async (token: string, name: string, password: string) => {
+      const user = await api.acceptInvite({ token, name, password })
+      setMe(user)
+    },
+    [],
+  )
+
   const expire = useCallback(() => setMe(null), [])
 
   const value = useMemo(
-    () => ({ me, signIn, signOut, expire }),
-    [me, signIn, signOut, expire],
+    () => ({
+      me,
+      setup,
+      ready,
+      signIn,
+      signOut,
+      completeSetup,
+      acceptInvite,
+      expire,
+    }),
+    [me, setup, ready, signIn, signOut, completeSetup, acceptInvite, expire],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

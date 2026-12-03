@@ -1,0 +1,326 @@
+import { useCallback, useState } from 'react'
+import type { FormEvent } from 'react'
+import { api } from './api'
+import { useAuth } from './auth'
+import { when } from './format'
+import { Drawer, Empty, Modal, PageHead, Pill } from './ui'
+import { useApiData } from './useApiData'
+import type { StaffInvite, StaffMember } from './types'
+
+function inviteLink(token: string): string {
+  return `${window.location.origin}/accept-invite/${token}`
+}
+
+function roleLabel(role: StaffMember['staff_role']): string {
+  return role === 'admin' ? 'Admin' : 'Staff'
+}
+
+function InviteStaffDrawer({
+  onClose,
+  onInvited,
+}: {
+  onClose: () => void
+  onInvited: (invite: StaffInvite) => void
+}) {
+  const [email, setEmail] = useState('')
+  const [role, setRole] = useState<'staff' | 'admin'>('staff')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const valid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!valid) return
+    setBusy(true)
+    setError(null)
+    try {
+      const invite = await api.inviteStaff(email.trim(), role)
+      onInvited(invite)
+      onClose()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not make an invite')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Drawer
+      title="Invite a staff member"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="invite-form"
+            className="btn btn-primary"
+            disabled={busy || !valid}
+          >
+            {busy ? 'Making link…' : 'Make invite link'}
+          </button>
+        </>
+      }
+    >
+      <form id="invite-form" className="stack" onSubmit={(event) => void submit(event)}>
+        <div className="field">
+          <label htmlFor="invite-email">
+            Email<span className="required">*</span>
+          </label>
+          <input
+            id="invite-email"
+            type="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            aria-invalid={
+              email !== '' && !valid ? 'true' : undefined
+            }
+          />
+          {email !== '' && !valid ? (
+            <span className="field-error">Enter a valid email address.</span>
+          ) : null}
+        </div>
+        <div className="field">
+          <label htmlFor="invite-role">Role</label>
+          <select
+            id="invite-role"
+            value={role}
+            onChange={(event) =>
+              setRole(event.target.value === 'admin' ? 'admin' : 'staff')
+            }
+          >
+            <option value="staff">Staff</option>
+            <option value="admin">Admin</option>
+          </select>
+          <span className="field-help">
+            Admins can invite people, reset passwords and manage providers.
+          </span>
+        </div>
+        <p className="muted small">
+          No email is sent yet. You will get a one-time link to share yourself.
+          It is valid for 7 days.
+        </p>
+        {error ? <p className="form-error">{error}</p> : null}
+      </form>
+    </Drawer>
+  )
+}
+
+export function Staff() {
+  const load = useCallback(() => api.staff(), [])
+  const { data, error, loading, reload } = useApiData(load)
+  const { me } = useAuth()
+  const [inviting, setInviting] = useState(false)
+  const [invite, setInvite] = useState<{ invite: StaffInvite; reset: boolean } | null>(
+    null,
+  )
+  const [copied, setCopied] = useState(false)
+  const [pendingRemove, setPendingRemove] = useState<StaffMember | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  async function resetPassword(member: StaffMember) {
+    setActionError(null)
+    try {
+      const created = await api.resetStaff(member.id)
+      setCopied(false)
+      setInvite({ invite: created, reset: true })
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : 'Could not reset')
+    }
+  }
+
+  async function remove(member: StaffMember) {
+    setBusy(true)
+    setActionError(null)
+    try {
+      await api.removeStaff(member.id)
+      setPendingRemove(null)
+      reload()
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : 'Could not remove')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function copyLink() {
+    if (!invite) return
+    try {
+      await navigator.clipboard.writeText(inviteLink(invite.invite.token))
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+
+  return (
+    <section className="stack">
+      <PageHead
+        title="Staff"
+        intro="People who can sign in to this dashboard."
+        actions={
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setInviting(true)}
+          >
+            Invite staff
+          </button>
+        }
+      />
+      {error ? <p className="error-text">{error}</p> : null}
+      {actionError ? <p className="error-text">{actionError}</p> : null}
+      {loading && !data ? <p className="muted">Loading…</p> : null}
+
+      {data ? (
+        <div className="table-card">
+          {data.length === 0 ? (
+            <Empty title="No staff yet.">
+              Invite someone to help run TownCompute.
+            </Empty>
+          ) : (
+            <div className="table-scroll">
+              <table data-testid="staff-table">
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Role</th>
+                    <th>Last sign-in</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.map((member) => {
+                    const self = member.id === me?.id
+                    return (
+                      <tr key={member.id}>
+                        <td>
+                          {member.display_name}
+                          {self ? (
+                            <span className="muted small"> (you)</span>
+                          ) : null}
+                        </td>
+                        <td>{member.email ?? '—'}</td>
+                        <td>
+                          <Pill tone={member.staff_role === 'admin' ? 'ready' : 'off'}>
+                            {roleLabel(member.staff_role)}
+                          </Pill>
+                        </td>
+                        <td>{when(member.last_sign_in)}</td>
+                        <td className="actions">
+                          <div className="btn-row">
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => void resetPassword(member)}
+                            >
+                              Reset password
+                            </button>
+                            {self ? null : (
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm"
+                                onClick={() => setPendingRemove(member)}
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {inviting ? (
+        <InviteStaffDrawer
+          onClose={() => setInviting(false)}
+          onInvited={(created) => {
+            setCopied(false)
+            setInvite({ invite: created, reset: false })
+          }}
+        />
+      ) : null}
+
+      {invite ? (
+        <Modal
+          title={invite.reset ? 'Password reset link' : 'Invite link'}
+          onClose={() => setInvite(null)}
+          footer={
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setInvite(null)}
+            >
+              Done
+            </button>
+          }
+        >
+          <p className="muted small">
+            {invite.reset
+              ? `Share this one-time link with ${invite.invite.email} so they can choose a new password.`
+              : `Share this one-time link with ${invite.invite.email}.`}{' '}
+            It expires {when(invite.invite.expires_at)} and works once.
+          </p>
+          <div className="invite-link" data-testid="invite-link">
+            <input
+              type="text"
+              readOnly
+              value={inviteLink(invite.invite.token)}
+              aria-label="Invite link"
+              onFocus={(event) => event.target.select()}
+            />
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => void copyLink()}
+            >
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+        </Modal>
+      ) : null}
+
+      {pendingRemove ? (
+        <Modal
+          title="Remove this staff member?"
+          onClose={() => setPendingRemove(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setPendingRemove(null)}
+              >
+                Keep them
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy}
+                onClick={() => void remove(pendingRemove)}
+              >
+                {busy ? 'Removing…' : 'Remove staff member'}
+              </button>
+            </>
+          }
+        >
+          <p>
+            <strong>{pendingRemove.display_name}</strong> will be signed out and
+            will not be able to sign in again. You cannot remove yourself or the
+            last admin.
+          </p>
+        </Modal>
+      ) : null}
+    </section>
+  )
+}

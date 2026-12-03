@@ -16,19 +16,28 @@ export function SignIn() {
     try {
       await signIn(email, password)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Sign in failed')
+      setError(
+        cause instanceof Error && cause.message
+          ? cause.message
+          : 'That email and password did not match.',
+      )
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <main className="signin">
-      <form onSubmit={submit}>
-        <h1>TownCompute staff</h1>
-        <label>
-          Email
+    <main className="auth-screen">
+      <form className="auth-card" onSubmit={(event) => void submit(event)}>
+        <div>
+          <h1>Staff sign-in</h1>
+          <p className="intro">Residents use the chat page.</p>
+        </div>
+
+        <div className="field">
+          <label htmlFor="signin-email">Email</label>
           <input
+            id="signin-email"
             name="email"
             type="email"
             autoComplete="username"
@@ -36,10 +45,12 @@ export function SignIn() {
             onChange={(event) => setEmail(event.target.value)}
             required
           />
-        </label>
-        <label>
-          Password
+        </div>
+
+        <div className="field">
+          <label htmlFor="signin-password">Password</label>
           <input
+            id="signin-password"
             name="password"
             type="password"
             autoComplete="current-password"
@@ -47,11 +58,17 @@ export function SignIn() {
             onChange={(event) => setPassword(event.target.value)}
             required
           />
-        </label>
-        {error ? <p className="error">{error}</p> : null}
-        <button type="submit" disabled={busy}>
+        </div>
+
+        {error ? <p className="form-error">{error}</p> : null}
+
+        <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
+
+        <p className="auth-foot">
+          Forgot your password? Ask a TownCompute admin to send a reset link.
+        </p>
       </form>
     </main>
   )

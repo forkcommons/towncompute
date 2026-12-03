@@ -574,6 +574,9 @@ pub struct TestResponse {
     pub status: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_count: Option<usize>,
+    /// Model names from the test response, when the provider reports them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -627,20 +630,28 @@ pub async fn test_row(state: &AppState, row: &ProviderRow) -> Result<TestRespons
     if !status.is_success() {
         return Ok(TestResponse::failure(Some(status.as_u16()), &body));
     }
-    let count = serde_json::from_str::<Value>(&body)
-        .ok()
-        .map(|value| {
-            ["data", "models", "value"]
-                .iter()
-                .find_map(|field| value.get(*field).and_then(Value::as_array))
-                .map(Vec::len)
-                .unwrap_or(0)
-        })
-        .unwrap_or(0);
+    let list = serde_json::from_str::<Value>(&body).ok().and_then(|value| {
+        ["data", "models", "value"]
+            .iter()
+            .find_map(|field| value.get(*field).and_then(Value::as_array).cloned())
+    });
+    let count = list.as_ref().map(Vec::len).unwrap_or(0);
+    let models = list.map(|items| {
+        items
+            .iter()
+            .filter_map(|item| {
+                ["id", "name", "model"]
+                    .iter()
+                    .find_map(|key| item.get(*key).and_then(Value::as_str))
+                    .map(str::to_string)
+            })
+            .collect::<Vec<_>>()
+    });
     Ok(TestResponse {
         ok: true,
         status: Some(status.as_u16()),
         model_count: Some(count),
+        models: models.filter(|names| !names.is_empty()),
         error: None,
     })
 }
@@ -651,6 +662,7 @@ impl TestResponse {
             ok: false,
             status,
             model_count: None,
+            models: None,
             error: Some(truncate(error, 200)),
         }
     }

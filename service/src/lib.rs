@@ -1,5 +1,6 @@
 //! TownCompute service library: router, state, handlers, LiteLLM client, crypto.
 
+pub mod accounts;
 pub mod admin;
 pub mod allowance;
 pub mod auth;
@@ -43,9 +44,15 @@ pub struct AppState {
 pub fn build_app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/setup/status", get(accounts::setup_status))
+        .route("/setup", post(accounts::setup))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
         .route("/auth/me", get(me))
+        .route("/auth/accept-invite", post(accounts::accept_invite))
+        .route("/admin/staff", get(accounts::list).post(accounts::invite))
+        .route("/admin/staff/{id}", axum::routing::delete(accounts::remove))
+        .route("/admin/staff/{id}/reset", post(accounts::reset))
         .route("/admin/accounts/{id}/key", post(create_account_key))
         .route("/admin/people/{id}/key", post(create_person_key))
         .route("/admin/accounts/{id}/topup", post(topup_account))
@@ -83,21 +90,24 @@ pub struct LoginRequest {
     pub password: String,
 }
 
+/// `(id, display_name, email, role, staff_role, password_hash)`.
+type StaffLoginRow = (Uuid, String, Option<String>, String, Option<String>, String);
+
 async fn login(
     State(state): State<AppState>,
     Json(body): Json<LoginRequest>,
 ) -> Result<Response, AuthError> {
-    let row: Option<(Uuid, String, Option<String>, String, String)> = sqlx::query_as(
-        "SELECT p.id, p.display_name, p.email, p.role, c.password_hash \
-         FROM people p JOIN staff_credentials c ON c.person_id = p.id \
-         WHERE lower(p.email) = lower($1)",
+    let row: Option<StaffLoginRow> = sqlx::query_as(
+        "SELECT p.id, p.display_name, p.email, p.role, p.staff_role, c.password_hash \
+             FROM people p JOIN staff_credentials c ON c.person_id = p.id \
+             WHERE lower(p.email) = lower($1)",
     )
     .bind(body.email.trim())
     .fetch_optional(&state.pool)
     .await?;
 
     // Unknown email, wrong password and non-staff accounts all get the same 401.
-    let Some((id, display_name, email, role, password_hash)) = row else {
+    let Some((id, display_name, email, role, staff_role, password_hash)) = row else {
         return Err(AuthError::Unauthorized);
     };
     if !auth::verify_password(&password_hash, &body.password) || role != "staff" {
@@ -110,6 +120,7 @@ async fn login(
         "display_name": display_name,
         "email": email,
         "role": role,
+        "staff_role": staff_role,
     }))
     .into_response();
     response.headers_mut().append(
@@ -132,8 +143,13 @@ async fn logout(
     Ok(response)
 }
 
-async fn me(session: StaffSession) -> Json<StaffSession> {
-    Json(session)
+async fn me(
+    State(state): State<AppState>,
+    session: StaffSession,
+) -> Result<Json<accounts::MeResponse>, AppError> {
+    Ok(Json(
+        accounts::MeResponse::load(&state.pool, session.id).await?,
+    ))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -146,6 +162,10 @@ pub enum AppError {
     ProviderNotFound,
     #[error("invalid request: {0}")]
     BadRequest(String),
+    #[error("forbidden")]
+    Forbidden,
+    #[error("{0}")]
+    Conflict(String),
     #[error("LiteLLM error: {0}")]
     Litellm(#[from] litellm::LitellmError),
     #[error("crypto error: {0}")]
@@ -163,6 +183,8 @@ impl IntoResponse for AppError {
                 StatusCode::NOT_FOUND
             }
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            AppError::Forbidden => StatusCode::FORBIDDEN,
+            AppError::Conflict(_) => StatusCode::CONFLICT,
             AppError::Allowance(allowance::AllowanceError::AccountNotFound) => {
                 StatusCode::NOT_FOUND
             }

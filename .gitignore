@@ -1,2 +1,5 @@
 target/
 .env
+
+dashboard/test-results/
+dashboard/e2e/.auth/

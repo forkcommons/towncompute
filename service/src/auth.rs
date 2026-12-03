@@ -172,9 +172,10 @@ pub async fn create_staff(
 ) -> Result<Uuid, AuthError> {
     let password_hash = hash_password(password)?;
     let person_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO people (display_name, email, role) VALUES ($1, $2, 'staff') \
+        "INSERT INTO people (display_name, email, role, staff_role) \
+         VALUES ($1, $2, 'staff', 'admin') \
          ON CONFLICT (email) DO UPDATE \
-         SET display_name = EXCLUDED.display_name, role = 'staff' \
+         SET display_name = EXCLUDED.display_name, role = 'staff', staff_role = 'admin' \
          RETURNING id",
     )
     .bind(display_name)

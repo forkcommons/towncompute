@@ -8,25 +8,32 @@ export interface KindInfo {
   modelLabel: string
 }
 
+export const COOP_MODELS = [
+  'deepseek-flash-green',
+  'glm-flash-green',
+  'deepseek-flash-tee',
+  'glm-tee',
+]
+
 export const KINDS: KindInfo[] = [
   {
     value: 'coop',
     label: 'Inference Co-op',
-    help: 'Co-op member gateway; requests go here only when LUCID cannot answer.',
+    help: 'The co-op gateway. Chats go here only when LUCID cannot answer.',
     keyRequired: true,
     modelLabel: 'Model',
   },
   {
     value: 'ollama',
     label: 'Ollama',
-    help: 'Local Ollama or Ollama Cloud; the key is optional for a local server.',
+    help: 'A local Ollama server or Ollama Cloud. A key is optional locally.',
     keyRequired: false,
     modelLabel: 'Model',
   },
   {
     value: 'openai_compatible',
     label: 'OpenAI-compatible',
-    help: 'LM Studio, vLLM or llama.cpp server with an OpenAI-compatible API.',
+    help: 'LM Studio, vLLM or llama.cpp with an OpenAI-compatible API.',
     keyRequired: false,
     modelLabel: 'Model',
   },
@@ -53,15 +60,40 @@ export interface Draft {
   api_key: string
 }
 
-export function emptyDraft(): Draft {
+/** Type defaults fill the panel so nobody has to remember an address. */
+export function defaultsForKind(kind: OverflowKind): Partial<Draft> {
+  switch (kind) {
+    case 'coop':
+      return {
+        label: 'Inference Co-op',
+        base_url: 'https://gateway.inference.coop/v1',
+        model: COOP_MODELS[0],
+        api_version: '',
+      }
+    case 'ollama':
+      return {
+        label: 'Ollama',
+        base_url: 'http://127.0.0.1:11434',
+        model: '',
+        api_version: '',
+      }
+    case 'openai_compatible':
+      return { base_url: '', model: '', api_version: '' }
+    case 'azure_openai':
+      return { base_url: '', model: '', api_version: '2024-10-21' }
+  }
+}
+
+export function emptyDraft(kind: OverflowKind = 'coop'): Draft {
   return {
-    kind: 'coop',
+    kind,
     label: '',
     base_url: '',
     model: '',
     api_version: '',
     enabled: false,
     api_key: '',
+    ...defaultsForKind(kind),
   }
 }
 
@@ -75,4 +107,21 @@ export function draftFrom(provider: OverflowProvider): Draft {
     enabled: provider.enabled,
     api_key: '',
   }
+}
+
+export function keyRequiredFor(kind: OverflowKind): boolean {
+  return kindInfo(kind).keyRequired
+}
+
+/** A short, plain status for a provider row. */
+export function providerStatus(
+  provider: OverflowProvider,
+  testedOk: boolean | undefined,
+): { tone: 'ready' | 'warn' | 'off' | 'danger'; label: string } {
+  if (!provider.enabled) return { tone: 'off', label: 'Off' }
+  if (keyRequiredFor(provider.kind) && !provider.key_set) {
+    return { tone: 'warn', label: 'Needs key' }
+  }
+  if (testedOk === false) return { tone: 'danger', label: 'Test failed' }
+  return { tone: 'ready', label: 'Ready' }
 }

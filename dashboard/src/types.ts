@@ -3,6 +3,27 @@ export interface Me {
   display_name: string
   email: string | null
   role: string
+  staff_role?: 'admin' | 'staff' | null
+}
+
+export interface SetupStatus {
+  needs_setup: boolean
+  town_name: string
+}
+
+export interface StaffMember {
+  id: string
+  display_name: string
+  email: string | null
+  staff_role: 'admin' | 'staff' | null
+  last_sign_in: string | null
+}
+
+export interface StaffInvite {
+  token: string
+  email: string
+  role: 'admin' | 'staff'
+  expires_at: string
 }
 
 export interface Person {
@@ -66,6 +87,7 @@ export interface OverflowTestResult {
   ok: boolean
   status?: number
   model_count?: number
+  models?: string[]
   error?: string
 }
 

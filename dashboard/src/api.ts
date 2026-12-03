@@ -7,6 +7,9 @@ import type {
   OverflowProvider,
   OverflowTestResult,
   Person,
+  SetupStatus,
+  StaffInvite,
+  StaffMember,
   UsageRow,
 } from './types'
 
@@ -59,6 +62,42 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   me: () => request<Me>('/auth/me'),
+
+  setupStatus: () => request<SetupStatus>('/setup/status'),
+
+  setup: (input: {
+    town_name: string
+    name: string
+    email: string
+    password: string
+  }) =>
+    request<Me>('/setup', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  acceptInvite: (input: { token: string; name: string; password: string }) =>
+    request<Me>('/auth/accept-invite', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  staff: () => request<StaffMember[]>('/admin/staff'),
+
+  inviteStaff: (email: string, role: 'admin' | 'staff') =>
+    request<StaffInvite>('/admin/staff', {
+      method: 'POST',
+      body: JSON.stringify({ email, role }),
+    }),
+
+  resetStaff: (id: string) =>
+    request<StaffInvite>(`/admin/staff/${id}/reset`, {
+      method: 'POST',
+      body: '{}',
+    }),
+
+  removeStaff: (id: string) =>
+    request<void>(`/admin/staff/${id}`, { method: 'DELETE' }),
 
   login: (email: string, password: string) =>
     request<Me>('/auth/login', {

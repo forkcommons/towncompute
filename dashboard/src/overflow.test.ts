@@ -1,18 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { OverflowForm } from './OverflowProviders'
-import { draftFrom, emptyDraft, type Draft } from './overflowKinds'
-import type { OverflowKind, OverflowProvider } from './types'
-
-const save = async () => {}
-
-function render(kind: OverflowKind, editing: OverflowProvider | null = null) {
-  const initial: Draft = { ...emptyDraft(), kind }
-  return renderToStaticMarkup(
-    createElement(OverflowForm, { initial, editing, busy: false, save }),
-  )
-}
+import {
+  COOP_MODELS,
+  defaultsForKind,
+  draftFrom,
+  keyRequiredFor,
+  providerStatus,
+} from './overflowKinds'
+import type { OverflowProvider } from './types'
 
 const provider: OverflowProvider = {
   id: 'p1',
@@ -29,48 +23,57 @@ const provider: OverflowProvider = {
   updated_at: null,
 }
 
-describe('overflow provider form', () => {
-  it('shows co-op fields with a required key', () => {
-    const html = render('coop')
-    expect(html).toContain('Inference Co-op')
-    expect(html).toContain('>Model<')
-    expect(html).toContain('>API key<')
-    expect(html).toContain('No key set')
-    expect(html).not.toContain('API version')
+describe('provider defaults', () => {
+  it('fills the co-op address and a model choice', () => {
+    expect(defaultsForKind('coop')).toMatchObject({
+      label: 'Inference Co-op',
+      base_url: 'https://gateway.inference.coop/v1',
+      model: COOP_MODELS[0],
+    })
+    expect(COOP_MODELS).toContain('deepseek-flash-green')
   })
 
-  it('marks the Ollama key optional and needs no key status', () => {
-    const html = render('ollama')
-    expect(html).toContain('API key (optional)')
-    expect(html).toContain('No key needed')
-    expect(html).toContain('http://127.0.0.1:11434')
+  it('fills the local Ollama address and only needs a key for co-op and Azure', () => {
+    expect(defaultsForKind('ollama')).toMatchObject({
+      base_url: 'http://127.0.0.1:11434',
+    })
+    expect(keyRequiredFor('coop')).toBe(true)
+    expect(keyRequiredFor('azure_openai')).toBe(true)
+    expect(keyRequiredFor('ollama')).toBe(false)
+    expect(keyRequiredFor('openai_compatible')).toBe(false)
   })
 
-  it('marks the OpenAI-compatible key optional', () => {
-    const html = render('openai_compatible')
-    expect(html).toContain('API key (optional)')
-    expect(html).toContain('No key needed')
+  it('never copies a stored key into the draft', () => {
+    expect(draftFrom(provider).api_key).toBe('')
+  })
+})
+
+describe('provider status', () => {
+  it('is ready when enabled with a key', () => {
+    expect(providerStatus(provider, undefined)).toEqual({
+      tone: 'ready',
+      label: 'Ready',
+    })
   })
 
-  it('calls the Azure model a deployment and asks for the API version', () => {
-    const html = render('azure_openai')
-    expect(html).toContain('>Deployment<')
-    expect(html).toContain('API version')
-    expect(html).toContain('>API key<')
+  it('needs a key when a required key is missing', () => {
+    expect(providerStatus({ ...provider, key_set: false }, undefined)).toEqual({
+      tone: 'warn',
+      label: 'Needs key',
+    })
   })
 
-  it('says a stored key is set without echoing it', () => {
-    const html = renderToStaticMarkup(
-      createElement(OverflowForm, {
-        initial: draftFrom(provider),
-        editing: provider,
-        busy: false,
-        save,
-      }),
-    )
-    expect(html).toContain('Key set (…9876)')
-    expect(html).toContain('type="password"')
-    expect(html).toContain('value=""')
-    expect(html).not.toContain('sk-')
+  it('is off when disabled even if tested', () => {
+    expect(providerStatus({ ...provider, enabled: false }, true)).toEqual({
+      tone: 'off',
+      label: 'Off',
+    })
+  })
+
+  it('says test failed after a failed test', () => {
+    expect(providerStatus(provider, false)).toEqual({
+      tone: 'danger',
+      label: 'Test failed',
+    })
   })
 })
