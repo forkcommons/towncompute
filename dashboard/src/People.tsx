@@ -2,9 +2,9 @@ import { useCallback, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api } from './api'
 import { when } from './format'
-import { Drawer, Empty, PageHead, Pill } from './ui'
+import { Drawer, Empty, Modal, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
-import type { Person } from './types'
+import type { Person, ToolKey } from './types'
 
 /** Plain words for who someone is: staff role first, then person kind. */
 function roleLabel(person: Person): string {
@@ -108,6 +108,8 @@ export function People() {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  const [toolKey, setToolKey] = useState<ToolKey | null>(null)
+  const [copied, setCopied] = useState(false)
 
   async function issueKey(person: Person) {
     setBusyId(person.id)
@@ -117,6 +119,22 @@ export function People() {
       reload()
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : 'Could not make a key')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function issueToolKey(person: Person) {
+    setBusyId(person.id)
+    setActionError(null)
+    try {
+      setCopied(false)
+      setToolKey(await api.createToolKey(person.id))
+      reload()
+    } catch (cause) {
+      setActionError(
+        cause instanceof Error ? cause.message : 'Could not make a tool key',
+      )
     } finally {
       setBusyId(null)
     }
@@ -157,6 +175,7 @@ export function People() {
                     <th>Role</th>
                     <th>Key</th>
                     <th>Key made</th>
+                    <th>Tool key</th>
                     <th />
                   </tr>
                 </thead>
@@ -174,6 +193,13 @@ export function People() {
                         )}
                       </td>
                       <td>{when(person.key_created_at)}</td>
+                      <td>
+                        {person.has_tool_key ? (
+                          <Pill tone="ready">Tool key</Pill>
+                        ) : (
+                          <Pill tone="off">None</Pill>
+                        )}
+                      </td>
                       <td className="actions">
                         <button
                           type="button"
@@ -187,6 +213,16 @@ export function People() {
                               ? 'Make a new key'
                               : 'Make key'}
                         </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busyId === person.id}
+                          onClick={() => void issueToolKey(person)}
+                        >
+                          {person.has_tool_key
+                            ? 'New tool key'
+                            : 'Make API key for tools'}
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -199,6 +235,49 @@ export function People() {
 
       {adding ? (
         <AddPersonDrawer onClose={() => setAdding(false)} onAdded={reload} />
+      ) : null}
+
+      {toolKey ? (
+        <Modal
+          title="API key for tools"
+          onClose={() => setToolKey(null)}
+          footer={
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setToolKey(null)}
+            >
+              Done
+            </button>
+          }
+        >
+          <p className="muted small">
+            Shown once. Paste it into tools such as the VS Code plugin. It acts
+            as this person when it calls the chat endpoint.
+          </p>
+          <div className="invite-link" data-testid="tool-key">
+            <input
+              type="text"
+              readOnly
+              value={toolKey.key}
+              aria-label="API key for tools"
+              onFocus={(event) => event.target.select()}
+            />
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                setCopied(false)
+                void navigator.clipboard
+                  .writeText(toolKey.key)
+                  .then(() => setCopied(true))
+                  .catch(() => setCopied(false))
+              }}
+            >
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+        </Modal>
       ) : null}
     </section>
   )

@@ -1,6 +1,7 @@
 import type {
   AllowanceRow,
   CreatedGuest,
+  DailyMetric,
   GuestRow,
   Me,
   OverflowInput,
@@ -8,9 +9,11 @@ import type {
   OrgSettings,
   OverflowTestResult,
   Person,
+  RedeemResult,
   SetupStatus,
   StaffInvite,
   StaffMember,
+  ToolKey,
   UsageRow,
 } from './types'
 
@@ -130,6 +133,21 @@ export const api = {
 
   createGuest: () =>
     request<CreatedGuest>('/admin/guests', { method: 'POST', body: '{}' }),
+
+  redeemGuest: (input: { code: string; name: string; email: string }) =>
+    request<RedeemResult>('/guest/redeem', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  metrics: (days = 14) =>
+    request<DailyMetric[]>(`/admin/metrics?days=${days}`),
+
+  createToolKey: (personId: string) =>
+    request<ToolKey>(`/admin/people/${personId}/tool-key`, {
+      method: 'POST',
+      body: '{}',
+    }),
 
   usage: (accountId: string, limit = 50) =>
     request<UsageRow[]>(

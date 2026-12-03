@@ -10,6 +10,7 @@ import { AcceptInvite } from './AcceptInvite'
 import { Activity } from './Activity'
 import { Allowance } from './Allowance'
 import { useAuth } from './auth'
+import { GuestRedeem } from './GuestRedeem'
 import { Guests } from './Guests'
 import { People } from './People'
 import { Providers } from './Providers'
@@ -103,6 +104,15 @@ export default function App() {
     return (
       <Routes>
         <Route path="/accept-invite/:token" element={<AcceptInvite />} />
+      </Routes>
+    )
+  }
+
+  // A guest opens the invite link before they have any sign-in.
+  if (location.pathname.startsWith('/guest/')) {
+    return (
+      <Routes>
+        <Route path="/guest/:code" element={<GuestRedeem />} />
       </Routes>
     )
   }

@@ -5,7 +5,9 @@ pub mod admin;
 pub mod allowance;
 pub mod auth;
 pub mod crypto;
+pub mod guests;
 pub mod litellm;
+pub mod metrics;
 pub mod overflow;
 pub mod settings;
 
@@ -55,6 +57,7 @@ pub fn build_app(state: AppState) -> Router {
         .route("/admin/staff/{id}/reset", post(accounts::reset))
         .route("/admin/accounts/{id}/key", post(create_account_key))
         .route("/admin/people/{id}/key", post(create_person_key))
+        .route("/admin/people/{id}/tool-key", post(admin::create_tool_key))
         .route("/admin/accounts/{id}/topup", post(topup_account))
         .route("/admin/usage", get(admin_usage))
         .route(
@@ -66,10 +69,10 @@ pub fn build_app(state: AppState) -> Router {
             get(admin::get_org_settings).put(admin::put_org_settings),
         )
         .route("/admin/allowance", get(admin::list_allowance))
-        .route(
-            "/admin/guests",
-            get(admin::list_guests).post(admin::create_guest),
-        )
+        .route("/admin/guests", get(guests::list).post(guests::create))
+        .route("/guest/redeem", post(guests::redeem))
+        .route("/admin/metrics", get(list_metrics))
+        .route("/admin/metrics/run", post(run_metrics))
         .route(
             "/admin/overflow",
             get(overflow::list).post(overflow::create),
@@ -267,7 +270,8 @@ async fn create_account_key(
     let request = GenerateKeyRequest {
         models: models.clone(),
         max_budget: body.max_budget,
-        budget_duration: budget_duration.clone(),
+        budget_duration: Some(budget_duration.clone()),
+        duration: None,
         metadata: Some(metadata),
         key_alias: Some(key_alias.clone()),
     };
@@ -369,7 +373,8 @@ async fn create_person_key(
     let request = GenerateKeyRequest {
         models: models.clone(),
         max_budget,
-        budget_duration: "30d".into(),
+        budget_duration: Some("30d".into()),
+        duration: None,
         metadata: Some(json!({ "person_id": person_id })),
         key_alias: Some(key_alias.clone()),
     };
@@ -467,19 +472,6 @@ async fn topup_account(
 
 const USER_HEADER: &str = "x-towncompute-user";
 
-fn app_token_ok(headers: &HeaderMap, expected: &str) -> bool {
-    let Some(value) = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-    else {
-        return false;
-    };
-    let Some((scheme, token)) = value.split_once(' ') else {
-        return false;
-    };
-    scheme.eq_ignore_ascii_case("bearer") && token == expected
-}
-
 fn error_response(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
@@ -487,6 +479,78 @@ fn error_response(status: StatusCode, message: &str) -> Response {
 struct PersonKey {
     account_id: Uuid,
     key: String,
+}
+
+fn tool_key_hash(key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(key.as_bytes());
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// Decrypt a person's active LiteLLM key.
+async fn person_key_for(state: &AppState, person_id: Uuid) -> Result<PersonKey, Response> {
+    let row: Option<(Uuid, Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT account_id, ciphertext, nonce FROM encrypted_keys \
+         WHERE person_id = $1 AND revoked_at IS NULL \
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(person_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "database error"))?;
+    let Some((account_id, ciphertext, nonce)) = row else {
+        return Err(error_response(StatusCode::FORBIDDEN, "user has no key"));
+    };
+    let plaintext = state
+        .crypto
+        .decrypt(&ciphertext, &nonce)
+        .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "key decrypt failed"))?;
+    let key = String::from_utf8(plaintext)
+        .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "key is not text"))?;
+    Ok(PersonKey { account_id, key })
+}
+
+/// Resolve a tool API key (`tc_...`) to its person and that person's key.
+async fn tool_key(state: &AppState, token: &str) -> Result<PersonKey, Response> {
+    let person: Option<Uuid> = sqlx::query_scalar(
+        "SELECT person_id FROM tool_api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
+    )
+    .bind(tool_key_hash(token))
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "database error"))?;
+    let Some(person_id) = person else {
+        return Err(error_response(StatusCode::UNAUTHORIZED, "bad API key"));
+    };
+    person_key_for(state, person_id).await
+}
+
+/// The two ways to authenticate the injector: the shared app token plus the
+/// `X-TownCompute-User` header, or a per-person `tc_...` tool key.
+async fn caller_key(state: &AppState, headers: &HeaderMap) -> Result<PersonKey, Response> {
+    let Some(value) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return Err(error_response(StatusCode::UNAUTHORIZED, "bad app token"));
+    };
+    let Some((scheme, token)) = value.split_once(' ') else {
+        return Err(error_response(StatusCode::UNAUTHORIZED, "bad app token"));
+    };
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return Err(error_response(StatusCode::UNAUTHORIZED, "bad app token"));
+    }
+    if token == state.app_token {
+        return person_key(state, headers).await;
+    }
+    if token.starts_with("tc_") {
+        return tool_key(state, token).await;
+    }
+    Err(error_response(StatusCode::UNAUTHORIZED, "bad app token"))
 }
 
 /// Decrypt the caller's active LiteLLM key, or produce the refusal response.
@@ -769,10 +833,7 @@ async fn save_receipt(pool: &PgPool, account_id: Uuid, receipt: &ReceiptValues) 
 /// `POST /v1/chat/completions`: forward to LiteLLM with the person's own key
 /// and save one `usage_receipts` row with the LUCID receipt values.
 async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    if !app_token_ok(&headers, &state.app_token) {
-        return error_response(StatusCode::UNAUTHORIZED, "bad app token");
-    }
-    let person = match person_key(&state, &headers).await {
+    let person = match caller_key(&state, &headers).await {
         Ok(person) => person,
         Err(response) => return response,
     };
@@ -889,6 +950,38 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
 }
 
 #[derive(Debug, Deserialize)]
+pub struct MetricsRunQuery {
+    pub day: Option<chrono::NaiveDate>,
+}
+
+/// `POST /admin/metrics/run?day=YYYY-MM-DD` (staff session): rebuild one daily
+/// row on demand, for tests and catch-up.
+async fn run_metrics(
+    State(state): State<AppState>,
+    _staff: StaffSession,
+    Query(query): Query<MetricsRunQuery>,
+) -> Result<Json<metrics::DailyMetricRow>, AppError> {
+    let day = query.day.unwrap_or_else(metrics::yesterday_local);
+    Ok(Json(metrics::run_for_day(&state.pool, day).await?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MetricsListQuery {
+    pub days: Option<i64>,
+}
+
+/// `GET /admin/metrics?days=14` (staff session): the most recent daily rows.
+async fn list_metrics(
+    State(state): State<AppState>,
+    _staff: StaffSession,
+    Query(query): Query<MetricsListQuery>,
+) -> Result<Json<Vec<metrics::DailyMetricRow>>, AppError> {
+    Ok(Json(
+        metrics::list_daily(&state.pool, query.days.unwrap_or(14)).await?,
+    ))
+}
+
+#[derive(Debug, Deserialize)]
 pub struct UsageQuery {
     pub account_id: Uuid,
     pub limit: Option<i64>,
@@ -934,10 +1027,7 @@ async fn admin_usage(
 
 /// `GET /v1/models`: list models with the person's own key.
 async fn injector_models(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if !app_token_ok(&headers, &state.app_token) {
-        return error_response(StatusCode::UNAUTHORIZED, "bad app token");
-    }
-    let person = match person_key(&state, &headers).await {
+    let person = match caller_key(&state, &headers).await {
         Ok(person) => person,
         Err(response) => return response,
     };

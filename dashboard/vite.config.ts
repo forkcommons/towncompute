@@ -23,6 +23,9 @@ export default defineConfig({
             : undefined,
       },
       '/v1': service,
+      // Only the redeem API call goes to the service. `/guest/<code>` is the
+      // public page and is served by the SPA fallback like any other route.
+      '/guest/redeem': service,
     },
   },
   test: {
