@@ -1,0 +1,217 @@
+//! Staff password credentials and session cookies.
+
+use argon2::password_hash::{
+    rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
+};
+use argon2::Argon2;
+use axum::extract::FromRequestParts;
+use axum::http::request::Parts;
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use base64::Engine;
+use chrono::{DateTime, Duration, Utc};
+use rand::RngCore;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::AppState;
+
+/// Session lifetime: 8 hours.
+pub const SESSION_TTL_HOURS: i64 = 8;
+pub const SESSION_TTL_SECS: i64 = SESSION_TTL_HOURS * 3600;
+pub const SESSION_COOKIE: &str = "tc_session";
+
+#[derive(Debug, thiserror::Error)]
+pub enum AuthError {
+    #[error("unauthorized")]
+    Unauthorized,
+    #[error("password hashing failed")]
+    Hash,
+    #[error("database error: {0}")]
+    Database(#[from] sqlx::Error),
+}
+
+impl IntoResponse for AuthError {
+    fn into_response(self) -> Response {
+        match self {
+            AuthError::Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({ "error": "unauthorized" })),
+            )
+                .into_response(),
+            AuthError::Hash => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": "internal error" })),
+            )
+                .into_response(),
+            AuthError::Database(_) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": "internal error" })),
+            )
+                .into_response(),
+        }
+    }
+}
+
+/// Hash a password with Argon2id (default params) and return a PHC string.
+pub fn hash_password(password: &str) -> Result<String, AuthError> {
+    let salt = SaltString::generate(&mut OsRng);
+    let hash = Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map_err(|_| AuthError::Hash)?;
+    Ok(hash.to_string())
+}
+
+/// Verify a password against a stored PHC string.
+pub fn verify_password(hash: &str, password: &str) -> bool {
+    match PasswordHash::new(hash) {
+        Ok(parsed) => Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// A fresh opaque session token and the SHA-256 hash to store.
+pub struct NewSessionToken {
+    pub token: String,
+    pub hash: Vec<u8>,
+}
+
+pub fn new_session_token() -> NewSessionToken {
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let hash = hash_token(&token);
+    NewSessionToken { token, hash }
+}
+
+pub fn hash_token(token: &str) -> Vec<u8> {
+    Sha256::digest(token.as_bytes()).to_vec()
+}
+
+/// Build the `Set-Cookie` header value for a session token.
+pub fn session_cookie(token: &str, secure: bool) -> HeaderValue {
+    let mut value = format!(
+        "{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL_SECS}"
+    );
+    if secure {
+        value.push_str("; Secure");
+    }
+    HeaderValue::from_str(&value).expect("cookie value is valid header text")
+}
+
+/// Build the `Set-Cookie` header value that clears the session cookie.
+pub fn clear_session_cookie(secure: bool) -> HeaderValue {
+    let mut value = format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
+    if secure {
+        value.push_str("; Secure");
+    }
+    HeaderValue::from_str(&value).expect("cookie value is valid header text")
+}
+
+/// Extract the session token from request cookies.
+pub fn cookie_token(parts: &Parts) -> Option<String> {
+    let cookies = parts.headers.get(header::COOKIE)?.to_str().ok()?;
+    cookies.split(';').find_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        (name.trim() == SESSION_COOKIE).then(|| value.trim().to_string())
+    })
+}
+
+/// A signed-in staff member with a live session.
+#[derive(Debug, Clone, Serialize)]
+pub struct StaffSession {
+    #[serde(skip)]
+    pub session_id: Uuid,
+    pub id: Uuid,
+    pub display_name: String,
+    pub email: Option<String>,
+    pub role: String,
+}
+
+impl FromRequestParts<AppState> for StaffSession {
+    type Rejection = AuthError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let token = cookie_token(parts).ok_or(AuthError::Unauthorized)?;
+        let hash = hash_token(&token);
+        let row: Option<(Uuid, Uuid, String, Option<String>, String)> = sqlx::query_as(
+            "SELECT s.id, p.id, p.display_name, p.email, p.role \
+             FROM sessions s JOIN people p ON p.id = s.person_id \
+             WHERE s.token_hash = $1 AND s.revoked_at IS NULL \
+               AND s.expires_at > now() AND p.role = 'staff'",
+        )
+        .bind(&hash)
+        .fetch_optional(&state.pool)
+        .await?;
+
+        let (session_id, id, display_name, email, role) = row.ok_or(AuthError::Unauthorized)?;
+        Ok(StaffSession {
+            session_id,
+            id,
+            display_name,
+            email,
+            role,
+        })
+    }
+}
+
+/// Create (or update) a staff person and their password credential.
+pub async fn create_staff(
+    pool: &PgPool,
+    email: &str,
+    display_name: &str,
+    password: &str,
+) -> Result<Uuid, AuthError> {
+    let password_hash = hash_password(password)?;
+    let person_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO people (display_name, email, role) VALUES ($1, $2, 'staff') \
+         ON CONFLICT (email) DO UPDATE \
+         SET display_name = EXCLUDED.display_name, role = 'staff' \
+         RETURNING id",
+    )
+    .bind(display_name)
+    .bind(email)
+    .fetch_one(pool)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO staff_credentials (person_id, password_hash) VALUES ($1, $2) \
+         ON CONFLICT (person_id) DO UPDATE \
+         SET password_hash = EXCLUDED.password_hash, updated_at = now()",
+    )
+    .bind(person_id)
+    .bind(password_hash)
+    .execute(pool)
+    .await?;
+
+    Ok(person_id)
+}
+
+/// Insert a session row, returning the plaintext token for the cookie.
+pub async fn create_session(pool: &PgPool, person_id: Uuid) -> Result<String, AuthError> {
+    let NewSessionToken { token, hash } = new_session_token();
+    let expires_at: DateTime<Utc> = Utc::now() + Duration::hours(SESSION_TTL_HOURS);
+    sqlx::query("INSERT INTO sessions (person_id, token_hash, expires_at) VALUES ($1, $2, $3)")
+        .bind(person_id)
+        .bind(&hash)
+        .bind(expires_at)
+        .execute(pool)
+        .await?;
+    Ok(token)
+}
+
+pub async fn revoke_session(pool: &PgPool, session_id: Uuid) -> Result<(), AuthError> {
+    sqlx::query("UPDATE sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL")
+        .bind(session_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}

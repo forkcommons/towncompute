@@ -1,10 +1,11 @@
 //! TownCompute service library: router, state, handlers, LiteLLM client, crypto.
 
+pub mod auth;
 pub mod crypto;
 pub mod litellm;
 
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -13,6 +14,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::auth::{AuthError, StaffSession};
 use crate::crypto::Crypto;
 use crate::litellm::{GenerateKeyRequest, LitellmClient};
 
@@ -22,14 +24,78 @@ pub struct AppState {
     pub litellm: LitellmClient,
     pub crypto: Crypto,
     pub default_model: String,
+    /// Set `Secure` on session cookies (env `TOWNCOMPUTE_COOKIE_SECURE=1`).
+    pub cookie_secure: bool,
 }
 
 /// Build the HTTP router.
 pub fn build_app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
+        .route("/auth/login", post(login))
+        .route("/auth/logout", post(logout))
+        .route("/auth/me", get(me))
         .route("/admin/accounts/{id}/key", post(create_account_key))
         .with_state(state)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoginRequest {
+    pub email: String,
+    pub password: String,
+}
+
+async fn login(
+    State(state): State<AppState>,
+    Json(body): Json<LoginRequest>,
+) -> Result<Response, AuthError> {
+    let row: Option<(Uuid, String, Option<String>, String, String)> = sqlx::query_as(
+        "SELECT p.id, p.display_name, p.email, p.role, c.password_hash \
+         FROM people p JOIN staff_credentials c ON c.person_id = p.id \
+         WHERE lower(p.email) = lower($1)",
+    )
+    .bind(body.email.trim())
+    .fetch_optional(&state.pool)
+    .await?;
+
+    // Unknown email, wrong password and non-staff accounts all get the same 401.
+    let Some((id, display_name, email, role, password_hash)) = row else {
+        return Err(AuthError::Unauthorized);
+    };
+    if !auth::verify_password(&password_hash, &body.password) || role != "staff" {
+        return Err(AuthError::Unauthorized);
+    }
+
+    let token = auth::create_session(&state.pool, id).await?;
+    let mut response = Json(json!({
+        "id": id,
+        "display_name": display_name,
+        "email": email,
+        "role": role,
+    }))
+    .into_response();
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        auth::session_cookie(&token, state.cookie_secure),
+    );
+    Ok(response)
+}
+
+async fn logout(
+    State(state): State<AppState>,
+    session: StaffSession,
+) -> Result<Response, AuthError> {
+    auth::revoke_session(&state.pool, session.session_id).await?;
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        auth::clear_session_cookie(state.cookie_secure),
+    );
+    Ok(response)
+}
+
+async fn me(session: StaffSession) -> Json<StaffSession> {
+    Json(session)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -88,6 +154,7 @@ pub struct CreateKeyResponse {
 
 async fn create_account_key(
     State(state): State<AppState>,
+    _staff: StaffSession,
     Path(account_id): Path<Uuid>,
     Json(body): Json<CreateKeyRequest>,
 ) -> Result<Json<CreateKeyResponse>, AppError> {
@@ -155,6 +222,7 @@ pub struct Config {
     pub key_enc_key: String,
     pub bind_addr: String,
     pub default_model: String,
+    pub cookie_secure: bool,
 }
 
 impl Config {
@@ -171,6 +239,9 @@ impl Config {
             bind_addr: std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into()),
             default_model: std::env::var("LITELLM_DEFAULT_MODEL")
                 .unwrap_or_else(|_| "lucid-phi4-mini".into()),
+            cookie_secure: std::env::var("TOWNCOMPUTE_COOKIE_SECURE")
+                .map(|v| v == "1")
+                .unwrap_or(false),
         })
     }
 }

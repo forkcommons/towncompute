@@ -82,14 +82,17 @@ async fn step3_done_when() {
         );
     }
 
-    // A person and an account to own the key.
-    let person_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO people (display_name, email, role) \
-         VALUES ('Step Three Tester', 'step3@example.test', 'staff') RETURNING id",
+    // A staff person (with a password) and an account to own the key.
+    let staff_email = "step3@example.test";
+    let staff_password = "step3 test password";
+    let person_id = towncompute_service::auth::create_staff(
+        &pool,
+        staff_email,
+        "Step Three Tester",
+        staff_password,
     )
-    .fetch_one(&pool)
     .await
-    .expect("insert person");
+    .expect("create staff");
     let account_id: Uuid = sqlx::query_scalar(
         "INSERT INTO accounts (person_id, kind, status) \
          VALUES ($1, 'staff', 'active') RETURNING id",
@@ -109,6 +112,7 @@ async fn step3_done_when() {
         ),
         crypto: crypto.clone(),
         default_model: "lucid-phi4-mini".into(),
+        cookie_secure: false,
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("local addr");
@@ -116,10 +120,33 @@ async fn step3_done_when() {
         axum::serve(listener, build_app(state)).await.unwrap();
     });
 
-    // Create a key with a 5.00 budget through the service.
+    // Sign in as staff; /admin routes now require a session.
     let http = reqwest::Client::new();
+    let login = http
+        .post(format!("http://{addr}/auth/login"))
+        .json(&serde_json::json!({
+            "email": staff_email,
+            "password": staff_password
+        }))
+        .send()
+        .await
+        .expect("POST /auth/login");
+    assert_eq!(login.status(), 200, "staff sign-in should succeed");
+    let session_cookie = login
+        .headers()
+        .get(reqwest::header::SET_COOKIE)
+        .expect("login Set-Cookie")
+        .to_str()
+        .expect("cookie is ASCII")
+        .split(';')
+        .next()
+        .expect("cookie pair")
+        .to_string();
+
+    // Create a key with a 5.00 budget through the service.
     let response = http
         .post(format!("http://{addr}/admin/accounts/{account_id}/key"))
+        .header(reqwest::header::COOKIE, session_cookie)
         .json(&serde_json::json!({
             "max_budget": 5.00,
             "models": ["lucid-phi4-mini"]
