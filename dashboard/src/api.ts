@@ -1,0 +1,93 @@
+import type {
+  AllowanceRow,
+  CreatedGuest,
+  GuestRow,
+  Me,
+  Person,
+  UsageRow,
+} from './types'
+
+/** The service answered 401: the session is gone. */
+export class UnauthorizedError extends Error {
+  constructor() {
+    super('unauthorized')
+    this.name = 'UnauthorizedError'
+  }
+}
+
+/** Any other non-2xx answer from the service. */
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(path, {
+    credentials: 'same-origin',
+    ...init,
+    headers: {
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...init.headers,
+    },
+  })
+  if (response.status === 401) {
+    throw new UnauthorizedError()
+  }
+  if (!response.ok) {
+    let message = response.statusText
+    try {
+      const body = (await response.json()) as { error?: string }
+      if (body.error) message = body.error
+    } catch {
+      // keep the status text
+    }
+    throw new ApiError(message, response.status)
+  }
+  if (response.status === 204) {
+    return undefined as T
+  }
+  return (await response.json()) as T
+}
+
+export const api = {
+  me: () => request<Me>('/auth/me'),
+
+  login: (email: string, password: string) =>
+    request<Me>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
+
+  logout: () => request<void>('/auth/logout', { method: 'POST' }),
+
+  people: () => request<Person[]>('/admin/people'),
+
+  allowance: () => request<AllowanceRow[]>('/admin/allowance'),
+
+  guests: () => request<GuestRow[]>('/admin/guests'),
+
+  createGuest: () =>
+    request<CreatedGuest>('/admin/guests', { method: 'POST', body: '{}' }),
+
+  usage: (accountId: string, limit = 50) =>
+    request<UsageRow[]>(
+      `/admin/usage?account_id=${encodeURIComponent(accountId)}&limit=${limit}`,
+    ),
+
+  createKey: (personId: string, maxBudget = 5) =>
+    request<unknown>(`/admin/people/${personId}/key`, {
+      method: 'POST',
+      body: JSON.stringify({ max_budget: maxBudget }),
+    }),
+
+  topup: (accountId: string, amountCents: number) =>
+    request<unknown>(`/admin/accounts/${accountId}/topup`, {
+      method: 'POST',
+      body: JSON.stringify({ amount_cents: amountCents }),
+    }),
+}

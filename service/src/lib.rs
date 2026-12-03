@@ -1,5 +1,6 @@
 //! TownCompute service library: router, state, handlers, LiteLLM client, crypto.
 
+pub mod admin;
 pub mod allowance;
 pub mod auth;
 pub mod crypto;
@@ -47,6 +48,12 @@ pub fn build_app(state: AppState) -> Router {
         .route("/admin/people/{id}/key", post(create_person_key))
         .route("/admin/accounts/{id}/topup", post(topup_account))
         .route("/admin/usage", get(admin_usage))
+        .route("/admin/people", get(admin::list_people))
+        .route("/admin/allowance", get(admin::list_allowance))
+        .route(
+            "/admin/guests",
+            get(admin::list_guests).post(admin::create_guest),
+        )
         .route("/v1/chat/completions", post(injector_chat))
         .route("/v1/models", get(injector_models))
         .with_state(state)

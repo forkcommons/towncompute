@@ -1,0 +1,63 @@
+export interface Me {
+  id: string
+  display_name: string
+  email: string | null
+  role: string
+}
+
+export interface Person {
+  id: string
+  display_name: string
+  email: string | null
+  role: string
+  account_id: string | null
+  has_active_key: boolean
+  key_created_at: string | null
+}
+
+export interface UsageRow {
+  id: string
+  account_id: string
+  litellm_request_id: string
+  model: string
+  tokens_in: number
+  tokens_out: number
+  spend_cents: number
+  x_lucid_routed_via: string | null
+  x_lucid_trust_label: string | null
+  x_lucid_receipt_verified: string | null
+  x_phase_receipt: string | null
+  created_at: string
+}
+
+export interface AllowanceRow {
+  account_id: string
+  person_id: string
+  display_name: string
+  email: string | null
+  period_start: string
+  period_end: string
+  allowance_cents: number
+  topup_cents: number
+  spend_cents: number
+  balance_cents: number
+  state: 'ok' | 'reminded' | 'grace' | 'cutoff'
+  mode: 'report_only' | 'enforce'
+}
+
+export interface GuestRow {
+  id: string
+  code_prefix: string
+  invited_by: string
+  invited_by_name: string
+  expires_at: string
+  redeemed_at: string | null
+}
+
+export interface CreatedGuest {
+  id: string
+  code: string
+  code_prefix: string
+  invited_by: string
+  expires_at: string
+}
