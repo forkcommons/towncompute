@@ -166,6 +166,7 @@ async fn setup_admin(env: &TestEnv) -> String {
     cookie_of(&response)
 }
 
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 #[tokio::test]
 async fn people_and_org_settings() {
     let env = test_env().await;
