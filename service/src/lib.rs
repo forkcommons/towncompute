@@ -6,7 +6,7 @@ pub mod crypto;
 pub mod litellm;
 
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -46,6 +46,7 @@ pub fn build_app(state: AppState) -> Router {
         .route("/admin/accounts/{id}/key", post(create_account_key))
         .route("/admin/people/{id}/key", post(create_person_key))
         .route("/admin/accounts/{id}/topup", post(topup_account))
+        .route("/admin/usage", get(admin_usage))
         .route("/v1/chat/completions", post(injector_chat))
         .route("/v1/models", get(injector_models))
         .with_state(state)
@@ -488,7 +489,212 @@ fn proxy_response(upstream: reqwest::Response) -> Response {
         .unwrap_or_else(|_| error_response(StatusCode::BAD_GATEWAY, "bad upstream response"))
 }
 
-/// `POST /v1/chat/completions`: forward to LiteLLM with the person's own key.
+/// Copy a buffered upstream response back, preserving the headers the injector
+/// exposes to callers.
+fn buffered_response(status: StatusCode, headers: &HeaderMap, body: Vec<u8>) -> Response {
+    let mut builder = Response::builder().status(status);
+    for (name, value) in headers {
+        let lower = name.as_str().to_ascii_lowercase();
+        let pass = lower == "content-type"
+            || lower.starts_with("llm_provider-x-lucid")
+            || lower.starts_with("llm_provider-x-phase")
+            || lower.starts_with("x-litellm");
+        if pass {
+            if let Ok(value) = HeaderValue::from_bytes(value.as_bytes()) {
+                builder = builder.header(name.as_str(), value);
+            }
+        }
+    }
+    builder
+        .body(Body::from(body))
+        .unwrap_or_else(|_| error_response(StatusCode::BAD_GATEWAY, "bad upstream response"))
+}
+
+/// Look a response header up, accepting the bare name or LiteLLM's
+/// `llm_provider-` prefix. `HeaderMap::get` is already case-insensitive.
+fn response_header(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .or_else(|| headers.get(format!("llm_provider-{name}")))
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+/// The four LUCID receipt values plus the request facts saved with each row.
+struct ReceiptValues {
+    request_id: String,
+    model: String,
+    tokens_in: i64,
+    tokens_out: i64,
+    spend_cents: f64,
+    routed_via: Option<String>,
+    trust_label: Option<String>,
+    receipt_verified: Option<String>,
+    phase_receipt: Option<String>,
+}
+
+struct ResponseFacts {
+    request_id: Option<String>,
+    model: Option<String>,
+    tokens_in: i64,
+    tokens_out: i64,
+}
+
+/// Read the request id, model and token counts from a non-stream body.
+fn facts_from_json(body: &[u8]) -> ResponseFacts {
+    let mut facts = ResponseFacts {
+        request_id: None,
+        model: None,
+        tokens_in: 0,
+        tokens_out: 0,
+    };
+    let Ok(value) = serde_json::from_slice::<Value>(body) else {
+        return facts;
+    };
+    if let Some(id) = value.get("id").and_then(Value::as_str) {
+        if !id.is_empty() {
+            facts.request_id = Some(id.to_string());
+        }
+    }
+    if let Some(model) = value.get("model").and_then(Value::as_str) {
+        if !model.is_empty() {
+            facts.model = Some(model.to_string());
+        }
+    }
+    if let Some(usage) = value.get("usage") {
+        facts.tokens_in = usage
+            .get("prompt_tokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        facts.tokens_out = usage
+            .get("completion_tokens")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+    }
+    facts
+}
+
+/// Read the same facts from an SSE stream. When `drop_usage_chunk` is set, the
+/// final usage-only chunk is removed from the returned body, so a caller that
+/// did not ask for usage sees the stream it expected.
+fn facts_from_stream(body: &[u8], drop_usage_chunk: bool) -> (Vec<u8>, ResponseFacts) {
+    let text = String::from_utf8_lossy(body);
+    let mut facts = ResponseFacts {
+        request_id: None,
+        model: None,
+        tokens_in: 0,
+        tokens_out: 0,
+    };
+    let mut out = String::new();
+    for event in text.split("\n\n") {
+        let mut drop_event = false;
+        for line in event.lines() {
+            let Some(rest) = line.strip_prefix("data:") else {
+                continue;
+            };
+            let rest = rest.trim_start();
+            if rest == "[DONE]" {
+                continue;
+            }
+            let Ok(chunk) = serde_json::from_str::<Value>(rest) else {
+                continue;
+            };
+            if let Some(id) = chunk.get("id").and_then(Value::as_str) {
+                if !id.is_empty() {
+                    facts.request_id = Some(id.to_string());
+                }
+            }
+            if let Some(model) = chunk.get("model").and_then(Value::as_str) {
+                if !model.is_empty() {
+                    facts.model = Some(model.to_string());
+                }
+            }
+            if let Some(usage) = chunk.get("usage").filter(|u| !u.is_null()) {
+                facts.tokens_in = usage
+                    .get("prompt_tokens")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(facts.tokens_in);
+                facts.tokens_out = usage
+                    .get("completion_tokens")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(facts.tokens_out);
+                if drop_usage_chunk {
+                    drop_event = true;
+                }
+            }
+        }
+        if drop_event {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str(event);
+    }
+    (out.into_bytes(), facts)
+}
+
+fn build_receipt(
+    headers: &HeaderMap,
+    facts: ResponseFacts,
+    request_model: Option<&str>,
+) -> ReceiptValues {
+    let spend_cents = response_header(headers, "x-litellm-response-cost")
+        .and_then(|value| value.trim_start_matches('$').parse::<f64>().ok())
+        .map(|dollars| dollars * 100.0)
+        .unwrap_or(0.0);
+    let request_id = facts
+        .request_id
+        .or_else(|| response_header(headers, "x-litellm-call-id"))
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let model = facts
+        .model
+        .or_else(|| response_header(headers, "x-litellm-model-id"))
+        .or_else(|| request_model.map(str::to_string))
+        .unwrap_or_else(|| "unknown".to_string());
+    ReceiptValues {
+        request_id,
+        model,
+        tokens_in: facts.tokens_in,
+        tokens_out: facts.tokens_out,
+        spend_cents,
+        routed_via: response_header(headers, "x-lucid-routed-via"),
+        trust_label: response_header(headers, "x-lucid-trust-label"),
+        receipt_verified: response_header(headers, "x-lucid-receipt-verified"),
+        phase_receipt: response_header(headers, "x-phase-receipt"),
+    }
+}
+
+/// Save one usage row. A failure here is logged and never fails the request.
+async fn save_receipt(pool: &PgPool, account_id: Uuid, receipt: &ReceiptValues) {
+    let result = sqlx::query(
+        "INSERT INTO usage_receipts \
+         (account_id, litellm_request_id, model, tokens_in, tokens_out, spend_cents, \
+          x_lucid_routed_via, x_lucid_trust_label, x_lucid_receipt_verified, x_phase_receipt) \
+         VALUES ($1, $2, $3, $4::int, $5::int, $6::numeric, $7, $8, $9, $10) \
+         ON CONFLICT (litellm_request_id) DO NOTHING",
+    )
+    .bind(account_id)
+    .bind(&receipt.request_id)
+    .bind(&receipt.model)
+    .bind(receipt.tokens_in)
+    .bind(receipt.tokens_out)
+    .bind(receipt.spend_cents)
+    .bind(&receipt.routed_via)
+    .bind(&receipt.trust_label)
+    .bind(&receipt.receipt_verified)
+    .bind(&receipt.phase_receipt)
+    .execute(pool)
+    .await;
+    if let Err(error) = result {
+        tracing::error!(%error, "failed to save usage receipt");
+    }
+}
+
+/// `POST /v1/chat/completions`: forward to LiteLLM with the person's own key
+/// and save one `usage_receipts` row with the LUCID receipt values.
 async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     if !app_token_ok(&headers, &state.app_token) {
         return error_response(StatusCode::UNAUTHORIZED, "bad app token");
@@ -519,6 +725,38 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
         return error_response(StatusCode::PAYMENT_REQUIRED, &decision.reason);
     }
 
+    // Inspect the request: is it a stream, and did the caller ask for usage?
+    let mut request: Option<Value> = serde_json::from_slice(&body).ok();
+    let mut is_stream = false;
+    let mut caller_asked_usage = false;
+    let mut request_model: Option<String> = None;
+    if let Some(object) = request.as_mut().and_then(Value::as_object_mut) {
+        is_stream = object
+            .get("stream")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        request_model = object
+            .get("model")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        caller_asked_usage = object
+            .get("stream_options")
+            .and_then(|options| options.get("include_usage"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if is_stream && !caller_asked_usage {
+            object.insert("stream_options".into(), json!({ "include_usage": true }));
+        }
+    }
+    let forwarded = if is_stream && !caller_asked_usage {
+        request
+            .as_ref()
+            .and_then(|value| serde_json::to_vec(value).ok())
+            .unwrap_or_else(|| body.to_vec())
+    } else {
+        body.to_vec()
+    };
+
     let upstream = state
         .http
         .post(format!(
@@ -527,13 +765,76 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
         ))
         .bearer_auth(person.key)
         .header(header::CONTENT_TYPE, "application/json")
-        .body(body)
+        .body(forwarded)
         .send()
         .await;
-    match upstream {
-        Ok(response) => proxy_response(response),
-        Err(_) => error_response(StatusCode::BAD_GATEWAY, "LiteLLM request failed"),
-    }
+    let upstream = match upstream {
+        Ok(response) => response,
+        Err(_) => return error_response(StatusCode::BAD_GATEWAY, "LiteLLM request failed"),
+    };
+    let status =
+        StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let upstream_headers = upstream.headers().clone();
+    let upstream_body = match upstream.bytes().await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::error!(%error, "reading LiteLLM response failed");
+            return error_response(StatusCode::BAD_GATEWAY, "LiteLLM response failed");
+        }
+    };
+
+    let (client_body, facts) = if is_stream {
+        facts_from_stream(&upstream_body, !caller_asked_usage)
+    } else {
+        (upstream_body.to_vec(), facts_from_json(&upstream_body))
+    };
+    let receipt = build_receipt(&upstream_headers, facts, request_model.as_deref());
+    save_receipt(&state.pool, person.account_id, &receipt).await;
+
+    buffered_response(status, &upstream_headers, client_body)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UsageQuery {
+    pub account_id: Uuid,
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct UsageRow {
+    pub id: Uuid,
+    pub account_id: Uuid,
+    pub litellm_request_id: String,
+    pub model: String,
+    pub tokens_in: i32,
+    pub tokens_out: i32,
+    pub spend_cents: f64,
+    pub x_lucid_routed_via: Option<String>,
+    pub x_lucid_trust_label: Option<String>,
+    pub x_lucid_receipt_verified: Option<String>,
+    pub x_phase_receipt: Option<String>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// `GET /admin/usage?account_id=...&limit=...` (staff session): recent rows.
+async fn admin_usage(
+    State(state): State<AppState>,
+    _staff: StaffSession,
+    Query(query): Query<UsageQuery>,
+) -> Result<Json<Vec<UsageRow>>, AppError> {
+    let limit = query.limit.unwrap_or(50).clamp(1, 500);
+    let rows = sqlx::query_as::<_, UsageRow>(
+        "SELECT id, account_id, litellm_request_id, model, tokens_in, tokens_out, \
+         spend_cents::float8 AS spend_cents, x_lucid_routed_via, x_lucid_trust_label, \
+         x_lucid_receipt_verified, x_phase_receipt, created_at \
+         FROM usage_receipts WHERE account_id = $1 \
+         ORDER BY created_at DESC LIMIT $2",
+    )
+    .bind(query.account_id)
+    .bind(limit)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
 }
 
 /// `GET /v1/models`: list models with the person's own key.
