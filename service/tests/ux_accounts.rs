@@ -180,6 +180,7 @@ async fn invite(_pool: &PgPool, env: &TestEnv, admin: &str, email: &str, role: &
     token
 }
 
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 #[tokio::test]
 async fn staff_account_lifecycle() {
     let env = test_env().await;
