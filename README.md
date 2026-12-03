@@ -168,3 +168,5 @@ Cooperative's member portal, as described in
 [docs/community-ai-plan-v3.md](docs/community-ai-plan-v3.md). No co-op code was
 copied. LUCID is Michael Sitarzewski's project. LiteLLM and LibreChat are
 upstream open-source projects used as-is.
+
+Built with AI coding assistants; designed, reviewed and tested by people.
