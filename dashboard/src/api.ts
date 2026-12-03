@@ -66,7 +66,7 @@ export const api = {
   setupStatus: () => request<SetupStatus>('/setup/status'),
 
   setup: (input: {
-    town_name: string
+    org_name: string
     name: string
     email: string
     password: string

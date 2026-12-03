@@ -11,7 +11,7 @@ function emailLooksValid(email: string): boolean {
 export function Setup() {
   const { completeSetup } = useAuth()
   const navigate = useNavigate()
-  const [townName, setTownName] = useState('')
+  const [orgName, setOrgName] = useState('')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -21,7 +21,7 @@ export function Setup() {
   const [error, setError] = useState<string | null>(null)
 
   const errors = {
-    town: townName.trim() ? '' : 'Enter your town name.',
+    org: orgName.trim() ? '' : 'Enter your organization name.',
     name: name.trim() ? '' : 'Enter your name.',
     email: emailLooksValid(email) ? '' : 'Enter a valid email address.',
     password:
@@ -38,7 +38,7 @@ export function Setup() {
     setBusy(true)
     try {
       await completeSetup({
-        town_name: townName.trim(),
+        org_name: orgName.trim(),
         name: name.trim(),
         email: email.trim(),
         password,
@@ -57,26 +57,30 @@ export function Setup() {
         <div>
           <h1>Set up TownCompute</h1>
           <p className="intro">
-            Create the first staff account for your town. You can invite the
-            rest of the team afterwards.
+            Create the first staff account for your organization. You can invite
+            the rest of the team afterwards.
           </p>
         </div>
 
         <div className="field">
-          <label htmlFor="setup-town">
-            Town name<span className="required">*</span>
+          <label htmlFor="setup-org">
+            Organization name<span className="required">*</span>
           </label>
           <input
-            id="setup-town"
+            id="setup-org"
             type="text"
             autoComplete="organization"
-            value={townName}
-            onChange={(event) => setTownName(event.target.value)}
-            aria-invalid={touched && errors.town ? 'true' : undefined}
+            value={orgName}
+            onChange={(event) => setOrgName(event.target.value)}
+            aria-invalid={touched && errors.org ? 'true' : undefined}
           />
-          {touched && errors.town ? (
-            <span className="field-error">{errors.town}</span>
+          {touched && errors.org ? (
+            <span className="field-error">{errors.org}</span>
           ) : null}
+          <span className="field-help">
+            The name people will see, e.g. Riverton Public Library or Valley AI
+            Co-op.
+          </span>
         </div>
 
         <div className="field">

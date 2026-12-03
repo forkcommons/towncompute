@@ -44,7 +44,7 @@ export function AcceptInvite() {
     <main className="auth-screen">
       <form className="auth-card" onSubmit={(event) => void submit(event)}>
         <div>
-          <h1>Join your town&apos;s staff</h1>
+          <h1>Join your organization&apos;s staff</h1>
           <p className="intro">
             Choose your name and a password. This invite link works once.
           </p>

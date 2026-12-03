@@ -1,9 +1,9 @@
 //! Monthly allowance engine (plan step 6).
 //!
 //! The policy lives in [`evaluate`]: a pure function of the account state, the
-//! town settings and the current time. The database layer below only loads the
-//! state, calls it, persists the resulting state and records every decision in
-//! `allowance_decisions`.
+//! organization settings and the current time. The database layer below only
+//! loads the state, calls it, persists the resulting state and records every
+//! decision in `allowance_decisions`.
 
 use std::future::Future;
 
@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::litellm::{LitellmClient, LitellmError};
 
-/// Town-wide allowance policy (the single `town_settings` row).
+/// Organization-wide allowance policy (the single `org_settings` row).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Settings {
     pub monthly_allowance_cents: i64,
@@ -44,7 +44,7 @@ impl Settings {
     pub async fn load(pool: &PgPool) -> Result<Self, AllowanceError> {
         Ok(sqlx::query_as(
             "SELECT monthly_allowance_cents, mode, reminder_at_pct, grace_days \
-             FROM town_settings WHERE id",
+             FROM org_settings WHERE id",
         )
         .fetch_one(pool)
         .await?)

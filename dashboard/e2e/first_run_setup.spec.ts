@@ -7,7 +7,7 @@ test.beforeAll(() => {
   resetTestDatabase()
 })
 
-test('first_run_setup: a brand-new town is sent to setup and creates an admin', async ({
+test('first_run_setup: a brand-new organization is sent to setup and creates an admin', async ({
   page,
 }) => {
   const consoleErrors: string[] = []
@@ -23,7 +23,7 @@ test('first_run_setup: a brand-new town is sent to setup and creates an admin', 
     page.getByRole('heading', { name: 'Set up TownCompute' }),
   ).toBeVisible()
 
-  await page.locator('#setup-town').fill(ADMIN.town)
+  await page.locator('#setup-org').fill(ADMIN.org)
   await page.locator('#setup-name').fill(ADMIN.name)
   await page.locator('#setup-email').fill(ADMIN.email)
   await page.locator('#setup-password').fill(ADMIN.password)
@@ -41,7 +41,7 @@ test('first_run_setup: a brand-new town is sent to setup and creates an admin', 
 
   await expect(page).toHaveURL(/\/activity$/)
   await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible()
-  await expect(page.locator('.topbar .town')).toHaveText(ADMIN.town)
+  await expect(page.locator('.topbar .org')).toHaveText(ADMIN.org)
   await expect(page.locator('.topbar .who')).toContainText(ADMIN.name)
 
   // Setup is closed once staff exist.

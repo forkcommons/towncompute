@@ -19,7 +19,7 @@ interface AuthValue {
   signIn: (email: string, password: string) => Promise<void>
   signOut: () => Promise<void>
   completeSetup: (input: {
-    town_name: string
+    org_name: string
     name: string
     email: string
     password: string
@@ -65,7 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => {
         if (!live) return
-        setSetup({ needs_setup: false, town_name: 'TownCompute' })
+        setSetup({ needs_setup: false, org_name: 'TownCompute' })
         setMe(null)
         setReady(true)
       })
@@ -90,7 +90,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const completeSetup = useCallback(
     async (input: {
-      town_name: string
+      org_name: string
       name: string
       email: string
       password: string
@@ -100,7 +100,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSetup((current) => ({
         ...current,
         needs_setup: false,
-        town_name: input.town_name.trim(),
+        org_name: input.org_name.trim(),
       }))
     },
     [],

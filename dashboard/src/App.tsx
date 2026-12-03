@@ -49,7 +49,7 @@ function Layout() {
       </aside>
       <div className="content">
         <header className="topbar">
-          <span className="town">{setup?.town_name ?? 'TownCompute'}</span>
+          <span className="org">{setup?.org_name ?? 'TownCompute'}</span>
           <span className="who">
             {me?.display_name}
             <button

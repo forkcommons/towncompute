@@ -46,7 +46,7 @@ export function Activity() {
         <div className="table-card">
           {data.length === 0 ? (
             <Empty title="No chats yet.">
-              Activity appears here after residents start using the chat page.
+              Activity appears here after people start using the chat page.
             </Empty>
           ) : (
             <>

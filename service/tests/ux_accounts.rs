@@ -150,7 +150,7 @@ async fn setup_admin(env: &TestEnv) -> String {
         "/setup",
         None,
         json!({
-            "town_name": "Testville",
+            "org_name": "Testville",
             "name": "Ada Admin",
             "email": "admin@test.example",
             "password": "correct horse battery",
@@ -210,6 +210,7 @@ async fn staff_account_lifecycle() {
         "/setup",
         None,
         json!({
+            // The old field name must still deserialize for one release.
             "town_name": "Other",
             "name": "Mallory",
             "email": "mallory@test.example",
@@ -224,7 +225,7 @@ async fn staff_account_lifecycle() {
         .await
         .unwrap();
     assert_eq!(status["needs_setup"], false);
-    assert_eq!(status["town_name"], "Testville");
+    assert_eq!(status["org_name"], "Testville");
 
     // 2. An invite works once and expires.
     let token = invite(&pool, env, &admin, "sam@test.example", "staff").await;

@@ -1,7 +1,7 @@
 //! Staff accounts: first-run setup, staff invites and roles.
 //!
-//! A town with no staff at all exposes `/setup` so the first person can create
-//! the admin account. After that every new staff member joins through a
+//! An organization with no staff at all exposes `/setup` so the first person can
+//! create the admin account. After that every new staff member joins through a
 //! one-time invite link; only its SHA-256 hash is stored.
 
 use axum::extract::{Path, State};
@@ -111,24 +111,27 @@ pub async fn require_admin(pool: &PgPool, staff: &StaffSession) -> Result<(), Ap
 #[derive(Debug, Serialize)]
 pub struct SetupStatus {
     pub needs_setup: bool,
-    pub town_name: String,
+    pub org_name: String,
 }
 
-/// `GET /setup/status`: is this a brand-new town, and what is it called?
+/// `GET /setup/status`: is this a brand-new organization, and what is it called?
 pub async fn setup_status(State(state): State<AppState>) -> Result<Json<SetupStatus>, AppError> {
-    let town_name: String =
-        sqlx::query_scalar("SELECT town_name FROM town_settings WHERE id = true")
-            .fetch_one(&state.pool)
-            .await?;
+    let org_name: String = sqlx::query_scalar("SELECT org_name FROM org_settings WHERE id = true")
+        .fetch_one(&state.pool)
+        .await?;
     Ok(Json(SetupStatus {
         needs_setup: staff_count(&state.pool).await? == 0,
-        town_name,
+        org_name,
     }))
 }
 
 #[derive(Debug, Deserialize)]
 pub struct SetupRequest {
-    pub town_name: String,
+    /// Renamed from the old `town_name` field when the product moved to
+    /// organization wording. The old field name is still accepted for one
+    /// release so existing clients keep working; remove the alias after that.
+    #[serde(alias = "town_name")]
+    pub org_name: String,
     pub name: String,
     pub email: String,
     pub password: String,
@@ -139,11 +142,11 @@ pub async fn setup(
     State(state): State<AppState>,
     Json(body): Json<SetupRequest>,
 ) -> Result<Response, AppError> {
-    let town_name = body.town_name.trim();
+    let org_name = body.org_name.trim();
     let name = body.name.trim();
     let email = normalize_email(&body.email);
-    if town_name.is_empty() {
-        return Err(AppError::BadRequest("town name is required".into()));
+    if org_name.is_empty() {
+        return Err(AppError::BadRequest("organization name is required".into()));
     }
     if name.is_empty() {
         return Err(AppError::BadRequest("your name is required".into()));
@@ -179,8 +182,8 @@ pub async fn setup(
         .bind(&password_hash)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE town_settings SET town_name = $1, updated_at = now() WHERE id = true")
-        .bind(town_name)
+    sqlx::query("UPDATE org_settings SET org_name = $1, updated_at = now() WHERE id = true")
+        .bind(org_name)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;

@@ -4,15 +4,15 @@ import type { Page } from '@playwright/test'
 
 /** The first admin created by the setup spec. */
 export const ADMIN = {
-  town: 'Riverton',
+  org: 'Riverton',
   name: 'Robin Admin',
   email: 'ux-admin@example.test',
   password: 'ux-redesign-password-123',
 }
 
-export const SCREENSHOT_DIR = 'C:/dev/phase-logs/ux/screens'
+export const SCREENSHOT_DIR = 'C:/dev/phase-logs/ux2'
 
-/** Empty towncompute_test so every run starts from a brand-new town. */
+/** Empty towncompute_test so every run starts from a brand-new database. */
 export function resetTestDatabase(): void {
   const databaseUrl = process.env.TC_TEST_DATABASE_URL
   if (!databaseUrl) {

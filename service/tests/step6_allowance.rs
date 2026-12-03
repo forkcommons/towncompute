@@ -128,7 +128,7 @@ mod allowance {
     fn allowance_does_not_carry_over() {
         let policy = settings("report_only", 700);
         // Last period had 1000 cents of which nothing was spent; the new period
-        // must start at the town's current 700, not 1700.
+        // must start at the organization's current 700, not 1700.
         let old_period = AccountState {
             last_period_start: Some(date(2026, 2, 15)),
             allowance_cents: 1000,
@@ -367,7 +367,7 @@ mod allowance {
 
     async fn set_settings(pool: &PgPool, mode: &str, monthly_cents: i64, grace_days: i32) {
         sqlx::query(
-            "UPDATE town_settings SET monthly_allowance_cents = $1, mode = $2, \
+            "UPDATE org_settings SET monthly_allowance_cents = $1, mode = $2, \
              reminder_at_pct = 80, grace_days = $3, updated_at = now()",
         )
         .bind(monthly_cents)
@@ -375,7 +375,7 @@ mod allowance {
         .bind(grace_days)
         .execute(pool)
         .await
-        .expect("update town_settings");
+        .expect("update org_settings");
     }
 
     async fn seed_patron(pool: &PgPool) -> (Uuid, String) {

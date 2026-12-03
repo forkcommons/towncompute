@@ -31,7 +31,7 @@ export function SignIn() {
       <form className="auth-card" onSubmit={(event) => void submit(event)}>
         <div>
           <h1>Staff sign-in</h1>
-          <p className="intro">Residents use the chat page.</p>
+          <p className="intro">People use the chat page.</p>
         </div>
 
         <div className="field">

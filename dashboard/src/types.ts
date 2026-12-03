@@ -8,7 +8,7 @@ export interface Me {
 
 export interface SetupStatus {
   needs_setup: boolean
-  town_name: string
+  org_name: string
 }
 
 export interface StaffMember {

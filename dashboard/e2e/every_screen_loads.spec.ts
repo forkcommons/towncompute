@@ -75,7 +75,7 @@ test('every_screen_loads: the sign-in page is accessible', async ({ browser }) =
   await expect(page.getByRole('heading', { name: 'Staff sign-in' })).toBeVisible()
   expect(await seriousViolations(page), 'accessibility on sign-in').toEqual([])
   await expect(
-    page.getByText('Residents use the chat page.'),
+    page.getByText('People use the chat page.'),
   ).toBeVisible()
   await expect(
     page.getByText(/Ask a TownCompute admin to send a reset link/),

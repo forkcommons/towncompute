@@ -53,7 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// `towncompute-service reset-test-db`
 ///
 /// Test harness only: empties every app table in a *test* database so an
-/// end-to-end run starts from a clean town. Refuses any other database.
+/// end-to-end run starts from a clean database. Refuses any other database.
 async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
     let database = config
@@ -79,7 +79,7 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
     )
     .execute(&pool)
     .await?;
-    sqlx::query("UPDATE town_settings SET town_name = 'TownCompute', updated_at = now()")
+    sqlx::query("UPDATE org_settings SET org_name = 'TownCompute', updated_at = now()")
         .execute(&pool)
         .await?;
     println!("reset test database {database}");

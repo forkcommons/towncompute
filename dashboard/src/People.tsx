@@ -38,7 +38,7 @@ export function People() {
         <div className="table-card">
           {data.length === 0 ? (
             <Empty title="No people yet.">
-              People appear here once residents join.
+              People appear here once they join.
             </Empty>
           ) : (
             <div className="table-scroll">
@@ -58,7 +58,7 @@ export function People() {
                     <tr key={person.id}>
                       <td>{person.display_name}</td>
                       <td>{person.email ?? '—'}</td>
-                      <td>{person.role === 'staff' ? 'Staff' : 'Resident'}</td>
+                      <td>{person.role === 'staff' ? 'Staff' : 'Member'}</td>
                       <td>
                         {person.has_active_key ? (
                           <Pill tone="ready">Key ready</Pill>
