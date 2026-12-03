@@ -44,6 +44,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         app_token: config.app_token.clone(),
     };
 
+    // Daily metrics and guest expiry at 00:05 local, checked every five minutes.
+    let scheduler_state = state.clone();
+    tokio::spawn(async move {
+        towncompute_service::metrics::run_scheduler(scheduler_state).await;
+    });
+
     let listener = TcpListener::bind(&config.bind_addr).await?;
     tracing::info!(addr = %config.bind_addr, "towncompute-service listening");
     axum::serve(listener, build_app(state)).await?;
@@ -74,8 +80,9 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::migrate!("./migrations").run(&pool).await?;
     sqlx::query(
         "TRUNCATE staff_invites, sessions, staff_credentials, encrypted_keys, accounts, \
-         guests, usage_receipts, allowance_log, credit_ledger, allowance_decisions, \
-         overflow_providers, daily_metrics, people RESTART IDENTITY CASCADE",
+         guest_ledger, guests, tool_api_keys, usage_receipts, allowance_log, credit_ledger, \
+         allowance_decisions, overflow_providers, daily_metrics, people \
+         RESTART IDENTITY CASCADE",
     )
     .execute(&pool)
     .await?;

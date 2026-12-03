@@ -3,7 +3,7 @@
 //! Every handler requires a live staff session. These routes only read data
 //! (plus guest invite creation); they never return key material.
 
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
@@ -27,6 +27,7 @@ pub struct PersonRow {
     pub account_id: Option<Uuid>,
     pub has_active_key: bool,
     pub key_created_at: Option<DateTime<Utc>>,
+    pub has_tool_key: bool,
 }
 
 /// `GET /admin/people` (staff session): people with account and key status.
@@ -37,7 +38,8 @@ pub async fn list_people(
 ) -> Result<Json<Vec<PersonRow>>, AppError> {
     let rows = sqlx::query_as::<_, PersonRow>(
         "SELECT p.id, p.display_name, p.email, p.role, p.staff_role, a.id AS account_id, \
-                (k.id IS NOT NULL) AS has_active_key, k.created_at AS key_created_at \
+                (k.id IS NOT NULL) AS has_active_key, k.created_at AS key_created_at, \
+                (tk.id IS NOT NULL) AS has_tool_key \
          FROM people p \
          LEFT JOIN LATERAL ( \
              SELECT id FROM accounts WHERE person_id = p.id ORDER BY created_at LIMIT 1 \
@@ -47,6 +49,11 @@ pub async fn list_people(
              WHERE person_id = p.id AND revoked_at IS NULL \
              ORDER BY created_at DESC LIMIT 1 \
          ) k ON true \
+         LEFT JOIN LATERAL ( \
+             SELECT id FROM tool_api_keys \
+             WHERE person_id = p.id AND revoked_at IS NULL \
+             ORDER BY created_at DESC LIMIT 1 \
+         ) tk ON true \
          ORDER BY p.display_name, p.email",
     )
     .fetch_all(&state.pool)
@@ -117,6 +124,7 @@ pub async fn create_person(
             account_id: Some(account_id),
             has_active_key: false,
             key_created_at: None,
+            has_tool_key: false,
         }),
     ))
 }
@@ -317,92 +325,77 @@ pub async fn list_allowance(
     Ok(Json(rows))
 }
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
-pub struct GuestRow {
+#[derive(Debug, Serialize)]
+pub struct ToolKeyResponse {
     pub id: Uuid,
-    pub code_prefix: String,
-    pub invited_by: Uuid,
-    pub invited_by_name: String,
-    pub expires_at: DateTime<Utc>,
-    pub redeemed_at: Option<DateTime<Utc>>,
+    pub person_id: Uuid,
+    /// The plaintext `tc_...` key: returned once and never stored.
+    pub key: String,
+    pub last4: String,
 }
 
-/// `GET /admin/guests` (staff session): invites with a code hash prefix only.
-pub async fn list_guests(
+/// `POST /admin/people/:id/tool-key` (staff session): make a `tc_...` API key
+/// for tools such as the VS Code plugin. Only the hash is stored; the key is
+/// shown once. Any previous active tool key for the person is revoked.
+pub async fn create_tool_key(
     State(state): State<AppState>,
     _staff: StaffSession,
-) -> Result<Json<Vec<GuestRow>>, AppError> {
-    let rows = sqlx::query_as::<_, GuestRow>(
-        "SELECT g.id, left(g.code_hash, 12) AS code_prefix, g.invited_by, \
-                p.display_name AS invited_by_name, g.expires_at, g.redeemed_at \
-         FROM guests g JOIN people p ON p.id = g.invited_by \
-         ORDER BY g.expires_at DESC",
+    Path(person_id): Path<Uuid>,
+) -> Result<Json<ToolKeyResponse>, AppError> {
+    let exists: Option<Uuid> = sqlx::query_scalar("SELECT id FROM people WHERE id = $1")
+        .bind(person_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::PersonNotFound);
+    }
+
+    let (key, hash) = new_tool_key_pair();
+    let last4: String = key
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    let mut tx = state.pool.begin().await?;
+    sqlx::query(
+        "UPDATE tool_api_keys SET revoked_at = now()          WHERE person_id = $1 AND revoked_at IS NULL",
     )
-    .fetch_all(&state.pool)
+    .bind(person_id)
+    .execute(&mut *tx)
     .await?;
-    Ok(Json(rows))
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO tool_api_keys (person_id, key_hash, last4) VALUES ($1, $2, $3)          RETURNING id",
+    )
+    .bind(person_id)
+    .bind(&hash)
+    .bind(&last4)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Json(ToolKeyResponse {
+        id,
+        person_id,
+        key,
+        last4,
+    }))
 }
 
-#[derive(Debug, Deserialize)]
-pub struct CreateGuestRequest {
-    #[serde(default)]
-    pub expires_at: Option<DateTime<Utc>>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct CreateGuestResponse {
-    pub id: Uuid,
-    pub code: String,
-    pub code_prefix: String,
-    pub invited_by: Uuid,
-    pub expires_at: DateTime<Utc>,
-}
-
-/// A fresh random invite code (URL-safe, 32 bytes of entropy).
-fn new_guest_code() -> String {
+fn new_tool_key_pair() -> (String, String) {
     use base64::Engine;
     use rand::RngCore;
     let mut bytes = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
-}
-
-fn code_hash(code: &str) -> String {
-    let digest = Sha256::digest(code.as_bytes());
-    let mut out = String::with_capacity(digest.len() * 2);
+    let key = format!(
+        "tc_{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    );
+    let digest = Sha256::digest(key.as_bytes());
+    let mut hash = String::with_capacity(digest.len() * 2);
     for byte in digest {
-        out.push_str(&format!("{byte:02x}"));
+        hash.push_str(&format!("{byte:02x}"));
     }
-    out
-}
-
-/// `POST /admin/guests` (staff session): create an invite.
-///
-/// The random code is returned once and only its SHA-256 hash is stored.
-pub async fn create_guest(
-    State(state): State<AppState>,
-    staff: StaffSession,
-    Json(body): Json<CreateGuestRequest>,
-) -> Result<Json<CreateGuestResponse>, AppError> {
-    let code = new_guest_code();
-    let hash = code_hash(&code);
-    let expires_at = body
-        .expires_at
-        .unwrap_or_else(|| Utc::now() + Duration::days(7));
-    let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO guests (invited_by, code_hash, expires_at) VALUES ($1, $2, $3) \
-         RETURNING id",
-    )
-    .bind(staff.id)
-    .bind(&hash)
-    .bind(expires_at)
-    .fetch_one(&state.pool)
-    .await?;
-    Ok(Json(CreateGuestResponse {
-        id,
-        code,
-        code_prefix: hash[..12].to_string(),
-        invited_by: staff.id,
-        expires_at,
-    }))
+    (key, hash)
 }

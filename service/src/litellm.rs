@@ -17,7 +17,12 @@ pub enum LitellmError {
 pub struct GenerateKeyRequest {
     pub models: Vec<String>,
     pub max_budget: f64,
-    pub budget_duration: String,
+    /// Omitted for keys whose budget never resets (guest keys).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget_duration: Option<String>,
+    /// Key lifetime, e.g. `60d` for a guest window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -160,6 +165,19 @@ impl LitellmClient {
             .send()
             .await?;
         Self::parse(response).await
+    }
+
+    /// Delete keys by alias (`POST /key/delete`). Missing keys are ignored by
+    /// LiteLLM, so this is safe to call when a key may already be gone.
+    pub async fn delete_key_alias(&self, alias: &str) -> Result<(), LitellmError> {
+        let response = self
+            .http
+            .post(format!("{}/key/delete", self.base_url))
+            .bearer_auth(&self.master_key)
+            .json(&serde_json::json!({ "key_aliases": [alias] }))
+            .send()
+            .await?;
+        Self::expect_success(response).await
     }
 
     /// Replace a key's allowed model list (`POST /key/update`).
@@ -333,7 +351,8 @@ mod tests {
             .generate_key(&GenerateKeyRequest {
                 models: vec!["lucid-phi4-mini".into()],
                 max_budget: 5.0,
-                budget_duration: "30d".into(),
+                budget_duration: Some("30d".into()),
+                duration: None,
                 metadata: Some(serde_json::json!({"account_id": "acct-1"})),
                 key_alias: Some("tc-acct-1".into()),
             })

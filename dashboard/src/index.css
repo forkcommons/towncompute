@@ -761,3 +761,38 @@ details.details summary {
     display: none;
   }
 }
+
+/* ---- Daily totals and the public guest page (step 10) ---- */
+
+.table-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-4) 0;
+}
+
+.table-title h2 {
+  margin: 0;
+  font-size: var(--text-base);
+}
+
+td.actions .btn + .btn {
+  margin-left: var(--space-2);
+}
+
+.guest-page {
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: var(--space-7, 4rem);
+}
+
+.guest-card {
+  width: 100%;
+  max-width: 28rem;
+}
+
+.guest-card h1 {
+  margin-top: 0;
+  font-size: var(--text-xl, 1.5rem);
+}

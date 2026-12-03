@@ -35,6 +35,7 @@ export interface Person {
   account_id: string | null
   has_active_key: boolean
   key_created_at: string | null
+  has_tool_key: boolean
 }
 
 export interface OrgSettings {
@@ -119,8 +120,15 @@ export interface GuestRow {
   code_prefix: string
   invited_by: string
   invited_by_name: string
+  created_at: string
   expires_at: string
   redeemed_at: string | null
+  expired_at: string | null
+  guest_name: string | null
+  guest_email: string | null
+  spend_cents: number
+  cap_cents: number
+  status: 'waiting' | 'active' | 'expired'
 }
 
 export interface CreatedGuest {
@@ -129,4 +137,29 @@ export interface CreatedGuest {
   code_prefix: string
   invited_by: string
   expires_at: string
+}
+
+export interface DailyMetric {
+  day: string
+  requests: number
+  tokens: number
+  tokens_in: number
+  tokens_out: number
+  spend_cents: number
+  peer_routed: number
+  energy_wh_est: number
+  served_by: Record<string, number>
+}
+
+export interface ToolKey {
+  id: string
+  person_id: string
+  key: string
+  last4: string
+}
+
+export interface RedeemResult {
+  ok: boolean
+  message: string
+  guest_person_id: string
 }

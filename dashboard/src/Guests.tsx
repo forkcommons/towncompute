@@ -1,9 +1,28 @@
 import { useCallback, useState } from 'react'
 import { api } from './api'
-import { when } from './format'
+import { money, when } from './format'
 import { Empty, Modal, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
-import type { CreatedGuest } from './types'
+import type { CreatedGuest, GuestRow } from './types'
+
+function guestLink(code: string): string {
+  return `${window.location.origin}/guest/${code}`
+}
+
+function statusPill(guest: GuestRow) {
+  if (guest.status === 'expired') {
+    return <Pill tone="off">Expired</Pill>
+  }
+  if (guest.status === 'active') {
+    return <Pill tone="ready">Active until {when(guest.expires_at)}</Pill>
+  }
+  return <Pill tone="warn">Waiting</Pill>
+}
+
+function used(guest: GuestRow): string {
+  if (guest.status !== 'active' && guest.spend_cents === 0) return '—'
+  return `${money(guest.spend_cents)} of ${money(guest.cap_cents)}`
+}
 
 export function Guests() {
   const load = useCallback(() => api.guests(), [])
@@ -27,10 +46,9 @@ export function Guests() {
     }
   }
 
-  async function copy() {
-    if (!created) return
+  async function copy(text: string) {
     try {
-      await navigator.clipboard.writeText(created.code)
+      await navigator.clipboard.writeText(text)
       setCopied(true)
     } catch {
       setCopied(false)
@@ -41,7 +59,7 @@ export function Guests() {
     <section className="stack">
       <PageHead
         title="Guest invites"
-        intro="A guest invite is a one-time code you can hand to a visitor. The full code is shown once."
+        intro="Hand a visitor one invite. They set their name and email, then use the chat page."
         actions={
           <button
             type="button"
@@ -53,6 +71,10 @@ export function Guests() {
           </button>
         }
       />
+      <p className="muted small" data-testid="guest-rule">
+        One invite per person every 30 days. Each guest gets up to $2.00 of
+        credit for 60 days.
+      </p>
       {error ? <p className="error-text">{error}</p> : null}
       {actionError ? <p className="error-text">{actionError}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
@@ -70,8 +92,9 @@ export function Guests() {
                   <tr>
                     <th>Code starts with</th>
                     <th>Invited by</th>
-                    <th>Expires</th>
+                    <th>Guest</th>
                     <th>Status</th>
+                    <th>Used</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -79,14 +102,9 @@ export function Guests() {
                     <tr key={guest.id}>
                       <td className="mono">{guest.code_prefix}…</td>
                       <td>{guest.invited_by_name}</td>
-                      <td>{when(guest.expires_at)}</td>
-                      <td>
-                        {guest.redeemed_at ? (
-                          <Pill tone="off">Used</Pill>
-                        ) : (
-                          <Pill tone="ready">Ready to use</Pill>
-                        )}
-                      </td>
+                      <td>{guest.guest_name ?? '—'}</td>
+                      <td>{statusPill(guest)}</td>
+                      <td>{used(guest)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -98,7 +116,7 @@ export function Guests() {
 
       {created ? (
         <Modal
-          title="Guest invite code"
+          title="Guest invite"
           onClose={() => setCreated(null)}
           footer={
             <button
@@ -111,17 +129,22 @@ export function Guests() {
           }
         >
           <p className="muted small">
-            Shown once. Give it to your guest; it expires {when(created.expires_at)}.
+            Share this link with your guest. It works once and is not shown
+            again.
           </p>
           <div className="invite-link" data-testid="new-invite-code">
             <input
               type="text"
               readOnly
-              value={created.code}
-              aria-label="Guest invite code"
+              value={guestLink(created.code)}
+              aria-label="Guest invite link"
               onFocus={(event) => event.target.select()}
             />
-            <button type="button" className="btn btn-secondary" onClick={() => void copy()}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => void copy(guestLink(created.code))}
+            >
               {copied ? 'Copied' : 'Copy'}
             </button>
           </div>
