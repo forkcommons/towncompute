@@ -5,6 +5,7 @@ pub mod allowance;
 pub mod auth;
 pub mod crypto;
 pub mod litellm;
+pub mod settings;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
@@ -54,6 +55,11 @@ pub fn build_app(state: AppState) -> Router {
             "/admin/guests",
             get(admin::list_guests).post(admin::create_guest),
         )
+        .route(
+            "/admin/settings/coop",
+            get(settings::get_coop).put(settings::put_coop),
+        )
+        .route("/admin/settings/coop/test", post(settings::test_coop))
         .route("/v1/chat/completions", post(injector_chat))
         .route("/v1/models", get(injector_models))
         .with_state(state)
@@ -201,9 +207,14 @@ async fn create_account_key(
         return Err(AppError::AccountNotFound);
     }
 
-    let models = body
+    let mut models = body
         .models
         .unwrap_or_else(|| vec![state.default_model.clone()]);
+    if settings::coop_enabled(&state.pool).await
+        && !models.iter().any(|m| m == settings::COOP_MODEL_NAME)
+    {
+        models.push(settings::COOP_MODEL_NAME.to_string());
+    }
     let budget_duration = body.budget_duration.unwrap_or_else(|| "30d".into());
     let key_alias = body.key_alias.unwrap_or_else(|| format!("tc-{account_id}"));
     let metadata = body.metadata.unwrap_or_else(|| json!({}));
@@ -301,7 +312,10 @@ async fn create_person_key(
             .await?,
         };
 
-    let models = vec![state.default_model.clone()];
+    let mut models = vec![state.default_model.clone()];
+    if settings::coop_enabled(&state.pool).await {
+        models.push(settings::COOP_MODEL_NAME.to_string());
+    }
     let key_alias = body
         .key_alias
         .unwrap_or_else(|| format!("tc-person-{person_id}"));
@@ -540,6 +554,7 @@ struct ReceiptValues {
     trust_label: Option<String>,
     receipt_verified: Option<String>,
     phase_receipt: Option<String>,
+    served_by: Option<String>,
 }
 
 struct ResponseFacts {
@@ -643,10 +658,30 @@ fn facts_from_stream(body: &[u8], drop_usage_chunk: bool) -> (Vec<u8>, ResponseF
     (out.into_bytes(), facts)
 }
 
+/// Which provider answered: `coop` when LiteLLM fell back to the co-op
+/// deployment, else `lucid`.
+fn served_by_value(headers: &HeaderMap, coop: Option<&settings::CoopSettingsRow>) -> &'static str {
+    let Some(coop) = coop.filter(|row| row.enabled) else {
+        return "lucid";
+    };
+    let attempted = response_header(headers, "x-litellm-attempted-fallbacks")
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(0);
+    let api_base_is_coop = response_header(headers, "x-litellm-model-api-base")
+        .map(|base| base.trim_end_matches('/') == coop.base_url.trim_end_matches('/'))
+        .unwrap_or(false);
+    if attempted > 0 || api_base_is_coop {
+        "coop"
+    } else {
+        "lucid"
+    }
+}
+
 fn build_receipt(
     headers: &HeaderMap,
     facts: ResponseFacts,
     request_model: Option<&str>,
+    coop: Option<&settings::CoopSettingsRow>,
 ) -> ReceiptValues {
     let spend_cents = response_header(headers, "x-litellm-response-cost")
         .and_then(|value| value.trim_start_matches('$').parse::<f64>().ok())
@@ -671,6 +706,7 @@ fn build_receipt(
         trust_label: response_header(headers, "x-lucid-trust-label"),
         receipt_verified: response_header(headers, "x-lucid-receipt-verified"),
         phase_receipt: response_header(headers, "x-phase-receipt"),
+        served_by: Some(served_by_value(headers, coop).to_string()),
     }
 }
 
@@ -679,8 +715,9 @@ async fn save_receipt(pool: &PgPool, account_id: Uuid, receipt: &ReceiptValues) 
     let result = sqlx::query(
         "INSERT INTO usage_receipts \
          (account_id, litellm_request_id, model, tokens_in, tokens_out, spend_cents, \
-          x_lucid_routed_via, x_lucid_trust_label, x_lucid_receipt_verified, x_phase_receipt) \
-         VALUES ($1, $2, $3, $4::int, $5::int, $6::numeric, $7, $8, $9, $10) \
+          x_lucid_routed_via, x_lucid_trust_label, x_lucid_receipt_verified, x_phase_receipt, \
+          served_by) \
+         VALUES ($1, $2, $3, $4::int, $5::int, $6::numeric, $7, $8, $9, $10, $11) \
          ON CONFLICT (litellm_request_id) DO NOTHING",
     )
     .bind(account_id)
@@ -693,6 +730,7 @@ async fn save_receipt(pool: &PgPool, account_id: Uuid, receipt: &ReceiptValues) 
     .bind(&receipt.trust_label)
     .bind(&receipt.receipt_verified)
     .bind(&receipt.phase_receipt)
+    .bind(&receipt.served_by)
     .execute(pool)
     .await;
     if let Err(error) = result {
@@ -732,11 +770,16 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
         return error_response(StatusCode::PAYMENT_REQUIRED, &decision.reason);
     }
 
+    // Overflow to the Inference Co-op when staff enabled it.
+    let coop = settings::load(&state.pool).await.ok();
+    let coop_enabled = coop.as_ref().map(|row| row.enabled).unwrap_or(false);
+
     // Inspect the request: is it a stream, and did the caller ask for usage?
     let mut request: Option<Value> = serde_json::from_slice(&body).ok();
     let mut is_stream = false;
     let mut caller_asked_usage = false;
     let mut request_model: Option<String> = None;
+    let mut changed = false;
     if let Some(object) = request.as_mut().and_then(Value::as_object_mut) {
         is_stream = object
             .get("stream")
@@ -753,9 +796,19 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
             .unwrap_or(false);
         if is_stream && !caller_asked_usage {
             object.insert("stream_options".into(), json!({ "include_usage": true }));
+            changed = true;
+        }
+        if coop_enabled {
+            // Request-level fallback: any model group falls back to the
+            // server-owned `coop-overflow` deployment.
+            object.insert(
+                "fallbacks".into(),
+                json!([{ "*": [settings::COOP_MODEL_NAME] }]),
+            );
+            changed = true;
         }
     }
-    let forwarded = if is_stream && !caller_asked_usage {
+    let forwarded = if changed {
         request
             .as_ref()
             .and_then(|value| serde_json::to_vec(value).ok())
@@ -795,7 +848,12 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
     } else {
         (upstream_body.to_vec(), facts_from_json(&upstream_body))
     };
-    let receipt = build_receipt(&upstream_headers, facts, request_model.as_deref());
+    let receipt = build_receipt(
+        &upstream_headers,
+        facts,
+        request_model.as_deref(),
+        coop.as_ref(),
+    );
     save_receipt(&state.pool, person.account_id, &receipt).await;
 
     buffered_response(status, &upstream_headers, client_body)
@@ -820,6 +878,7 @@ pub struct UsageRow {
     pub x_lucid_trust_label: Option<String>,
     pub x_lucid_receipt_verified: Option<String>,
     pub x_phase_receipt: Option<String>,
+    pub served_by: Option<String>,
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -833,7 +892,7 @@ async fn admin_usage(
     let rows = sqlx::query_as::<_, UsageRow>(
         "SELECT id, account_id, litellm_request_id, model, tokens_in, tokens_out, \
          spend_cents::float8 AS spend_cents, x_lucid_routed_via, x_lucid_trust_label, \
-         x_lucid_receipt_verified, x_phase_receipt, created_at \
+         x_lucid_receipt_verified, x_phase_receipt, served_by, created_at \
          FROM usage_receipts WHERE account_id = $1 \
          ORDER BY created_at DESC LIMIT $2",
     )

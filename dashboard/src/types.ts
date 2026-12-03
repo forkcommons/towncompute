@@ -27,7 +27,32 @@ export interface UsageRow {
   x_lucid_trust_label: string | null
   x_lucid_receipt_verified: string | null
   x_phase_receipt: string | null
+  served_by: string | null
   created_at: string
+}
+
+export interface CoopSettings {
+  base_url: string
+  model: string
+  enabled: boolean
+  key_set: boolean
+  key_last4: string | null
+  models: string[]
+  updated_at: string | null
+}
+
+export interface CoopUpdate {
+  base_url: string
+  model: string
+  enabled: boolean
+  api_key?: string
+}
+
+export interface CoopTestResult {
+  ok: boolean
+  status?: number
+  model_count?: number
+  error?: string
 }
 
 export interface AllowanceRow {

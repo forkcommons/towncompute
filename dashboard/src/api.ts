@@ -1,5 +1,8 @@
 import type {
   AllowanceRow,
+  CoopSettings,
+  CoopTestResult,
+  CoopUpdate,
   CreatedGuest,
   GuestRow,
   Me,
@@ -90,4 +93,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ amount_cents: amountCents }),
     }),
+
+  coopSettings: () => request<CoopSettings>('/admin/settings/coop'),
+
+  saveCoopSettings: (update: CoopUpdate) =>
+    request<CoopSettings>('/admin/settings/coop', {
+      method: 'PUT',
+      body: JSON.stringify(update),
+    }),
+
+  testCoop: () =>
+    request<CoopTestResult>('/admin/settings/coop/test', { method: 'POST' }),
 }

@@ -73,6 +73,50 @@ impl KeyInfo {
             .as_deref()
             .or_else(|| self.info.as_ref().and_then(|i| i.budget_duration()))
     }
+
+    /// The key's allowed models, from either the top level or `info`.
+    pub fn models(&self) -> Vec<String> {
+        if !self.models.is_empty() {
+            self.models.clone()
+        } else {
+            self.info
+                .as_ref()
+                .map(|info| info.models.clone())
+                .unwrap_or_default()
+        }
+    }
+}
+
+/// One deployment from `GET /model/info`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct ModelEntry {
+    pub model_name: String,
+    #[serde(default)]
+    pub litellm_params: serde_json::Value,
+    #[serde(default)]
+    pub model_info: serde_json::Value,
+}
+
+impl ModelEntry {
+    /// The deployment id, from `model_info.id` or a top-level `model_id`.
+    pub fn id(&self) -> Option<String> {
+        self.model_info
+            .get("id")
+            .and_then(|id| id.as_str())
+            .map(str::to_string)
+    }
+
+    pub fn api_base(&self) -> Option<&str> {
+        self.litellm_params
+            .get("api_base")
+            .and_then(|value| value.as_str())
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ModelListResponse {
+    #[serde(default)]
+    data: Vec<ModelEntry>,
 }
 
 #[derive(Clone)]
@@ -118,7 +162,30 @@ impl LitellmClient {
         Self::parse(response).await
     }
 
-    async fn parse(response: reqwest::Response) -> Result<KeyInfo, LitellmError> {
+    /// Replace a key's allowed model list (`POST /key/update`).
+    pub async fn update_key_models(
+        &self,
+        key: &str,
+        models: &[String],
+    ) -> Result<(), LitellmError> {
+        let response = self
+            .http
+            .post(format!("{}/key/update", self.base_url))
+            .bearer_auth(&self.master_key)
+            .json(&serde_json::json!({ "key": key, "models": models }))
+            .send()
+            .await?;
+        Self::expect_success(response).await
+    }
+
+    /// List the deployments the proxy knows about (`GET /model/info`).
+    pub async fn list_models(&self) -> Result<Vec<ModelEntry>, LitellmError> {
+        let response = self
+            .http
+            .get(format!("{}/model/info", self.base_url))
+            .bearer_auth(&self.master_key)
+            .send()
+            .await?;
         let status = response.status();
         let body = response.text().await?;
         if !status.is_success() {
@@ -127,7 +194,100 @@ impl LitellmClient {
                 body,
             });
         }
-        Ok(serde_json::from_str(&body)?)
+        let parsed: ModelListResponse = serde_json::from_str(&body)?;
+        Ok(parsed.data)
+    }
+
+    /// Create a deployment (`POST /model/new`), returning its model id.
+    pub async fn add_model(&self, body: &serde_json::Value) -> Result<String, LitellmError> {
+        let response = self
+            .http
+            .post(format!("{}/model/new", self.base_url))
+            .bearer_auth(&self.master_key)
+            .json(body)
+            .send()
+            .await?;
+        let parsed: serde_json::Value = Self::parse_value(response).await?;
+        Ok(parsed
+            .get("model_info")
+            .and_then(|info| info.get("id"))
+            .and_then(|id| id.as_str())
+            .or_else(|| parsed.get("model_id").and_then(|id| id.as_str()))
+            .unwrap_or_default()
+            .to_string())
+    }
+
+    /// Delete a deployment by its model id (`POST /model/delete`).
+    pub async fn delete_model(&self, id: &str) -> Result<(), LitellmError> {
+        let response = self
+            .http
+            .post(format!("{}/model/delete", self.base_url))
+            .bearer_auth(&self.master_key)
+            .json(&serde_json::json!({ "id": id }))
+            .send()
+            .await?;
+        Self::expect_success(response).await
+    }
+
+    /// Create or replace the deployment named `model_name`, deleting any
+    /// deployment with the same name first.
+    pub async fn replace_model(
+        &self,
+        model_name: &str,
+        litellm_params: serde_json::Value,
+    ) -> Result<(), LitellmError> {
+        for entry in self.list_models().await? {
+            if entry.model_name == model_name {
+                if let Some(id) = entry.id() {
+                    self.delete_model(&id).await?;
+                }
+            }
+        }
+        self.add_model(&serde_json::json!({
+            "model_name": model_name,
+            "litellm_params": litellm_params,
+            "model_info": { "towncompute": model_name },
+        }))
+        .await?;
+        Ok(())
+    }
+
+    /// Delete every deployment named `model_name`, if any.
+    pub async fn delete_model_by_name(&self, model_name: &str) -> Result<(), LitellmError> {
+        for entry in self.list_models().await? {
+            if entry.model_name == model_name {
+                if let Some(id) = entry.id() {
+                    self.delete_model(&id).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn parse(response: reqwest::Response) -> Result<KeyInfo, LitellmError> {
+        Ok(serde_json::from_str(&Self::body(response).await?)?)
+    }
+
+    async fn parse_value(response: reqwest::Response) -> Result<serde_json::Value, LitellmError> {
+        let body = Self::body(response).await?;
+        Ok(serde_json::from_str(&body).unwrap_or(serde_json::Value::Null))
+    }
+
+    async fn expect_success(response: reqwest::Response) -> Result<(), LitellmError> {
+        Self::body(response).await.map(|_| ())
+    }
+
+    /// Read a response body, turning a non-2xx status into `LitellmError::Status`.
+    async fn body(response: reqwest::Response) -> Result<String, LitellmError> {
+        let status = response.status();
+        let body = response.text().await?;
+        if !status.is_success() {
+            return Err(LitellmError::Status {
+                status: status.as_u16(),
+                body,
+            });
+        }
+        Ok(body)
     }
 }
 

@@ -3,6 +3,7 @@ import { Allowance } from './Allowance'
 import { useAuth } from './auth'
 import { Guests } from './Guests'
 import { Keys } from './Keys'
+import { SettingsCoop } from './SettingsCoop'
 import { SignIn } from './SignIn'
 import { Usage } from './Usage'
 
@@ -17,6 +18,7 @@ function Layout() {
           <NavLink to="/keys">Keys</NavLink>
           <NavLink to="/guests">Guest invites</NavLink>
           <NavLink to="/allowance">Allowance</NavLink>
+          <NavLink to="/settings/coop">Co-op overflow</NavLink>
         </nav>
         <span className="who">{me?.display_name}</span>
         <button type="button" onClick={() => void signOut()}>
@@ -46,6 +48,7 @@ export default function App() {
         <Route path="/keys" element={<Keys />} />
         <Route path="/guests" element={<Guests />} />
         <Route path="/allowance" element={<Allowance />} />
+        <Route path="/settings/coop" element={<SettingsCoop />} />
         <Route path="*" element={<Navigate to="/usage" replace />} />
       </Route>
     </Routes>

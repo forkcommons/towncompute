@@ -192,3 +192,28 @@ button:disabled {
 .loading {
   padding: 2rem;
 }
+
+.settings-form,
+section form {
+  max-width: 34rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+section form label {
+  font-weight: 600;
+  margin-top: 0.4rem;
+}
+
+section form input:not([type='checkbox']) {
+  padding: 0.4rem 0.5rem;
+  font: inherit;
+  border: 1px solid #c1c8d1;
+  border-radius: 4px;
+}
+
+.actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}

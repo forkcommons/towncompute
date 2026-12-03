@@ -42,6 +42,7 @@ export function Usage() {
             <tr>
               <th>When</th>
               <th>Model</th>
+              <th>Served by</th>
               <th>Routed via</th>
               <th>Trust label</th>
               <th>Receipt verified</th>
@@ -56,6 +57,7 @@ export function Usage() {
               <tr key={row.id}>
                 <td>{when(row.created_at)}</td>
                 <td>{row.model}</td>
+                <td>{row.served_by ?? '—'}</td>
                 <td>{row.x_lucid_routed_via ?? '—'}</td>
                 <td>{row.x_lucid_trust_label ?? '—'}</td>
                 <td>{row.x_lucid_receipt_verified ?? '—'}</td>
