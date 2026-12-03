@@ -1,0 +1,352 @@
+# TownCompute for new users without a technical background
+
+This guide is for the people who run TownCompute: library staff, a co-op
+coordinator, a nonprofit administrator or a local government employee. You use the staff
+dashboard in a web browser. You do not need to use a terminal.
+
+If you will install or repair the parts, read the
+[technical guide](02-new-users-technical.md) instead.
+
+## What TownCompute does
+
+TownCompute gives your members a private chat page. When a member asks a
+question, the hub tries to answer it on machines your organization controls. If
+those machines cannot answer, the hub can use a backup AI provider that you
+choose.
+
+Three things make it a utility rather than a website:
+
+1. **Each member gets a key.** The key is a secret code that lets that member
+   use the AI gateway. You make keys; members never see the dashboard.
+2. **Each account has a monthly allowance.** You decide how much AI spending a
+   person may use each month. You can add credit on top.
+3. **Every chat leaves a record.** The dashboard shows what was asked, which
+   machine answered and what it cost.
+
+You can run TownCompute for a town, a library, a co-op, a nonprofit or any other
+organization. Nothing in the product assumes a town.
+
+## The parts you will hear about
+
+You do not operate these directly, but the dashboard refers to them.
+
+| Part | What it is, in plain words |
+| --- | --- |
+| LUCID | The local AI software. It answers chats on your own machines and can share work with other trusted machines. |
+| LiteLLM | The gateway. It holds the keys, counts spending and sends each chat to the right place. |
+| The service | The TownCompute backend. It stores people, keys, allowances and records. |
+| The dashboard | The web pages you are reading about. |
+| LibreChat | The chat page members use. |
+| Backup provider | Another AI service the hub may use when LUCID cannot answer. |
+
+## Before you start
+
+You need:
+
+- The web address of your dashboard, given to you by whoever set it up.
+- A staff account (email and password).
+- Permission to be an **admin** if you will change settings or manage staff.
+
+If nobody has set up the organization yet, the first person to open the
+dashboard sees the setup screen.
+
+## First-run setup screen
+
+The setup screen appears only when the organization has no staff account at all.
+It creates the first admin and signs them in.
+
+| Field | What to enter |
+| --- | --- |
+| Organization name | The name members will see. For example, "Riverton Public Library" or "Valley AI Co-op". |
+| Your name | Your own name, as it should appear in the dashboard. |
+| Email | The email you will sign in with. |
+| Password | At least 8 characters. |
+| Password again | The same password, typed once more. |
+
+Click **Create my account**. You land on the Activity screen as an admin. After
+this, the setup screen cannot be used again; new staff join by invite.
+
+## Signing in
+
+1. Open the dashboard address.
+2. Enter your email and password.
+3. Click **Sign in**.
+
+Staff sign-in is separate from the members' chat page. The sign-in screen says
+"Members use the chat page" for that reason.
+
+Your session lasts 8 hours. Use **Sign out** in the top-right corner when you
+finish, especially on a shared computer.
+
+If you forget your password, ask another admin to send you a reset link. There is
+no "forgot password" email yet.
+
+## The dashboard screens
+
+The left sidebar has five screens for every staff member, plus **Staff** for
+admins. The top bar shows the organization name and your name.
+
+### Activity
+
+This screen lists recent chats. It shows the newest 50 across all accounts.
+
+| Column | Meaning |
+| --- | --- |
+| When | When the chat happened. |
+| Answered by | Who answered: LUCID, a named backup provider, or "Backup provider" when the hub could not tell which one. |
+| Tokens in | How much text was sent to the AI. |
+| Tokens out | How much text the AI wrote back. |
+| Cost | What the chat cost, in dollars. |
+
+Open **Show technical details** for the model name, the routing label, the trust
+label, the receipt check and the request ID. Most staff never need this. It is
+there for audits and troubleshooting.
+
+If the table says "No chats yet", nobody has used the chat page since the hub
+started keeping records.
+
+### People & keys
+
+This screen lists everyone with an account. It is where you add members and make
+their chat keys.
+
+| Column | Meaning |
+| --- | --- |
+| Name | The person's display name. |
+| Email | The person's email. |
+| Role | Admin, Staff, Member or Guest. |
+| Key | "Key ready" means the person has an active chat key. "No key" means they do not. |
+| Key made | When the current key was made. |
+| Button | **Make key**, or **Make a new key** if one already exists. |
+
+**To add a member:**
+
+1. Click **Add person**.
+2. Enter the member's name and email.
+3. Click **Add person**.
+
+The member appears in the list with "No key". Members do not sign in to this
+dashboard; they use the chat page.
+
+**To make a member's key:**
+
+1. Find the member in the list.
+2. Click **Make key**.
+
+The key is created and stored encrypted. The dashboard never shows the key, and
+you cannot copy it later. If a key is lost or must be replaced, click **Make a new
+key**; the old key stops working.
+
+### Guest invites
+
+A guest invite is a one-time code you can hand to a visitor. Use it for someone
+who needs to try the chat without becoming a member.
+
+| Column | Meaning |
+| --- | --- |
+| Code starts with | The first characters of the code, so you can tell invites apart. |
+| Invited by | The staff member who made the invite. |
+| Expires | When the code stops working. The default is 7 days. |
+| Status | "Ready to use" or "Used". |
+
+**To make a guest invite:**
+
+1. Click **Make a guest invite**.
+2. Copy the full code from the window. It is shown once.
+3. Give the code to your guest.
+
+**Important:** today you can create and list guest codes, but the page that
+redeems a code is **not built yet**. Treat guest invites as prepared, not live,
+until that part ships.
+
+### Monthly allowance
+
+This screen has two parts: the organization settings card at the top, and one row
+per account below.
+
+**The settings card** applies to everyone in the organization.
+
+| Setting | What it does |
+| --- | --- |
+| Monthly allowance per person | The dollar amount each account may spend in a month. |
+| Mode | **Just report** records what would happen without blocking anyone. **Enforce limits** actually blocks chats when an account runs out. |
+| Remind at (% used) | When to record a reminder. The default is 80% of the allowance plus credit. |
+| Grace period (days) | How many days an account may keep working after its balance reaches zero. The default is 3. |
+
+Only an admin can change these settings. Other staff see them but cannot edit
+them.
+
+A person's allowance resets on the day of the month they joined. If they joined
+on the 12th, it renews on the 12th each month. In a short month, it renews on the
+last day.
+
+**The account table:**
+
+| Column | Meaning |
+| --- | --- |
+| Person | The account's email, or name if there is no email. |
+| Period | The current allowance period, start to end. |
+| Allowance | The monthly allowance for this period. |
+| Credit added | Extra credit added on top, which does not expire. |
+| Spent | Spending recorded in this period. |
+| Left | Allowance plus credit, minus spending. |
+| Status | Within allowance, Reminder sent, Grace period, or Cut off. |
+| Rules | Enforced or Report only. |
+| Add credit | Opens a box to add credit for this person. |
+
+**To add credit:**
+
+1. Click **Add credit** on the person's row.
+2. Enter an amount in dollars.
+3. Click **Add credit**.
+
+Credit is added on top of the monthly allowance. It is not reset each month.
+
+**What the statuses mean:**
+
+- **Within allowance**: the balance is above zero.
+- **Reminder sent**: spending reached the reminder percentage.
+- **Grace period**: the balance reached zero, but the grace days have not run out.
+- **Cut off**: the grace period ended. In enforce mode, chats are blocked. In
+  report-only mode, the hub only records that it would block them.
+
+### Backup AI providers
+
+This screen lists the services the hub may use when LUCID cannot answer. The
+order matters: the hub tries the first ready provider, then the next.
+
+| Column | Meaning |
+| --- | --- |
+| Order | The fallback order. Use the arrows to move a provider up or down. |
+| Provider | The name you gave it, and its type. |
+| Status | Off, Needs key, Test failed, or Ready. |
+| Key | "Key saved" with the last four characters, "No key", or "No key needed". |
+| Address | The web address of the provider. |
+| Buttons | **Edit** and **Remove**. |
+
+**To add the Inference Co-op as a backup:**
+
+1. Click **Add provider**.
+2. Choose **Inference Co-op** as the type.
+3. Keep the name, or change it.
+4. Leave the address as `https://gateway.inference.coop/v1` unless the co-op
+   tells you otherwise.
+5. Choose a model. The choices are `deepseek-flash-green`, `glm-flash-green`,
+   `deepseek-flash-tee` and `glm-tee`.
+6. Paste the co-op API key.
+7. Turn on **Enabled**.
+8. Click **Save**.
+9. Click **Edit**, then **Test connection**, to check it answers.
+
+**What the co-op costs:** TownCompute does not set or display the co-op's price.
+The co-op bills for the usage on its own terms. Ask the co-op for its current
+rate and how it bills your organization. The dashboard's cost figures come from
+the gateway and may lag behind the co-op's invoice.
+
+**To add another provider type:**
+
+- **Ollama**: a local Ollama server or Ollama Cloud. The address for a local
+  server is usually `http://127.0.0.1:11434`. A key is optional locally.
+- **OpenAI-compatible**: LM Studio, vLLM or llama.cpp. Enter the address and
+  model the server offers.
+- **Azure OpenAI**: enter the resource address, the deployment name and the API
+  version (for example `2024-10-21`). A key is required.
+
+For any provider, save it first, then test it. A test asks the provider for its
+model list. A wrong key shows "Could not connect: wrong key".
+
+### Staff (admins only)
+
+This screen lists the people who can sign in to the dashboard.
+
+| Column | Meaning |
+| --- | --- |
+| Name | The staff member's name. "(you)" marks your own row. |
+| Email | Their email. |
+| Role | Admin or Staff. |
+| Last sign-in | The last time they signed in. |
+| Buttons | **Reset password**, and **Remove** (not on your own row). |
+
+**To invite a staff member:**
+
+1. Click **Invite staff**.
+2. Enter their email.
+3. Choose **Staff** or **Admin**. Admins can invite people, reset passwords,
+   change settings and manage providers.
+4. Click **Make invite link**.
+5. Copy the link and send it to them yourself.
+
+No email is sent. The link works once and expires in 7 days. The person opens
+it, chooses a name and password, and joins.
+
+**To reset a staff password:**
+
+1. Find the person and click **Reset password**.
+2. Copy the one-time link and send it to them.
+3. They open the link and choose a new password.
+
+**To remove a staff member:** click **Remove** and confirm. They are signed out
+and cannot sign in again. You cannot remove yourself or the last admin.
+
+## What members see
+
+Members use the chat page, not this dashboard. In the current developer setup
+the chat page is LibreChat. A member opens the page, types a question and reads
+the answer.
+
+The member does not choose a model or see a key. The service quietly uses that
+member's key and allowance.
+
+**Not built yet:** members do not yet have their own sign-in to the chat page.
+Library-card sign-in and member accounts on the chat page are planned. Today the
+chat page is reached through the developer setup. Do not promise members a
+self-service sign-in until that ships.
+
+## Common questions
+
+**A member says the chat is not working. What do I check?**
+Open **People & keys** and confirm the person has "Key ready". Then open
+**Monthly allowance** and check the person is not "Cut off". Then open
+**Activity**; if no new chats appear, the gateway or LUCID may be down. Ask your
+technical operator.
+
+**Can I see a member's key?**
+No. Keys are stored encrypted and are never shown in the dashboard. Make a new
+key if the old one must be replaced.
+
+**Does the monthly allowance carry over?**
+No. The monthly allowance resets each period. Credit you add with **Add credit**
+does carry over and does not expire.
+
+**What happens when someone runs out?**
+The account enters a grace period. When grace ends, the hub either blocks chats
+(enforce mode) or only records that it would have blocked them (report-only
+mode).
+
+**Can a staff member change the allowance?**
+Only an admin can change the organization settings. Any staff member can add
+credit to one account.
+
+**Do guest invites work?**
+You can create and list them, but redeeming a code is not built yet.
+
+**Is there an installer?**
+No. The current setup is a developer setup. Installers for Windows, macOS and
+Linux are not built.
+
+## Glossary
+
+- **Admin**: a staff member who can change settings and manage staff.
+- **Allowance**: the AI spending an account may use in a month.
+- **Backup provider**: an AI service used when LUCID cannot answer.
+- **Credit**: extra money added to one account, on top of the allowance.
+- **Cutoff**: the point where an account has no balance and no grace left.
+- **Gateway**: LiteLLM, the part that holds keys and routes chats.
+- **Grace period**: extra days of service after the balance reaches zero.
+- **Key**: a secret code that lets one member use the gateway.
+- **LUCID**: the local AI software that answers chats on your machines.
+- **Member**: a person who uses the chat page.
+- **Receipt**: a record from LUCID saying which machine produced an answer.
+- **Report-only mode**: record what would happen, without blocking anyone.
+- **Staff**: a person who signs in to the dashboard.
+- **Token**: a piece of text. AI services count tokens to measure use and cost.
