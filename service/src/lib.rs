@@ -57,7 +57,14 @@ pub fn build_app(state: AppState) -> Router {
         .route("/admin/people/{id}/key", post(create_person_key))
         .route("/admin/accounts/{id}/topup", post(topup_account))
         .route("/admin/usage", get(admin_usage))
-        .route("/admin/people", get(admin::list_people))
+        .route(
+            "/admin/people",
+            get(admin::list_people).post(admin::create_person),
+        )
+        .route(
+            "/admin/org-settings",
+            get(admin::get_org_settings).put(admin::put_org_settings),
+        )
         .route("/admin/allowance", get(admin::list_allowance))
         .route(
             "/admin/guests",

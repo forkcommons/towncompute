@@ -1,10 +1,11 @@
 import { useCallback, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api } from './api'
+import { useAuth } from './auth'
 import { money } from './format'
 import { Drawer, Empty, PageHead, Pill, type Tone } from './ui'
 import { useApiData } from './useApiData'
-import type { AllowanceRow } from './types'
+import type { AllowanceRow, OrgSettings } from './types'
 
 const STATE: Record<AllowanceRow['state'], { label: string; tone: Tone }> = {
   ok: { label: 'Within allowance', tone: 'ready' },
@@ -92,9 +93,154 @@ function TopupDrawer({
   )
 }
 
+function OrgSettingsCard({
+  initial,
+  admin,
+  onSaved,
+}: {
+  initial: OrgSettings
+  admin: boolean
+  onSaved: () => void
+}) {
+  const [dollars, setDollars] = useState(
+    (initial.monthly_allowance_cents / 100).toFixed(2),
+  )
+  const [mode, setMode] = useState<OrgSettings['mode']>(initial.mode)
+  const [reminder, setReminder] = useState(String(initial.reminder_at_pct))
+  const [grace, setGrace] = useState(String(initial.grace_days))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState(false)
+
+  const amount = Number.parseFloat(dollars)
+  const pct = Number.parseInt(reminder, 10)
+  const days = Number.parseInt(grace, 10)
+  const valid =
+    Number.isFinite(amount) &&
+    amount >= 0 &&
+    Number.isInteger(pct) &&
+    pct >= 1 &&
+    pct <= 100 &&
+    Number.isInteger(days) &&
+    days >= 0
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!admin || !valid || busy) return
+    setBusy(true)
+    setError(null)
+    setSaved(false)
+    try {
+      await api.saveOrgSettings({
+        monthly_allowance_cents: Math.round(amount * 100),
+        mode,
+        reminder_at_pct: pct,
+        grace_days: days,
+      })
+      setSaved(true)
+      onSaved()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not save settings')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="table-card" data-testid="org-settings-card">
+      <form className="stack settings-form" onSubmit={(event) => void submit(event)}>
+        <div className="settings-head">
+          <h2>Settings</h2>
+          <p className="muted small">
+            These rules apply to everyone in the organization. A person's
+            monthly allowance resets on the day they joined.
+          </p>
+        </div>
+        <div className="settings-grid">
+          <div className="field">
+            <label htmlFor="org-allowance-cents">
+              Monthly allowance per person ($)
+            </label>
+            <input
+              id="org-allowance-cents"
+              type="number"
+              min="0"
+              step="0.01"
+              inputMode="decimal"
+              value={dollars}
+              disabled={!admin}
+              onChange={(event) => setDollars(event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="org-allowance-mode">Mode</label>
+            <select
+              id="org-allowance-mode"
+              value={mode}
+              disabled={!admin}
+              onChange={(event) =>
+                setMode(event.target.value === 'enforce' ? 'enforce' : 'report_only')
+              }
+            >
+              <option value="report_only">Just report</option>
+              <option value="enforce">Enforce limits</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="org-allowance-reminder">Remind at (% used)</label>
+            <input
+              id="org-allowance-reminder"
+              type="number"
+              min="1"
+              max="100"
+              step="1"
+              value={reminder}
+              disabled={!admin}
+              onChange={(event) => setReminder(event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="org-allowance-grace">Grace period (days)</label>
+            <input
+              id="org-allowance-grace"
+              type="number"
+              min="0"
+              step="1"
+              value={grace}
+              disabled={!admin}
+              onChange={(event) => setGrace(event.target.value)}
+            />
+          </div>
+        </div>
+        <div className="btn-row">
+          {admin ? (
+            <button type="submit" className="btn btn-primary" disabled={busy || !valid}>
+              {busy ? 'Saving…' : 'Save settings'}
+            </button>
+          ) : (
+            <span className="muted small">
+              Only an admin can change these settings.
+            </span>
+          )}
+          {saved ? (
+            <span className="muted small" data-testid="org-settings-status" role="status">
+              Saved.
+            </span>
+          ) : null}
+          {error ? <span className="form-error">{error}</span> : null}
+        </div>
+      </form>
+    </div>
+  )
+}
+
 export function Allowance() {
   const load = useCallback(() => api.allowance(), [])
   const { data, error, loading, reload } = useApiData(load)
+  const settingsLoad = useCallback(() => api.orgSettings(), [])
+  const settings = useApiData(settingsLoad)
+  const { me } = useAuth()
+  const admin = me?.staff_role === 'admin'
   const [topup, setTopup] = useState<AllowanceRow | null>(null)
 
   return (
@@ -104,7 +250,19 @@ export function Allowance() {
         intro="What each account may spend this month, and any credit added on top."
       />
       {error ? <p className="error-text">{error}</p> : null}
+      {settings.error ? <p className="error-text">{settings.error}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
+
+      {settings.data ? (
+        <OrgSettingsCard
+          initial={settings.data}
+          admin={admin}
+          onSaved={() => {
+            reload()
+            settings.reload()
+          }}
+        />
+      ) : null}
 
       {data ? (
         <div className="table-card">

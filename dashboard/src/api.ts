@@ -5,6 +5,7 @@ import type {
   Me,
   OverflowInput,
   OverflowProvider,
+  OrgSettings,
   OverflowTestResult,
   Person,
   SetupStatus,
@@ -108,6 +109,20 @@ export const api = {
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
 
   people: () => request<Person[]>('/admin/people'),
+
+  createPerson: (displayName: string, email: string) =>
+    request<Person>('/admin/people', {
+      method: 'POST',
+      body: JSON.stringify({ display_name: displayName, email }),
+    }),
+
+  orgSettings: () => request<OrgSettings>('/admin/org-settings'),
+
+  saveOrgSettings: (input: OrgSettings) =>
+    request<OrgSettings>('/admin/org-settings', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
 
   allowance: () => request<AllowanceRow[]>('/admin/allowance'),
 

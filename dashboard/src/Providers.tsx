@@ -163,7 +163,14 @@ function ProviderPanel({
     }
   }
 
-  const modelOptions = tested?.models ?? []
+  // Keep the model that is already chosen (saved or typed) selectable even
+  // when the server's list does not mention it, so a test never clears it.
+  const testedModels = tested?.models ?? []
+  const chosenModel = draft.model.trim()
+  const modelOptions =
+    chosenModel !== '' && !testedModels.includes(chosenModel)
+      ? [chosenModel, ...testedModels]
+      : testedModels
 
   return (
     <Drawer

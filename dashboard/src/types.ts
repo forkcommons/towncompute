@@ -31,9 +31,17 @@ export interface Person {
   display_name: string
   email: string | null
   role: string
+  staff_role: 'admin' | 'staff' | null
   account_id: string | null
   has_active_key: boolean
   key_created_at: string | null
+}
+
+export interface OrgSettings {
+  monthly_allowance_cents: number
+  mode: 'report_only' | 'enforce'
+  reminder_at_pct: number
+  grace_days: number
 }
 
 export interface UsageRow {

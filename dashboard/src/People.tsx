@@ -1,15 +1,113 @@
 import { useCallback, useState } from 'react'
+import type { FormEvent } from 'react'
 import { api } from './api'
 import { when } from './format'
-import { Empty, PageHead, Pill } from './ui'
+import { Drawer, Empty, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
 import type { Person } from './types'
+
+/** Plain words for who someone is: staff role first, then person kind. */
+function roleLabel(person: Person): string {
+  if (person.role === 'staff') {
+    return person.staff_role === 'admin' ? 'Admin' : 'Staff'
+  }
+  if (person.role === 'patron') return 'Resident'
+  return 'Guest'
+}
+
+function AddPersonDrawer({
+  onClose,
+  onAdded,
+}: {
+  onClose: () => void
+  onAdded: () => void
+}) {
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+  const valid = name.trim() !== '' && emailValid
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!valid || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      await api.createPerson(name.trim(), email.trim())
+      onAdded()
+      onClose()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not add this person')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Drawer
+      title="Add a person"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="person-form"
+            className="btn btn-primary"
+            disabled={busy || !valid}
+          >
+            {busy ? 'Adding…' : 'Add person'}
+          </button>
+        </>
+      }
+    >
+      <form id="person-form" className="stack" onSubmit={(event) => void submit(event)}>
+        <div className="field">
+          <label htmlFor="person-name">
+            Name<span className="required">*</span>
+          </label>
+          <input
+            id="person-name"
+            type="text"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="person-email">
+            Email<span className="required">*</span>
+          </label>
+          <input
+            id="person-email"
+            type="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            aria-invalid={email !== '' && !emailValid ? 'true' : undefined}
+          />
+          {email !== '' && !emailValid ? (
+            <span className="field-error">Enter a valid email address.</span>
+          ) : null}
+        </div>
+        <p className="muted small">
+          This adds a resident. They do not sign in to the dashboard; you can
+          make them a chat key once they are listed.
+        </p>
+        {error ? <p className="form-error">{error}</p> : null}
+      </form>
+    </Drawer>
+  )
+}
 
 export function People() {
   const load = useCallback(() => api.people(), [])
   const { data, error, loading, reload } = useApiData(load)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
 
   async function issueKey(person: Person) {
     setBusyId(person.id)
@@ -29,6 +127,15 @@ export function People() {
       <PageHead
         title="People & keys"
         intro="Everyone with a chat key. Keys are never shown after they are made."
+        actions={
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setAdding(true)}
+          >
+            Add person
+          </button>
+        }
       />
       {error ? <p className="error-text">{error}</p> : null}
       {actionError ? <p className="error-text">{actionError}</p> : null}
@@ -58,7 +165,7 @@ export function People() {
                     <tr key={person.id}>
                       <td>{person.display_name}</td>
                       <td>{person.email ?? '—'}</td>
-                      <td>{person.role === 'staff' ? 'Staff' : 'Member'}</td>
+                      <td>{roleLabel(person)}</td>
                       <td>
                         {person.has_active_key ? (
                           <Pill tone="ready">Key ready</Pill>
@@ -88,6 +195,10 @@ export function People() {
             </div>
           )}
         </div>
+      ) : null}
+
+      {adding ? (
+        <AddPersonDrawer onClose={() => setAdding(false)} onAdded={reload} />
       ) : null}
     </section>
   )

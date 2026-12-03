@@ -58,11 +58,11 @@ pub fn with_session_cookie(body: impl Serialize, token: &str, secure: bool) -> R
     response
 }
 
-fn normalize_email(email: &str) -> String {
+pub(crate) fn normalize_email(email: &str) -> String {
     email.trim().to_ascii_lowercase()
 }
 
-fn valid_email(email: &str) -> bool {
+pub(crate) fn valid_email(email: &str) -> bool {
     let (local, domain) = match email.split_once('@') {
         Some(parts) => parts,
         None => return false,

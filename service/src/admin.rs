@@ -4,12 +4,15 @@
 //! (plus guest invite creation); they never return key material.
 
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::Json;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::accounts::{normalize_email, require_admin, valid_email};
 use crate::allowance::period_start_for;
 use crate::auth::StaffSession;
 use crate::{AppError, AppState};
@@ -20,6 +23,7 @@ pub struct PersonRow {
     pub display_name: String,
     pub email: Option<String>,
     pub role: String,
+    pub staff_role: Option<String>,
     pub account_id: Option<Uuid>,
     pub has_active_key: bool,
     pub key_created_at: Option<DateTime<Utc>>,
@@ -32,7 +36,7 @@ pub async fn list_people(
     _staff: StaffSession,
 ) -> Result<Json<Vec<PersonRow>>, AppError> {
     let rows = sqlx::query_as::<_, PersonRow>(
-        "SELECT p.id, p.display_name, p.email, p.role, a.id AS account_id, \
+        "SELECT p.id, p.display_name, p.email, p.role, p.staff_role, a.id AS account_id, \
                 (k.id IS NOT NULL) AS has_active_key, k.created_at AS key_created_at \
          FROM people p \
          LEFT JOIN LATERAL ( \
@@ -48,6 +52,146 @@ pub async fn list_people(
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreatePersonRequest {
+    pub display_name: String,
+    pub email: String,
+}
+
+/// `POST /admin/people` (staff session): add a resident and their account.
+///
+/// Residents have no dashboard sign-in; the account exists so a chat key can
+/// be made for them from the People & keys page.
+pub async fn create_person(
+    State(state): State<AppState>,
+    _staff: StaffSession,
+    Json(body): Json<CreatePersonRequest>,
+) -> Result<(StatusCode, Json<PersonRow>), AppError> {
+    let display_name = body.display_name.trim();
+    if display_name.is_empty() {
+        return Err(AppError::BadRequest("name is required".into()));
+    }
+    let email = normalize_email(&body.email);
+    if !valid_email(&email) {
+        return Err(AppError::BadRequest("enter a valid email address".into()));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    let taken: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM people WHERE lower(email) = lower($1)")
+            .bind(&email)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if taken.is_some() {
+        return Err(AppError::Conflict(
+            "a person with this email already exists".into(),
+        ));
+    }
+    let person_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO people (display_name, email, role) VALUES ($1, $2, 'patron') \
+         RETURNING id",
+    )
+    .bind(display_name)
+    .bind(&email)
+    .fetch_one(&mut *tx)
+    .await?;
+    let account_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounts (person_id, kind, status) VALUES ($1, 'patron', 'active') \
+         RETURNING id",
+    )
+    .bind(person_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(PersonRow {
+            id: person_id,
+            display_name: display_name.to_string(),
+            email: Some(email),
+            role: "patron".into(),
+            staff_role: None,
+            account_id: Some(account_id),
+            has_active_key: false,
+            key_created_at: None,
+        }),
+    ))
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct OrgSettingsRow {
+    pub monthly_allowance_cents: i64,
+    pub mode: String,
+    pub reminder_at_pct: i32,
+    pub grace_days: i32,
+}
+
+/// `GET /admin/org-settings` (staff session): the organization-wide allowance
+/// rules. Every staff member can read them; only admins change them.
+pub async fn get_org_settings(
+    State(state): State<AppState>,
+    _staff: StaffSession,
+) -> Result<Json<OrgSettingsRow>, AppError> {
+    Ok(Json(load_org_settings(&state.pool).await?))
+}
+
+async fn load_org_settings(pool: &PgPool) -> Result<OrgSettingsRow, AppError> {
+    Ok(sqlx::query_as(
+        "SELECT monthly_allowance_cents, mode, reminder_at_pct, grace_days \
+         FROM org_settings WHERE id",
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OrgSettingsUpdate {
+    pub monthly_allowance_cents: i64,
+    pub mode: String,
+    pub reminder_at_pct: i32,
+    pub grace_days: i32,
+}
+
+/// `PUT /admin/org-settings` (admin session).
+pub async fn put_org_settings(
+    State(state): State<AppState>,
+    staff: StaffSession,
+    Json(body): Json<OrgSettingsUpdate>,
+) -> Result<Json<OrgSettingsRow>, AppError> {
+    require_admin(&state.pool, &staff).await?;
+    if body.monthly_allowance_cents < 0 {
+        return Err(AppError::BadRequest(
+            "monthly allowance cannot be negative".into(),
+        ));
+    }
+    if body.mode != "report_only" && body.mode != "enforce" {
+        return Err(AppError::BadRequest(
+            "mode must be report_only or enforce".into(),
+        ));
+    }
+    if !(1..=100).contains(&body.reminder_at_pct) {
+        return Err(AppError::BadRequest(
+            "remind at must be between 1 and 100 percent".into(),
+        ));
+    }
+    if body.grace_days < 0 {
+        return Err(AppError::BadRequest("grace days cannot be negative".into()));
+    }
+    let row: OrgSettingsRow = sqlx::query_as(
+        "UPDATE org_settings SET monthly_allowance_cents = $1, mode = $2, \
+             reminder_at_pct = $3, grace_days = $4, updated_at = now() \
+         WHERE id RETURNING monthly_allowance_cents, mode, reminder_at_pct, grace_days",
+    )
+    .bind(body.monthly_allowance_cents)
+    .bind(&body.mode)
+    .bind(body.reminder_at_pct)
+    .bind(body.grace_days)
+    .fetch_one(&state.pool)
+    .await?;
+    Ok(Json(row))
 }
 
 #[derive(Debug, Serialize)]

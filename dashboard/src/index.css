@@ -343,6 +343,25 @@ a {
   overflow-x: auto;
 }
 
+.settings-form {
+  padding: var(--space-5);
+}
+
+.settings-head h2 {
+  margin: 0 0 0.25rem;
+  font-size: var(--text-lg);
+}
+
+.settings-head p {
+  margin: 0;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-4);
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
