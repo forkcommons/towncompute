@@ -7,6 +7,7 @@ pub mod auth;
 pub mod crypto;
 pub mod guests;
 pub mod litellm;
+pub mod local_only;
 pub mod metrics;
 pub mod overflow;
 pub mod settings;
@@ -44,6 +45,9 @@ pub struct AppState {
     /// creates (`TOWNCOMPUTE_LITELLM_PREFIX`, empty by default). Tests set a
     /// unique prefix so they can never touch a real model in a shared gateway.
     pub litellm_prefix: String,
+    /// `TOWNCOMPUTE_LOCAL_ONLY=1`: force local-only mode on and make it
+    /// read-only in the dashboard.
+    pub local_only_forced: bool,
 }
 
 impl AppState {
@@ -816,6 +820,7 @@ fn build_receipt(
     facts: ResponseFacts,
     request_model: Option<&str>,
     providers: &[overflow::ProviderRow],
+    local_only: bool,
 ) -> ReceiptValues {
     let spend_cents = response_header(headers, "x-litellm-response-cost")
         .and_then(|value| value.trim_start_matches('$').parse::<f64>().ok())
@@ -836,11 +841,19 @@ fn build_receipt(
         tokens_in: facts.tokens_in,
         tokens_out: facts.tokens_out,
         spend_cents,
-        routed_via: response_header(headers, "x-lucid-routed-via"),
+        routed_via: if local_only {
+            Some("local".to_string())
+        } else {
+            response_header(headers, "x-lucid-routed-via")
+        },
         trust_label: response_header(headers, "x-lucid-trust-label"),
         receipt_verified: response_header(headers, "x-lucid-receipt-verified"),
         phase_receipt: response_header(headers, "x-phase-receipt"),
-        served_by: Some(overflow::served_by(headers, providers)),
+        served_by: Some(if local_only {
+            "lucid".to_string()
+        } else {
+            overflow::served_by(headers, providers)
+        }),
     }
 }
 
@@ -880,6 +893,27 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
         Err(response) => return response,
     };
 
+    // Local-only mode: refuse anything that is not a LUCID model before the
+    // allowance check and before anything is forwarded.
+    let local_only = local_only::enabled(&state).await;
+    let mut request: Option<Value> = serde_json::from_slice(&body).ok();
+    let mut request_model: Option<String> = request
+        .as_ref()
+        .and_then(|value| value.get("model"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    if local_only {
+        let lucid = request_model
+            .as_deref()
+            .is_some_and(|model| local_only::is_lucid_model(&state, model));
+        if !lucid {
+            return error_response(
+                StatusCode::FORBIDDEN,
+                "This organization runs in local-only mode.",
+            );
+        }
+    }
+
     // Allowance check before anything is forwarded.
     let source = allowance::LitellmSpendSource::new(state.litellm.clone());
     let decision = match allowance::evaluate_account(
@@ -901,16 +935,18 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
         return error_response(StatusCode::PAYMENT_REQUIRED, &decision.reason);
     }
 
-    // Overflow providers, in fallback order.
-    let providers = overflow::enabled_providers(&state.pool)
-        .await
-        .unwrap_or_default();
+    // Overflow providers, in fallback order. Local-only mode never falls back.
+    let providers = if local_only {
+        Vec::new()
+    } else {
+        overflow::enabled_providers(&state.pool)
+            .await
+            .unwrap_or_default()
+    };
 
     // Inspect the request: is it a stream, and did the caller ask for usage?
-    let mut request: Option<Value> = serde_json::from_slice(&body).ok();
     let mut is_stream = false;
     let mut caller_asked_usage = false;
-    let mut request_model: Option<String> = None;
     let mut changed = false;
     if let Some(object) = request.as_mut().and_then(Value::as_object_mut) {
         is_stream = object
@@ -920,7 +956,8 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
         request_model = object
             .get("model")
             .and_then(Value::as_str)
-            .map(str::to_string);
+            .map(str::to_string)
+            .or(request_model);
         caller_asked_usage = object
             .get("stream_options")
             .and_then(|options| options.get("include_usage"))
@@ -928,6 +965,19 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
             .unwrap_or(false);
         if is_stream && !caller_asked_usage {
             object.insert("stream_options".into(), json!({ "include_usage": true }));
+            changed = true;
+        }
+        if local_only {
+            // LiteLLM forwards per-request `extra_headers` to the provider's
+            // HTTP call (OpenAI provider: `headers.update(extra_headers)`), so
+            // this reaches LUCID without changing any deployment.
+            let mut extra = object
+                .get("extra_headers")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            extra.insert(local_only::HEADER.into(), json!("1"));
+            object.insert("extra_headers".into(), Value::Object(extra));
             changed = true;
         }
         if !providers.is_empty() {
@@ -1010,6 +1060,7 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
         facts,
         request_model.as_deref(),
         &providers,
+        local_only,
     );
     save_receipt(&state.pool, person.account_id, &receipt).await;
 
@@ -1149,6 +1200,8 @@ pub struct Config {
     /// `TOWNCOMPUTE_LITELLM_PREFIX`: namespace for LiteLLM names this instance
     /// creates. Empty by default; tests set a unique prefix.
     pub litellm_prefix: String,
+    /// `TOWNCOMPUTE_LOCAL_ONLY=1`: force local-only mode on.
+    pub local_only_forced: bool,
 }
 
 impl Config {
@@ -1170,6 +1223,9 @@ impl Config {
                 .unwrap_or(false),
             app_token: get("TOWNCOMPUTE_APP_TOKEN")?,
             litellm_prefix: std::env::var("TOWNCOMPUTE_LITELLM_PREFIX").unwrap_or_default(),
+            local_only_forced: std::env::var("TOWNCOMPUTE_LOCAL_ONLY")
+                .map(|value| value == "1")
+                .unwrap_or(false),
         })
     }
 }

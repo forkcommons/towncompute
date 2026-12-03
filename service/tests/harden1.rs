@@ -88,6 +88,7 @@ fn app_state(env: &TestEnv, pool: PgPool, litellm_base: &str) -> AppState {
         http: reqwest::Client::new(),
         litellm_base_url: litellm_base.to_string(),
         app_token: APP_TOKEN.into(),
+        local_only_forced: false,
         litellm_prefix: env.prefix.clone(),
     }
 }

@@ -255,6 +255,20 @@ the gateway and may lag behind the co-op's invoice.
 For any provider, save it first, then test it. A test asks the provider for its
 model list. A wrong key shows "Could not connect: wrong key".
 
+### Local-only mode
+
+On **Monthly allowance**, the **Settings** card has a **Local-only mode** switch.
+Only an admin can change it.
+
+When it is on, chats never leave this machine: the hub never uses a backup
+provider, and it refuses any request that is not for the local LUCID model. The
+**Backup AI providers** screen shows **Off: local-only mode** and you cannot add
+a provider. The help text next to the switch says: "Chats never leave this
+machine. Backup providers are turned off."
+
+An operator can also pin the mode on with `TOWNCOMPUTE_LOCAL_ONLY=1`. The
+switch then appears on but cannot be changed in the dashboard.
+
 ### Staff (admins only)
 
 This screen lists the people who can sign in to the dashboard.

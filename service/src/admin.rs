@@ -9,7 +9,6 @@ use axum::Json;
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::accounts::{normalize_email, require_admin, valid_email};
@@ -135,6 +134,11 @@ pub struct OrgSettingsRow {
     pub mode: String,
     pub reminder_at_pct: i32,
     pub grace_days: i32,
+    pub local_only: bool,
+    /// True when `TOWNCOMPUTE_LOCAL_ONLY=1` pins the setting on; the dashboard
+    /// then shows it as read-only.
+    #[sqlx(default)]
+    pub local_only_forced: bool,
 }
 
 /// `GET /admin/org-settings` (staff session): the organization-wide allowance
@@ -143,16 +147,19 @@ pub async fn get_org_settings(
     State(state): State<AppState>,
     _staff: StaffSession,
 ) -> Result<Json<OrgSettingsRow>, AppError> {
-    Ok(Json(load_org_settings(&state.pool).await?))
+    Ok(Json(load_org_settings(&state).await?))
 }
 
-async fn load_org_settings(pool: &PgPool) -> Result<OrgSettingsRow, AppError> {
-    Ok(sqlx::query_as(
-        "SELECT monthly_allowance_cents, mode, reminder_at_pct, grace_days \
+async fn load_org_settings(state: &AppState) -> Result<OrgSettingsRow, AppError> {
+    let mut row: OrgSettingsRow = sqlx::query_as(
+        "SELECT monthly_allowance_cents, mode, reminder_at_pct, grace_days, local_only \
          FROM org_settings WHERE id",
     )
-    .fetch_one(pool)
-    .await?)
+    .fetch_one(&state.pool)
+    .await?;
+    row.local_only_forced = crate::local_only::forced(state);
+    row.local_only = row.local_only || state.local_only_forced;
+    Ok(row)
 }
 
 #[derive(Debug, Deserialize)]
@@ -161,6 +168,8 @@ pub struct OrgSettingsUpdate {
     pub mode: String,
     pub reminder_at_pct: i32,
     pub grace_days: i32,
+    #[serde(default)]
+    pub local_only: bool,
 }
 
 /// `PUT /admin/org-settings` (admin session).
@@ -188,17 +197,41 @@ pub async fn put_org_settings(
     if body.grace_days < 0 {
         return Err(AppError::BadRequest("grace days cannot be negative".into()));
     }
+    if state.local_only_forced && !body.local_only {
+        return Err(AppError::BadRequest(
+            "local-only mode is fixed by the server configuration".into(),
+        ));
+    }
+    let was_local_only = crate::local_only::enabled(&state).await;
     let row: OrgSettingsRow = sqlx::query_as(
         "UPDATE org_settings SET monthly_allowance_cents = $1, mode = $2, \
-             reminder_at_pct = $3, grace_days = $4, updated_at = now() \
-         WHERE id RETURNING monthly_allowance_cents, mode, reminder_at_pct, grace_days",
+             reminder_at_pct = $3, grace_days = $4, local_only = $5, updated_at = now() \
+         WHERE id RETURNING monthly_allowance_cents, mode, reminder_at_pct, grace_days, local_only",
     )
     .bind(body.monthly_allowance_cents)
     .bind(&body.mode)
     .bind(body.reminder_at_pct)
     .bind(body.grace_days)
+    .bind(body.local_only)
     .fetch_one(&state.pool)
     .await?;
+
+    if body.local_only && !was_local_only {
+        // Turning local-only on turns every backup provider off: remove the
+        // deployments this instance owns and drop them from person keys.
+        crate::local_only::enforce(&state).await?;
+    } else if was_local_only && !body.local_only {
+        // Back to normal: recreate enabled provider deployments the sync
+        // removed. Best effort; the five-minute self-check retries.
+        if let Err(error) = crate::overflow::ensure_models(&state).await {
+            tracing::warn!(%error, "re-enabling backup providers failed");
+        }
+        crate::overflow::sync_key_models(&state).await;
+    }
+
+    let mut row = row;
+    row.local_only_forced = state.local_only_forced;
+    row.local_only = row.local_only || state.local_only_forced;
     Ok(Json(row))
 }
 

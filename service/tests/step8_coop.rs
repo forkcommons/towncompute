@@ -121,6 +121,7 @@ async fn init() -> TestEnv {
         http: reqwest::Client::new(),
         litellm_base_url: litellm_base.clone(),
         app_token: APP_TOKEN.into(),
+        local_only_forced: false,
         litellm_prefix: prefix.clone(),
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

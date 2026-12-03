@@ -49,7 +49,7 @@ test('backup_provider_add_edit_with_paste: defaults, paste, save, reload, keep v
 
   // Paste a fake key with a real paste event (not typing).
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
-    origin: 'http://127.0.0.1:5174',
+    origin: new URL(page.url()).origin,
   })
   await page.evaluate((key) => navigator.clipboard.writeText(key), FAKE_KEY)
   await page.getByTestId('provider-key').click()

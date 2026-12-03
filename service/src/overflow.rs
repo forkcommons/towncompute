@@ -116,6 +116,9 @@ pub async fn enabled_providers(pool: &PgPool) -> Result<Vec<ProviderRow>, sqlx::
 /// The LiteLLM model names an enabled fallback may use, with the instance
 /// prefix applied.
 pub async fn enabled_model_names(state: &AppState) -> Vec<String> {
+    if crate::local_only::enabled(state).await {
+        return Vec::new();
+    }
     enabled_providers(&state.pool)
         .await
         .map(|rows| {
@@ -307,6 +310,10 @@ pub async fn sync_row(state: &AppState, row: &ProviderRow) -> Result<(), Litellm
 /// Runs at startup and every five minutes. A re-created deployment is logged at
 /// WARN because it means something outside the service removed it.
 pub async fn ensure_models(state: &AppState) -> Result<(), LitellmError> {
+    if crate::local_only::enabled(state).await {
+        // Local-only mode keeps backup deployments removed.
+        return Ok(());
+    }
     let rows = enabled_providers(&state.pool).await.unwrap_or_default();
     if rows.is_empty() {
         return Ok(());
@@ -345,7 +352,12 @@ pub async fn ensure_models(state: &AppState) -> Result<(), LitellmError> {
 /// Add enabled overflow names to every active person key and remove names that
 /// are no longer enabled. Best effort: a failure is logged, never returned.
 pub async fn sync_key_models(state: &AppState) {
-    let enabled: Vec<String> = enabled_model_names(state).await;
+    // Local-only mode leaves no backup models on any key.
+    let enabled: Vec<String> = if crate::local_only::enabled(state).await {
+        Vec::new()
+    } else {
+        enabled_model_names(state).await
+    };
     type SealedKey = (Vec<u8>, Vec<u8>);
     let rows: Result<Vec<SealedKey>, sqlx::Error> =
         sqlx::query_as("SELECT ciphertext, nonce FROM encrypted_keys WHERE revoked_at IS NULL")
@@ -412,6 +424,11 @@ pub async fn create(
     staff: StaffSession,
     Json(body): Json<ProviderInput>,
 ) -> Result<(StatusCode, Json<ProviderResponse>), AppError> {
+    if crate::local_only::enabled(&state).await {
+        return Err(AppError::BadRequest(
+            "Backup providers are off in local-only mode.".into(),
+        ));
+    }
     let input = clean(body.clone())?;
     let new_key = body
         .api_key
@@ -502,6 +519,11 @@ pub async fn update(
     Path(id): Path<Uuid>,
     Json(body): Json<ProviderInput>,
 ) -> Result<Json<ProviderResponse>, AppError> {
+    if crate::local_only::enabled(&state).await {
+        return Err(AppError::BadRequest(
+            "Backup providers are off in local-only mode.".into(),
+        ));
+    }
     let current = load_one(&state.pool, id)
         .await?
         .ok_or(AppError::ProviderNotFound)?;

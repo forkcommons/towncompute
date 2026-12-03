@@ -43,6 +43,9 @@ export interface OrgSettings {
   mode: 'report_only' | 'enforce'
   reminder_at_pct: number
   grace_days: number
+  local_only: boolean
+  /** Fixed on by the server (TOWNCOMPUTE_LOCAL_ONLY=1); the switch is read-only. */
+  local_only_forced: boolean
 }
 
 export interface UsageRow {

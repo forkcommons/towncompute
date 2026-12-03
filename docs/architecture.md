@@ -434,6 +434,15 @@ Each provider is registered under `overflow-<8 hex>`. The migrated co-op row kep
 `coop-overflow`. The service deletes the deployment when a provider is disabled
 or removed, and prunes its name from every active person key.
 
+### Local-only mode
+
+`org_settings.local_only` (or `TOWNCOMPUTE_LOCAL_ONLY=1`, which pins it on)
+makes the injector add `X-Lucid-Local-Only: 1` to every request as LiteLLM's
+per-request `extra_headers`, add no fallbacks, refuse non-`lucid-*` models with
+HTTP 403, and remove the backup deployments the service owns from the gateway.
+Usage rows then record `served_by = 'lucid'` and `x_lucid_routed_via = 'local'`.
+Nothing the service or LiteLLM sends during a chat leaves the machine.
+
 ## 7. Deployment view
 
 ### Today: one machine
@@ -508,8 +517,8 @@ Trust boundaries:
 - **LiteLLM to backup providers:** the provider's key, over the network.
 
 A backup provider sees the prompt in plain text. So does a LUCID peer that serves
-a request. Use the local-only path for material that must not leave trusted
-hardware; that install mode is not built yet.
+a request. For material that must not leave the machine, turn on local-only mode:
+it sends no fallbacks and marks every request so LUCID stays local.
 
 ## 9. Failure modes
 
@@ -556,7 +565,6 @@ The design follows the plan in
 | --- | --- |
 | Guest invite redemption | Only creation and listing exist. No redeem endpoint or page. |
 | Daily metrics and energy estimates | `daily_metrics` table exists; no writer in this branch. The step-10 work is not merged here. |
-| A local-only install | Plan step 11: force local-only routing and disable overflow. Not built. |
 | Installers for Windows, macOS and Linux | Plan step 12. Not built. |
 | Member sign-in for the chat page | Library-card and member accounts on the chat page are planned, not built. |
 | A member-facing dashboard | Members use the chat page only. |

@@ -43,7 +43,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         litellm_base_url: config.litellm_base_url.clone(),
         app_token: config.app_token.clone(),
         litellm_prefix: config.litellm_prefix.clone(),
+        local_only_forced: config.local_only_forced,
     };
+
+    // Local-only mode removes the backup deployments this instance owns.
+    if towncompute_service::local_only::enabled(&state).await {
+        if let Err(error) = towncompute_service::local_only::enforce(&state).await {
+            tracing::warn!(%error, "local-only startup sync failed");
+        }
+    }
 
     // Self-check: re-create enabled provider deployments that went missing, at
     // startup and every five minutes. The gateway may start after the service,
