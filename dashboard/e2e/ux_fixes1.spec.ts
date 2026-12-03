@@ -38,7 +38,7 @@ test('people: admins read as Admin and a resident can be added and given a key',
 
   const resident = rowWith(page, 'rita@example.test')
   await expect(resident).toBeVisible()
-  await expect(resident.locator('td').nth(2)).toHaveText('Resident')
+  await expect(resident.locator('td').nth(2)).toHaveText('Member')
   await expect(resident).toContainText('No key')
   await expect(resident.getByRole('button', { name: 'Make key' })).toBeVisible()
 

@@ -11,7 +11,7 @@ function roleLabel(person: Person): string {
   if (person.role === 'staff') {
     return person.staff_role === 'admin' ? 'Admin' : 'Staff'
   }
-  if (person.role === 'patron') return 'Resident'
+  if (person.role === 'patron') return 'Member'
   return 'Guest'
 }
 
@@ -93,8 +93,8 @@ function AddPersonDrawer({
           ) : null}
         </div>
         <p className="muted small">
-          This adds a resident. They do not sign in to the dashboard; you can
-          make them a chat key once they are listed.
+          This adds a member. Members do not sign in here; they use the chat
+          page. You can make them a chat key once they are listed.
         </p>
         {error ? <p className="form-error">{error}</p> : null}
       </form>
