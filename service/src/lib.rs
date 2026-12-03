@@ -1,5 +1,6 @@
 //! TownCompute service library: router, state, handlers, LiteLLM client, crypto.
 
+pub mod allowance;
 pub mod auth;
 pub mod crypto;
 pub mod litellm;
@@ -44,6 +45,7 @@ pub fn build_app(state: AppState) -> Router {
         .route("/auth/me", get(me))
         .route("/admin/accounts/{id}/key", post(create_account_key))
         .route("/admin/people/{id}/key", post(create_person_key))
+        .route("/admin/accounts/{id}/topup", post(topup_account))
         .route("/v1/chat/completions", post(injector_chat))
         .route("/v1/models", get(injector_models))
         .with_state(state)
@@ -120,6 +122,8 @@ pub enum AppError {
     Litellm(#[from] litellm::LitellmError),
     #[error("crypto error: {0}")]
     Crypto(#[from] crypto::CryptoError),
+    #[error("allowance error: {0}")]
+    Allowance(#[from] allowance::AllowanceError),
     #[error("database error: {0}")]
     Database(#[from] sqlx::Error),
 }
@@ -129,9 +133,14 @@ impl IntoResponse for AppError {
         let status = match &self {
             AppError::AccountNotFound | AppError::PersonNotFound => StatusCode::NOT_FOUND,
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
-            AppError::Litellm(_) | AppError::Crypto(_) | AppError::Database(_) => {
-                StatusCode::INTERNAL_SERVER_ERROR
+            AppError::Allowance(allowance::AllowanceError::AccountNotFound) => {
+                StatusCode::NOT_FOUND
             }
+            AppError::Allowance(allowance::AllowanceError::BadTopup(_)) => StatusCode::BAD_REQUEST,
+            AppError::Allowance(_)
+            | AppError::Litellm(_)
+            | AppError::Crypto(_)
+            | AppError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (status, Json(json!({ "error": self.to_string() }))).into_response()
     }
@@ -332,6 +341,61 @@ async fn create_person_key(
     }))
 }
 
+/// Decrypt the active LiteLLM key issued for an account, if there is one.
+async fn account_key(state: &AppState, account_id: Uuid) -> Option<String> {
+    let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT ciphertext, nonce FROM encrypted_keys \
+         WHERE account_id = $1 AND revoked_at IS NULL \
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(account_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()?;
+    let (ciphertext, nonce) = row?;
+    let plaintext = state.crypto.decrypt(&ciphertext, &nonce).ok()?;
+    String::from_utf8(plaintext).ok()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TopupRequest {
+    pub amount_cents: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TopupResponse {
+    pub account_id: Uuid,
+    pub balance_cents: i64,
+    pub grace_cleared: bool,
+    pub allowed: bool,
+}
+
+/// `POST /admin/accounts/:id/topup` (staff session): add credit to an account.
+async fn topup_account(
+    State(state): State<AppState>,
+    _staff: StaffSession,
+    Path(account_id): Path<Uuid>,
+    Json(body): Json<TopupRequest>,
+) -> Result<Json<TopupResponse>, AppError> {
+    let key = account_key(&state, account_id).await;
+    let source = allowance::LitellmSpendSource::new(state.litellm.clone());
+    let decision = allowance::record_topup(
+        &state.pool,
+        &source,
+        account_id,
+        body.amount_cents,
+        key.as_deref(),
+        chrono::Utc::now().fixed_offset(),
+    )
+    .await?;
+    Ok(Json(TopupResponse {
+        account_id,
+        balance_cents: decision.balance_cents,
+        grace_cleared: decision.grace_cleared,
+        allowed: decision.allowed,
+    }))
+}
+
 const USER_HEADER: &str = "x-towncompute-user";
 
 fn app_token_ok(headers: &HeaderMap, expected: &str) -> bool {
@@ -351,8 +415,13 @@ fn error_response(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
+struct PersonKey {
+    account_id: Uuid,
+    key: String,
+}
+
 /// Decrypt the caller's active LiteLLM key, or produce the refusal response.
-async fn person_key(state: &AppState, headers: &HeaderMap) -> Result<String, Response> {
+async fn person_key(state: &AppState, headers: &HeaderMap) -> Result<PersonKey, Response> {
     let Some(email) = headers
         .get(USER_HEADER)
         .and_then(|value| value.to_str().ok())
@@ -375,8 +444,8 @@ async fn person_key(state: &AppState, headers: &HeaderMap) -> Result<String, Res
         return Err(error_response(StatusCode::FORBIDDEN, "unknown user"));
     };
 
-    let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as(
-        "SELECT ciphertext, nonce FROM encrypted_keys \
+    let row: Option<(Uuid, Vec<u8>, Vec<u8>)> = sqlx::query_as(
+        "SELECT account_id, ciphertext, nonce FROM encrypted_keys \
          WHERE person_id = $1 AND revoked_at IS NULL \
          ORDER BY created_at DESC LIMIT 1",
     )
@@ -384,7 +453,7 @@ async fn person_key(state: &AppState, headers: &HeaderMap) -> Result<String, Res
     .fetch_optional(&state.pool)
     .await
     .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "database error"))?;
-    let Some((ciphertext, nonce)) = row else {
+    let Some((account_id, ciphertext, nonce)) = row else {
         return Err(error_response(StatusCode::FORBIDDEN, "user has no key"));
     };
 
@@ -392,8 +461,9 @@ async fn person_key(state: &AppState, headers: &HeaderMap) -> Result<String, Res
         .crypto
         .decrypt(&ciphertext, &nonce)
         .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "key decrypt failed"))?;
-    String::from_utf8(plaintext)
-        .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "key is not text"))
+    let key = String::from_utf8(plaintext)
+        .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "key is not text"))?;
+    Ok(PersonKey { account_id, key })
 }
 
 /// Copy the upstream response back, streaming its body unchanged.
@@ -423,10 +493,31 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
     if !app_token_ok(&headers, &state.app_token) {
         return error_response(StatusCode::UNAUTHORIZED, "bad app token");
     }
-    let key = match person_key(&state, &headers).await {
-        Ok(key) => key,
+    let person = match person_key(&state, &headers).await {
+        Ok(person) => person,
         Err(response) => return response,
     };
+
+    // Allowance check before anything is forwarded.
+    let source = allowance::LitellmSpendSource::new(state.litellm.clone());
+    let decision = match allowance::evaluate_account(
+        &state.pool,
+        &source,
+        person.account_id,
+        Some(&person.key),
+        chrono::Utc::now().fixed_offset(),
+    )
+    .await
+    {
+        Ok(decision) => decision,
+        Err(error) => {
+            tracing::error!(%error, "allowance check failed");
+            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "allowance check failed");
+        }
+    };
+    if !decision.allowed {
+        return error_response(StatusCode::PAYMENT_REQUIRED, &decision.reason);
+    }
 
     let upstream = state
         .http
@@ -434,7 +525,7 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
             "{}/v1/chat/completions",
             state.litellm_base_url.trim_end_matches('/')
         ))
-        .bearer_auth(key)
+        .bearer_auth(person.key)
         .header(header::CONTENT_TYPE, "application/json")
         .body(body)
         .send()
@@ -450,8 +541,8 @@ async fn injector_models(State(state): State<AppState>, headers: HeaderMap) -> R
     if !app_token_ok(&headers, &state.app_token) {
         return error_response(StatusCode::UNAUTHORIZED, "bad app token");
     }
-    let key = match person_key(&state, &headers).await {
-        Ok(key) => key,
+    let person = match person_key(&state, &headers).await {
+        Ok(person) => person,
         Err(response) => return response,
     };
 
@@ -461,7 +552,7 @@ async fn injector_models(State(state): State<AppState>, headers: HeaderMap) -> R
             "{}/v1/models",
             state.litellm_base_url.trim_end_matches('/')
         ))
-        .bearer_auth(key)
+        .bearer_auth(person.key)
         .send()
         .await;
     match upstream {

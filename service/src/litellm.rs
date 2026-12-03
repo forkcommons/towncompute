@@ -42,6 +42,8 @@ pub struct KeyInfo {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub info: Option<Box<KeyInfo>>,
 }
 
@@ -58,6 +60,12 @@ impl KeyInfo {
     pub fn max_budget(&self) -> Option<f64> {
         self.max_budget
             .or_else(|| self.info.as_ref().and_then(|i| i.max_budget()))
+    }
+
+    /// Spend so far, from either the top level or the nested `info` object.
+    pub fn spend(&self) -> Option<f64> {
+        self.spend
+            .or_else(|| self.info.as_ref().and_then(|i| i.spend()))
     }
 
     pub fn budget_duration(&self) -> Option<&str> {
