@@ -31,24 +31,38 @@ export interface UsageRow {
   created_at: string
 }
 
-export interface CoopSettings {
+export type OverflowKind =
+  | 'coop'
+  | 'ollama'
+  | 'openai_compatible'
+  | 'azure_openai'
+
+export interface OverflowProvider {
+  id: string
+  kind: OverflowKind
+  label: string
   base_url: string
   model: string
+  api_version: string | null
   enabled: boolean
+  priority: number
   key_set: boolean
   key_last4: string | null
-  models: string[]
+  litellm_model_name: string
   updated_at: string | null
 }
 
-export interface CoopUpdate {
+export interface OverflowInput {
+  kind: OverflowKind
+  label: string
   base_url: string
   model: string
+  api_version?: string
   enabled: boolean
   api_key?: string
 }
 
-export interface CoopTestResult {
+export interface OverflowTestResult {
   ok: boolean
   status?: number
   model_count?: number

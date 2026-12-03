@@ -1,11 +1,11 @@
 import type {
   AllowanceRow,
-  CoopSettings,
-  CoopTestResult,
-  CoopUpdate,
   CreatedGuest,
   GuestRow,
   Me,
+  OverflowInput,
+  OverflowProvider,
+  OverflowTestResult,
   Person,
   UsageRow,
 } from './types'
@@ -94,14 +94,31 @@ export const api = {
       body: JSON.stringify({ amount_cents: amountCents }),
     }),
 
-  coopSettings: () => request<CoopSettings>('/admin/settings/coop'),
+  overflowProviders: () => request<OverflowProvider[]>('/admin/overflow'),
 
-  saveCoopSettings: (update: CoopUpdate) =>
-    request<CoopSettings>('/admin/settings/coop', {
-      method: 'PUT',
-      body: JSON.stringify(update),
+  createOverflowProvider: (input: OverflowInput) =>
+    request<OverflowProvider>('/admin/overflow', {
+      method: 'POST',
+      body: JSON.stringify(input),
     }),
 
-  testCoop: () =>
-    request<CoopTestResult>('/admin/settings/coop/test', { method: 'POST' }),
+  updateOverflowProvider: (id: string, input: OverflowInput) =>
+    request<OverflowProvider>(`/admin/overflow/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+
+  deleteOverflowProvider: (id: string) =>
+    request<void>(`/admin/overflow/${id}`, { method: 'DELETE' }),
+
+  orderOverflowProviders: (ids: string[]) =>
+    request<OverflowProvider[]>('/admin/overflow/order', {
+      method: 'PUT',
+      body: JSON.stringify({ ids }),
+    }),
+
+  testOverflowProvider: (id: string) =>
+    request<OverflowTestResult>(`/admin/overflow/${id}/test`, {
+      method: 'POST',
+    }),
 }

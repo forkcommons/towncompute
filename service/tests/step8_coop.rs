@@ -458,7 +458,8 @@ async fn key_is_stored_encrypted() {
     assert_eq!(status, 200, "save settings");
 
     let (ciphertext, nonce, last4): (Vec<u8>, Vec<u8>, Option<String>) = sqlx::query_as(
-        "SELECT key_ciphertext, key_nonce, key_last4 FROM provider_settings WHERE name = 'coop'",
+        "SELECT key_ciphertext, key_nonce, key_last4 FROM overflow_providers \
+         WHERE kind = 'coop'",
     )
     .fetch_one(&pool)
     .await
@@ -661,8 +662,8 @@ async fn fallback_goes_to_coop_when_lucid_down() {
     assert!(text.contains("from coop"), "the co-op answered: {text}");
     assert_eq!(
         served_by(&pool, account_id).await.as_deref(),
-        Some("coop"),
-        "the usage row says the co-op served it"
+        Some("Inference Co-op"),
+        "the usage row names the co-op provider"
     );
 
     delete_key(env, &key).await;

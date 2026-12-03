@@ -5,6 +5,7 @@ pub mod allowance;
 pub mod auth;
 pub mod crypto;
 pub mod litellm;
+pub mod overflow;
 pub mod settings;
 
 use axum::body::{Body, Bytes};
@@ -55,6 +56,17 @@ pub fn build_app(state: AppState) -> Router {
             "/admin/guests",
             get(admin::list_guests).post(admin::create_guest),
         )
+        .route(
+            "/admin/overflow",
+            get(overflow::list).post(overflow::create),
+        )
+        .route(
+            "/admin/overflow/{id}",
+            axum::routing::put(overflow::update).delete(overflow::delete),
+        )
+        .route("/admin/overflow/{id}/test", post(overflow::test))
+        .route("/admin/overflow/order", axum::routing::put(overflow::order))
+        // Step 8 routes kept as a co-op-only adapter over the overflow list.
         .route(
             "/admin/settings/coop",
             get(settings::get_coop).put(settings::put_coop),
@@ -130,6 +142,8 @@ pub enum AppError {
     AccountNotFound,
     #[error("person not found")]
     PersonNotFound,
+    #[error("overflow provider not found")]
+    ProviderNotFound,
     #[error("invalid request: {0}")]
     BadRequest(String),
     #[error("LiteLLM error: {0}")]
@@ -145,7 +159,9 @@ pub enum AppError {
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let status = match &self {
-            AppError::AccountNotFound | AppError::PersonNotFound => StatusCode::NOT_FOUND,
+            AppError::AccountNotFound | AppError::PersonNotFound | AppError::ProviderNotFound => {
+                StatusCode::NOT_FOUND
+            }
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
             AppError::Allowance(allowance::AllowanceError::AccountNotFound) => {
                 StatusCode::NOT_FOUND
@@ -210,10 +226,10 @@ async fn create_account_key(
     let mut models = body
         .models
         .unwrap_or_else(|| vec![state.default_model.clone()]);
-    if settings::coop_enabled(&state.pool).await
-        && !models.iter().any(|m| m == settings::COOP_MODEL_NAME)
-    {
-        models.push(settings::COOP_MODEL_NAME.to_string());
+    for name in overflow::enabled_model_names(&state.pool).await {
+        if !models.contains(&name) {
+            models.push(name);
+        }
     }
     let budget_duration = body.budget_duration.unwrap_or_else(|| "30d".into());
     let key_alias = body.key_alias.unwrap_or_else(|| format!("tc-{account_id}"));
@@ -313,8 +329,10 @@ async fn create_person_key(
         };
 
     let mut models = vec![state.default_model.clone()];
-    if settings::coop_enabled(&state.pool).await {
-        models.push(settings::COOP_MODEL_NAME.to_string());
+    for name in overflow::enabled_model_names(&state.pool).await {
+        if !models.contains(&name) {
+            models.push(name);
+        }
     }
     let key_alias = body
         .key_alias
@@ -658,30 +676,11 @@ fn facts_from_stream(body: &[u8], drop_usage_chunk: bool) -> (Vec<u8>, ResponseF
     (out.into_bytes(), facts)
 }
 
-/// Which provider answered: `coop` when LiteLLM fell back to the co-op
-/// deployment, else `lucid`.
-fn served_by_value(headers: &HeaderMap, coop: Option<&settings::CoopSettingsRow>) -> &'static str {
-    let Some(coop) = coop.filter(|row| row.enabled) else {
-        return "lucid";
-    };
-    let attempted = response_header(headers, "x-litellm-attempted-fallbacks")
-        .and_then(|value| value.parse::<i64>().ok())
-        .unwrap_or(0);
-    let api_base_is_coop = response_header(headers, "x-litellm-model-api-base")
-        .map(|base| base.trim_end_matches('/') == coop.base_url.trim_end_matches('/'))
-        .unwrap_or(false);
-    if attempted > 0 || api_base_is_coop {
-        "coop"
-    } else {
-        "lucid"
-    }
-}
-
 fn build_receipt(
     headers: &HeaderMap,
     facts: ResponseFacts,
     request_model: Option<&str>,
-    coop: Option<&settings::CoopSettingsRow>,
+    providers: &[overflow::ProviderRow],
 ) -> ReceiptValues {
     let spend_cents = response_header(headers, "x-litellm-response-cost")
         .and_then(|value| value.trim_start_matches('$').parse::<f64>().ok())
@@ -706,7 +705,7 @@ fn build_receipt(
         trust_label: response_header(headers, "x-lucid-trust-label"),
         receipt_verified: response_header(headers, "x-lucid-receipt-verified"),
         phase_receipt: response_header(headers, "x-phase-receipt"),
-        served_by: Some(served_by_value(headers, coop).to_string()),
+        served_by: Some(overflow::served_by(headers, providers)),
     }
 }
 
@@ -770,9 +769,10 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
         return error_response(StatusCode::PAYMENT_REQUIRED, &decision.reason);
     }
 
-    // Overflow to the Inference Co-op when staff enabled it.
-    let coop = settings::load(&state.pool).await.ok();
-    let coop_enabled = coop.as_ref().map(|row| row.enabled).unwrap_or(false);
+    // Overflow providers, in fallback order.
+    let providers = overflow::enabled_providers(&state.pool)
+        .await
+        .unwrap_or_default();
 
     // Inspect the request: is it a stream, and did the caller ask for usage?
     let mut request: Option<Value> = serde_json::from_slice(&body).ok();
@@ -798,13 +798,13 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
             object.insert("stream_options".into(), json!({ "include_usage": true }));
             changed = true;
         }
-        if coop_enabled {
-            // Request-level fallback: any model group falls back to the
-            // server-owned `coop-overflow` deployment.
-            object.insert(
-                "fallbacks".into(),
-                json!([{ "*": [settings::COOP_MODEL_NAME] }]),
-            );
+        if !providers.is_empty() {
+            // Request-level fallback through the enabled providers in order.
+            let names: Vec<&str> = providers
+                .iter()
+                .map(|provider| provider.litellm_model_name.as_str())
+                .collect();
+            object.insert("fallbacks".into(), json!([{ "*": names }]));
             changed = true;
         }
     }
@@ -852,7 +852,7 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
         &upstream_headers,
         facts,
         request_model.as_deref(),
-        coop.as_ref(),
+        &providers,
     );
     save_receipt(&state.pool, person.account_id, &receipt).await;
 
