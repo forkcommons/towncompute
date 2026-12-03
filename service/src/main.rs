@@ -42,7 +42,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         http: reqwest::Client::new(),
         litellm_base_url: config.litellm_base_url.clone(),
         app_token: config.app_token.clone(),
+        litellm_prefix: config.litellm_prefix.clone(),
     };
+
+    // Self-check: re-create enabled provider deployments that went missing, at
+    // startup and every five minutes. The gateway may start after the service,
+    // so a failure is logged and retried rather than fatal.
+    let sync_state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            if let Err(error) = towncompute_service::overflow::ensure_models(&sync_state).await {
+                tracing::warn!(%error, "gateway model self-check failed");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+        }
+    });
 
     // Daily metrics and guest expiry at 00:05 local, checked every five minutes.
     let scheduler_state = state.clone();

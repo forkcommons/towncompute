@@ -96,9 +96,11 @@ the member's key.
 
 ## Setting up each part
 
-The developer machine keeps the gateway scripts and config beside the repo at
-`C:\dev\towncompute-gateway`. Paths below are the ones that setup used; adjust
-them for your machine.
+The gateway scripts and an example config live in `deploy/dev/`. Copy
+`deploy/dev/litellm.yaml.example` to `<gateway root>\litellm.yaml`. Both scripts
+take `-Root`, which defaults to the beside-the-repo copy the first developer
+setup used. Paths below are the ones that setup used; adjust them for your
+machine.
 
 ### 1. Postgres
 
@@ -152,7 +154,7 @@ Run the gateway:
 
 ```powershell
 $env:PYTHONIOENCODING = 'utf-8'
-litellm --config C:\dev\towncompute-gateway\litellm.yaml --host 127.0.0.1 --port 4100
+litellm --config <gateway root>\litellm.yaml --host 127.0.0.1 --port 4100
 ```
 
 The config defines `lucid-phi4-mini` pointed at `http://127.0.0.1:11435/v1`,
@@ -168,7 +170,7 @@ The service start script runs it as:
 
 ```powershell
 lucidd.exe --mode worker --worker llama-cpp `
-  --identity-path C:\dev\towncompute-gateway\lucid\identity.key `
+  --identity-path <gateway root>\lucid\identity.key `
   --llama-server-binary C:\dev\lucid-runtime\llama-server.exe `
   --model-dir C:\dev\lucid-models `
   --listen-address /ip4/127.0.0.1/tcp/4002 `
@@ -228,13 +230,13 @@ setup used port 3091 because 3090 was already taken.
 ### 7. Start and stop the stack
 
 ```powershell
-C:\dev\towncompute-gateway\start-gateway.ps1
-C:\dev\towncompute-gateway\stop-gateway.ps1 -KeepPostgres
+.\deploy\dev\start-gateway.ps1
+.\deploy\dev\stop-gateway.ps1 -KeepPostgres
 ```
 
 The start script is idempotent: a port already listening is left alone. It
-records PIDs under `C:\dev\towncompute-gateway\run`. The stop script also stops
-LUCID's child `llama-server`, which otherwise keeps the port bound.
+records PIDs under `<gateway root>\run`. The stop script also stops LUCID's
+child `llama-server`, which otherwise keeps the port bound.
 
 **Redirect the start script's output to a file; do not pipe it.** LiteLLM prints
 a Unicode banner, and the script sets `PYTHONIOENCODING=utf-8` and `PYTHONUTF8=1`

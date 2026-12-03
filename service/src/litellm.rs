@@ -13,6 +13,30 @@ pub enum LitellmError {
     MissingKey,
 }
 
+impl LitellmError {
+    /// True when the gateway could not be reached at all (connection refused,
+    /// DNS failure, timeout). Callers show the friendly "not reachable" message
+    /// for these and keep the technical detail in the server log.
+    pub fn is_unreachable(&self) -> bool {
+        match self {
+            LitellmError::Http(error) => error.is_connect() || error.is_timeout(),
+            _ => false,
+        }
+    }
+}
+
+/// Prefix a LiteLLM model name or key alias with an instance namespace.
+///
+/// An empty prefix (the default) leaves the name unchanged. The prefix is not
+/// applied twice when the name already carries it.
+pub fn with_prefix(prefix: &str, base: &str) -> String {
+    if prefix.is_empty() || base.starts_with(prefix) {
+        base.to_string()
+    } else {
+        format!("{prefix}{base}")
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct GenerateKeyRequest {
     pub models: Vec<String>,

@@ -40,6 +40,18 @@ pub struct AppState {
     pub litellm_base_url: String,
     /// App token that callers present to the key injector.
     pub app_token: String,
+    /// Namespace for every LiteLLM model name and key alias this instance
+    /// creates (`TOWNCOMPUTE_LITELLM_PREFIX`, empty by default). Tests set a
+    /// unique prefix so they can never touch a real model in a shared gateway.
+    pub litellm_prefix: String,
+}
+
+impl AppState {
+    /// The LiteLLM name (model or key alias) for a base name, with this
+    /// instance's prefix applied.
+    pub fn litellm_name(&self, base: &str) -> String {
+        litellm::with_prefix(&self.litellm_prefix, base)
+    }
 }
 
 /// Build the HTTP router.
@@ -186,8 +198,35 @@ pub enum AppError {
     Database(#[from] sqlx::Error),
 }
 
+/// A short random id shown to the caller so a staff member can find the
+/// matching server log line without the raw upstream text reaching the page.
+fn reference_id() -> String {
+    Uuid::new_v4().simple().to_string()[..8].to_string()
+}
+
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        // A LiteLLM failure must never show its raw text to a member, guest or
+        // staff member: the detail goes to the log, the caller gets a friendly
+        // message (and a reference id for anything but "not reachable").
+        if let AppError::Litellm(error) = &self {
+            if error.is_unreachable() {
+                tracing::error!(%error, "LiteLLM gateway is not reachable");
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "The AI service is not reachable right now. Please try again in a few minutes.",
+                )
+                    .into_response();
+            }
+            let reference = reference_id();
+            tracing::error!(%error, %reference, "LiteLLM request failed");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Something went wrong talking to the AI service. Reference {reference}."),
+            )
+                .into_response();
+        }
+
         let status = match &self {
             AppError::AccountNotFound | AppError::PersonNotFound | AppError::ProviderNotFound => {
                 StatusCode::NOT_FOUND
@@ -258,13 +297,14 @@ async fn create_account_key(
     let mut models = body
         .models
         .unwrap_or_else(|| vec![state.default_model.clone()]);
-    for name in overflow::enabled_model_names(&state.pool).await {
+    for name in overflow::enabled_model_names(&state).await {
         if !models.contains(&name) {
             models.push(name);
         }
     }
     let budget_duration = body.budget_duration.unwrap_or_else(|| "30d".into());
-    let key_alias = body.key_alias.unwrap_or_else(|| format!("tc-{account_id}"));
+    let key_alias =
+        state.litellm_name(&body.key_alias.unwrap_or_else(|| format!("tc-{account_id}")));
     let metadata = body.metadata.unwrap_or_else(|| json!({}));
 
     let request = GenerateKeyRequest {
@@ -362,14 +402,16 @@ async fn create_person_key(
         };
 
     let mut models = vec![state.default_model.clone()];
-    for name in overflow::enabled_model_names(&state.pool).await {
+    for name in overflow::enabled_model_names(&state).await {
         if !models.contains(&name) {
             models.push(name);
         }
     }
-    let key_alias = body
-        .key_alias
-        .unwrap_or_else(|| format!("tc-person-{person_id}"));
+    let key_alias = state.litellm_name(
+        &body
+            .key_alias
+            .unwrap_or_else(|| format!("tc-person-{person_id}")),
+    );
     let request = GenerateKeyRequest {
         models: models.clone(),
         max_budget,
@@ -890,9 +932,9 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
         }
         if !providers.is_empty() {
             // Request-level fallback through the enabled providers in order.
-            let names: Vec<&str> = providers
+            let names: Vec<String> = providers
                 .iter()
-                .map(|provider| provider.litellm_model_name.as_str())
+                .map(|provider| state.litellm_name(&provider.litellm_model_name))
                 .collect();
             object.insert("fallbacks".into(), json!([{ "*": names }]));
             changed = true;
@@ -920,7 +962,13 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
         .await;
     let upstream = match upstream {
         Ok(response) => response,
-        Err(_) => return error_response(StatusCode::BAD_GATEWAY, "LiteLLM request failed"),
+        Err(error) => {
+            tracing::error!(%error, "LiteLLM request failed");
+            return error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The AI service is not reachable right now. Please try again in a few minutes.",
+            );
+        }
     };
     let status =
         StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
@@ -929,9 +977,28 @@ async fn injector_chat(State(state): State<AppState>, headers: HeaderMap, body: 
         Ok(bytes) => bytes,
         Err(error) => {
             tracing::error!(%error, "reading LiteLLM response failed");
-            return error_response(StatusCode::BAD_GATEWAY, "LiteLLM response failed");
+            return error_response(
+                StatusCode::BAD_GATEWAY,
+                "The AI service returned an error. Please try again.",
+            );
         }
     };
+
+    // Never pass a raw upstream error body through to the chat page.
+    if !status.is_success() {
+        let reference = reference_id();
+        tracing::error!(
+            status = status.as_u16(),
+            %reference,
+            body = %String::from_utf8_lossy(&upstream_body),
+            "upstream AI error"
+        );
+        return (
+            StatusCode::BAD_GATEWAY,
+            format!("The AI service returned an error. Reference {reference}."),
+        )
+            .into_response();
+    }
 
     let (client_body, facts) = if is_stream {
         facts_from_stream(&upstream_body, !caller_asked_usage)
@@ -1042,8 +1109,30 @@ async fn injector_models(State(state): State<AppState>, headers: HeaderMap) -> R
         .send()
         .await;
     match upstream {
-        Ok(response) => proxy_response(response),
-        Err(_) => error_response(StatusCode::BAD_GATEWAY, "LiteLLM request failed"),
+        Ok(response) if response.status().is_success() => proxy_response(response),
+        Ok(response) => {
+            let status = response.status();
+            let body = response.text().await.unwrap_or_default();
+            let reference = reference_id();
+            tracing::error!(
+                status = status.as_u16(),
+                %reference,
+                %body,
+                "upstream AI models error"
+            );
+            (
+                StatusCode::BAD_GATEWAY,
+                format!("The AI service returned an error. Reference {reference}."),
+            )
+                .into_response()
+        }
+        Err(error) => {
+            tracing::error!(%error, "LiteLLM models request failed");
+            error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The AI service is not reachable right now. Please try again in a few minutes.",
+            )
+        }
     }
 }
 
@@ -1057,6 +1146,9 @@ pub struct Config {
     pub default_model: String,
     pub cookie_secure: bool,
     pub app_token: String,
+    /// `TOWNCOMPUTE_LITELLM_PREFIX`: namespace for LiteLLM names this instance
+    /// creates. Empty by default; tests set a unique prefix.
+    pub litellm_prefix: String,
 }
 
 impl Config {
@@ -1077,6 +1169,7 @@ impl Config {
                 .map(|v| v == "1")
                 .unwrap_or(false),
             app_token: get("TOWNCOMPUTE_APP_TOKEN")?,
+            litellm_prefix: std::env::var("TOWNCOMPUTE_LITELLM_PREFIX").unwrap_or_default(),
         })
     }
 }

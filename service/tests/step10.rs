@@ -59,6 +59,7 @@ fn app_state(pool: PgPool, litellm_base: &str) -> AppState {
         http: reqwest::Client::new(),
         litellm_base_url: litellm_base.to_string(),
         app_token: APP_TOKEN.into(),
+        litellm_prefix: String::new(),
     }
 }
 

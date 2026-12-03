@@ -35,6 +35,8 @@ struct TestEnv {
     db_url: String,
     litellm_base: String,
     master_key: String,
+    /// Unique per run so these tests can never touch a real gateway model.
+    prefix: String,
 }
 
 static ENV: tokio::sync::OnceCell<TestEnv> = tokio::sync::OnceCell::const_new();
@@ -84,6 +86,7 @@ async fn init() -> TestEnv {
     let test_url = env_var("TEST_DATABASE_URL");
     let litellm_base = env_var("LITELLM_BASE_URL");
     let master_key = env_var("LITELLM_MASTER_KEY");
+    let prefix = format!("t{}-", &Uuid::new_v4().simple().to_string()[..8]);
 
     let admin_url = with_database(&test_url, "postgres");
     let mut admin = PgConnection::connect(&admin_url)
@@ -118,6 +121,7 @@ async fn init() -> TestEnv {
         http: reqwest::Client::new(),
         litellm_base_url: litellm_base.clone(),
         app_token: APP_TOKEN.into(),
+        litellm_prefix: prefix.clone(),
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("local addr");
@@ -131,7 +135,13 @@ async fn init() -> TestEnv {
         db_url: test_url,
         litellm_base,
         master_key,
+        prefix,
     }
+}
+
+/// The co-op deployment name this run uses in the gateway.
+fn coop_model(env: &TestEnv) -> String {
+    format!("{}{}", env.prefix, COOP_MODEL_NAME)
 }
 
 async fn seed_staff_session(pool: &PgPool, addr: SocketAddr) -> String {
@@ -238,6 +248,10 @@ async fn disable_coop(addr: SocketAddr, cookie: &str) {
 
 /// `POST /model/new` on the real gateway with the master key.
 async fn admin_add_model(env: &TestEnv, name: &str, api_base: &str) -> String {
+    debug_assert!(
+        name.starts_with(&env.prefix),
+        "test may only create models with its own prefix, got {name}"
+    );
     let response = reqwest::Client::new()
         .post(format!("{}/model/new", env.litellm_base))
         .bearer_auth(&env.master_key)
@@ -262,6 +276,14 @@ async fn admin_add_model(env: &TestEnv, name: &str, api_base: &str) -> String {
 }
 
 async fn admin_delete_model(env: &TestEnv, name: &str) {
+    // Safety: a test may only ever delete a model it namespaced itself.
+    debug_assert!(
+        env.prefix.is_empty() || name.starts_with(&env.prefix),
+        "refusing to delete unprefixed model {name}"
+    );
+    if !env.prefix.is_empty() && !name.starts_with(&env.prefix) {
+        panic!("refusing to delete unprefixed model {name}");
+    }
     let client = reqwest::Client::new();
     let info: serde_json::Value = client
         .get(format!("{}/model/info", env.litellm_base))
@@ -570,7 +592,7 @@ async fn enable_registers_litellm_model() {
     assert_eq!(status, 200, "enable co-op: {body}");
     assert_eq!(body["enabled"], true);
 
-    let model = model_exists(env, COOP_MODEL_NAME)
+    let model = model_exists(env, &coop_model(env))
         .await
         .expect("coop-overflow deployment registered");
     assert_eq!(
@@ -609,11 +631,11 @@ async fn disable_removes_it() {
     )
     .await;
     assert_eq!(status, 200, "enable co-op");
-    assert!(model_exists(env, COOP_MODEL_NAME).await.is_some());
+    assert!(model_exists(env, &coop_model(env)).await.is_some());
 
     disable_coop(env.addr, &cookie).await;
     assert!(
-        model_exists(env, COOP_MODEL_NAME).await.is_none(),
+        model_exists(env, &coop_model(env)).await.is_none(),
         "coop-overflow is deleted when disabled"
     );
 }
@@ -642,9 +664,9 @@ async fn fallback_goes_to_coop_when_lucid_down() {
     assert_eq!(status, 200, "enable co-op with a mock");
 
     // A model group whose upstream is a closed port: the "LUCID down" case.
-    let down = format!("tc-down-{}", Uuid::new_v4());
+    let down = format!("{}tc-down-{}", env.prefix, Uuid::new_v4());
     admin_add_model(env, &down, "http://127.0.0.1:1/v1").await;
-    let key = generate_key(env, &[down.clone(), COOP_MODEL_NAME.to_string()]).await;
+    let key = generate_key(env, &[down.clone(), coop_model(env)]).await;
     let (account_id, email) = seed_patron_with_key(&pool, &key).await;
 
     let response = inject(
@@ -698,7 +720,7 @@ async fn lucid_up_serves_lucid() {
         .mount(&lucid)
         .await;
 
-    let up = format!("tc-up-{}", Uuid::new_v4());
+    let up = format!("{}tc-up-{}", env.prefix, Uuid::new_v4());
     admin_add_model(env, &up, &format!("{}/v1", lucid.uri())).await;
 
     let coop = mock_coop("unused").await;
@@ -715,7 +737,7 @@ async fn lucid_up_serves_lucid() {
     .await;
     assert_eq!(status, 200, "enable co-op");
 
-    let key = generate_key(env, &[up.clone(), COOP_MODEL_NAME.to_string()]).await;
+    let key = generate_key(env, &[up.clone(), coop_model(env)]).await;
     let (account_id, email) = seed_patron_with_key(&pool, &key).await;
 
     let response = inject(

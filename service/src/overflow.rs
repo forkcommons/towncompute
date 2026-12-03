@@ -69,8 +69,10 @@ pub struct ProviderResponse {
     pub updated_at: Option<DateTime<Utc>>,
 }
 
-impl From<ProviderRow> for ProviderResponse {
-    fn from(row: ProviderRow) -> Self {
+impl ProviderResponse {
+    /// The response row, with the instance prefix applied to the LiteLLM name
+    /// so the dashboard and tests see the name the gateway actually uses.
+    pub fn from_row(state: &AppState, row: ProviderRow) -> Self {
         let key_set = row.has_key();
         Self {
             id: row.id,
@@ -83,7 +85,7 @@ impl From<ProviderRow> for ProviderResponse {
             priority: row.priority,
             key_set,
             key_last4: row.key_last4,
-            litellm_model_name: row.litellm_model_name,
+            litellm_model_name: state.litellm_name(&row.litellm_model_name),
             updated_at: row.updated_at,
         }
     }
@@ -111,11 +113,16 @@ pub async fn enabled_providers(pool: &PgPool) -> Result<Vec<ProviderRow>, sqlx::
     .await
 }
 
-/// The LiteLLM model names an enabled fallback may use.
-pub async fn enabled_model_names(pool: &PgPool) -> Vec<String> {
-    enabled_providers(pool)
+/// The LiteLLM model names an enabled fallback may use, with the instance
+/// prefix applied.
+pub async fn enabled_model_names(state: &AppState) -> Vec<String> {
+    enabled_providers(&state.pool)
         .await
-        .map(|rows| rows.into_iter().map(|row| row.litellm_model_name).collect())
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| state.litellm_name(&row.litellm_model_name))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -268,19 +275,22 @@ fn litellm_params(
     params
 }
 
+/// The LiteLLM deployment name for a row, with the instance prefix applied.
+pub fn model_name(state: &AppState, row: &ProviderRow) -> String {
+    state.litellm_name(&row.litellm_model_name)
+}
+
 /// Create or delete the provider's LiteLLM deployment to match the row.
 pub async fn sync_row(state: &AppState, row: &ProviderRow) -> Result<(), LitellmError> {
+    let name = model_name(state, row);
     if !row.enabled {
-        return state
-            .litellm
-            .delete_model_by_name(&row.litellm_model_name)
-            .await;
+        return state.litellm.delete_model_by_name(&name).await;
     }
     let key = decrypt_key(state, row);
     state
         .litellm
         .replace_model(
-            &row.litellm_model_name,
+            &name,
             litellm_params(
                 &row.kind,
                 &row.model,
@@ -292,10 +302,50 @@ pub async fn sync_row(state: &AppState, row: &ProviderRow) -> Result<(), Litellm
         .await
 }
 
+/// Re-create any enabled provider's LiteLLM deployment that has gone missing.
+///
+/// Runs at startup and every five minutes. A re-created deployment is logged at
+/// WARN because it means something outside the service removed it.
+pub async fn ensure_models(state: &AppState) -> Result<(), LitellmError> {
+    let rows = enabled_providers(&state.pool).await.unwrap_or_default();
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let existing: Vec<String> = state
+        .litellm
+        .list_models()
+        .await?
+        .into_iter()
+        .map(|entry| entry.model_name)
+        .collect();
+    for row in rows {
+        let name = model_name(state, &row);
+        if existing.iter().any(|present| present == &name) {
+            continue;
+        }
+        tracing::warn!(model = %name, "LiteLLM deployment missing; re-creating");
+        let key = decrypt_key(state, &row);
+        state
+            .litellm
+            .replace_model(
+                &name,
+                litellm_params(
+                    &row.kind,
+                    &row.model,
+                    &row.base_url,
+                    row.api_version.as_deref(),
+                    key.as_deref(),
+                ),
+            )
+            .await?;
+    }
+    Ok(())
+}
+
 /// Add enabled overflow names to every active person key and remove names that
 /// are no longer enabled. Best effort: a failure is logged, never returned.
 pub async fn sync_key_models(state: &AppState) {
-    let enabled: Vec<String> = enabled_model_names(&state.pool).await;
+    let enabled: Vec<String> = enabled_model_names(state).await;
     type SealedKey = (Vec<u8>, Vec<u8>);
     let rows: Result<Vec<SealedKey>, sqlx::Error> =
         sqlx::query_as("SELECT ciphertext, nonce FROM encrypted_keys WHERE revoked_at IS NULL")
@@ -321,8 +371,9 @@ pub async fn sync_key_models(state: &AppState) {
         };
         let mut models = info.models();
         let before = models.clone();
-        models
-            .retain(|model| !is_overflow_model(model) || enabled.iter().any(|name| name == model));
+        models.retain(|model| {
+            !is_overflow_model(state, model) || enabled.iter().any(|name| name == model)
+        });
         for name in &enabled {
             if !models.iter().any(|model| model == name) {
                 models.push(name.clone());
@@ -337,8 +388,9 @@ pub async fn sync_key_models(state: &AppState) {
     }
 }
 
-fn is_overflow_model(name: &str) -> bool {
-    name.starts_with("overflow-") || name == LEGACY_COOP_MODEL_NAME
+fn is_overflow_model(state: &AppState, name: &str) -> bool {
+    let base = name.strip_prefix(&state.litellm_prefix).unwrap_or(name);
+    base.starts_with("overflow-") || base == LEGACY_COOP_MODEL_NAME
 }
 
 /// `GET /admin/overflow` (staff session). Never returns keys.
@@ -347,7 +399,11 @@ pub async fn list(
     _staff: StaffSession,
 ) -> Result<Json<Vec<ProviderResponse>>, AppError> {
     let rows = load_all(&state.pool).await?;
-    Ok(Json(rows.into_iter().map(ProviderResponse::from).collect()))
+    Ok(Json(
+        rows.into_iter()
+            .map(|row| ProviderResponse::from_row(&state, row))
+            .collect(),
+    ))
 }
 
 /// `POST /admin/overflow` (staff session).
@@ -433,7 +489,10 @@ pub async fn create(
     let saved = load_one(&state.pool, row.id)
         .await?
         .ok_or(AppError::ProviderNotFound)?;
-    Ok((StatusCode::CREATED, Json(ProviderResponse::from(saved))))
+    Ok((
+        StatusCode::CREATED,
+        Json(ProviderResponse::from_row(&state, saved)),
+    ))
 }
 
 /// `PUT /admin/overflow/:id` (staff session). An empty `api_key` keeps the key.
@@ -517,7 +576,7 @@ pub async fn update(
     let saved = load_one(&state.pool, id)
         .await?
         .ok_or(AppError::ProviderNotFound)?;
-    Ok(Json(ProviderResponse::from(saved)))
+    Ok(Json(ProviderResponse::from_row(&state, saved)))
 }
 
 /// `DELETE /admin/overflow/:id` (staff session).
@@ -535,7 +594,7 @@ pub async fn delete(
         .await?;
     state
         .litellm
-        .delete_model_by_name(&row.litellm_model_name)
+        .delete_model_by_name(&model_name(&state, &row))
         .await?;
     sync_key_models(&state).await;
     Ok(StatusCode::NO_CONTENT)
@@ -564,7 +623,11 @@ pub async fn order(
     }
     tx.commit().await?;
     let rows = load_all(&state.pool).await?;
-    Ok(Json(rows.into_iter().map(ProviderResponse::from).collect()))
+    Ok(Json(
+        rows.into_iter()
+            .map(|row| ProviderResponse::from_row(&state, row))
+            .collect(),
+    ))
 }
 
 #[derive(Debug, Serialize)]
