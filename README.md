@@ -74,15 +74,18 @@ flowchart LR
 ## Developer quick start
 
 These commands match the current developer setup. You need Rust, Node 22 with
-pnpm, Postgres 18, `uv`, LiteLLM and LUCID already installed. The developer
-machine keeps the gateway scripts next to the repo at
-`C:\dev\towncompute-gateway` (`start-gateway.ps1`, `stop-gateway.ps1`).
+pnpm, Postgres 18, `uv`, LiteLLM and LUCID already installed. The gateway scripts
+and an example config live in [`deploy/dev/`](deploy/dev/).
 
 1. **Start Postgres, LUCID and LiteLLM.** From PowerShell:
 
    ```powershell
-   C:\dev\towncompute-gateway\start-gateway.ps1
+   .\deploy\dev\start-gateway.ps1
    ```
+
+   *Backward compatibility:* the script's `-Root` defaults to
+   `C:\dev\towncompute-gateway`, so an existing beside-the-repo copy still
+   works; `deploy/dev/README.md` explains the layout.
 
    This starts Postgres on `127.0.0.1:5544`, LUCID on `127.0.0.1:11435` and
    LiteLLM on `127.0.0.1:4100`. It is idempotent: a port already listening is
@@ -129,7 +132,7 @@ machine keeps the gateway scripts next to the repo at
 6. **Stop the stack.**
 
    ```powershell
-   C:\dev\towncompute-gateway\stop-gateway.ps1 -KeepPostgres
+   .\deploy\dev\stop-gateway.ps1 -KeepPostgres
    ```
 
 Checks: `cd service && cargo test`; `cd dashboard && pnpm typecheck && pnpm lint && pnpm test`.
@@ -149,6 +152,8 @@ dashboard/          React/TypeScript staff dashboard (Vite)
 docs/               user manual and architecture
   manual/           non-technical, technical and FAQ
   architecture.md   diagrams, data model, request flows
+deploy/             developer setup scripts and examples
+  dev/              gateway start/stop scripts, litellm.yaml.example
 ```
 
 ## License

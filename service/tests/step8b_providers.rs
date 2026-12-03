@@ -32,6 +32,8 @@ struct TestEnv {
     db_url: String,
     litellm_base: String,
     master_key: String,
+    /// Unique per run so these tests can never touch a real gateway model.
+    prefix: String,
 }
 
 static ENV: tokio::sync::OnceCell<TestEnv> = tokio::sync::OnceCell::const_new();
@@ -81,6 +83,7 @@ async fn init() -> TestEnv {
     let test_url = env_var("TEST_DATABASE_URL");
     let litellm_base = env_var("LITELLM_BASE_URL");
     let master_key = env_var("LITELLM_MASTER_KEY");
+    let prefix = format!("t{}-", &Uuid::new_v4().simple().to_string()[..8]);
 
     let admin_url = with_database(&test_url, "postgres");
     let mut admin = PgConnection::connect(&admin_url)
@@ -115,6 +118,7 @@ async fn init() -> TestEnv {
         http: reqwest::Client::new(),
         litellm_base_url: litellm_base.clone(),
         app_token: APP_TOKEN.into(),
+        litellm_prefix: prefix.clone(),
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("local addr");
@@ -128,6 +132,7 @@ async fn init() -> TestEnv {
         db_url: test_url,
         litellm_base,
         master_key,
+        prefix,
     }
 }
 
@@ -278,6 +283,10 @@ async fn order_providers(addr: SocketAddr, cookie: &str, ids: &[&str]) -> Value 
 
 /// `POST /model/new` on the real gateway with the master key.
 async fn admin_add_model(env: &TestEnv, name: &str, api_base: &str) {
+    debug_assert!(
+        name.starts_with(&env.prefix),
+        "test may only create models with its own prefix, got {name}"
+    );
     let response = reqwest::Client::new()
         .post(format!("{}/model/new", env.litellm_base))
         .bearer_auth(&env.master_key)
@@ -301,6 +310,14 @@ async fn admin_add_model(env: &TestEnv, name: &str, api_base: &str) {
 }
 
 async fn admin_delete_model(env: &TestEnv, name: &str) {
+    // Safety: a test may only ever delete a model it namespaced itself.
+    debug_assert!(
+        env.prefix.is_empty() || name.starts_with(&env.prefix),
+        "refusing to delete unprefixed model {name}"
+    );
+    if !env.prefix.is_empty() && !name.starts_with(&env.prefix) {
+        panic!("refusing to delete unprefixed model {name}");
+    }
     let client = reqwest::Client::new();
     let info: Value = client
         .get(format!("{}/model/info", env.litellm_base))
@@ -414,9 +431,13 @@ async fn create_ok(addr: SocketAddr, cookie: &str, body: Value) -> Value {
 }
 
 /// Remove the providers a test created, keeping the migrated co-op row.
-async fn delete_all_overflow(addr: SocketAddr, cookie: &str) {
+async fn delete_all_overflow(addr: SocketAddr, cookie: &str, prefix: &str) {
     for provider in list_providers(addr, cookie).await {
-        if provider["litellm_model_name"] == "coop-overflow" {
+        // Keep only the migrated co-op row (base name `coop-overflow`);
+        // remove every provider a test made, including test coop providers.
+        let name = provider["litellm_model_name"].as_str().unwrap_or_default();
+        let base = name.strip_prefix(prefix).unwrap_or(name);
+        if base == "coop-overflow" {
             continue;
         }
         let id = provider["id"].as_str().expect("provider id");
@@ -431,7 +452,7 @@ async fn list_never_returns_keys() {
     let env = test_env().await;
     let pool = test_pool(env).await;
     let cookie = seed_staff_session(&pool, env.addr).await;
-    delete_all_overflow(env.addr, &cookie).await;
+    delete_all_overflow(env.addr, &cookie, &env.prefix).await;
 
     let secret = "sk-list-secret-never-echo-4321";
     let created = create_ok(
@@ -463,7 +484,7 @@ async fn list_never_returns_keys() {
         .expect("created provider listed");
     assert_eq!(row["key_last4"], "4321");
 
-    delete_all_overflow(env.addr, &cookie).await;
+    delete_all_overflow(env.addr, &cookie, &env.prefix).await;
 }
 
 #[tokio::test]
@@ -473,7 +494,7 @@ async fn create_each_kind_registers_litellm_model() {
     let env = test_env().await;
     let pool = test_pool(env).await;
     let cookie = seed_staff_session(&pool, env.addr).await;
-    delete_all_overflow(env.addr, &cookie).await;
+    delete_all_overflow(env.addr, &cookie, &env.prefix).await;
 
     let cases = vec![
         (
@@ -528,7 +549,10 @@ async fn create_each_kind_registers_litellm_model() {
             .as_str()
             .expect("litellm_model_name")
             .to_string();
-        assert!(name.starts_with("overflow-"), "model name: {name}");
+        assert!(
+            name.starts_with(&env.prefix) && name[env.prefix.len()..].starts_with("overflow-"),
+            "model name is prefixed: {name}"
+        );
         let model = model_exists(env, &name).await.expect("registered model");
         assert_eq!(
             model["litellm_params"]["model"], expected_model,
@@ -550,7 +574,7 @@ async fn create_each_kind_registers_litellm_model() {
         );
     }
 
-    delete_all_overflow(env.addr, &cookie).await;
+    delete_all_overflow(env.addr, &cookie, &env.prefix).await;
 }
 
 #[tokio::test]
@@ -560,7 +584,7 @@ async fn disable_and_delete_remove_litellm_model() {
     let env = test_env().await;
     let pool = test_pool(env).await;
     let cookie = seed_staff_session(&pool, env.addr).await;
-    delete_all_overflow(env.addr, &cookie).await;
+    delete_all_overflow(env.addr, &cookie, &env.prefix).await;
 
     let created = create_ok(
         env.addr,
@@ -643,7 +667,7 @@ async fn order_sets_fallback_chain() {
     let env = test_env().await;
     let pool = test_pool(env).await;
     let cookie = seed_staff_session(&pool, env.addr).await;
-    delete_all_overflow(env.addr, &cookie).await;
+    delete_all_overflow(env.addr, &cookie, &env.prefix).await;
 
     // The first fallback answers 500; the second answers normally.
     let failing = MockServer::start().await;
@@ -715,7 +739,7 @@ async fn order_sets_fallback_chain() {
     assert_eq!(ids, vec![first_id.as_str(), second_id.as_str()]);
 
     // A model group whose upstream is a closed port: the LUCID-down case.
-    let down = format!("tc-down-{}", Uuid::new_v4());
+    let down = format!("{}tc-down-{}", env.prefix, Uuid::new_v4());
     admin_add_model(env, &down, "http://127.0.0.1:1/v1").await;
     let key = generate_key(env, &[down.clone(), first_name, second_name]).await;
     let (account_id, email) = seed_patron_with_key(&pool, &key).await;
@@ -744,7 +768,7 @@ async fn order_sets_fallback_chain() {
 
     delete_key(env, &key).await;
     admin_delete_model(env, &down).await;
-    delete_all_overflow(env.addr, &cookie).await;
+    delete_all_overflow(env.addr, &cookie, &env.prefix).await;
 }
 
 #[tokio::test]
@@ -784,7 +808,7 @@ async fn test_route_per_kind() {
     let env = test_env().await;
     let pool = test_pool(env).await;
     let cookie = seed_staff_session(&pool, env.addr).await;
-    delete_all_overflow(env.addr, &cookie).await;
+    delete_all_overflow(env.addr, &cookie, &env.prefix).await;
 
     // Co-op and OpenAI-compatible: GET {base}/models with a bearer key.
     for (kind, key, count) in [
@@ -875,7 +899,7 @@ async fn test_route_per_kind() {
     assert_eq!(result["ok"], true, "azure test: {result}");
     assert_eq!(result["model_count"], 3);
 
-    delete_all_overflow(env.addr, &cookie).await;
+    delete_all_overflow(env.addr, &cookie, &env.prefix).await;
 }
 
 #[tokio::test]
@@ -885,7 +909,7 @@ async fn live_local_ollama_fallback() {
     let env = test_env().await;
     let pool = test_pool(env).await;
     let cookie = seed_staff_session(&pool, env.addr).await;
-    delete_all_overflow(env.addr, &cookie).await;
+    delete_all_overflow(env.addr, &cookie, &env.prefix).await;
 
     // The fallback path only exists when LUCID cannot answer.
     let lucid_up = tokio::net::TcpStream::connect("127.0.0.1:11435")
@@ -954,5 +978,5 @@ async fn live_local_ollama_fallback() {
     );
 
     delete_key(env, &key).await;
-    delete_all_overflow(env.addr, &cookie).await;
+    delete_all_overflow(env.addr, &cookie, &env.prefix).await;
 }

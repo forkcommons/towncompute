@@ -310,12 +310,12 @@ pub async fn redeem(
     .await?;
 
     let mut models = vec![state.default_model.clone()];
-    for model in crate::overflow::enabled_model_names(&state.pool).await {
+    for model in crate::overflow::enabled_model_names(&state).await {
         if !models.contains(&model) {
             models.push(model);
         }
     }
-    let key_alias = format!("tc-guest-{guest_id}");
+    let key_alias = state.litellm_name(&format!("tc-guest-{guest_id}"));
     let request = GenerateKeyRequest {
         models: models.clone(),
         max_budget: GUEST_CAP_DOLLARS,
