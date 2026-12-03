@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    paths-ignore:
+      - '**/*.md'
+      - '**/*.mdx'
+      - '**/*.rst'
+      - '**/*.docx'
+      - '**/*.pdf'
+      - 'LICENSE'
+      - 'NOTICE'
+      - 'docs/**'
+      - 'website/**'
+  pull_request:
+    paths-ignore:
+      - '**/*.md'
+      - '**/*.mdx'
+      - '**/*.rst'
+      - '**/*.docx'
+      - '**/*.pdf'
+      - 'LICENSE'
+      - 'NOTICE'
+      - 'docs/**'
+      - 'website/**'
+
+jobs:
+  service:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: service
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: towncompute
+          POSTGRES_PASSWORD: towncompute_ci
+          POSTGRES_DB: towncompute_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U towncompute"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://towncompute:towncompute_ci@127.0.0.1:5432/towncompute_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy -- -D warnings
+      - name: Test
+        run: cargo test
