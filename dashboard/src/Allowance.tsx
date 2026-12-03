@@ -108,6 +108,7 @@ function OrgSettingsCard({
   const [mode, setMode] = useState<OrgSettings['mode']>(initial.mode)
   const [reminder, setReminder] = useState(String(initial.reminder_at_pct))
   const [grace, setGrace] = useState(String(initial.grace_days))
+  const [localOnly, setLocalOnly] = useState(initial.local_only)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
@@ -136,6 +137,7 @@ function OrgSettingsCard({
         mode,
         reminder_at_pct: pct,
         grace_days: days,
+        local_only: localOnly,
       })
       setSaved(true)
       onSaved()
@@ -212,6 +214,27 @@ function OrgSettingsCard({
             />
           </div>
         </div>
+        <div className="switch-row">
+          <input
+            id="org-local-only"
+            type="checkbox"
+            role="switch"
+            checked={localOnly}
+            disabled={!admin || initial.local_only_forced}
+            onChange={(event) => setLocalOnly(event.target.checked)}
+          />
+          <label className="switch-text" htmlFor="org-local-only">
+            <strong>Local-only mode</strong>
+            <span>
+              Chats never leave this machine. Backup providers are turned off.
+            </span>
+          </label>
+        </div>
+        {initial.local_only_forced ? (
+          <p className="muted small">
+            Local-only mode is fixed on by the server configuration.
+          </p>
+        ) : null}
         <div className="btn-row">
           {admin ? (
             <button type="submit" className="btn btn-primary" disabled={busy || !valid}>

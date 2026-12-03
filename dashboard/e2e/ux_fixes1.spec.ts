@@ -78,12 +78,12 @@ test('allowance: settings card saves the organization allowance rules', async ({
   const card = page.getByTestId('org-settings-card')
   await expect(card).toBeVisible()
   await expect(card.getByLabel('Monthly allowance per person ($)')).toBeVisible()
-  await expect(card.getByLabel('Mode')).toBeVisible()
+  await expect(card.getByLabel('Mode', { exact: true })).toBeVisible()
   await expect(card.getByLabel('Remind at (% used)')).toBeVisible()
   await expect(card.getByLabel('Grace period (days)')).toBeVisible()
 
   await card.getByLabel('Monthly allowance per person ($)').fill('25.00')
-  await card.getByLabel('Mode').selectOption('enforce')
+  await card.getByLabel('Mode', { exact: true }).selectOption('enforce')
   await card.getByLabel('Remind at (% used)').fill('75')
   await card.getByLabel('Grace period (days)').fill('5')
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -98,7 +98,7 @@ test('allowance: settings card saves the organization allowance rules', async ({
   await expect(
     reloaded.getByLabel('Monthly allowance per person ($)'),
   ).toHaveValue('25.00')
-  await expect(reloaded.getByLabel('Mode')).toHaveValue('enforce')
+  await expect(reloaded.getByLabel('Mode', { exact: true })).toHaveValue('enforce')
   await expect(reloaded.getByLabel('Remind at (% used)')).toHaveValue('75')
   await expect(reloaded.getByLabel('Grace period (days)')).toHaveValue('5')
 

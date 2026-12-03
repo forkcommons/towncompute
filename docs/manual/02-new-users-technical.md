@@ -251,7 +251,8 @@ so a redirected file does not crash. Piping can lose that setup and block.
 4. If the account is over its limit and enforcement is on, it returns HTTP 402
    and forwards nothing.
 5. It adds LiteLLM's fallback list (the enabled backup providers, in order) and
-   forwards the request to LiteLLM with the member's key.
+   forwards the request to LiteLLM with the member's key. In local-only mode it
+   adds no fallbacks and marks the request local-only instead (below).
 6. LiteLLM routes to `lucid-phi4-mini`; if that fails, it tries the fallbacks.
 7. The service reads the response, saves one `usage_receipts` row and streams the
    answer back. A failed receipt write is logged and never fails the chat.
@@ -281,6 +282,38 @@ person key. Removing or disabling a provider removes its name from those keys.
 
 Fallback order is the `priority` column, 1 first. The dashboard's up and down
 arrows rewrite it.
+
+## Local-only mode
+
+`org_settings.local_only` (dashboard: **Monthly allowance** → **Settings** →
+**Local-only mode**) turns backups off for the whole organization. The env
+override `TOWNCOMPUTE_LOCAL_ONLY=1` forces it on for the life of the process and
+makes the setting read-only; the API then rejects a request that turns it off.
+
+When it is on:
+
+- The injector adds `"extra_headers": {"x-lucid-local-only": "1"}` to every
+  forwarded chat body. LiteLLM's OpenAI provider merges per-request
+  `extra_headers` into the provider HTTP call (`litellm/main.py`:
+  `headers.update(extra_headers)`), so the header reaches LUCID without editing
+  any deployment. LUCID refuses rather than routing to a peer when no on-device
+  model is ready ("No on-device chat model is ready for a local-only request.").
+- No `fallbacks` are added, even if backup providers are enabled in the table.
+- A request whose model is not a LUCID model (`lucid-*` after the instance
+  prefix) is refused with HTTP 403 "This organization runs in local-only mode."
+- Turning the mode on removes every backup deployment the service owns from
+  LiteLLM and drops those names from person keys. The startup sync and the
+  five-minute self-check also keep them removed.
+- Usage rows record `served_by = 'lucid'` and `x_lucid_routed_via = 'local'`.
+- The **Backup AI providers** screen shows "Off: local-only mode" and cannot
+  add providers; the API refuses provider create/update too.
+
+The live proof (`service/tests/step11.rs`, `live_busy_local_only`) runs six
+parallel requests through the injector against a local LUCID while an enabled
+loopback mock backup is registered. It asserts every answer came from LUCID
+locally, no non-loopback TCP connection came from the service or LiteLLM, and
+the mock got zero requests. Evidence is written to
+`C:\dev\phase-logs\s11usy-proof.txt`.
 
 ## Allowance engine rules
 

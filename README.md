@@ -36,7 +36,7 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Local LUCID inference and peer routing | Works when LUCID is installed separately |
 | Members' chat page (LibreChat) | Works in the developer setup |
 | Daily metrics, energy estimates, VS Code plugin | In progress (plan step 10) |
-| Local-only install for a locked-down site | Not built (plan step 11) |
+| Local-only mode: no backup providers, every chat stays on the machine | Works (plan step 11) |
 | Windows, macOS and Linux installers | Not built (plan step 12) |
 
 Today's setup is a **developer setup**. You start Postgres, LUCID, LiteLLM, the

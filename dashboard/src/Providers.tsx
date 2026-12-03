@@ -422,6 +422,9 @@ function ProviderPanel({
 export function Providers() {
   const load = useCallback(() => api.overflowProviders(), [])
   const { data, error, loading, reload } = useApiData(load)
+  const settingsLoad = useCallback(() => api.orgSettings(), [])
+  const settings = useApiData(settingsLoad)
+  const localOnly = settings.data?.local_only === true
   const [panel, setPanel] = useState<{ open: boolean; provider: OverflowProvider | null }>(
     { open: false, provider: null },
   )
@@ -473,12 +476,23 @@ export function Providers() {
           <button
             type="button"
             className="btn btn-primary"
+            disabled={localOnly}
             onClick={() => setPanel({ open: true, provider: null })}
           >
             Add provider
           </button>
         }
       />
+      {localOnly ? (
+        <div className="table-card" data-testid="local-only-banner">
+          <div className="btn-row" style={{ justifyContent: 'flex-start' }}>
+            <Pill tone="ready">Off: local-only mode</Pill>
+            <span className="muted small">
+              Chats never leave this machine. Backup providers are turned off.
+            </span>
+          </div>
+        </div>
+      ) : null}
       {error ? <p className="error-text">{error}</p> : null}
       {actionError ? <p className="error-text">{actionError}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}

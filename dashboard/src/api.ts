@@ -121,7 +121,7 @@ export const api = {
 
   orgSettings: () => request<OrgSettings>('/admin/org-settings'),
 
-  saveOrgSettings: (input: OrgSettings) =>
+  saveOrgSettings: (input: Omit<OrgSettings, 'local_only_forced'>) =>
     request<OrgSettings>('/admin/org-settings', {
       method: 'PUT',
       body: JSON.stringify(input),

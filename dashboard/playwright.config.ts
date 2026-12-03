@@ -26,8 +26,15 @@ if (!TEST_DATABASE_URL || !TEST_DATABASE_URL.includes('towncompute_test')) {
 }
 process.env.TC_TEST_DATABASE_URL = TEST_DATABASE_URL
 
-const SERVICE_URL = 'http://127.0.0.1:8091'
-const DASHBOARD_URL = 'http://127.0.0.1:5174'
+const SERVICE_PORT = process.env.TC_E2E_SERVICE_PORT ?? '8091'
+const DASHBOARD_PORT = process.env.TC_E2E_DASHBOARD_PORT ?? '5174'
+const SERVICE_URL =
+  process.env.TC_E2E_SERVICE_URL ?? `http://127.0.0.1:${SERVICE_PORT}`
+const DASHBOARD_URL =
+  process.env.TC_E2E_DASHBOARD_URL ?? `http://127.0.0.1:${DASHBOARD_PORT}`
+const DASHBOARD_COMMAND =
+  process.env.TC_E2E_DASHBOARD_CMD ??
+  `pnpm exec vite --port ${DASHBOARD_PORT} --strictPort --bypass-lock`
 // The coordinator's service keeps target/debug locked; build ours beside it.
 const CARGO_TARGET_DIR = fileURLToPath(
   new URL('../service/target/ux', import.meta.url),
@@ -64,14 +71,18 @@ export default defineConfig({
       env: {
         ...process.env,
         DATABASE_URL: TEST_DATABASE_URL,
-        BIND_ADDR: '127.0.0.1:8091',
+        BIND_ADDR: `127.0.0.1:${SERVICE_PORT}`,
         TOWNCOMPUTE_COOKIE_SECURE: '0',
         RUST_LOG: 'warn',
         CARGO_TARGET_DIR,
+        // Keep test models out of a shared gateway (see harden1).
+        ...(process.env.TC_E2E_PREFIX
+          ? { TOWNCOMPUTE_LITELLM_PREFIX: process.env.TC_E2E_PREFIX }
+          : {}),
       },
     },
     {
-      command: 'pnpm exec vite --port 5174 --strictPort --bypass-lock',
+      command: DASHBOARD_COMMAND,
       url: DASHBOARD_URL,
       timeout: 120_000,
       reuseExistingServer: false,
