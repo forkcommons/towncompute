@@ -101,6 +101,9 @@ async fn init() -> TestEnv {
         crypto: Crypto::from_base64(&env("TOWNCOMPUTE_KEY_ENC_KEY")).expect("valid enc key"),
         default_model: "lucid-phi4-mini".into(),
         cookie_secure: false,
+        http: reqwest::Client::new(),
+        litellm_base_url: "http://127.0.0.1:4100".into(),
+        app_token: "test-app-token".into(),
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("local addr");

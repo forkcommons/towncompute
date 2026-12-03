@@ -113,6 +113,10 @@ async fn step3_done_when() {
         crypto: crypto.clone(),
         default_model: "lucid-phi4-mini".into(),
         cookie_secure: false,
+        http: reqwest::Client::new(),
+        litellm_base_url: std::env::var("LITELLM_BASE_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:4100".into()),
+        app_token: "test-app-token".into(),
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("local addr");

@@ -36,6 +36,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         crypto,
         default_model: config.default_model.clone(),
         cookie_secure: config.cookie_secure,
+        http: reqwest::Client::new(),
+        litellm_base_url: config.litellm_base_url.clone(),
+        app_token: config.app_token.clone(),
     };
 
     let listener = TcpListener::bind(&config.bind_addr).await?;
