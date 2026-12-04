@@ -15,11 +15,12 @@ purge on the same runner. Nothing is built on Windows.
 
 ```sh
 deploy/linux/build-deb.sh \
-  --service       build/towncompute-service \
-  --dashboard     build/dashboard \
-  --lucidd        build/lucidd \
-  --llama-runtime build/llama-runtime \
-  --out           build/linux
+  --service              build/towncompute-service \
+  --dashboard            build/dashboard \
+  --lucidd               build/lucidd \
+  --llama-runtime        build/runtime-cpu \
+  --llama-runtime-vulkan build/runtime-vulkan \
+  --out                  build/linux
 ```
 
 The inputs are:
@@ -29,7 +30,8 @@ The inputs are:
 | `--service` | The release `towncompute-service` binary. |
 | `--dashboard` | The built dashboard directory (must contain `index.html`). |
 | `--lucidd` | The release `lucidd` binary from our fork. |
-| `--llama-runtime` | A directory holding `llama-server` and its shared libraries. |
+| `--llama-runtime` | The CPU build: a directory holding `llama-server` and its shared libraries. Installed as `runtime-cpu/`. |
+| `--llama-runtime-vulkan` | Optional Vulkan build, installed as `runtime-vulkan/`. |
 | `--licenses` | Optional third-party license texts (default `deploy/windows/licenses`). |
 | `--out` | Output directory (default `build/linux`). |
 | `--version` | Optional; defaults to the version in `service/Cargo.toml`. |
@@ -44,7 +46,8 @@ The output is `build/linux/towncompute_<version>_amd64.deb` and `SHA256SUMS`.
 | `/opt/towncompute/service/towncompute-service` | The Rust service. |
 | `/opt/towncompute/dashboard/` | The built dashboard (the service serves it). |
 | `/opt/towncompute/lucid/lucidd` | LUCID. |
-| `/opt/towncompute/lucid/runtime/` | `llama-server` and its shared libraries. |
+| `/opt/towncompute/lucid/runtime-cpu/` | The CPU `llama-server` and its shared libraries. |
+| `/opt/towncompute/lucid/runtime-vulkan/` | The Vulkan `llama-server` and its shared libraries. |
 | `/opt/towncompute/bin/towncompute-configure` | Creates the database, role and `hub.env`. |
 | `/opt/towncompute/licenses/` | `LICENSE`, `NOTICE` and third-party license texts. |
 | `/lib/systemd/system/towncompute.service` | The hub service unit. |
@@ -158,14 +161,24 @@ and runs `ci-test.sh`. It writes one fact per line as `name=value` to
 | --- | --- |
 | third-party release | `deps-b30b2d0-llama-b12651` from `https://github.com/forkcommons/towncompute-third-party` |
 | LUCID | `https://github.com/scottconverse/phase` commit `b30b2d0` |
-| llama.cpp | release `b12651`, asset `llama-b12651-bin-ubuntu-x64.tar.gz` (CPU) |
+| llama.cpp | release `b12651`, assets `llama-b12651-bin-ubuntu-x64.tar.gz` (CPU) and `llama-b12651-bin-ubuntu-vulkan-x64.tar.gz` (Vulkan) |
 | checksums | the archive sha256 and size are in `deploy/third-party.lock` |
 | PostgreSQL | the distribution's package (16 on Ubuntu 24.04, 15 on Debian 12) |
 
-The `linux-x64` archive ships the CPU llama.cpp build, the flavor LUCID selects
-by default when no GPU backend is detected. The third-party repository also
-pins Linux Vulkan and CUDA flavors; shipping one of those is a change to its
-`pins.toml` and `deploy/third-party.lock`, not to this workflow.
+The `linux-x64` archive ships both the CPU and the Vulkan llama.cpp builds
+(`runtime-cpu/` and `runtime-vulkan/`). `towncompute-configure` picks one:
+
+- Vulkan when the Vulkan loader (`libvulkan.so.1`) is installed and either
+  `vulkaninfo --summary` reports a `PHYSICAL_DEVICE_TYPE_DISCRETE_GPU` or
+  `PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU` device, or (without `vulkaninfo`) a
+  DRM render node exists — a software Vulkan device stays on CPU;
+- CPU otherwise.
+
+The choice is logged, written to `hub.env` as `LUCIDD_LLAMA_RUNTIME_FLAVOR` and
+`LUCIDD_LLAMA_SERVER_BINARY`, and used by the LUCID unit. The package depends on
+`libvulkan1` and recommends `mesa-vulkan-drivers`, the Vulkan build's runtime.
+The GitHub runner has no GPU, so its `linux-result.txt` records
+`llama_runtime_flavor=cpu`.
 
 ## Notes
 

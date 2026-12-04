@@ -5,11 +5,15 @@
 #     --service  build/towncompute-service \
 #     --dashboard build/dashboard \
 #     --lucidd   build/lucidd \
-#     --llama-runtime build/llama-runtime \
+#     --llama-runtime build/runtime-cpu \
+#     [--llama-runtime-vulkan build/runtime-vulkan] \
 #     [--licenses DIR] [--out DIR] [--version X.Y.Z] [--arch amd64]
 #
-# No downloads: every input is a path the caller produced. The version defaults
-# to the one in service/Cargo.toml. Writes the .deb and SHA256SUMS to --out.
+# No downloads: every input is a path the caller produced. --llama-runtime is
+# the CPU llama.cpp build and is installed as runtime-cpu/; the optional
+# --llama-runtime-vulkan build is installed as runtime-vulkan/. The version
+# defaults to the one in service/Cargo.toml. Writes the .deb and SHA256SUMS to
+# --out.
 
 set -euo pipefail
 
@@ -20,13 +24,14 @@ service=
 dashboard=
 lucidd=
 llama_runtime=
+llama_runtime_vulkan=
 licenses=
 out=$repo_root/build/linux
 version=
 arch=amd64
 
 usage() {
-    sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() { echo "build-deb: $*" >&2; exit 1; }
@@ -37,6 +42,7 @@ while [ $# -gt 0 ]; do
     --dashboard) dashboard=${2:?--dashboard needs a path}; shift 2 ;;
     --lucidd) lucidd=${2:?--lucidd needs a path}; shift 2 ;;
     --llama-runtime) llama_runtime=${2:?--llama-runtime needs a path}; shift 2 ;;
+    --llama-runtime-vulkan) llama_runtime_vulkan=${2:?--llama-runtime-vulkan needs a path}; shift 2 ;;
     --licenses) licenses=${2:?--licenses needs a path}; shift 2 ;;
     --out) out=${2:?--out needs a path}; shift 2 ;;
     --version) version=${2:?--version needs a value}; shift 2 ;;
@@ -56,6 +62,10 @@ done
 [ -f "$dashboard/index.html" ] || die "dashboard has no index.html: $dashboard"
 [ -f "$lucidd" ] || die "lucidd binary not found: $lucidd"
 [ -x "$llama_runtime/llama-server" ] || die "llama-server not found or not executable in $llama_runtime"
+if [ -n "$llama_runtime_vulkan" ]; then
+    [ -x "$llama_runtime_vulkan/llama-server" ] \
+        || die "llama-server not found or not executable in $llama_runtime_vulkan"
+fi
 
 if [ -z "$version" ]; then
     version=$(sed -n 's/^version *= *"\([^"]*\)"/\1/p' "$repo_root/service/Cargo.toml" | head -n 1)
@@ -71,9 +81,13 @@ install -D -m 0755 "$service" "$pkgroot/opt/towncompute/service/towncompute-serv
 install -D -m 0755 "$lucidd" "$pkgroot/opt/towncompute/lucid/lucidd"
 install -D -m 0755 "$here/towncompute-configure.sh" "$pkgroot/opt/towncompute/bin/towncompute-configure"
 
-mkdir -p "$pkgroot/opt/towncompute/dashboard" "$pkgroot/opt/towncompute/lucid/runtime"
+mkdir -p "$pkgroot/opt/towncompute/dashboard" "$pkgroot/opt/towncompute/lucid/runtime-cpu"
 cp -a "$dashboard/." "$pkgroot/opt/towncompute/dashboard/"
-cp -a "$llama_runtime/." "$pkgroot/opt/towncompute/lucid/runtime/"
+cp -a "$llama_runtime/." "$pkgroot/opt/towncompute/lucid/runtime-cpu/"
+if [ -n "$llama_runtime_vulkan" ]; then
+    mkdir -p "$pkgroot/opt/towncompute/lucid/runtime-vulkan"
+    cp -a "$llama_runtime_vulkan/." "$pkgroot/opt/towncompute/lucid/runtime-vulkan/"
+fi
 
 install -D -m 0644 "$here/systemd/towncompute.service" \
     "$pkgroot/lib/systemd/system/towncompute.service"
@@ -103,7 +117,8 @@ Version: $version
 Architecture: $arch
 Maintainer: TownCompute <noreply@towncompute.invalid>
 Installed-Size: $installed_size
-Depends: postgresql, postgresql-client, libgomp1, libstdc++6, libgcc-s1, ca-certificates
+Depends: postgresql, postgresql-client, libgomp1, libstdc++6, libgcc-s1, ca-certificates, libvulkan1
+Recommends: mesa-vulkan-drivers
 Section: web
 Priority: optional
 Homepage: https://github.com/scottconverse/phase

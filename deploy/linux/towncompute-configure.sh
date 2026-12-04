@@ -89,6 +89,47 @@ if [ "$db_exists" != "1" ]; then
         -c "CREATE DATABASE towncompute OWNER towncompute"
 fi
 
+# --- llama.cpp runtime flavor ----------------------------------------------
+# The package installs both builds. Pick the one LUCID can use here and pass
+# it through hub.env (the unit expands LUCIDD_LLAMA_SERVER_BINARY). LUCID's
+# Linux probe only treats Vulkan as usable when the Vulkan loader is installed,
+# so require it, and require a real GPU device: a software Vulkan device
+# (lavapipe, deviceType CPU) must stay on the CPU build.
+VULKAN_LOADER=
+for p in /usr/lib/x86_64-linux-gnu/libvulkan.so.1 /lib/x86_64-linux-gnu/libvulkan.so.1; do
+    if [ -e "$p" ]; then
+        VULKAN_LOADER=$p
+        break
+    fi
+done
+
+vulkan_gpu_present() {
+    [ -n "$VULKAN_LOADER" ] || return 1
+    if command -v vulkaninfo >/dev/null 2>&1; then
+        vulkaninfo --summary 2>/dev/null |
+            grep -Eq 'deviceType[[:space:]]*=[[:space:]]*PHYSICAL_DEVICE_TYPE_(DISCRETE|INTEGRATED)_GPU'
+        return $?
+    fi
+    # No vulkaninfo: a DRM render node plus the loader means a GPU llama.cpp
+    # can drive. The CI runner has neither.
+    ls /dev/dri/renderD* >/dev/null 2>&1
+}
+
+LLAMA_RUNTIME_FLAVOR=cpu
+LLAMA_SERVER_BINARY=$INSTALL_DIR/lucid/runtime-cpu/llama-server
+if [ -x "$INSTALL_DIR/lucid/runtime-vulkan/llama-server" ] && vulkan_gpu_present; then
+    LLAMA_RUNTIME_FLAVOR=vulkan
+    LLAMA_SERVER_BINARY=$INSTALL_DIR/lucid/runtime-vulkan/llama-server
+elif [ ! -x "$LLAMA_SERVER_BINARY" ] && [ -x "$INSTALL_DIR/lucid/runtime/llama-server" ]; then
+    # Older layout with a single runtime/ directory.
+    LLAMA_SERVER_BINARY=$INSTALL_DIR/lucid/runtime/llama-server
+fi
+if [ ! -x "$LLAMA_SERVER_BINARY" ]; then
+    echo "towncompute: no llama-server under $INSTALL_DIR/lucid" >&2
+    exit 1
+fi
+echo "towncompute: llama.cpp runtime: $LLAMA_RUNTIME_FLAVOR ($LLAMA_SERVER_BINARY)"
+
 # --- Config -----------------------------------------------------------------
 umask 077
 tmp=$(mktemp "$CONFIG_DIR/.hub.env.XXXXXX")
@@ -105,6 +146,8 @@ TOWNCOMPUTE_LUCID_URL=http://127.0.0.1:$LUCID_PORT/v1
 TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE=$ROOT/lucid/identity.key.control-token
 LUCIDD_HOST=127.0.0.1
 LUCIDD_PORT=$LUCID_PORT
+LUCIDD_LLAMA_RUNTIME_FLAVOR=$LLAMA_RUNTIME_FLAVOR
+LUCIDD_LLAMA_SERVER_BINARY=$LLAMA_SERVER_BINARY
 TOWNCOMPUTE_INSTALL_DIR=$INSTALL_DIR
 TOWNCOMPUTE_HOME=$ROOT
 EOF

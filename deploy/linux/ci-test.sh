@@ -68,6 +68,22 @@ check_eq unit_lucid "$(systemctl is-active towncompute-lucid 2>&1)" active
 check_eq unit_service "$(systemctl is-active towncompute 2>&1)" active
 record unit_lucid_state "$(systemctl show -p ActiveState -p SubState --value towncompute-lucid 2>&1 | paste -sd/)"
 record unit_service_state "$(systemctl show -p ActiveState -p SubState --value towncompute 2>&1 | paste -sd/)"
+record llama_runtime_flavor \
+    "$(sed -n 's/^LUCIDD_LLAMA_RUNTIME_FLAVOR=//p' /etc/towncompute/hub.env)"
+record llama_server_binary \
+    "$(sed -n 's/^LUCIDD_LLAMA_SERVER_BINARY=//p' /etc/towncompute/hub.env)"
+flavor=$(sed -n 's/^LUCIDD_LLAMA_RUNTIME_FLAVOR=//p' /etc/towncompute/hub.env)
+if [ "$flavor" = cpu ] || [ "$flavor" = vulkan ]; then
+    pass llama_runtime_flavor_valid
+else
+    fail llama_runtime_flavor_valid "expected cpu or vulkan, got [$flavor]"
+fi
+server_binary=$(sed -n 's/^LUCIDD_LLAMA_SERVER_BINARY=//p' /etc/towncompute/hub.env)
+if [ -x "$server_binary" ]; then
+    pass llama_server_present
+else
+    fail llama_server_present "not executable: [$server_binary]"
+fi
 
 # --- Pages ------------------------------------------------------------------
 check_eq get_root "$(code "$BASE/")" 200

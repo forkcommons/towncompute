@@ -2,7 +2,8 @@
 #
 # Source repository: https://github.com/forkcommons/towncompute-third-party
 # Each archive holds the same pinned LUCID (`lucidd`) and the llama.cpp runtime
-# LUCID expects for that system, plus SOURCE.txt and LICENSES/.
+# LUCID expects for that system, plus SOURCE.txt and LICENSES/. The linux-x64
+# archive ships both runtime-cpu/ and runtime-vulkan/; the installer picks one.
 #
 # The coordinator fills `sha256` and `size_bytes` from the release's
 # SHA256SUMS after the deps-* release exists. Until then the value is
