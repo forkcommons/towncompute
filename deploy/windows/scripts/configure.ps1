@@ -32,9 +32,17 @@ Set-StrictMode -Version Latest
 # The installer passes "%~dp0.."; keep the stored path clean (no .. segments).
 $InstallDir = (Resolve-Path -LiteralPath $InstallDir).Path
 
-$PgPort = 5545
-$ServicePort = 8090
-$LucidPort = 11435
+# Default ports. Another program may already hold one; the selection below
+# picks a free one in the documented range and records it in hub.env, so every
+# script (hub-host, hubctl, join, status, the service) uses the same port.
+$DefaultPgPort = 5545
+$DefaultServicePort = 8090
+$DefaultLucidPort = 11435
+$DefaultP2pPort = 4002
+$PgPort = $DefaultPgPort
+$ServicePort = $DefaultServicePort
+$LucidPort = $DefaultLucidPort
+$P2pPort = $DefaultP2pPort
 $ServiceName = 'TownComputePostgres'
 $TaskName = 'TownComputeHub'
 $FirewallRule = 'TownCompute service'
@@ -76,6 +84,75 @@ function Read-EnvFile([string]$Path) {
 
 $existing = Read-EnvFile $EnvFile
 
+# --- Ports ------------------------------------------------------------------
+# Every port was once fixed. Another program (an Ollama daemon on 11435, for
+# example) may already listen there, so check 127.0.0.1 and 0.0.0.0 and pick the
+# next free port in the range. A port held by this install's own processes does
+# not count on a re-install, and a port already saved in hub.env is kept when
+# it is still usable.
+function Get-PortListeners([int]$Port) {
+    $listeners = @()
+    foreach ($address in @('127.0.0.1', '0.0.0.0', '::')) {
+        $listeners += @(Get-NetTCPConnection -LocalAddress $address -LocalPort $Port `
+                -State Listen -ErrorAction SilentlyContinue)
+    }
+    return $listeners
+}
+
+function Get-PortHolderName([int]$Port) {
+    $listeners = @(Get-PortListeners $Port)
+    if ($listeners.Count -eq 0) { return 'another program' }
+    $processId = $listeners[0].OwningProcess
+    $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
+    if ($process) { return "$($process.ProcessName) (process $processId)" }
+    return "process $processId"
+}
+
+function Test-PortAvailable([int]$Port) {
+    foreach ($listener in Get-PortListeners $Port) {
+        $process = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
+        if ($process -and $process.Path -and
+            $process.Path.StartsWith($InstallDir, [StringComparison]::OrdinalIgnoreCase)) {
+            continue
+        }
+        return $false
+    }
+    return $true
+}
+
+# Keeps the saved port when it is still usable; otherwise the default, then the
+# first free port in the range. Stops with a plain message naming the holder
+# when the range is exhausted.
+function Select-Port([string]$Label, [int]$Saved, [int]$Default, [int]$First, [int]$Last) {
+    if ($Saved -ge 1 -and (Test-PortAvailable $Saved)) { return $Saved }
+    if (Test-PortAvailable $Default) { return $Default }
+    for ($port = $First; $port -le $Last; $port++) {
+        if (Test-PortAvailable $port) { return $port }
+    }
+    $holder = Get-PortHolderName $Default
+    throw ("$Label port: no free port from $First to $Last; port $Default is held by " +
+        "$holder. Close that program and run the installer again.")
+}
+
+function Get-SavedPort([string]$Key) {
+    if (-not $existing.ContainsKey($Key)) { return 0 }
+    $value = 0
+    if ([int]::TryParse(([string]$existing[$Key]).Trim(), [ref]$value)) { return $value }
+    return 0
+}
+
+$savedServicePort = 0
+if ($existing.ContainsKey('BIND_ADDR')) {
+    try { $savedServicePort = ([Uri]('http://' + $existing['BIND_ADDR'])).Port } catch { }
+}
+
+$LucidPort = Select-Port 'LUCID API' (Get-SavedPort 'LUCIDD_PORT') $DefaultLucidPort 11436 11455
+$ServicePort = Select-Port 'Dashboard' $savedServicePort $DefaultServicePort 8091 8110
+$P2pPort = Select-Port 'LUCID peer-to-peer' (Get-SavedPort 'LUCIDD_P2P_PORT') $DefaultP2pPort 4003 4022
+if (-not (Test-PortAvailable 443)) {
+    Write-Output ("TownCompute: port 443 is already in use by {0}; the setup wizard will need a different HTTPS port." -f (Get-PortHolderName 443))
+}
+
 # --- Mode -------------------------------------------------------------------
 # An explicit -Mode wins; otherwise keep the mode already installed; a fresh
 # install is a main hub.
@@ -105,6 +182,9 @@ $PgCtl = Join-Path $PgBin 'pg_ctl.exe'
 $Psql = Join-Path $PgBin 'psql.exe'
 
 if ($Mode -eq 'hub') {
+    $savedPgPort = Get-SavedPort 'PGPORT'
+    $PgPort = Select-Port 'Postgres' $savedPgPort $DefaultPgPort 5546 5565
+
     # --- Secret material: reuse on repair, generate on first install --------
     $encKey = $existing['TOWNCOMPUTE_KEY_ENC_KEY']
     $pgPassword = $existing['PG_SUPERUSER_PASSWORD']
@@ -118,6 +198,26 @@ if ($Mode -eq 'hub') {
     }
 
     # --- Postgres cluster ---------------------------------------------------
+    if (Test-Path (Join-Path $PgData 'PG_VERSION')) {
+        # A re-install usually keeps the saved port. If another program took it
+        # and a new port was picked, move the existing cluster to that port.
+        if ($PgPort -ne $savedPgPort) {
+            $pgService = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+            if ($pgService -and $pgService.Status -ne 'Stopped') {
+                Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
+            }
+            $conf = Join-Path $PgData 'postgresql.conf'
+            $confText = Get-Content -Raw -Path $conf
+            $portLine = "port = $PgPort"
+            if ($confText -match '(?m)^#?\s*port\s*=') {
+                $confText = [regex]::Replace($confText, '(?m)^#?\s*port\s*=.*$', $portLine, 1)
+            }
+            else {
+                $confText = $confText.TrimEnd() + "`n" + $portLine + "`n"
+            }
+            Set-Content -Path $conf -Value $confText -Encoding ASCII
+        }
+    }
     if (-not (Test-Path (Join-Path $PgData 'PG_VERSION'))) {
         $pwFile = Join-Path $env:TEMP ('tc-pg-' + [guid]::NewGuid().ToString('N') + '.txt')
         try {
@@ -193,6 +293,7 @@ if ($Mode -eq 'hub') {
         "TOWNCOMPUTE_LUCID_URL=http://127.0.0.1:$LucidPort/v1",
         "TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE=$(Join-Path $LucidDir 'identity.key.control-token')",
         "LUCIDD_PORT=$LucidPort",
+        "LUCIDD_P2P_PORT=$P2pPort",
         "TOWNCOMPUTE_INSTALL_DIR=$InstallDir",
         "TOWNCOMPUTE_HOME=$Root",
         "PGPORT=$PgPort",
@@ -215,7 +316,8 @@ else {
         "TOWNCOMPUTE_HOME=$Root",
         "TOWNCOMPUTE_LUCID_URL=http://127.0.0.1:$LucidPort/v1",
         "TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE=$(Join-Path $LucidDir 'identity.key.control-token')",
-        "LUCIDD_PORT=$LucidPort"
+        "LUCIDD_PORT=$LucidPort",
+        "LUCIDD_P2P_PORT=$P2pPort"
     )
 }
 Set-Content -Path $EnvFile -Value $envLines -Encoding ASCII
@@ -254,7 +356,7 @@ if ($Mode -eq 'hub') {
 }
 & netsh advfirewall firewall delete rule name="$LucidFirewallRule" | Out-Null
 & netsh advfirewall firewall add rule name="$LucidFirewallRule" dir=in action=allow `
-    protocol=TCP localport=4002 profile=private,domain | Out-Null
+    protocol=TCP localport=$P2pPort profile=private,domain | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'could not add the LUCID firewall rule' }
 
 # --- Boot-time task ---------------------------------------------------------
@@ -280,4 +382,11 @@ if ($Mode -eq 'helper') {
 }
 else {
     Write-Output 'TownCompute hub configured.'
+}
+Write-Output "lucid_port=$LucidPort"
+Write-Output "lucid_p2p_port=$P2pPort"
+if ($Mode -eq 'hub') {
+    Write-Output "dashboard_port=$ServicePort"
+    Write-Output ("dashboard_address=http://{0}:{1}/" -f $env:COMPUTERNAME, $ServicePort)
+    Write-Output "postgres_port=$PgPort"
 }

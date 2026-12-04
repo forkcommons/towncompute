@@ -83,6 +83,96 @@ wait_lucid() {
     return 0
 }
 
+# --- Port selection ---------------------------------------------------------
+# The ports were once fixed. Another program (an Ollama daemon on 11435, for
+# example) may already listen there, so check 127.0.0.1 and 0.0.0.0 and pick the
+# next free port in the range. A port held by this install's own processes does
+# not count on a re-install, and a port already saved in hub.env is kept when it
+# is still usable. macOS has no ss; lsof lists the listeners.
+port_open() {
+    if command -v lsof >/dev/null 2>&1; then
+        lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | grep -q .
+    else
+        return 1
+    fi
+}
+
+port_pids() {
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | sort -u || true
+}
+
+port_pid_exe() {
+    if [ -e "/proc/$1/exe" ]; then
+        readlink "/proc/$1/exe" 2>/dev/null || true
+    elif command -v lsof >/dev/null 2>&1; then
+        lsof -p "$1" -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1 || true
+    fi
+}
+
+port_available() {
+    port_open "$1" || return 0
+    pids=$(port_pids "$1")
+    [ -n "$pids" ] || return 1
+    for pid in $pids; do
+        exe=$(port_pid_exe "$pid")
+        case "$exe" in
+        "$INSTALL_DIR"/*) ;;
+        *) return 1 ;;
+        esac
+    done
+    return 0
+}
+
+port_holder_desc() {
+    pid=$(port_pids "$1" | head -n 1)
+    [ -n "$pid" ] || { echo "another program"; return 0; }
+    name=$(ps -p "$pid" -o comm= 2>/dev/null | tr -d ' ' || true)
+    detail=$(lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | sed -n '2p' || true)
+    if [ -n "$detail" ]; then
+        echo "${name:-process $pid} (pid $pid): $detail"
+    else
+        echo "${name:-process $pid} (pid $pid)"
+    fi
+}
+
+select_port() {
+    label=$1 saved=$2 default=$3 first=$4 last=$5
+    if [ -n "$saved" ] && port_available "$saved"; then
+        echo "$saved"
+        return 0
+    fi
+    if port_available "$default"; then
+        echo "$default"
+        return 0
+    fi
+    p=$first
+    while [ "$p" -le "$last" ]; do
+        if port_available "$p"; then
+            echo "$p"
+            return 0
+        fi
+        p=$((p + 1))
+    done
+    echo "towncompute: $label port: no free port from $first to $last; port $default is held by $(port_holder_desc "$default")" >&2
+    return 1
+}
+
+saved_service_port=""
+saved_bind=$(existing BIND_ADDR)
+if [ -n "$saved_bind" ]; then
+    saved_service_port=${saved_bind##*:}
+fi
+
+LUCID_PORT=$(select_port 'LUCID API' "$(existing LUCIDD_PORT)" 11435 11436 11455)
+SERVICE_PORT=$(select_port 'Dashboard' "$saved_service_port" 8090 8091 8110)
+LUCID_P2P_PORT=$(select_port 'LUCID peer-to-peer' "$(existing LUCIDD_P2P_PORT)" 4002 4003 4022)
+
+# HTTPS is turned on later by the setup wizard. Record a busy 443 now; do not
+# fail the install over it.
+if port_open 443; then
+    echo "towncompute: port 443 is already in use by $(port_holder_desc 443); the setup wizard will need a different HTTPS port"
+fi
+
 # --- User and directories ---------------------------------------------------
 next_id() {
     used=""
@@ -156,6 +246,7 @@ TOWNCOMPUTE_LUCID_URL=http://127.0.0.1:$LUCID_PORT/v1
 TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE="$ROOT/lucid/identity.key.control-token"
 LUCIDD_HOST=127.0.0.1
 LUCIDD_PORT=$LUCID_PORT
+LUCIDD_P2P_PORT=$LUCID_P2P_PORT
 EOF
     chown "root:$GROUP_NAME" "$tmp"
     chmod 640 "$tmp"
@@ -180,6 +271,8 @@ EOF
         fi
     fi
 
+    echo "towncompute: LUCID API port: $LUCID_PORT"
+    echo "towncompute: LUCID peer-to-peer port: $LUCID_P2P_PORT"
     echo "TownCompute helper configured. This computer adds its AI power to a hub."
     echo "Add it to a hub with: sudo towncompute-join <code>"
     exit 0
@@ -300,6 +393,7 @@ TOWNCOMPUTE_LUCID_URL=http://127.0.0.1:$LUCID_PORT/v1
 TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE="$ROOT/lucid/identity.key.control-token"
 LUCIDD_HOST=127.0.0.1
 LUCIDD_PORT=$LUCID_PORT
+LUCIDD_P2P_PORT=$LUCID_P2P_PORT
 TOWNCOMPUTE_INSTALL_DIR=$INSTALL_DIR
 TOWNCOMPUTE_HOME="$ROOT"
 EOF
@@ -328,4 +422,7 @@ fi
 
 address=$(ipconfig getifaddr en0 2>/dev/null || true)
 [ -n "$address" ] || address=127.0.0.1
+echo "towncompute: LUCID API port: $LUCID_PORT"
+echo "towncompute: LUCID peer-to-peer port: $LUCID_P2P_PORT"
+echo "towncompute: dashboard port: $SERVICE_PORT"
 echo "TownCompute configured. Open http://$address:$SERVICE_PORT/setup"

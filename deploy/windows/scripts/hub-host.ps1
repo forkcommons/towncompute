@@ -40,7 +40,8 @@ Get-Content -Path $EnvFile | ForEach-Object {
 $Mode = if ($env:TOWNCOMPUTE_MODE) { $env:TOWNCOMPUTE_MODE.Trim().ToLower() } else { 'hub' }
 $InstallDir = $env:TOWNCOMPUTE_INSTALL_DIR
 $LucidPort = if ($env:LUCIDD_PORT) { [int]$env:LUCIDD_PORT } else { 11435 }
-Add-Content -Path $SupervisorLog -Value ("[{0}] starting mode={1} install={2} lucid_port={3}" -f (Get-Date -Format o), $Mode, $InstallDir, $LucidPort) -ErrorAction SilentlyContinue
+$P2pPort = if ($env:LUCIDD_P2P_PORT) { [int]$env:LUCIDD_P2P_PORT } else { 4002 }
+Add-Content -Path $SupervisorLog -Value ("[{0}] starting mode={1} install={2} lucid_port={3} p2p_port={4}" -f (Get-Date -Format o), $Mode, $InstallDir, $LucidPort, $P2pPort) -ErrorAction SilentlyContinue
 
 $env:LUCIDD_HOST = '127.0.0.1'
 $env:LUCIDD_PORT = "$LucidPort"
@@ -89,7 +90,7 @@ function Start-Lucid {
         '--llama-server-binary', "`"$LlamaServer`"",
         '--node-config', "`"$NodeToml`"",
         '--model-dir', "`"$ModelsDir`"",
-        '--listen-address', '/ip4/0.0.0.0/tcp/4002',
+        '--listen-address', "/ip4/0.0.0.0/tcp/$P2pPort",
         '--no-default-bootstrap'
     ) -join ' '
     $process = Start-Process -FilePath $LucidExe -ArgumentList $arguments -WindowStyle Hidden -PassThru `

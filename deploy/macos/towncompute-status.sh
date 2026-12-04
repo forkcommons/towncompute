@@ -72,10 +72,15 @@ else
 fi
 
 if [ "$MODE" = hub ]; then
+    BIND=$(read_env BIND_ADDR)
+    DASH_PORT=${BIND##*:}
+    [ -n "$DASH_PORT" ] || DASH_PORT=8090
     if [ "$(launch_state "$SERVICE_LABEL")" = running ]; then
         echo "service:   running"
+        echo "dashboard: http://$(hostname 2>/dev/null || echo localhost):$DASH_PORT/"
     else
         echo "service:   down"
+        echo "dashboard: down (port $DASH_PORT)"
     fi
 else
     echo "service:   not used (helper computer)"

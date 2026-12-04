@@ -47,6 +47,23 @@ In the dev setup everything binds to localhost by default. The Windows installer
 listens on `0.0.0.0:8090`. To reach members on the network in a dev setup, set
 `BIND_ADDR` and the TLS variables below.
 
+### If a port is already in use
+
+The installers do not assume the ports above are free. Before configuring, each
+one checks `127.0.0.1` and `0.0.0.0` for anything else already listening, and
+leaves a re-install's own running TownCompute processes alone. When another
+program holds a port, the installer takes the first free port in the range and
+writes it to `hub.env`, so the service, LUCID, the join and status commands and
+the firewall rule all use the same port: LUCID's API moves from 11435 up through
+11455, its peer-to-peer port from 4002 through 4022, the dashboard from 8090
+through 8110 (Windows embedded Postgres moves from 5545 through 5565). The
+installer log and `hubctl status` / `towncompute-status` print the ports it
+chose, and the Start-menu dashboard shortcut opens the chosen one. A re-install
+keeps the ports already saved in `hub.env` when they are free. If HTTPS (443) is
+busy at install time the install still succeeds; the setup wizard then needs a
+different HTTPS port. Only when every port in a range is taken does the
+installer stop, naming the program that holds the port.
+
 ## Configuration
 
 Configuration lives in `.env` files. They are gitignored. Never commit them, and

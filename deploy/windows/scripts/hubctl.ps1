@@ -212,7 +212,7 @@ switch ($Action) {
                 $savedPort = Get-SavedHttpsPort
                 if ($savedPort) { $ServicePort = $savedPort }
             }
-            Write-Output ("dashboard: " + $(if (Test-Listening $ServicePort) { 'listening' } else { 'down' }) + " on port $ServicePort")
+            Write-Output ("dashboard: " + $(if (Test-Listening $ServicePort) { 'listening' } else { 'down' }) + " on http://localhost:$ServicePort")
             Write-Output ("postgres:  " + $(if (Test-Listening $PgPort) { 'listening' } else { 'down' }) + " on 127.0.0.1:$PgPort")
             Write-Output ("task:      " + $(if ($task) { $task.State } else { 'missing' }))
             $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue

@@ -12,10 +12,24 @@ set -uo pipefail
 DEB=${1:?usage: ci-test.sh <path-to.deb>}
 DEB=$(readlink -f "$DEB")
 RESULT=${RESULT_FILE:-linux-result.txt}
+# The dashboard and LUCID ports are chosen by the installer; they start at the
+# defaults and move when another program holds one. BASE and the port checks
+# read the chosen values from hub.env after each install.
+LUCID_PORT=11435
+DASHBOARD_PORT=8090
 BASE=http://127.0.0.1:8090
 JAR=$(mktemp)
 BODY=$(mktemp)
 FAIL=0
+BUSY_LUCID_PID=
+BUSY_DASH_PID=
+
+cleanup() {
+    [ -n "$BUSY_LUCID_PID" ] && kill "$BUSY_LUCID_PID" 2>/dev/null || true
+    [ -n "$BUSY_DASH_PID" ] && kill "$BUSY_DASH_PID" 2>/dev/null || true
+    rm -f "$JAR" "$BODY"
+}
+trap cleanup EXIT
 
 : >"$RESULT"
 record() { printf '%s=%s\n' "$1" "$2" >>"$RESULT"; }
@@ -48,6 +62,17 @@ record deb_sha256 "$(sha256sum "$DEB" | cut -d' ' -f1)"
 record deb_version "$(dpkg-deb -f "$DEB" Version)"
 record deb_depends "$(dpkg-deb -f "$DEB" Depends)"
 
+# --- Busy default ports -----------------------------------------------------
+# A program that is not TownCompute already listens on the default ports. The
+# installer must move to the next free ones and leave these listeners alone.
+python3 -m http.server 11435 --bind 127.0.0.1 >/tmp/tc-busy-lucid.log 2>&1 &
+BUSY_LUCID_PID=$!
+python3 -m http.server 8090 --bind 0.0.0.0 >/tmp/tc-busy-dashboard.log 2>&1 &
+BUSY_DASH_PID=$!
+sleep 2
+if kill -0 "$BUSY_LUCID_PID" 2>/dev/null; then pass busy_lucid_listener_started; else fail busy_lucid_listener_started "python3 http.server on 11435 did not start"; fi
+if kill -0 "$BUSY_DASH_PID" 2>/dev/null; then pass busy_dashboard_listener_started; else fail busy_dashboard_listener_started "python3 http.server on 8090 did not start"; fi
+
 # --- Install ----------------------------------------------------------------
 apt-get install -y postgresql >/tmp/tc-apt-postgres.log 2>&1
 record postgresql_package "$(dpkg-query -W -f='${Version}' postgresql 2>/dev/null)"
@@ -60,9 +85,28 @@ else
 fi
 record installed_files "$(dpkg -L towncompute 2>/dev/null | wc -l)"
 
+# --- Chosen ports -----------------------------------------------------------
+# Read the ports the installer picked with 11435 and 8090 already busy.
+LUCID_PORT=$(sed -n 's/^LUCIDD_PORT=//p' /etc/towncompute/hub.env | head -n 1)
+DASHBOARD_PORT=$(sed -n 's/^BIND_ADDR=//p' /etc/towncompute/hub.env | head -n 1)
+DASHBOARD_PORT=${DASHBOARD_PORT##*:}
+[ -n "$LUCID_PORT" ] || LUCID_PORT=11435
+[ -n "$DASHBOARD_PORT" ] || DASHBOARD_PORT=8090
+BASE=http://127.0.0.1:$DASHBOARD_PORT
+record lucid_port "$LUCID_PORT"
+record dashboard_port "$DASHBOARD_PORT"
+check_eq busy_lucid_moved "$LUCID_PORT" 11436
+check_eq busy_dashboard_moved "$DASHBOARD_PORT" 8091
+
 # --- Startup ----------------------------------------------------------------
-if wait_tcp 8090; then pass port_8090_open; else fail port_8090_open "timeout after 300s"; fi
-if wait_tcp 11435; then pass port_11435_open; else fail port_11435_open "timeout after 300s"; fi
+if wait_tcp "$DASHBOARD_PORT"; then pass port_dashboard_open; else fail port_dashboard_open "timeout after 300s"; fi
+if wait_tcp "$LUCID_PORT"; then pass port_lucid_open; else fail port_lucid_open "timeout after 300s"; fi
+# The dummy programs are still running: the installer left them alone.
+if kill -0 "$BUSY_LUCID_PID" 2>/dev/null; then pass busy_lucid_listener_alive; else fail busy_lucid_listener_alive "the listener on 11435 was killed"; fi
+if kill -0 "$BUSY_DASH_PID" 2>/dev/null; then pass busy_dashboard_listener_alive; else fail busy_dashboard_listener_alive "the listener on 8090 was killed"; fi
+kill "$BUSY_LUCID_PID" "$BUSY_DASH_PID" 2>/dev/null || true
+BUSY_LUCID_PID=
+BUSY_DASH_PID=
 
 check_eq unit_lucid "$(systemctl is-active towncompute-lucid 2>&1)" active
 check_eq unit_service "$(systemctl is-active towncompute 2>&1)" active
@@ -92,7 +136,7 @@ lucid_token=""
 [ -f "$LUCID_TOKEN_FILE" ] && lucid_token=$(cat "$LUCID_TOKEN_FILE")
 lucid_api() {
     curl -s --max-time 20 -H "Authorization: Bearer $lucid_token" \
-        "http://127.0.0.1:11435/api/lucid$1" 2>/dev/null || true
+        "http://127.0.0.1:$LUCID_PORT/api/lucid$1" 2>/dev/null || true
 }
 hub_runtime=$(lucid_api /runtime)
 hub_runtime_status=$(printf '%s' "$hub_runtime" |
@@ -143,7 +187,7 @@ fi
 restart_rc=0
 systemctl restart towncompute >/tmp/tc-restart.log 2>&1 || restart_rc=$?
 check_eq restart_rc "$restart_rc" 0
-if wait_tcp 8090; then pass restart_port_8090; else fail restart_port_8090 "timeout after 300s"; fi
+if wait_tcp "$DASHBOARD_PORT"; then pass restart_port_dashboard; else fail restart_port_dashboard "timeout after 300s"; fi
 check_eq after_restart_root "$(code "$BASE/")" 200
 check_eq after_restart_lucid "$(systemctl is-active towncompute-lucid 2>&1)" active
 
@@ -165,13 +209,13 @@ fi
 reinstall_rc=0
 apt-get install -y "$DEB" >/tmp/tc-apt-reinstall.log 2>&1 || reinstall_rc=$?
 check_eq reinstall_rc "$reinstall_rc" 0
-if wait_tcp 8090; then
-    pass reinstall_port_8090
+if wait_tcp "$DASHBOARD_PORT"; then
+    pass reinstall_port_dashboard
 else
     record reinstall_unit_state \
         "$(systemctl is-active towncompute 2>&1)/$(systemctl is-enabled towncompute 2>&1)"
     journalctl -u towncompute -u towncompute-lucid -n 40 --no-pager >/tmp/tc-reinstall-journal.log 2>&1 || true
-    fail reinstall_port_8090 "timeout after 300s"
+    fail reinstall_port_dashboard "timeout after 300s"
 fi
 check_eq after_reinstall_unit "$(systemctl is-active towncompute 2>&1)" active
 key_after=$(sed -n 's/^TOWNCOMPUTE_KEY_ENC_KEY=//p' /etc/towncompute/hub.env)
@@ -210,8 +254,16 @@ record helper_tested_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 helper_install_rc=0
 apt-get install -y "$DEB" >/tmp/tc-apt-helper.log 2>&1 || helper_install_rc=$?
 check_eq helper_install_rc "$helper_install_rc" 0
-if wait_tcp 8090; then pass helper_install_hub_up; else fail helper_install_hub_up "timeout after 300s"; fi
-if wait_tcp 11435; then pass helper_install_lucid_up; else fail helper_install_lucid_up "timeout after 300s"; fi
+# This is a fresh install (the purge removed hub.env) with no busy ports, so
+# the defaults are expected. Read them anyway; the helper conversion keeps them.
+LUCID_PORT=$(sed -n 's/^LUCIDD_PORT=//p' /etc/towncompute/hub.env | head -n 1)
+DASHBOARD_PORT=$(sed -n 's/^BIND_ADDR=//p' /etc/towncompute/hub.env | head -n 1)
+DASHBOARD_PORT=${DASHBOARD_PORT##*:}
+[ -n "$LUCID_PORT" ] || LUCID_PORT=11435
+[ -n "$DASHBOARD_PORT" ] || DASHBOARD_PORT=8090
+BASE=http://127.0.0.1:$DASHBOARD_PORT
+if wait_tcp "$DASHBOARD_PORT"; then pass helper_install_hub_up; else fail helper_install_hub_up "timeout after 300s"; fi
+if wait_tcp "$LUCID_PORT"; then pass helper_install_lucid_up; else fail helper_install_lucid_up "timeout after 300s"; fi
 
 helper_configure_rc=0
 /opt/towncompute/bin/towncompute-configure --mode helper >/tmp/tc-helper-configure.log 2>&1 ||
@@ -232,8 +284,8 @@ if [ "$helper_postgres" != active ]; then
 else
     fail helper_no_postgresql_service "postgresql is still active"
 fi
-if wait_tcp 11435; then pass helper_lucid_port_11435; else fail helper_lucid_port_11435 "timeout after 300s"; fi
-if wait_tcp 8090; then fail helper_no_dashboard_port "8090 is still open"; else pass helper_no_dashboard_port; fi
+if wait_tcp "$LUCID_PORT"; then pass helper_lucid_port_open; else fail helper_lucid_port_open "timeout after 300s"; fi
+if wait_tcp "$DASHBOARD_PORT"; then fail helper_no_dashboard_port "$DASHBOARD_PORT is still open"; else pass helper_no_dashboard_port; fi
 
 lucid_token=""
 [ -f "$LUCID_TOKEN_FILE" ] && lucid_token=$(cat "$LUCID_TOKEN_FILE")

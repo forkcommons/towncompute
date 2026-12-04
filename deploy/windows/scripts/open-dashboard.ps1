@@ -14,7 +14,17 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Hubctl = Join-Path $PSScriptRoot 'hubctl.ps1'
+# The dashboard may listen on a port other than 8090 when that one was busy
+# during install; hub.env holds the chosen one.
 $fallback = 'http://localhost:8090/setup'
+$envFile = Join-Path $Root 'config\hub.env'
+if (Test-Path $envFile) {
+    foreach ($line in Get-Content -Path $envFile) {
+        if ($line -match '^BIND_ADDR=(.+)$') {
+            try { $fallback = "http://localhost:$(([Uri]('http://' + $Matches[1])).Port)/setup" } catch { }
+        }
+    }
+}
 
 $url = $fallback
 try {
