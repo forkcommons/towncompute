@@ -134,6 +134,9 @@ a {
   position: sticky;
   top: 0;
   height: 100vh;
+  /* The grouped menu can outgrow a short window; keep the foot on the dark
+     background instead of spilling onto the page. */
+  overflow-y: auto;
 }
 
 .sidebar .brand {

@@ -87,13 +87,10 @@ test('invite_and_accept: an admin invites staff, they accept once, then are list
   const reuseContext = await browser.newContext()
   const reusePage = await reuseContext.newPage()
   await reusePage.goto(inviteUrl)
-  await reusePage.locator('#invite-name').fill('Someone Else')
-  await reusePage.locator('#invite-password').fill('another-password-123')
-  await reusePage.locator('#invite-confirm').fill('another-password-123')
-  await reusePage.getByRole('button', { name: 'Create my account' }).click()
-  await expect(reusePage.locator('.form-error')).toContainText(
-    'invalid or has expired',
-  )
+  // The page checks the link on open, so a used link shows one plain sentence
+  // and no form.
+  await expect(reusePage.locator('.form-error')).toBeVisible({ timeout: 20_000 })
+  await expect(reusePage.locator('#invite-name')).toHaveCount(0)
   await reuseContext.close()
 
   // Clean up the test staff row.

@@ -2,6 +2,8 @@ import { expect, test, type Page } from '@playwright/test'
 import { acceptNotice } from './helpers'
 
 const SCREENSHOT_DIR = 'C:/dev/phase-logs/ux3'
+// Invite links may carry the saved public address; open them on this run.
+const TEST_ORIGIN = process.env.TC_E2E_DASHBOARD_URL ?? 'http://127.0.0.1:5176'
 
 function rowWith(page: Page, text: string) {
   return page.locator('tbody tr').filter({ hasText: text })
@@ -44,7 +46,7 @@ test('people: admins read as Admin and a member can be added and given a tool ke
   // The person appears once they accept the invite and choose a password.
   const context = await browser.newContext()
   const joining = await context.newPage()
-  await joining.goto(link)
+  await joining.goto(link.replace(/^https?:\/\/[^/]+/, TEST_ORIGIN))
   await joining.locator('#member-invite-name').fill('Rita Resident')
   await joining.locator('#member-invite-password').fill('rita-password-123')
   await joining.locator('#member-invite-confirm').fill('rita-password-123')

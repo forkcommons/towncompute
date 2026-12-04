@@ -3,6 +3,9 @@ import { expect, test, type Browser, type Page } from '@playwright/test'
 
 const SCREENS = 'C:/dev/phase-logs/records/screens'
 const PASSWORD = 'records-e2e-password-123'
+// The suite serves the dashboard on its own origin; an invite link may carry
+// the saved public address instead.
+const TEST_ORIGIN = process.env.TC_E2E_DASHBOARD_URL ?? 'http://127.0.0.1:5176'
 
 test.describe.configure({ mode: 'serial' })
 test.setTimeout(240_000)
@@ -47,7 +50,7 @@ async function memberWithOneChat(
 ): Promise<Page> {
   const context = await browser.newContext()
   const page = await context.newPage()
-  await page.goto(link)
+  await page.goto(link.replace(/^https?:\/\/[^/]+/, TEST_ORIGIN))
   await page.locator('#member-invite-name').fill(name)
   await page.locator('#member-invite-password').fill(PASSWORD)
   await page.locator('#member-invite-confirm').fill(PASSWORD)

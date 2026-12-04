@@ -100,6 +100,8 @@ test('admin_plans_a_split', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/machines')
   await expect(page.getByRole('heading', { name: 'Big models across computers' })).toBeVisible()
+  // The split controls live under Advanced.
+  await page.getByTestId('big-models').getByText('Advanced', { exact: true }).click()
 
   // This computer is chosen; add the other computer.
   const computers = page.getByTestId('plan-computers').locator('li')

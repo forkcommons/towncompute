@@ -61,8 +61,10 @@ export function SetupWizard() {
   const [port, setPort] = useState('8090')
 
   // Step 3: HTTPS.
-  // No choice is selected until the person picks one (finding 4).
+  // No choice is selected until the person picks one (finding 4). The saved
+  // mode still decides the address shown elsewhere when the step is skipped.
   const [tlsChoice, setTlsChoice] = useState<TlsMode | null>(null)
+  const [savedTlsMode, setSavedTlsMode] = useState<TlsMode | null>(null)
   const [certPath, setCertPath] = useState('')
   const [keyPath, setKeyPath] = useState('')
   const [certInfo, setCertInfo] = useState<CertificateInfo | null>(null)
@@ -98,6 +100,7 @@ export function SetupWizard() {
         setStep(value.step)
         setHost(value.public_host ?? '')
         setPort(String(value.public_port ?? defaultPort(value.tls_mode)))
+        setSavedTlsMode(value.tls_mode ?? null)
         setCertPath(value.tls_cert_path ?? '')
         setKeyPath(value.tls_key_path ?? '')
         setGenerated(value.tls_mode === 'self_signed')
@@ -356,7 +359,8 @@ export function SetupWizard() {
   const downloadable = models?.models.filter((model) => model.fits_hardware && !model.downloaded) ?? []
   const downloadedNames = downloaded.flatMap((model) => [model.name, model.id])
   const recommended = models ? recommendedModel(models.models) : null
-  const address = quickStartUrl(host, Number.parseInt(port, 10), tlsChoice)
+  const effectiveTls = tlsChoice ?? savedTlsMode
+  const address = quickStartUrl(host, Number.parseInt(port, 10), effectiveTls)
   const lastStep = step === STEP_COUNT
 
   return (

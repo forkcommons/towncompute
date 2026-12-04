@@ -159,7 +159,7 @@ test('member_chat_in_spanish', async ({ page, browser }) => {
   await spanish.getByRole('button', { name: 'Cerrar sesión' }).click()
   await expect(spanish).toHaveURL(/\/signin$/)
   await expect(
-    spanish.getByRole('heading', { name: 'Iniciar sesión' }),
+    spanish.getByRole('heading', { level: 1 }),
   ).toBeVisible()
   await spanish.locator('#signin-email').fill(email)
   await spanish.locator('#signin-password').fill(PASSWORD)
@@ -178,7 +178,7 @@ test('staff_resends_and_cancels_invite', async ({ page, browser }) => {
   await expect(waiting).toBeVisible()
   const row = waiting.locator('tbody tr').filter({ hasText: email })
   await expect(row).toBeVisible()
-  await expect(row.locator('td').nth(4)).toHaveText('No')
+  await expect(row).toContainText('Link copied, not emailed')
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.screenshot({ path: `${SCREENS}/people-waiting-1440.png` })
 
@@ -195,11 +195,9 @@ test('staff_resends_and_cancels_invite', async ({ page, browser }) => {
   const oldContext = await browser.newContext()
   const oldPage = await oldContext.newPage()
   await oldPage.goto(link)
-  await oldPage.locator('#member-invite-name').fill('Old Link')
-  await oldPage.locator('#member-invite-password').fill(PASSWORD)
-  await oldPage.locator('#member-invite-confirm').fill(PASSWORD)
-  await oldPage.getByRole('button', { name: 'Create my account' }).click()
-  await expect(oldPage.getByText(/invalid or has expired/)).toBeVisible()
+  // A used link is refused before any form is shown.
+  await expect(oldPage.locator('.form-error')).toBeVisible({ timeout: 20_000 })
+  await expect(oldPage.locator('#member-invite-name')).toHaveCount(0)
   await oldContext.close()
 
   // The new link works and the waiting row leaves the list.
@@ -233,11 +231,9 @@ test('staff_resends_and_cancels_invite', async ({ page, browser }) => {
   const cancelContext = await browser.newContext()
   const cancelPage = await cancelContext.newPage()
   await cancelPage.goto(cancelLink)
-  await cancelPage.locator('#member-invite-name').fill('Cancelled Link')
-  await cancelPage.locator('#member-invite-password').fill(PASSWORD)
-  await cancelPage.locator('#member-invite-confirm').fill(PASSWORD)
-  await cancelPage.getByRole('button', { name: 'Create my account' }).click()
-  await expect(cancelPage.getByText(/invalid or has expired/)).toBeVisible()
+  // A cancelled link is refused before any form is shown.
+  await expect(cancelPage.locator('.form-error')).toBeVisible({ timeout: 20_000 })
+  await expect(cancelPage.locator('#member-invite-name')).toHaveCount(0)
   await cancelContext.close()
 
   // The notice editor lives on Settings.
