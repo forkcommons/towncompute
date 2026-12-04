@@ -282,3 +282,54 @@ export interface DownloadProgress {
   model?: string
   message?: string
 }
+
+/** System status (R3b): one plain state per part of the service. */
+export type HealthState = 'ok' | 'warning' | 'problem'
+
+export interface HealthPart {
+  key: string
+  name: string
+  state: HealthState
+  message: string
+  detail?: string
+}
+
+export interface HealthReport {
+  overall: HealthState
+  checked_at: string
+  parts: HealthPart[]
+}
+
+export interface AlertEvent {
+  id: string
+  part: string
+  state: HealthState
+  message: string
+  created_at: string
+  emailed: boolean
+}
+
+export interface BackupSettings {
+  folder: string | null
+  keep_days: number
+  daily_time: string
+  enabled: boolean
+}
+
+export interface BackupRow {
+  id: string
+  file_name: string
+  size_bytes: number
+  started_at: string
+  finished_at: string | null
+  ok: boolean
+  message: string | null
+}
+
+export interface BackupCheckResult {
+  ok: boolean
+  message: string
+  people: number
+  chats: number
+  usage: number
+}

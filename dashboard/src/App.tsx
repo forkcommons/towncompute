@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
 import {
   NavLink,
   Navigate,
@@ -10,6 +10,7 @@ import {
 import { AcceptInvite } from './AcceptInvite'
 import { Activity } from './Activity'
 import { Allowance } from './Allowance'
+import { api } from './api'
 import { useAuth } from './auth'
 import { Chat } from './Chat'
 import { GuestRedeem } from './GuestRedeem'
@@ -23,6 +24,8 @@ import { Settings } from './Settings'
 import { Setup } from './Setup'
 import { SignIn } from './SignIn'
 import { Staff } from './Staff'
+import { Status } from './Status'
+import { useApiData } from './useApiData'
 
 const NAV: { to: string; label: string; adminOnly?: boolean }[] = [
   { to: '/activity', label: 'Activity' },
@@ -31,7 +34,27 @@ const NAV: { to: string; label: string; adminOnly?: boolean }[] = [
   { to: '/allowance', label: 'Monthly allowance' },
   { to: '/providers', label: 'Backup AI providers' },
   { to: '/machines', label: 'Your machines', adminOnly: true },
+  { to: '/status', label: 'System status' },
 ]
+
+/** A thin amber or red bar on every staff page when something is not ok. */
+function HealthBar() {
+  const load = useCallback(() => api.health(), [])
+  const { data, reload } = useApiData(load)
+  useEffect(() => {
+    const timer = setInterval(reload, 30_000)
+    return () => clearInterval(timer)
+  }, [reload])
+  if (!data || data.overall === 'ok') return null
+  return (
+    <NavLink to="/status" className={`health-bar health-bar-${data.overall}`}>
+
+      {data.overall === 'problem'
+        ? 'There is a problem. Open System status.'
+        : 'Something needs attention. Open System status.'}
+    </NavLink>
+  )
+}
 
 function Layout() {
   const { me, setup, signOut } = useAuth()
@@ -65,6 +88,7 @@ function Layout() {
         </div>
       </aside>
       <div className="content">
+        <HealthBar />
         <header className="topbar">
           <span className="org">{setup?.org_name ?? 'TownCompute'}</span>
           <span className="who">
@@ -209,6 +233,7 @@ export default function App() {
         <Route path="/allowance" element={<Allowance />} />
         <Route path="/providers" element={<Providers />} />
         <Route path="/machines" element={<MachinesOnly />} />
+        <Route path="/status" element={<Status />} />
         <Route path="/staff" element={<StaffOnly />} />
         <Route path="/settings" element={<SettingsOnly />} />
         <Route path="/signin" element={<Navigate to="/activity" replace />} />

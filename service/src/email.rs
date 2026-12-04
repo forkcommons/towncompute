@@ -199,11 +199,39 @@ pub async fn send(state: &AppState, to: &str, subject: &str, text: &str) -> Resu
         .body(text.to_string())
         .map_err(|error| EmailError::Transport(error.to_string()))?;
 
-    transport(state, &settings)?
-        .send(message)
-        .await
-        .map_err(|error| EmailError::Transport(error.to_string()))?;
+    let sent = transport(state, &settings)?.send(message).await;
+    let error = sent.as_ref().err().map(ToString::to_string);
+    record_result(state, error.as_deref()).await;
+    sent.map_err(|error| EmailError::Transport(error.to_string()))?;
     Ok(())
+}
+
+/// Remember whether the last email left this computer, so System status can
+/// say plainly when it did not. Only the failure text is kept, shortened.
+async fn record_result(state: &AppState, error: Option<&str>) {
+    let result = match error {
+        None => {
+            sqlx::query(
+                "UPDATE org_settings SET email_last_ok_at = now(), \
+                     email_last_error = NULL, email_last_error_at = NULL WHERE id",
+            )
+            .execute(&state.pool)
+            .await
+        }
+        Some(text) => {
+            let short: String = text.chars().take(200).collect();
+            sqlx::query(
+                "UPDATE org_settings SET email_last_error = $1, \
+                     email_last_error_at = now() WHERE id",
+            )
+            .bind(short)
+            .execute(&state.pool)
+            .await
+        }
+    };
+    if let Err(error) = result {
+        tracing::warn!(%error, "could not record the last email result");
+    }
 }
 
 /// True when `value` looks like an absolute http(s) URL we may put in a link.

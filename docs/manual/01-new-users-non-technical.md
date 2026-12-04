@@ -375,6 +375,35 @@ If a red box says **The AI service on this computer is not answering**, restart
 this computer. If it still does not answer, restart the TownCompute service.
 Members cannot chat while it is down.
 
+### System status
+
+The **System status** screen is for every staff member. It answers one
+question: is everything working? A big line at the top says **Everything is
+working**, **Something needs attention** or **There is a problem**. Below it is
+one card for each part of TownCompute, with a coloured dot, a plain sentence
+and what to do if something is wrong:
+
+- **Database**: whether the database answers.
+- **AI on this computer**: whether the AI service answers, at least one AI
+  model is here, and the model members use is here.
+- **Email**: set up, or not set up (a warning), or the last email failed.
+- **Disk space**: free space on the disks that hold the data and the backups.
+  Very little free space is a problem.
+- **Backups**: whether a recent backup finished. A backup older than a day and
+  a half, or no backup yet, is a warning; a failed backup or missing PostgreSQL
+  tools is a problem.
+- **HTTPS**: whether the site is encrypted, and how long the certificate lasts.
+- **Backup AI providers**: how many are saved and on. These are not checked live.
+
+The page refreshes by itself every 30 seconds. It also lists the last ten
+**Recent alerts**.
+
+When any part is not ok, a thin amber or red bar appears at the top of every
+staff page. Click it to open System status. Staff admins also get an email when
+a part breaks and another when it is fixed. While a part stays bad, the email
+is repeated at most every six hours. If email is not set up, the change is
+still listed under Recent alerts.
+
 ### Settings (admins only)
 
 The **Settings** screen has the organization-wide settings that staff enter.
@@ -397,6 +426,26 @@ and click **Send a test email** to check it works.
 Until email is set up, everything still works: invite and reset links are shown
 on screen so staff can copy them and send them another way. The dashboard says
 "Email is not set up. Copy the link and send it yourself."
+
+**Backups** makes a copy of the database every night.
+
+| Field | Meaning |
+| --- | --- |
+| Backup folder | A folder on this computer where the copies are written, such as `D:\TownCompute backups`. |
+| Keep backups for (days) | How many days of copies to keep. Older copies in that folder are deleted automatically. The default is 14. |
+| Back up every day at | The time of the nightly copy, in this computer's local time. The default is 02:30. |
+| Nightly backups | Turn the nightly copy on or off. |
+
+Click **Save backup settings**, then **Back up now** to make a copy at once.
+The list below shows each copy, its time, its size and whether it finished.
+Click **Check this backup** to restore it into a temporary database, count what
+is in it, and throw it away again. The answer is plain, for example "This
+backup works: 12 people, 34 chats". Your live database is never touched.
+
+A yellow box on this screen says the copies do not include the secret key
+(`TOWNCOMPUTE_KEY_ENC_KEY`). Keep a copy of that key in a safe place. Without
+it, a restored system needs the backup-provider keys and the email password
+entered again.
 
 ## What members see
 

@@ -58,6 +58,8 @@ never paste real values into a document, ticket or chat.
 | `TOWNCOMPUTE_LOCAL_ONLY` | no | Set to `1` to pin local-only mode on. |
 | `TOWNCOMPUTE_DASHBOARD_DIR` | no | Serve the built dashboard from this directory. |
 | `TLS_CERT_PATH`, `TLS_KEY_PATH` | no | Serve HTTPS. Without them the service listens on plain HTTP. |
+| `TOWNCOMPUTE_PG_BIN_DIR` | for backups | Folder holding `pg_dump` and `pg_restore`. Without it the service looks on `PATH`. |
+| `TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE` | for staff machine pages | File holding LUCID's control token; used by Your machines and System status. |
 | `TOWNCOMPUTE_NEW_STAFF_PASSWORD` | for `create-staff` | Password for the CLI helper; read from the environment. |
 | `TC_E2E_STAFF_PASSWORD` | for tests | Password for the end-to-end test staff account. |
 
@@ -74,6 +76,7 @@ trust `cert.pem` from the client. Automatic certificates (ACME) are a later TODO
 | --- | --- |
 | `TOWNCOMPUTE_NEW_STAFF_PASSWORD` | Password for `create-staff`; read from the environment, never argv. |
 | `TC_E2E_STAFF_PASSWORD` | Password for the end-to-end test staff account. |
+| `restore --file <dump> --into <new_db>` | Restore a backup into a new database. Refuses an existing name. |
 
 ## Setting up each part
 
@@ -287,22 +290,50 @@ the backup provider's label.
 
 ## Backups
 
-Back up the service database.
+The dashboard makes a nightly backup, checks that a backup restores, and can
+make one on demand. All three need `pg_dump` and `pg_restore` from the same
+PostgreSQL major version as the server (18 at the time of writing). Set
+`TOWNCOMPUTE_PG_BIN_DIR` to the folder that holds them; the installer will set
+it. Without it the service looks on `PATH`.
+
+Backups are written to the folder chosen in **Settings → Backups** as
+`towncompute-YYYYMMDD-HHMMSS.dump` (`pg_dump -Fc`). The service keeps
+`backup_keep_days` days (default 14) and deletes only files that match that
+exact name shape in that folder. The database password is passed to the child
+process through `PGPASSWORD`; it never appears on a command line or in a log.
+
+"Check this backup" restores into a brand-new database named
+`towncompute_restore_check_<random>`, counts people, chats and usage rows, and
+drops it again. It never restores over the live database.
+
+### Restoring for real
+
+There is no "restore over the live database" button. Use the CLI and a new
+database name:
+
+```sh
+towncompute-service restore --file "<folder>\towncompute-20261204-023000.dump" --into towncompute_restored
+```
+
+The command refuses a database that already exists. To switch to the restored
+copy:
+
+1. Stop the TownCompute service.
+2. Point its `DATABASE_URL` at the new database (same host, user and password,
+   different database name).
+3. Start the service and sign in.
+
+Backups do not contain `TOWNCOMPUTE_KEY_ENC_KEY`. Keep a copy of the key
+separately. Without it, saved backup-provider keys and the email password must
+be entered again after a restore. Back up the `.env` file separately and
+securely for the same reason.
+
+The older hand-run commands still work:
 
 ```sh
 pg_dump -h 127.0.0.1 -p 5544 -U towncompute -Fc towncompute_dev > towncompute_dev.dump
-```
-
-Restore into an empty database:
-
-```sh
 pg_restore -h 127.0.0.1 -p 5544 -U towncompute -d towncompute_dev towncompute_dev.dump
 ```
-
-Back up `.env` files separately and securely. Without `TOWNCOMPUTE_KEY_ENC_KEY`,
-stored provider keys cannot be decrypted.
-
-Test a restore into a scratch database before you rely on the backup.
 
 ## Logs
 

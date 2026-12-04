@@ -98,7 +98,7 @@ impl LucidAdmin {
     }
 
     /// `GET` a control endpoint, retrying once with a re-read token on 401.
-    async fn get(&self, state: &AppState, path: &str) -> Result<Value, ControlError> {
+    pub(crate) async fn get(&self, state: &AppState, path: &str) -> Result<Value, ControlError> {
         let url = format!("{}{path}", control_base(state).await);
         let mut token = self.cached_token().await?;
         for attempt in 0..2 {
@@ -175,7 +175,7 @@ async fn decode(response: reqwest::Response) -> Result<Value, ControlError> {
 }
 
 #[derive(Debug)]
-enum ControlError {
+pub(crate) enum ControlError {
     NotSetUp,
     Unreachable,
     Unauthorized,
@@ -184,7 +184,7 @@ enum ControlError {
 }
 
 impl ControlError {
-    fn message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         match self {
             ControlError::NotSetUp => CONTROL_NOT_SET_UP.to_string(),
             ControlError::Unauthorized => {
@@ -284,11 +284,11 @@ fn downloaded(row: &Value) -> bool {
 }
 
 /// Same model with or without a `:latest` suffix.
-fn strip_latest(model: &str) -> &str {
+pub(crate) fn strip_latest(model: &str) -> &str {
     model.strip_suffix(":latest").unwrap_or(model)
 }
 
-fn models_on_device(models: &Value) -> Vec<String> {
+pub(crate) fn models_on_device(models: &Value) -> Vec<String> {
     let Some(rows) = models.get("models").and_then(Value::as_array) else {
         return Vec::new();
     };

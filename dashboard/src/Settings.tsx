@@ -1,9 +1,10 @@
 import { useCallback, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api } from './api'
-import { PageHead } from './ui'
+import { bytes, when } from './format'
+import { PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
-import type { EmailSettings } from './types'
+import type { BackupRow, BackupSettings, EmailSettings } from './types'
 
 type Security = EmailSettings['security']
 
@@ -227,6 +228,273 @@ function EmailSection({ initial }: { initial: EmailSettings }) {
   )
 }
 
+function BackupsSection() {
+  const load = useCallback(async () => {
+    const [settings, backups] = await Promise.all([
+      api.backupSettings(),
+      api.backups(),
+    ])
+    return { settings, backups }
+  }, [])
+  const { data, error, loading, reload } = useApiData(load)
+
+  if (!data) {
+    return (
+      <section className="card stack" aria-labelledby="backups-heading">
+        <h2 id="backups-heading">Backups</h2>
+        {error ? <p className="error-text">{error}</p> : null}
+        {loading ? <p className="muted">Loading…</p> : null}
+      </section>
+    )
+  }
+  return (
+    <BackupsBody
+      initial={data.settings}
+      backups={data.backups}
+      error={error}
+      reload={reload}
+    />
+  )
+}
+
+function BackupsBody({
+  initial,
+  backups,
+  error,
+  reload,
+}: {
+  initial: BackupSettings
+  backups: BackupRow[]
+  error: string | null
+  reload: () => void
+}) {
+  const [folder, setFolder] = useState(initial.folder ?? '')
+  const [keepDays, setKeepDays] = useState(String(initial.keep_days))
+  const [dailyTime, setDailyTime] = useState(initial.daily_time)
+  const [enabled, setEnabled] = useState(initial.enabled)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [running, setRunning] = useState(false)
+  const [checking, setChecking] = useState<string | null>(null)
+  const [checkResults, setCheckResults] = useState<Record<string, string>>({})
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    const days = Number.parseInt(keepDays, 10)
+    if (!Number.isInteger(days) || days < 1 || days > 365) {
+      setFormError('Keep backups for between 1 and 365 days.')
+      return
+    }
+    if (!/^\d{2}:\d{2}$/.test(dailyTime)) {
+      setFormError('The backup time must look like 02:30.')
+      return
+    }
+    setBusy(true)
+    setFormError(null)
+    setNotice(null)
+    try {
+      await api.saveBackupSettings({
+        folder: folder.trim() || null,
+        keep_days: days,
+        daily_time: dailyTime,
+        enabled,
+      })
+      setNotice('Backup settings saved.')
+      reload()
+    } catch (cause) {
+      setFormError(
+        cause instanceof Error
+          ? cause.message
+          : 'The backup settings could not be saved',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function runNow() {
+    if (running) return
+    setRunning(true)
+    setNotice(null)
+    try {
+      const row = await api.runBackup()
+      setNotice(row.message ?? (row.ok ? 'Backup finished.' : 'The backup failed.'))
+    } catch (cause) {
+      setNotice(cause instanceof Error ? cause.message : 'The backup did not run')
+    } finally {
+      setRunning(false)
+      reload()
+    }
+  }
+
+  async function check(row: BackupRow) {
+    setChecking(row.id)
+    try {
+      const result = await api.checkBackup(row.id)
+      setCheckResults((current) => ({ ...current, [row.id]: result.message }))
+    } catch (cause) {
+      setCheckResults((current) => ({
+        ...current,
+        [row.id]:
+          cause instanceof Error ? cause.message : 'The backup could not be checked',
+      }))
+    } finally {
+      setChecking(null)
+    }
+  }
+
+  return (
+    <section className="card stack" aria-labelledby="backups-heading">
+      <div>
+        <h2 id="backups-heading">Backups</h2>
+        <p className="muted small">
+          A copy of the database is made every night into the folder you choose.
+          Old copies are deleted after the number of days you set.
+        </p>
+        {!initial.folder ? (
+          <p className="muted small">
+            Backups are not set up yet. Choose a folder to start them.
+          </p>
+        ) : null}
+      </div>
+
+      <form className="stack" id="backup-form" onSubmit={(event) => void save(event)}>
+        <div className="field">
+          <label htmlFor="backup-folder">Backup folder</label>
+          <input
+            id="backup-folder"
+            type="text"
+            autoComplete="off"
+            value={folder}
+            onChange={(event) => setFolder(event.target.value)}
+            placeholder="D:\TownCompute backups"
+          />
+          <span className="field-help">
+            A folder on this computer, for example D:\TownCompute backups.
+          </span>
+        </div>
+        <div className="field">
+          <label htmlFor="backup-keep-days">Keep backups for (days)</label>
+          <input
+            id="backup-keep-days"
+            type="number"
+            inputMode="numeric"
+            min="1"
+            max="365"
+            value={keepDays}
+            onChange={(event) => setKeepDays(event.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="backup-daily-time">Back up every day at</label>
+          <input
+            id="backup-daily-time"
+            type="time"
+            value={dailyTime}
+            onChange={(event) => setDailyTime(event.target.value)}
+          />
+        </div>
+        <div className="field field-inline">
+          <label htmlFor="backup-enabled">Nightly backups</label>
+          <input
+            id="backup-enabled"
+            type="checkbox"
+            checked={enabled}
+            onChange={(event) => setEnabled(event.target.checked)}
+          />
+        </div>
+        {formError ? <p className="form-error">{formError}</p> : null}
+        <div className="btn-row">
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            {busy ? 'Saving…' : 'Save backup settings'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={running || !initial.folder}
+            onClick={() => void runNow()}
+          >
+            {running ? 'Backing up…' : 'Back up now'}
+          </button>
+        </div>
+        {notice ? (
+          <p className="small" role="status">
+            {notice}
+          </p>
+        ) : null}
+      </form>
+
+      <div className="notice notice-warning" role="note">
+        <strong>Backups do not include the secret key.</strong>
+        <p>
+          Keep a copy of the TownCompute key (TOWNCOMPUTE_KEY_ENC_KEY) in a safe
+          place. Without it, a restored system needs the backup-provider keys and
+          the email password entered again.
+        </p>
+      </div>
+
+      <div>
+        <h3>Saved backups</h3>
+        {error ? <p className="error-text">{error}</p> : null}
+        {backups.length === 0 ? (
+          <p className="muted">There are no backups yet.</p>
+        ) : null}
+        {backups.length > 0 ? (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>File</th>
+                  <th>Made</th>
+                  <th>Size</th>
+                  <th>Result</th>
+                  <th>
+                    <span className="visually-hidden">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {backups.map((row) => (
+                  <tr key={row.id}>
+                    <td className="mono">{row.file_name}</td>
+                    <td>{when(row.finished_at ?? row.started_at)}</td>
+                    <td>{bytes(row.size_bytes)}</td>
+                    <td>
+                      <Pill tone={row.ok ? 'ready' : 'danger'}>
+                        {row.ok ? 'Finished' : 'Failed'}
+                      </Pill>
+                      {row.message && !row.ok ? (
+                        <p className="muted small">{row.message}</p>
+                      ) : null}
+                      {checkResults[row.id] ? (
+                        <p className="muted small" role="status">
+                          {checkResults[row.id]}
+                        </p>
+                      ) : null}
+                    </td>
+                    <td className="actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={!row.ok || checking === row.id}
+                        onClick={() => void check(row)}
+                      >
+                        {checking === row.id ? 'Checking…' : 'Check this backup'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  )
+}
+
 export function Settings() {
   const load = useCallback(() => api.emailSettings(), [])
   const { data, error, loading } = useApiData(load)
@@ -240,6 +508,7 @@ export function Settings() {
       {error ? <p className="error-text">{error}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
       {data ? <EmailSection initial={data} /> : null}
+      <BackupsSection />
     </section>
   )
 }

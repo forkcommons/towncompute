@@ -4,10 +4,12 @@ pub mod accounts;
 pub mod admin;
 pub mod allowance;
 pub mod auth;
+pub mod backups;
 pub mod chats;
 pub mod crypto;
 pub mod email;
 pub mod guests;
+pub mod health;
 pub mod local_only;
 pub mod lucid_admin;
 pub mod members;
@@ -52,6 +54,9 @@ pub struct AppState {
     pub dashboard_dir: Option<PathBuf>,
     /// Staff control of the AI engine: token cache and download progress.
     pub lucid_admin: lucid_admin::LucidAdmin,
+    /// The service's own database URL, used to run `pg_dump`. None in tests
+    /// that never back up.
+    pub database_url: Option<String>,
 }
 
 /// Select a process-wide TLS crypto provider. Call once before serving TLS.
@@ -105,6 +110,15 @@ pub fn build_app(state: AppState) -> Router {
             "/admin/org-settings",
             get(admin::get_org_settings).put(admin::put_org_settings),
         )
+        .route("/admin/health", get(health::status))
+        .route("/admin/alerts", get(health::alerts))
+        .route(
+            "/admin/backups/settings",
+            get(backups::get_settings).put(backups::put_settings),
+        )
+        .route("/admin/backups", get(backups::list_handler))
+        .route("/admin/backups/run", post(backups::run_now))
+        .route("/admin/backups/{id}/check", post(backups::check))
         .route("/admin/machines", get(lucid_admin::machines))
         .route("/admin/models", get(lucid_admin::models))
         .route(

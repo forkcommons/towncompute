@@ -1,11 +1,16 @@
 import type {
+  AlertEvent,
   AllowanceRow,
+  BackupCheckResult,
+  BackupRow,
+  BackupSettings,
   ChatDetail,
   ChatSummary,
   CreatedGuest,
   DailyMetric,
   DownloadProgress,
   EmailSettings,
+  HealthReport,
   EmailTestResult,
   MachinesResponse,
   ModelsResponse,
@@ -143,6 +148,29 @@ export const api = {
     request<ChatSummary>('/me/chats', { method: 'POST' }),
 
   chat: (id: string) => request<ChatDetail>(`/me/chats/${id}`),
+
+  health: () => request<HealthReport>('/admin/health'),
+
+  alerts: () => request<AlertEvent[]>('/admin/alerts'),
+
+  backupSettings: () => request<BackupSettings>('/admin/backups/settings'),
+
+  saveBackupSettings: (input: BackupSettings) =>
+    request<BackupSettings>('/admin/backups/settings', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+
+  backups: () => request<BackupRow[]>('/admin/backups'),
+
+  runBackup: () =>
+    request<BackupRow>('/admin/backups/run', { method: 'POST', body: '{}' }),
+
+  checkBackup: (id: string) =>
+    request<BackupCheckResult>(`/admin/backups/${id}/check`, {
+      method: 'POST',
+      body: '{}',
+    }),
 
   machines: () => request<MachinesResponse>('/admin/machines'),
 

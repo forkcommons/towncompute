@@ -90,6 +90,7 @@ pub fn state(pool: &PgPool, lucid_url: &str) -> AppState {
         local_only_forced: false,
         dashboard_dir: None,
         lucid_admin: towncompute_service::lucid_admin::LucidAdmin::from_env(),
+        database_url: None,
     }
 }
 

@@ -22,6 +22,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.get(1).map(String::as_str) == Some("reset-test-db") {
         return reset_test_db_command().await;
     }
+    if args.get(1).map(String::as_str) == Some("restore") {
+        return restore_command(&args[2..]).await;
+    }
 
     let config = Config::from_env()?;
     let crypto = towncompute_service::crypto::Crypto::from_base64(&config.key_enc_key)?;
@@ -45,12 +48,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         local_only_forced: config.local_only_forced,
         dashboard_dir: config.dashboard_dir.clone(),
         lucid_admin: towncompute_service::lucid_admin::LucidAdmin::from_env(),
+        database_url: Some(config.database_url.clone()),
     };
 
     // Daily metrics and guest expiry at 00:05 local, checked every five minutes.
     let scheduler_state = state.clone();
     tokio::spawn(async move {
         towncompute_service::metrics::run_scheduler(scheduler_state).await;
+    });
+
+    // System status and alerts every five minutes; the nightly backup check
+    // looks at the clock once a minute.
+    let health_state = state.clone();
+    tokio::spawn(async move {
+        towncompute_service::health::run_scheduler(health_state).await;
+    });
+    let backup_state = state.clone();
+    tokio::spawn(async move {
+        towncompute_service::backups::run_scheduler(backup_state).await;
     });
 
     let app = build_app(state);
@@ -99,7 +114,8 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
         "TRUNCATE password_resets, staff_invites, member_invites, member_credentials, \
          sessions, staff_credentials, encrypted_keys, accounts, guest_ledger, guests, \
          tool_api_keys, usage_receipts, allowance_log, credit_ledger, allowance_decisions, \
-         chat_messages, chats, overflow_providers, router_events, daily_metrics, people \
+         chat_messages, chats, overflow_providers, router_events, daily_metrics, people, \
+         backups, alert_events \
          RESTART IDENTITY CASCADE",
     )
     .execute(&pool)
@@ -116,12 +132,55 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
              smtp_host = NULL, smtp_port = NULL, smtp_security = NULL, \
              smtp_username = NULL, smtp_password_ciphertext = NULL, \
              smtp_password_nonce = NULL, smtp_from_address = NULL, \
-             smtp_from_name = NULL, updated_at = now()",
+             smtp_from_name = NULL, \
+             backup_folder = NULL, backup_keep_days = 14, \
+             backup_daily_time = '02:30', backup_enabled = true, \
+             email_last_ok_at = NULL, email_last_error = NULL, \
+             email_last_error_at = NULL, \
+             updated_at = now()",
     )
     .bind(&lucid_url)
     .execute(&pool)
     .await?;
     println!("reset test database {database}");
+    Ok(())
+}
+
+/// `towncompute-service restore --file <dump> --into <new_db_name>`
+///
+/// Restores a backup into a database that does not exist yet, and prints the
+/// steps to switch the service to it. Refuses to touch an existing database.
+async fn restore_command(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let mut file = None;
+    let mut into = None;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--file" => file = iter.next().cloned(),
+            "--into" => into = iter.next().cloned(),
+            other => return Err(format!("unexpected argument {other}").into()),
+        }
+    }
+    let file = file.ok_or("restore requires --file")?;
+    let into = into.ok_or("restore requires --into")?;
+
+    let config = Config::from_env()?;
+    towncompute_service::backups::restore_into_new_database(
+        &config.database_url,
+        std::path::Path::new(&file),
+        &into,
+    )
+    .await?;
+
+    println!("Restored {file} into the new database {into}.");
+    println!("To use it:");
+    println!("  1. Stop the TownCompute service.");
+    println!("  2. Point its DATABASE_URL at the database {into} (keep the same host, user and password).");
+    println!("  3. Start the service.");
+    println!("Backups do not include the secret key TOWNCOMPUTE_KEY_ENC_KEY. Keep a copy of it in a safe place.");
+    println!(
+        "Without it, saved backup-provider keys and the email password must be entered again."
+    );
     Ok(())
 }
 
