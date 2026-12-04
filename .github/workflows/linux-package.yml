@@ -48,13 +48,14 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Fetch the pinned LUCID and llama.cpp build
+      - name: Fetch the pinned LUCID and llama.cpp builds
         run: |
           set -euo pipefail
           deploy/third-party-fetch.sh linux-x64 /tmp/deps
           test -x /tmp/deps/unpacked/lucidd
-          test -x /tmp/deps/unpacked/runtime/llama-server
-          /tmp/deps/unpacked/runtime/llama-server --version 2>&1 | head -n 3 || true
+          test -x /tmp/deps/unpacked/runtime-cpu/llama-server
+          test -x /tmp/deps/unpacked/runtime-vulkan/llama-server
+          /tmp/deps/unpacked/runtime-cpu/llama-server --version 2>&1 | head -n 3 || true
           cat /tmp/deps/unpacked/SOURCE.txt
 
       - name: Build the .deb
@@ -63,7 +64,8 @@ jobs:
             --service target/service/release/towncompute-service \
             --dashboard dashboard/dist \
             --lucidd /tmp/deps/unpacked/lucidd \
-            --llama-runtime /tmp/deps/unpacked/runtime \
+            --llama-runtime /tmp/deps/unpacked/runtime-cpu \
+            --llama-runtime-vulkan /tmp/deps/unpacked/runtime-vulkan \
             --licenses deploy/windows/licenses \
             --out build/linux
 

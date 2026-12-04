@@ -11,7 +11,8 @@ Group=towncompute
 EnvironmentFile=/etc/towncompute/hub.env
 Environment=LUCIDD_HOST=127.0.0.1 LUCIDD_PORT=11435 RUST_LOG=info
 WorkingDirectory=/var/lib/towncompute
-ExecStart=/opt/towncompute/lucid/lucidd --mode worker --worker llama-cpp --identity-path /var/lib/towncompute/lucid/identity.key --control-token-file /var/lib/towncompute/lucid/identity.key.control-token --llama-server-binary /opt/towncompute/lucid/runtime/llama-server --model-dir /var/lib/towncompute/models --listen-address /ip4/127.0.0.1/tcp/4002 --no-default-bootstrap
+Environment=LUCIDD_LLAMA_SERVER_BINARY=/opt/towncompute/lucid/runtime-cpu/llama-server
+ExecStart=/opt/towncompute/lucid/lucidd --mode worker --worker llama-cpp --identity-path /var/lib/towncompute/lucid/identity.key --control-token-file /var/lib/towncompute/lucid/identity.key.control-token --llama-server-binary ${LUCIDD_LLAMA_SERVER_BINARY} --model-dir /var/lib/towncompute/models --listen-address /ip4/127.0.0.1/tcp/4002 --no-default-bootstrap
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30

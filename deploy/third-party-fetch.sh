@@ -9,9 +9,14 @@
 # On success the caller uses:
 #
 #   <dest_dir>/unpacked/lucidd          (lucidd.exe on Windows)
-#   <dest_dir>/unpacked/runtime/        llama-server and its shared libraries
+#   <dest_dir>/unpacked/runtime/        llama-server on Windows and macOS
+#   <dest_dir>/unpacked/runtime-cpu/    llama-server on Linux (CPU build)
+#   <dest_dir>/unpacked/runtime-vulkan/ llama-server on Linux (Vulkan build)
 #   <dest_dir>/unpacked/SOURCE.txt      exact source URLs and commits
 #   <dest_dir>/unpacked/LICENSES/       AGPL and MIT texts
+#
+# The Linux archive ships both llama.cpp flavors so the installer can choose
+# one on the host; Windows and macOS ship a single runtime/.
 #
 # Refuses a PENDING_RELEASE checksum, so an installer can never ship an
 # unverified archive.
@@ -24,7 +29,7 @@ lock=${THIRD_PARTY_LOCK:-$here/third-party.lock}
 die() { echo "third-party-fetch: $*" >&2; exit 1; }
 
 if [ $# -ne 2 ]; then
-    sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
     exit 2
 fi
 system=$1
@@ -101,7 +106,17 @@ esac
 exe=lucidd
 case "$system" in windows-*) exe=lucidd.exe ;; esac
 [ -f "$dest/unpacked/$exe" ] || die "archive has no $exe"
-[ -f "$dest/unpacked/runtime/llama-server" ] \
-    || [ -f "$dest/unpacked/runtime/llama-server.exe" ] \
-    || die "archive has no runtime/llama-server"
+case "$system" in
+linux-*)
+    [ -x "$dest/unpacked/runtime-cpu/llama-server" ] \
+        || die "archive has no runtime-cpu/llama-server"
+    [ -x "$dest/unpacked/runtime-vulkan/llama-server" ] \
+        || die "archive has no runtime-vulkan/llama-server"
+    ;;
+*)
+    [ -f "$dest/unpacked/runtime/llama-server" ] \
+        || [ -f "$dest/unpacked/runtime/llama-server.exe" ] \
+        || die "archive has no runtime/llama-server"
+    ;;
+esac
 echo "third-party-fetch: ready in $dest/unpacked"
