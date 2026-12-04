@@ -159,9 +159,7 @@ pub async fn share_base(
         }));
     };
     let https = row.tls_mode.as_deref() != Some("none");
-    let port = row
-        .public_port
-        .unwrap_or(if https { 443 } else { 8090 });
+    let port = row.public_port.unwrap_or(if https { 443 } else { 8090 });
     let scheme = if https { "https" } else { "http" };
     let hide_port = (https && port == 443) || (!https && port == 80);
     let base = if hide_port {
