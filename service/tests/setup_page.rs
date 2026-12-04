@@ -33,10 +33,7 @@ fn test_state(dashboard_dir: PathBuf) -> AppState {
 
 #[tokio::test]
 async fn get_setup_serves_the_dashboard_and_post_still_works() {
-    let dir = std::env::temp_dir().join(format!(
-        "towncompute-setup-page-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("towncompute-setup-page-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     std::fs::write(
         dir.join("index.html"),
