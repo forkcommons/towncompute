@@ -217,12 +217,27 @@ fn pg_bin_dir() -> String {
             return value;
         }
     }
+    if let Some(dir) = pg_bin_dir_on_path() {
+        return dir;
+    }
     let known = PathBuf::from(r"C:\dev\tc-build\pgtest\pkg\bin");
     assert!(
         known.join("pg_dump.exe").is_file(),
         "set TOWNCOMPUTE_PG_BIN_DIR to the PostgreSQL bin folder"
     );
     known.to_string_lossy().to_string()
+}
+
+fn pg_bin_dir_on_path() -> Option<String> {
+    let path = std::env::var_os("PATH")?;
+    for entry in std::env::split_paths(&path) {
+        for name in ["pg_dump", "pg_dump.exe"] {
+            if entry.join(name).is_file() {
+                return Some(entry.to_string_lossy().to_string());
+            }
+        }
+    }
+    None
 }
 
 async fn init() -> TestEnv {
