@@ -107,11 +107,18 @@ and LUCID with its llama.cpp runtime. No Python, Node, LiteLLM or Prisma is
 installed. No AI model is bundled; the setup wizard downloads one through LUCID.
 
 Build it on a machine that already has the inputs (the cached PostgreSQL zip,
-`lucidd.exe`, the llama.cpp runtime folder, Rust, pnpm and Inno Setup):
+Rust, pnpm and Inno Setup):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File deploy\windows\build.ps1
 ```
+
+LUCID and llama.cpp are not built locally. `build.ps1` reads
+`deploy\third-party.lock` and downloads the Windows archive from the pinned
+`https://github.com/forkcommons/towncompute-third-party` release (tag
+`deps-b30b2d0-llama-b12651`: LUCID commit `b30b2d0`, llama.cpp release
+`b12651`). The archive is cached in `C:\dev\tc-build\cache` and its SHA-256 is
+checked against the lock before it is used.
 
 The output is `C:\dev\tc-build\win3\out\TownCompute-Setup-<version>-unsigned.exe`
 and `SHA256SUMS`. The build does not sign; the release process signs the final
@@ -188,9 +195,12 @@ group, the Add/Remove Programs entry and the program folder.
 `deploy/linux/build-deb.sh` builds one `.deb` for Ubuntu 24.04 and Debian 12
 from parts that are already built. It is built and tested in CI but is **not
 published** yet; distribute it only as a pre-release file with its checksum. It
-packages the TownCompute service, the dashboard,
-`lucidd` from our fork, and the llama.cpp `llama-server` runtime. The package
-uses the distribution's PostgreSQL instead of bundling one.
+packages the TownCompute service, the dashboard, and the pinned `lucidd` and
+llama.cpp `llama-server` runtime from
+`https://github.com/forkcommons/towncompute-third-party` (release
+`deps-b30b2d0-llama-b12651`: LUCID commit `b30b2d0`, llama.cpp release
+`b12651`). The archive's SHA-256 is checked against `deploy/third-party.lock`.
+The package uses the distribution's PostgreSQL instead of bundling one.
 
 ```sh
 deploy/linux/build-deb.sh \
@@ -204,8 +214,8 @@ deploy/linux/build-deb.sh \
 The output is `build/linux/towncompute_<version>_amd64.deb` and `SHA256SUMS`.
 The version comes from `service/Cargo.toml`. The full build and test run happens
 in GitHub Actions, `.github/workflows/linux-package.yml`, on an Ubuntu 24.04
-runner; see `deploy/linux/README.md` for the pinned LUCID commit and llama.cpp
-release checksum.
+runner; the pinned LUCID commit and llama.cpp build are in
+`deploy/third-party.lock` and `deploy/linux/README.md`.
 
 ### Install
 
@@ -405,7 +415,7 @@ The service start script runs it as:
 ```powershell
 lucidd.exe --mode worker --worker llama-cpp `
   --identity-path <hub root>\lucid\identity.key `
-  --llama-server-binary C:\dev\lucid-runtime\llama-server.exe `
+  --llama-server-binary "C:\Program Files\TownCompute\lucid\runtime\llama-server.exe" `
   --model-dir C:\dev\lucid-models `
   --listen-address /ip4/127.0.0.1/tcp/4002 `
   --no-default-bootstrap
