@@ -40,7 +40,7 @@ UseSetupLdr=no
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayName=TownCompute hub
+UninstallDisplayName=TownCompute
 UninstallDisplayIcon={app}\service\towncompute-service.exe
 SetupLogging=yes
 
@@ -48,11 +48,55 @@ SetupLogging=yes
 Source: "{#StagingDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{group}\TownCompute dashboard"; Filename: "{app}\scripts\open-dashboard.cmd"; IconFilename: "{app}\service\towncompute-service.exe"
-Name: "{group}\Start TownCompute hub"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\hubctl.ps1"" start"; Flags: runminimized
-Name: "{group}\Stop TownCompute hub"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\hubctl.ps1"" stop"; Flags: runminimized
+Name: "{group}\TownCompute dashboard"; Filename: "{app}\scripts\open-dashboard.cmd"; IconFilename: "{app}\service\towncompute-service.exe"; Check: IsHubMode
+Name: "{group}\Start TownCompute"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\hubctl.ps1"" start"; Flags: runminimized
+Name: "{group}\Stop TownCompute"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\hubctl.ps1"" stop"; Flags: runminimized
 
 [Run]
-Filename: "{app}\scripts\configure-and-log.cmd"; StatusMsg: "Configuring the hub (secrets, database, service)..."; Flags: runhidden waituntilterminated
-Filename: "{app}\scripts\hubctl-and-log.cmd"; StatusMsg: "Starting the hub..."; Flags: runhidden waituntilterminated
-Filename: "{app}\scripts\open-dashboard.cmd"; Description: "Open TownCompute"; Flags: shellexec nowait postinstall skipifsilent
+Filename: "{app}\scripts\configure-and-log.cmd"; Parameters: "-Mode ""{code:GetMode}"" -Join ""{code:GetJoin}"""; StatusMsg: "Configuring TownCompute..."; Flags: runhidden waituntilterminated
+Filename: "{app}\scripts\hubctl-and-log.cmd"; StatusMsg: "Starting TownCompute..."; Flags: runhidden waituntilterminated
+Filename: "{app}\scripts\open-dashboard.cmd"; Description: "Open TownCompute"; Flags: shellexec nowait postinstall skipifsilent; Check: IsHubMode
+
+[Code]
+var
+  ModePage: TInputOptionWizardPage;
+
+procedure InitializeWizard;
+begin
+  { A silent install or an explicit /MODE= switch skips the page. }
+  if WizardSilent then exit;
+  if ExpandConstant('{param:MODE|}') <> '' then exit;
+  ModePage := CreateInputOptionPage(wpWelcome,
+    'How will this computer be used?',
+    'Choose how this computer helps TownCompute.',
+    'A main hub keeps the organization''s data and serves the dashboard. A helper only adds its AI power to a hub.',
+    True, False);
+  ModePage.Add('Main hub (this is the computer everyone opens)');
+  ModePage.Add('Helper (adds its AI power to a hub)');
+  ModePage.Values[0] := True;
+end;
+
+function GetMode(Param: String): String;
+begin
+  if ModePage <> nil then
+  begin
+    if ModePage.Values[0] then Result := 'hub' else Result := 'helper';
+    exit;
+  end;
+  { No page (silent install): only an explicit /MODE= decides. Empty keeps
+    the mode already installed, which configure.ps1 reads from hub.env. }
+  Result := ExpandConstant('{param:MODE|}');
+  if (Result <> 'hub') and (Result <> 'helper') then Result := '';
+end;
+
+function GetJoin(Param: String): String;
+begin
+  Result := ExpandConstant('{param:JOIN|}');
+end;
+
+function IsHubMode: Boolean;
+begin
+  { Empty means "keep the installed mode"; treat it as a hub so a silent
+    repair install of a hub keeps its dashboard shortcut. }
+  Result := GetMode('') <> 'helper';
+end;

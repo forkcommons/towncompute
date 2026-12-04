@@ -80,6 +80,8 @@ mkdir -p "$pkgroot/DEBIAN"
 install -D -m 0755 "$service" "$pkgroot/opt/towncompute/service/towncompute-service"
 install -D -m 0755 "$lucidd" "$pkgroot/opt/towncompute/lucid/lucidd"
 install -D -m 0755 "$here/towncompute-configure.sh" "$pkgroot/opt/towncompute/bin/towncompute-configure"
+install -D -m 0755 "$here/towncompute-join.sh" "$pkgroot/opt/towncompute/bin/towncompute-join"
+install -D -m 0755 "$here/towncompute-status.sh" "$pkgroot/opt/towncompute/bin/towncompute-status"
 
 mkdir -p "$pkgroot/opt/towncompute/dashboard" "$pkgroot/opt/towncompute/lucid/runtime-cpu"
 cp -a "$dashboard/." "$pkgroot/opt/towncompute/dashboard/"
@@ -117,7 +119,7 @@ Version: $version
 Architecture: $arch
 Maintainer: TownCompute <noreply@towncompute.invalid>
 Installed-Size: $installed_size
-Depends: postgresql, postgresql-client, libgomp1, libstdc++6, libgcc-s1, ca-certificates, libvulkan1
+Depends: postgresql, postgresql-client, curl, libgomp1, libstdc++6, libgcc-s1, ca-certificates, libvulkan1
 Recommends: mesa-vulkan-drivers
 Section: web
 Priority: optional

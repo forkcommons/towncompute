@@ -78,6 +78,8 @@ install -d -m 0755 "$install_dir/service" "$install_dir/lucid/runtime" \
 install -m 0755 "$service" "$install_dir/service/towncompute-service"
 install -m 0755 "$lucidd" "$install_dir/lucid/lucidd"
 install -m 0755 "$here/towncompute-configure.sh" "$install_dir/bin/towncompute-configure"
+install -m 0755 "$here/towncompute-join.sh" "$install_dir/bin/towncompute-join"
+install -m 0755 "$here/towncompute-status.sh" "$install_dir/bin/towncompute-status"
 install -m 0755 "$here/uninstall.sh" "$install_dir/uninstall.sh"
 if [ -n "$provenance" ]; then
     [ -f "$provenance" ] || die "provenance file not found: $provenance"

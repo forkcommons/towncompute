@@ -1,0 +1,82 @@
+#!/bin/sh
+# Show what this TownCompute computer is doing:
+#
+#   sudo /usr/local/towncompute/bin/towncompute-status
+#
+# Prints the mode (hub or helper), whether LUCID is running, whether its engine
+# is ready, how many peers are in the circle, and the TownCompute service state
+# on a hub.
+
+set -eu
+
+ENV_FILE=/usr/local/etc/towncompute/hub.env
+SERVICE_LABEL=org.towncompute.service
+LUCID_LABEL=org.towncompute.lucid
+
+if [ ! -f "$ENV_FILE" ]; then
+    echo "TownCompute is not configured on this computer." >&2
+    exit 1
+fi
+
+read_env() {
+    sed -n "s/^$1=//p" "$ENV_FILE" | head -n 1 | sed 's/^"//; s/"$//'
+}
+
+launch_state() {
+    launchctl print "system/$1" 2>&1 |
+        awk -F'= ' '/^[[:space:]]*state = /{ print $2; exit }'
+}
+
+MODE=$(read_env TOWNCOMPUTE_MODE)
+[ -n "$MODE" ] || MODE=hub
+PORT=$(read_env LUCIDD_PORT)
+[ -n "$PORT" ] || PORT=11435
+TOKEN_FILE=$(read_env TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE)
+[ -n "$TOKEN_FILE" ] || TOKEN_FILE="/Library/Application Support/TownCompute/lucid/identity.key.control-token"
+
+echo "mode:      $MODE"
+
+LUCID_STATE=$(launch_state "$LUCID_LABEL")
+if [ "$LUCID_STATE" = running ]; then
+    echo "lucid:     running on 127.0.0.1:$PORT"
+    LUCID_UP=1
+elif /usr/bin/nc -z 127.0.0.1 "$PORT" >/dev/null 2>&1; then
+    echo "lucid:     running on 127.0.0.1:$PORT"
+    LUCID_UP=1
+else
+    echo "lucid:     down"
+    LUCID_UP=0
+fi
+
+if [ "$LUCID_UP" = 1 ] && [ -f "$TOKEN_FILE" ] && command -v curl >/dev/null 2>&1; then
+    TOKEN=$(cat "$TOKEN_FILE")
+    RUNTIME=$(curl -s --max-time 15 -H "Authorization: Bearer $TOKEN" \
+        "http://127.0.0.1:$PORT/api/lucid/runtime" 2>/dev/null || true)
+    ENGINE=$(printf '%s' "$RUNTIME" | sed -n 's/.*"runtime"[^}]*"status"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+    [ -n "$ENGINE" ] || ENGINE=unknown
+    echo "engine:    $ENGINE"
+
+    PEERS=$(curl -s --max-time 15 -H "Authorization: Bearer $TOKEN" \
+        "http://127.0.0.1:$PORT/api/lucid/peers" 2>/dev/null || true)
+    COUNT=$(printf '%s' "$PEERS" | sed -n 's/.*"peer_count"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+    [ -n "$COUNT" ] || COUNT=unknown
+    echo "circle:    $COUNT peers"
+else
+    if [ "$LUCID_UP" = 0 ]; then
+        echo "engine:    unknown (LUCID is down)"
+        echo "circle:    unknown (LUCID is down)"
+    else
+        echo "engine:    unknown"
+        echo "circle:    unknown"
+    fi
+fi
+
+if [ "$MODE" = hub ]; then
+    if [ "$(launch_state "$SERVICE_LABEL")" = running ]; then
+        echo "service:   running"
+    else
+        echo "service:   down"
+    fi
+else
+    echo "service:   not used (helper computer)"
+fi

@@ -124,6 +124,25 @@ check_eq launchd_lucid_state "$(launch_state "$LUCID_LABEL")" running
 check_eq launchd_service_state "$(launch_state "$SERVICE_LABEL")" running
 record lucid_log "$(tail -n 20 /Library/Logs/TownCompute/lucid.log 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
 
+# LUCID must report the shipped engine as ready. It reads the binary from
+# node.toml (--node-config), not from the --llama-server-binary flag.
+LUCID_TOKEN_FILE="$ROOT/lucid/identity.key.control-token"
+lucid_token=""
+[ -f "$LUCID_TOKEN_FILE" ] && lucid_token=$(cat "$LUCID_TOKEN_FILE")
+lucid_api() {
+    curl -s --max-time 20 -H "Authorization: Bearer $lucid_token" \
+        "http://127.0.0.1:11435/api/lucid$1" 2>/dev/null || true
+}
+hub_runtime=$(lucid_api /runtime)
+hub_runtime_status=$(printf '%s' "$hub_runtime" |
+    sed -n 's/.*"runtime"[^}]*"status"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+record lucid_runtime_status "$hub_runtime_status"
+if [ "$hub_runtime_status" = ready ]; then
+    pass lucid_runtime_ready
+else
+    fail lucid_runtime_ready "status=[$hub_runtime_status] body=$(printf '%s' "$hub_runtime" | cut -c1-200)"
+fi
+
 # --- Pages ------------------------------------------------------------------
 check_eq get_root "$(code "$BASE/")" 200
 check_eq get_setup_page "$(code "$BASE/setup")" 200
@@ -232,6 +251,79 @@ if [ ! -e /Library/LaunchDaemons/org.towncompute.service.plist ]; then
 else
     fail launchdaemons_removed_on_purge "still present"
 fi
+
+# --- Helper mode: LUCID only, no TownCompute service ------------------------
+record helper_tested_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+helper_install_rc=0
+installer -pkg "$PKG" -target / >/tmp/tc-helper-install.log 2>&1 || helper_install_rc=$?
+check_eq helper_install_rc "$helper_install_rc" 0
+if wait_tcp 8090; then pass helper_install_hub_up; else fail helper_install_hub_up "timeout after 300s"; fi
+if wait_tcp 11435; then pass helper_install_lucid_up; else fail helper_install_lucid_up "timeout after 300s"; fi
+
+helper_configure_rc=0
+/usr/local/towncompute/bin/towncompute-configure --mode helper >/tmp/tc-helper-configure.log 2>&1 ||
+    helper_configure_rc=$?
+check_eq helper_configure_rc "$helper_configure_rc" 0
+record helper_configure_log "$(tr '\n' ' ' </tmp/tc-helper-configure.log | cut -c1-300)"
+
+helper_mode=$(sed -n 's/^TOWNCOMPUTE_MODE=//p' "$CONFIG_DIR/hub.env" | head -n 1)
+check_eq helper_mode "$helper_mode" helper
+sleep 5
+check_eq helper_lucid_state "$(launch_state "$LUCID_LABEL")" running
+helper_service_state=$(launch_state "$SERVICE_LABEL")
+record helper_service_state "$helper_service_state"
+if [ -z "$helper_service_state" ]; then
+    pass helper_no_towncompute_service
+else
+    fail helper_no_towncompute_service "state=[$helper_service_state]"
+fi
+if wait_tcp 11435; then pass helper_lucid_port_11435; else fail helper_lucid_port_11435 "timeout after 300s"; fi
+if wait_tcp 8090; then fail helper_no_dashboard_port "8090 is still open"; else pass helper_no_dashboard_port; fi
+
+lucid_token=""
+[ -f "$LUCID_TOKEN_FILE" ] && lucid_token=$(cat "$LUCID_TOKEN_FILE")
+helper_runtime=$(lucid_api /runtime)
+helper_runtime_status=$(printf '%s' "$helper_runtime" |
+    sed -n 's/.*"runtime"[^}]*"status"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+record helper_runtime_status "$helper_runtime_status"
+if [ "$helper_runtime_status" = ready ]; then
+    pass helper_runtime_ready
+else
+    fail helper_runtime_ready "status=[$helper_runtime_status] body=$(printf '%s' "$helper_runtime" | cut -c1-200)"
+fi
+helper_peers=$(lucid_api /peers)
+helper_peer_count=$(printf '%s' "$helper_peers" |
+    sed -n 's/.*"peer_count"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+record helper_peer_count "${helper_peer_count:-unknown}"
+
+helper_join_out=$(/usr/local/towncompute/bin/towncompute-join 'lucid://join/not-a-real-code' 2>&1)
+helper_join_rc=$?
+record helper_join_invalid_exit "$helper_join_rc"
+record helper_join_invalid_message "$(printf '%s' "$helper_join_out" | tr '\n' ' ' | cut -c1-300)"
+if [ "$helper_join_rc" -ne 0 ] && printf '%s' "$helper_join_out" | grep -q 'Could not join'; then
+    pass helper_join_invalid_plain_error
+else
+    fail helper_join_invalid_plain_error "exit=$helper_join_rc output=$helper_join_out"
+fi
+
+helper_status_out=$(/usr/local/towncompute/bin/towncompute-status 2>&1 || true)
+record helper_status "$(printf '%s' "$helper_status_out" | tr '\n' ';' | cut -c1-400)"
+if printf '%s' "$helper_status_out" | grep -q '^mode:[[:space:]]*helper$'; then
+    pass helper_status_mode
+else
+    fail helper_status_mode "output=$helper_status_out"
+fi
+if printf '%s' "$helper_status_out" | grep -q '^engine:[[:space:]]*ready$'; then
+    pass helper_status_engine_ready
+else
+    fail helper_status_engine_ready "output=$helper_status_out"
+fi
+
+# --- Purge the helper install ----------------------------------------------
+helper_purge_rc=0
+"$INSTALL_DIR/uninstall.sh" --purge >/tmp/tc-helper-purge.log 2>&1 || helper_purge_rc=$?
+check_eq helper_purge_rc "$helper_purge_rc" 0
+if [ ! -e "$ROOT" ]; then pass helper_data_removed_on_purge; else fail helper_data_removed_on_purge "still present"; fi
 
 # --- Summary ----------------------------------------------------------------
 if [ "$FAIL" -eq 0 ]; then

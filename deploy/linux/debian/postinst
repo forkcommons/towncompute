@@ -1,8 +1,11 @@
 #!/bin/sh
 # TownCompute post-install configuration. Creates the system user, writes the
-# hub configuration (secrets generated once, kept on upgrade) and starts both
-# systemd units. A failure here fails the install on purpose: the hub cannot
-# run without its database and secrets.
+# hub configuration (secrets generated once, kept on upgrade) and starts the
+# units for the installed mode. A failure here fails the install on purpose:
+# a hub cannot run without its database and secrets.
+#
+# A package install is a main hub. Convert to a helper afterwards with:
+#   sudo /opt/towncompute/bin/towncompute-configure --mode helper [--join CODE]
 set -e
 
 case "$1" in
@@ -16,19 +19,32 @@ configure)
     fi
     install -d -o towncompute -g towncompute -m 0750 /var/lib/towncompute
 
+    # The configure script writes hub.env and enables/starts the units for its
+    # mode (hub by default).
     /opt/towncompute/bin/towncompute-configure
 
     if [ -d /run/systemd/system ]; then
         systemctl --system daemon-reload || true
+        mode=$(sed -n 's/^TOWNCOMPUTE_MODE=//p' /etc/towncompute/hub.env | head -n 1)
+        [ -n "$mode" ] || mode=hub
         if command -v deb-systemd-helper >/dev/null 2>&1; then
             deb-systemd-helper enable towncompute-lucid.service >/dev/null || true
-            deb-systemd-helper enable towncompute.service >/dev/null || true
             deb-systemd-helper unmask towncompute-lucid.service >/dev/null || true
             deb-systemd-helper unmask towncompute.service >/dev/null || true
+            if [ "$mode" = hub ]; then
+                deb-systemd-helper enable towncompute.service >/dev/null || true
+            fi
+        fi
+        if [ "$mode" = hub ]; then
+            if command -v deb-systemd-invoke >/dev/null 2>&1; then
+                deb-systemd-invoke restart towncompute.service >/dev/null || true
+            fi
+        else
+            # A helper keeps no TownCompute service.
+            systemctl disable --now towncompute.service >/dev/null 2>&1 || true
         fi
         if command -v deb-systemd-invoke >/dev/null 2>&1; then
             deb-systemd-invoke restart towncompute-lucid.service >/dev/null || true
-            deb-systemd-invoke restart towncompute.service >/dev/null || true
         fi
     fi
     ;;

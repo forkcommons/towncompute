@@ -14,6 +14,7 @@ $ErrorActionPreference = 'Continue'
 $ServiceName = 'TownComputePostgres'
 $TaskName = 'TownComputeHub'
 $FirewallRule = 'TownCompute service'
+$LucidFirewallRule = 'TownCompute LUCID'
 
 $ctl = Join-Path $InstallDir 'scripts\hubctl.ps1'
 if (Test-Path $ctl) {
@@ -28,6 +29,7 @@ if (Test-Path $pgCtl) {
 }
 
 & netsh advfirewall firewall delete rule name="$FirewallRule" | Out-Null
+& netsh advfirewall firewall delete rule name="$LucidFirewallRule" | Out-Null
 
 if ($RemoveData -and (Test-Path $Root)) {
     Remove-Item -Path $Root -Recurse -Force -ErrorAction SilentlyContinue

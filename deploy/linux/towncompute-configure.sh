@@ -3,10 +3,17 @@
 # can be re-run by hand after an upgrade):
 #
 #   sudo /opt/towncompute/bin/towncompute-configure
+#   sudo /opt/towncompute/bin/towncompute-configure --mode helper [--join CODE]
 #
-# It creates the hub data directories, generates the secrets once (a re-run
-# keeps them), creates the PostgreSQL role and database with the distribution's
-# PostgreSQL, and writes /etc/towncompute/hub.env, which both systemd units read.
+# Modes:
+#   hub     (default) Creates the hub data directories, generates the secrets
+#           once (a re-run keeps them), creates the PostgreSQL role and
+#           database with the distribution's PostgreSQL, writes
+#           /etc/towncompute/hub.env, and starts both systemd units.
+#   helper  Only LUCID and its unit: no PostgreSQL role or database, the
+#           distribution's PostgreSQL is stopped and disabled, and the
+#           TownCompute service is stopped and disabled. --join sends the code
+#           to this computer's LUCID once it is listening.
 # Secrets are never printed.
 
 set -eu
@@ -19,6 +26,23 @@ SERVICE_PORT=8090
 LUCID_PORT=11435
 PG_PORT=5432
 PG_HOST=127.0.0.1
+LUCID_P2P_PORT=4002
+
+MODE=
+JOIN=
+
+usage() {
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --mode) MODE=${2:?--mode needs hub or helper}; shift 2 ;;
+    --join) JOIN=${2:?--join needs the invitation code}; shift 2 ;;
+    -h | --help) usage; exit 0 ;;
+    *) echo "towncompute-configure: unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
 
 random_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 random_b64() { head -c "$1" /dev/urandom | base64 | tr -d '\n'; }
@@ -28,9 +52,38 @@ existing() {
     sed -n "s/^$1=//p" "$ENV_FILE" | head -n 1
 }
 
+# The mode stays as installed unless --mode says otherwise.
+if [ -z "$MODE" ]; then
+    MODE=$(existing TOWNCOMPUTE_MODE)
+    [ -n "$MODE" ] || MODE=hub
+fi
+case "$MODE" in
+hub | helper) ;;
+*) echo "towncompute-configure: unknown mode '$MODE'; use hub or helper" >&2; exit 2 ;;
+esac
+
 pg_bin_dir() {
     find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -type d -name bin 2>/dev/null |
         sort -V | tail -n 1
+}
+
+port_open() {
+    ss -ltn 2>/dev/null | awk '{ print $4 }' | grep -Eq "[:.]$1\$"
+}
+
+wait_port() {
+    tries=0
+    until port_open "$1"; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 60 ] || return 1
+        sleep 1
+    done
+    return 0
+}
+
+postgres_units() {
+    systemctl list-units --type=service --all --no-legend 'postgresql*.service' 2>/dev/null |
+        awk '{ print $1 }'
 }
 
 # --- User and directories ---------------------------------------------------
@@ -41,53 +94,14 @@ if ! getent passwd towncompute >/dev/null 2>&1; then
     adduser --system --ingroup towncompute --home "$ROOT" --no-create-home \
         --shell /usr/sbin/nologin --gecos "TownCompute" towncompute
 fi
-install -d -o towncompute -g towncompute -m 0750 \
-    "$ROOT" "$ROOT/data" "$ROOT/lucid" "$ROOT/models" "$ROOT/backups"
-install -d -o root -g towncompute -m 0750 "$CONFIG_DIR"
-
-# --- PostgreSQL -------------------------------------------------------------
-PG_BIN=$(pg_bin_dir)
-if [ -z "$PG_BIN" ] || [ ! -x "$PG_BIN/psql" ]; then
-    echo "towncompute: no PostgreSQL server tools under /usr/lib/postgresql/*/bin" >&2
-    exit 1
-fi
-
-if [ -d /run/systemd/system ]; then
-    systemctl start postgresql.service 2>/dev/null || true
-fi
-
-tries=0
-until runuser -u postgres -- "$PG_BIN/pg_isready" -q -h "$PG_HOST" -p "$PG_PORT" >/dev/null 2>&1; do
-    tries=$((tries + 1))
-    if [ "$tries" -ge 60 ]; then
-        echo "towncompute: PostgreSQL is not answering on $PG_HOST:$PG_PORT" >&2
-        exit 1
-    fi
-    sleep 1
-done
-
-# --- Secrets: keep on re-run, generate on first install ---------------------
-ENC_KEY=$(existing TOWNCOMPUTE_KEY_ENC_KEY)
-DB_PASSWORD=$(existing PG_APP_PASSWORD)
-[ -n "$ENC_KEY" ] || ENC_KEY=$(random_b64 32)
-[ -n "$DB_PASSWORD" ] || DB_PASSWORD=$(random_hex 24)
-
-role_exists=$(runuser -u postgres -- "$PG_BIN/psql" -v ON_ERROR_STOP=1 -tAq -d postgres \
-    -c "SELECT 1 FROM pg_roles WHERE rolname = 'towncompute'")
-if [ "$role_exists" = "1" ]; then
-    runuser -u postgres -- "$PG_BIN/psql" -v ON_ERROR_STOP=1 -q -d postgres \
-        -c "ALTER ROLE towncompute WITH LOGIN PASSWORD '$DB_PASSWORD'"
+if [ "$MODE" = hub ]; then
+    install -d -o towncompute -g towncompute -m 0750 \
+        "$ROOT" "$ROOT/data" "$ROOT/lucid" "$ROOT/models" "$ROOT/backups"
 else
-    runuser -u postgres -- "$PG_BIN/psql" -v ON_ERROR_STOP=1 -q -d postgres \
-        -c "CREATE ROLE towncompute LOGIN PASSWORD '$DB_PASSWORD'"
+    install -d -o towncompute -g towncompute -m 0750 \
+        "$ROOT" "$ROOT/lucid" "$ROOT/models"
 fi
-
-db_exists=$(runuser -u postgres -- "$PG_BIN/psql" -v ON_ERROR_STOP=1 -tAq -d postgres \
-    -c "SELECT 1 FROM pg_database WHERE datname = 'towncompute'")
-if [ "$db_exists" != "1" ]; then
-    runuser -u postgres -- "$PG_BIN/psql" -v ON_ERROR_STOP=1 -q -d postgres \
-        -c "CREATE DATABASE towncompute OWNER towncompute"
-fi
+install -d -o root -g towncompute -m 0750 "$CONFIG_DIR"
 
 # --- llama.cpp runtime flavor ----------------------------------------------
 # The package installs both builds. Pick the one LUCID can use here and pass
@@ -130,10 +144,137 @@ if [ ! -x "$LLAMA_SERVER_BINARY" ]; then
 fi
 echo "towncompute: llama.cpp runtime: $LLAMA_RUNTIME_FLAVOR ($LLAMA_SERVER_BINARY)"
 
+# --- LUCID node config ------------------------------------------------------
+# LUCID's /api/lucid/runtime reports the binary recorded in node.toml, not the
+# --llama-server-binary flag. Pin the shipped runtime here and pass this file
+# with --node-config so the dashboard shows the engine as ready.
+llama_sha=$(sha256sum "$LLAMA_SERVER_BINARY" | awk '{ print $1 }')
+node_toml=$ROOT/lucid/node.toml
+tmp=$(mktemp "$ROOT/lucid/.node.toml.XXXXXX")
+cat >"$tmp" <<EOF
+schema = 1
+llama_server_binary = "$LLAMA_SERVER_BINARY"
+llama_server_sha256 = "$llama_sha"
+EOF
+chown towncompute:towncompute "$tmp"
+chmod 0640 "$tmp"
+mv -f "$tmp" "$node_toml"
+
+# --- Helper: LUCID only -----------------------------------------------------
+if [ "$MODE" = helper ]; then
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload >/dev/null 2>&1 || true
+        systemctl disable towncompute.service >/dev/null 2>&1 || true
+        systemctl stop towncompute.service >/dev/null 2>&1 || true
+        # A helper keeps no database service.
+        for unit in $(postgres_units); do
+            systemctl disable "$unit" >/dev/null 2>&1 || true
+            systemctl stop "$unit" >/dev/null 2>&1 || true
+        done
+    fi
+
+    umask 077
+    tmp=$(mktemp "$CONFIG_DIR/.hub.env.XXXXXX")
+    cat >"$tmp" <<EOF
+TOWNCOMPUTE_MODE=helper
+TOWNCOMPUTE_INSTALL_DIR=$INSTALL_DIR
+TOWNCOMPUTE_HOME=$ROOT
+TOWNCOMPUTE_LUCID_URL=http://127.0.0.1:$LUCID_PORT/v1
+TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE=$ROOT/lucid/identity.key.control-token
+LUCIDD_HOST=127.0.0.1
+LUCIDD_PORT=$LUCID_PORT
+LUCIDD_LLAMA_RUNTIME_FLAVOR=$LLAMA_RUNTIME_FLAVOR
+LUCIDD_LLAMA_SERVER_BINARY=$LLAMA_SERVER_BINARY
+EOF
+    chown root:towncompute "$tmp"
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$ENV_FILE"
+
+    # LUCID's peer-to-peer port must be reachable on the local network. Open it
+    # when the distribution firewall is active; do nothing when there is none.
+    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+        ufw allow "$LUCID_P2P_PORT/tcp" >/dev/null 2>&1 || true
+    elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+        firewall-cmd --permanent --add-port="$LUCID_P2P_PORT/tcp" >/dev/null 2>&1 || true
+        firewall-cmd --reload >/dev/null 2>&1 || true
+    fi
+
+    if [ -d /run/systemd/system ]; then
+        systemctl enable towncompute-lucid.service >/dev/null 2>&1 || true
+        systemctl restart towncompute-lucid.service >/dev/null 2>&1 || true
+    fi
+
+    if [ -n "$JOIN" ]; then
+        if wait_port "$LUCID_PORT"; then
+            if [ -x "$INSTALL_DIR/bin/towncompute-join" ]; then
+                "$INSTALL_DIR/bin/towncompute-join" "$JOIN" || true
+            else
+                echo "towncompute: towncompute-join is missing; join later with it" >&2
+            fi
+        else
+            echo "towncompute: LUCID is not listening yet; run towncompute-join later" >&2
+        fi
+    fi
+
+    echo "TownCompute helper configured. This computer adds its AI power to a hub."
+    echo "Add it to a hub with: sudo towncompute-join <code>"
+    exit 0
+fi
+
+# --- Hub: PostgreSQL --------------------------------------------------------
+if [ -d /run/systemd/system ]; then
+    systemctl enable postgresql.service >/dev/null 2>&1 || true
+    for unit in $(systemctl list-unit-files --type=service --no-legend 'postgresql@*.service' 2>/dev/null | awk '{ print $1 }'); do
+        systemctl enable "$unit" >/dev/null 2>&1 || true
+        systemctl start "$unit" >/dev/null 2>&1 || true
+    done
+    systemctl start postgresql.service >/dev/null 2>&1 || true
+fi
+
+PG_BIN=$(pg_bin_dir)
+if [ -z "$PG_BIN" ] || [ ! -x "$PG_BIN/psql" ]; then
+    echo "towncompute: no PostgreSQL server tools under /usr/lib/postgresql/*/bin" >&2
+    exit 1
+fi
+
+tries=0
+until runuser -u postgres -- "$PG_BIN/pg_isready" -q -h "$PG_HOST" -p "$PG_PORT" >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 60 ]; then
+        echo "towncompute: PostgreSQL is not answering on $PG_HOST:$PG_PORT" >&2
+        exit 1
+    fi
+    sleep 1
+done
+
+# --- Secrets: keep on re-run, generate on first install ---------------------
+ENC_KEY=$(existing TOWNCOMPUTE_KEY_ENC_KEY)
+DB_PASSWORD=$(existing PG_APP_PASSWORD)
+[ -n "$ENC_KEY" ] || ENC_KEY=$(random_b64 32)
+[ -n "$DB_PASSWORD" ] || DB_PASSWORD=$(random_hex 24)
+
+role_exists=$(runuser -u postgres -- "$PG_BIN/psql" -v ON_ERROR_STOP=1 -tAq -d postgres \
+    -c "SELECT 1 FROM pg_roles WHERE rolname = 'towncompute'")
+if [ "$role_exists" = "1" ]; then
+    runuser -u postgres -- "$PG_BIN/psql" -v ON_ERROR_STOP=1 -q -d postgres \
+        -c "ALTER ROLE towncompute WITH LOGIN PASSWORD '$DB_PASSWORD'"
+else
+    runuser -u postgres -- "$PG_BIN/psql" -v ON_ERROR_STOP=1 -q -d postgres \
+        -c "CREATE ROLE towncompute LOGIN PASSWORD '$DB_PASSWORD'"
+fi
+
+db_exists=$(runuser -u postgres -- "$PG_BIN/psql" -v ON_ERROR_STOP=1 -tAq -d postgres \
+    -c "SELECT 1 FROM pg_database WHERE datname = 'towncompute'")
+if [ "$db_exists" != "1" ]; then
+    runuser -u postgres -- "$PG_BIN/psql" -v ON_ERROR_STOP=1 -q -d postgres \
+        -c "CREATE DATABASE towncompute OWNER towncompute"
+fi
+
 # --- Config -----------------------------------------------------------------
 umask 077
 tmp=$(mktemp "$CONFIG_DIR/.hub.env.XXXXXX")
 cat >"$tmp" <<EOF
+TOWNCOMPUTE_MODE=hub
 DATABASE_URL=postgres://towncompute:$DB_PASSWORD@$PG_HOST:$PG_PORT/towncompute
 PG_APP_PASSWORD=$DB_PASSWORD
 TOWNCOMPUTE_KEY_ENC_KEY=$ENC_KEY
@@ -154,6 +295,34 @@ EOF
 chown root:towncompute "$tmp"
 chmod 600 "$tmp"
 mv -f "$tmp" "$ENV_FILE"
+
+# The hub firewall port is opened by the service itself listening on 0.0.0.0;
+# LUCID's peer-to-peer port is opened here when a distribution firewall is on.
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+    ufw allow "$LUCID_P2P_PORT/tcp" >/dev/null 2>&1 || true
+elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+    firewall-cmd --permanent --add-port="$LUCID_P2P_PORT/tcp" >/dev/null 2>&1 || true
+    firewall-cmd --reload >/dev/null 2>&1 || true
+fi
+
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null 2>&1 || true
+    systemctl enable towncompute-lucid.service towncompute.service >/dev/null 2>&1 || true
+    systemctl restart towncompute-lucid.service >/dev/null 2>&1 || true
+    systemctl restart towncompute.service >/dev/null 2>&1 || true
+fi
+
+if [ -n "$JOIN" ]; then
+    if wait_port "$LUCID_PORT"; then
+        if [ -x "$INSTALL_DIR/bin/towncompute-join" ]; then
+            "$INSTALL_DIR/bin/towncompute-join" "$JOIN" || true
+        else
+            echo "towncompute: towncompute-join is missing; join later with it" >&2
+        fi
+    else
+        echo "towncompute: LUCID is not listening yet; run towncompute-join later" >&2
+    fi
+fi
 
 address=$(hostname -I 2>/dev/null | awk '{print $1}')
 [ -n "$address" ] || address=127.0.0.1

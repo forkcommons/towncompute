@@ -26,12 +26,23 @@ purge)
         deb-systemd-helper unmask towncompute-lucid.service >/dev/null || true
     fi
 
-    # Drop the hub database and role while PostgreSQL is still installed.
+    # Drop the hub database and role while PostgreSQL is still installed. A
+    # helper conversion stops and disables the distribution's PostgreSQL, so
+    # start the server and its cluster unit again for this one operation.
     PG_BIN=$(find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -type d -name bin 2>/dev/null |
         sort -V | tail -n 1 || true)
     if [ -n "$PG_BIN" ] && getent passwd postgres >/dev/null 2>&1; then
         if [ -d /run/systemd/system ]; then
+            for unit in $(systemctl list-unit-files --type=service --no-legend 'postgresql@*.service' 2>/dev/null | awk '{ print $1 }'); do
+                systemctl start "$unit" >/dev/null 2>&1 || true
+            done
             systemctl start postgresql.service >/dev/null 2>&1 || true
+            tries=0
+            until "$PG_BIN/pg_isready" -q -h 127.0.0.1 -p 5432 >/dev/null 2>&1; do
+                tries=$((tries + 1))
+                [ "$tries" -lt 30 ] || break
+                sleep 1
+            done
         fi
         runuser -u postgres -- "$PG_BIN/dropdb" --if-exists towncompute >/dev/null 2>&1 || true
         runuser -u postgres -- "$PG_BIN/dropuser" --if-exists towncompute >/dev/null 2>&1 || true

@@ -61,9 +61,11 @@ dashboard sees the setup screen.
 The Windows installer is **not published yet**. Someone technical builds one
 file, `TownCompute-Setup.exe`, and gives it to you with its checksum; it is not
 signed. You copy it to the computer that will run the hub and double-click it. Windows asks for permission;
-allow it. The installer sets up everything the hub needs: the database, the
-TownCompute service and the local AI software (LUCID). You do not install
-anything else, and you do not need Python or a separate database.
+allow it. The installer asks whether this computer is the **Main hub** or a
+**Helper** (see [Adding another computer](#adding-another-computer)). A main
+hub gets everything it needs: the database, the TownCompute service and the
+local AI software (LUCID). You do not install anything else, and you do not
+need Python or a separate database.
 
 When it finishes, your web browser opens the setup screen at
 `http://localhost:8090/setup`. If it does not open, open that address yourself.
@@ -92,6 +94,25 @@ Windows installer does: the database, the TownCompute service and the local AI
 software (LUCID). When it finishes, open `http://<this computer>:8090/setup` in a
 web browser and follow the setup screen below. Your organization's data stays in
 place if you remove and reinstall; it is removed only if the package is purged.
+
+## Adding another computer
+
+One computer is the main hub: it keeps your organization's information and
+shows the dashboard. You can add other computers to give the hub more AI power.
+Those are called helpers. A helper does not keep your information and does not
+show a dashboard; it only lends its processing power when someone chats.
+
+On the hub's **Your machines** page, choose **Join with a code**. It makes a
+short-lived code starting with `lucid://join/`. Give that code to the person
+setting up the other computer. When they install TownCompute on it, they
+choose **Helper** and paste the code, or they run one command afterwards. The
+other computer must be on the same local network. TownCompute then shows it in
+**Your machines**, and you can see whether it is connected.
+
+To check a computer later, run the status command for its system (the
+technical guide lists them). It says whether the computer is a main hub or a
+helper, whether its AI engine is ready, and how many computers are connected.
+The person who looks after the computers can do this for you.
 
 ## First-run setup screen
 

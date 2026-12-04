@@ -97,6 +97,39 @@ trust `cert.pem` from the client. Automatic certificates (ACME) are a later TODO
 | `TC_E2E_STAFF_PASSWORD` | Password for the end-to-end test staff account. |
 | `restore --file <dump> --into <new_db>` | Restore a backup into a new database. Refuses an existing name. |
 
+## Two ways to install: main hub or helper
+
+Every installer can set up a computer in one of two modes.
+
+- **Main hub** is the computer people open. It keeps the PostgreSQL database,
+  the TownCompute service and dashboard, and LUCID with its llama.cpp engine.
+- **Helper** only adds AI power to a hub. It runs LUCID and its supervisor and
+  nothing else: no PostgreSQL, no TownCompute service, no dashboard firewall
+  rule. A helper still uses the same pinned LUCID and llama.cpp release as the
+  hub.
+
+A helper joins the hub's circle with a code made on the hub's **Your machines**
+page (**Join with a code**). The code looks like `lucid://join/...`, lasts 15
+minutes by default, and is sent to the helper's own LUCID. Both computers need
+LUCID's peer-to-peer port (TCP 4002) open on the local network.
+
+In both modes LUCID's HTTP control API stays on `127.0.0.1`; only its
+peer-to-peer listener is on the LAN (`/ip4/0.0.0.0/tcp/4002`). Each installer
+writes LUCID's `node.toml` with the shipped `llama-server` path and SHA-256 and
+passes it with `--node-config`. That is what makes `GET /api/lucid/runtime`
+report the engine as `ready`; the `--llama-server-binary` flag alone does not.
+
+Commands added in this release:
+
+| Computer | Status | Join a hub |
+| --- | --- | --- |
+| Windows | `hubctl.ps1 status` | `hubctl.ps1 join <code>` |
+| Linux | `sudo towncompute-status` | `sudo towncompute-join <code>` |
+| macOS | `sudo towncompute-status` | `sudo towncompute-join <code>` |
+
+The status command prints the mode, whether LUCID is running, the engine state
+from LUCID's runtime endpoint, and the circle peer count.
+
 ## Windows installer
 
 `deploy\windows\build.ps1` builds one `.exe` that installs the whole hub on a
@@ -105,6 +138,21 @@ Windows computer. The installer is built and Sandbox-tested but is unsigned and
 It installs PostgreSQL, the TownCompute service with the built dashboard,
 and LUCID with its llama.cpp runtime. No Python, Node, LiteLLM or Prisma is
 installed. No AI model is bundled; the setup wizard downloads one through LUCID.
+
+The installer asks **How will this computer be used?** with **Main hub** and
+**Helper** as the two choices. For a silent install pass the mode and, for a
+helper, the join code:
+
+```
+TownCompute-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MODE=helper /JOIN="lucid://join/..."
+```
+
+A fresh install defaults to hub; a repair install without `/MODE` keeps the
+mode already installed. A helper install does
+not create the Postgres cluster, does not register the `TownComputePostgres`
+service, does not start the TownCompute service, and removes the dashboard
+firewall rule. The join code is kept in `config\join.code` and sent once LUCID
+is listening, so `/JOIN` works in a silent install.
 
 Build it on a machine that already has the inputs (the cached PostgreSQL zip,
 Rust, pnpm and Inno Setup):
@@ -153,10 +201,18 @@ them:
 
 The installer registers PostgreSQL as the Windows service `TownComputePostgres`
 (127.0.0.1:5545), adds the boot task `TownComputeHub` that runs the supervisor
-`hub-host.ps1` as SYSTEM, and adds one inbound firewall rule for TCP 8090 and
-443, Private and Domain profiles only. The supervisor starts and restarts LUCID
-(127.0.0.1:11435) and the service (`0.0.0.0:8090`, or the wizard's saved port
-when HTTPS is on), with backoff.
+`hub-host.ps1` as SYSTEM, and adds two inbound firewall rules, Private and
+Domain profiles only: **TownCompute service** for TCP 8090 and 443, and
+**TownCompute LUCID** for TCP 4002 (LUCID's peer-to-peer port). The supervisor
+starts and restarts LUCID (127.0.0.1:11435) and the service (`0.0.0.0:8090`, or
+the wizard's saved port when HTTPS is on), with backoff. On a helper the same
+boot task supervises only LUCID; there is no Postgres service, no TownCompute
+service and no dashboard firewall rule.
+
+Re-running `configure.ps1` with `-Mode helper` or `-Mode hub` converts an
+existing install. Converting to a helper stops and unregisters the Postgres
+service and stops the hub supervisor's service child; the database files stay
+on disk, so `-Mode hub` can bring the same hub back.
 
 After a silent install, open `http://localhost:8090/setup`; an interactive
 install opens it for you. The wizard's HTTPS step can add TLS later; the service
@@ -172,12 +228,17 @@ with `/setup` appended while setup is not complete.
 powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" status
 powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" stop
 powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" start
+powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" join "lucid://join/..."
 ```
 
-`stop` stops the supervisor, LUCID, the service and the Postgres service; data
-stays on disk. `start` wakes the boot task and waits for the service port: the
-wizard's saved port when HTTPS is on, otherwise 8090. The Start Menu
-has the same start and stop shortcuts and a dashboard link that follows the
+`status` prints the mode, LUCID, the engine state from
+`/api/lucid/runtime`, the circle peer count, and on a hub the dashboard,
+Postgres and task state. `stop` stops the supervisor, LUCID, the service and
+the Postgres service; data stays on disk. `start` wakes the boot task and waits
+for the service port on a hub (the wizard's saved port when HTTPS is on,
+otherwise 8090) or for LUCID on a helper. `join` prints `Joined.`,
+`Waiting for the hub to accept.` or `Could not join: ...`. The Start Menu has
+start and stop shortcuts and, on a hub only, a dashboard link that follows the
 current scheme and port.
 
 ### Uninstall
@@ -187,7 +248,7 @@ Use **Settings → Apps → TownCompute → Uninstall** (or
 remove the hub database, configuration and logs; answer No to keep them for a
 reinstall. Silent runs: `/VERYSILENT /SUPPRESSMSGBOXES` keeps data,
 `/VERYSILENT /SUPPRESSMSGBOXES /REMOVEDATA=1` removes it. Uninstall stops the hub,
-removes the boot task, the Postgres service, the firewall rule, the Start Menu
+removes the boot task, the Postgres service, both firewall rules, the Start Menu
 group, the Add/Remove Programs entry and the program folder.
 
 ## Linux package (.deb)
@@ -238,6 +299,21 @@ The wizard's HTTPS step can add TLS later; the service reads the saved
 certificate on its next start. No AI model is bundled; the wizard downloads one
 through LUCID.
 
+A package install is a main hub. Convert it to a helper, optionally joining a
+hub in the same command:
+
+```sh
+sudo /opt/towncompute/bin/towncompute-configure --mode helper --join 'lucid://join/...'
+```
+
+The conversion stops and disables `towncompute.service` and the distribution's
+PostgreSQL, keeps only `towncompute-lucid.service`, and rewrites
+`/etc/towncompute/hub.env` with `TOWNCOMPUTE_MODE=helper`. The hub's data and
+database files stay on disk. `--mode hub` converts it back: PostgreSQL and the
+TownCompute service are enabled and started again. On a hub the configure
+script also opens TCP 4002 in `ufw` or `firewalld` when one of them is active;
+a helper opens the same port and nothing else.
+
 ### What is installed where
 
 | Path | Contents |
@@ -246,7 +322,9 @@ through LUCID.
 | `/opt/towncompute/dashboard/` | The built dashboard (the service serves it). |
 | `/opt/towncompute/lucid/lucidd` | LUCID. |
 | `/opt/towncompute/lucid/runtime/` | `llama-server` and its shared libraries. |
-| `/opt/towncompute/bin/towncompute-configure` | Creates the database, role and `hub.env`; re-runnable. |
+| `/opt/towncompute/bin/towncompute-configure` | Creates the database, role and `hub.env`; re-runnable; `--mode helper` converts this computer. |
+| `/opt/towncompute/bin/towncompute-join` | Sends a join code to this computer's LUCID. |
+| `/opt/towncompute/bin/towncompute-status` | Prints mode, LUCID, engine and circle state. |
 | `/opt/towncompute/licenses/` | `LICENSE`, `NOTICE` and third-party license texts. |
 | `/lib/systemd/system/towncompute.service` | The hub service unit. |
 | `/lib/systemd/system/towncompute-lucid.service` | The LUCID unit. |
@@ -265,21 +343,27 @@ Logs go to journald. Both units run as the unprivileged `towncompute` user with
 
 ### Ports and services
 
-LUCID listens on 127.0.0.1:11435 (with its p2p listener on
-`/ip4/127.0.0.1/tcp/4002`), the service on `0.0.0.0:8090`, and PostgreSQL on the
-distribution's default 5432. Both units restart on failure. The service is
-ordered after `postgresql.service` and `towncompute-lucid.service` and requires
-LUCID; PostgreSQL is a soft dependency because `postgresql.service` is generated
-by the distribution's init script.
+LUCID listens on 127.0.0.1:11435 (with its peer-to-peer listener on
+`/ip4/0.0.0.0/tcp/4002` so peers on the local network can reach it), the
+service on `0.0.0.0:8090`, and PostgreSQL on the distribution's default 5432.
+Both units restart on failure. The service is ordered after
+`postgresql.service` and `towncompute-lucid.service` and requires LUCID;
+PostgreSQL is a soft dependency because `postgresql.service` is generated by
+the distribution's init script. A helper runs only `towncompute-lucid.service`.
 
 ### Start, stop and status
 
 ```sh
+sudo /opt/towncompute/bin/towncompute-status
+sudo /opt/towncompute/bin/towncompute-join 'lucid://join/...'
 systemctl status towncompute towncompute-lucid postgresql
 sudo systemctl restart towncompute
 sudo systemctl stop towncompute towncompute-lucid
 sudo systemctl start towncompute-lucid towncompute
 ```
+
+`towncompute-status` and `towncompute-join` need root because they read LUCID's
+control token.
 
 ### Remove and purge
 
@@ -332,10 +416,24 @@ The post-install script creates the hidden user `_towncompute`, writes
 `hub.env` with a generated password and encryption key (kept on upgrades), loads
 both launchd jobs and prints the setup address. If PostgreSQL is missing it
 installs its files, prints what to install, and skips starting the jobs; run
-`sudo /usr/local/towncompute/bin/towncompute-configure` afterwards. Logs are in
-`/Library/Logs/TownCompute/`.
+`sudo /usr/local/towncompute/bin/towncompute-configure` afterwards, or make it
+a helper. Logs are in `/Library/Logs/TownCompute/`.
+
+Convert a Mac to a helper, optionally joining a hub in the same command:
 
 ```sh
+sudo /usr/local/towncompute/bin/towncompute-configure --mode helper --join 'lucid://join/...'
+```
+
+The conversion unloads `org.towncompute.service`, keeps only
+`org.towncompute.lucid`, and rewrites `hub.env` with `TOWNCOMPUTE_MODE=helper`.
+It does not need PostgreSQL and leaves a Homebrew PostgreSQL server alone. A
+macOS helper does not manage a firewall; allow incoming TCP 4002 for `lucidd`
+in the macOS firewall or the network firewall in front of it.
+
+```sh
+sudo /usr/local/towncompute/bin/towncompute-status
+sudo /usr/local/towncompute/bin/towncompute-join 'lucid://join/...'
 sudo launchctl print system/org.towncompute.service
 sudo launchctl kickstart -k system/org.towncompute.service
 sudo /usr/local/towncompute/uninstall.sh           # keeps data and configuration

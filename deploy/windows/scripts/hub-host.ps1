@@ -1,7 +1,12 @@
-# TownCompute hub supervisor. Started by the "TownComputeHub" scheduled task at
-# boot (as SYSTEM). Starts Postgres (a Windows service), then lucidd, then the
-# Rust service, and restarts either child process with backoff if it exits while
-# the hub is meant to be running.
+# TownCompute supervisor. Started by the "TownComputeHub" scheduled task at
+# boot (as SYSTEM).
+#
+# In hub mode it starts Postgres (a Windows service), then lucidd, then the
+# Rust service, and restarts either child process with backoff if it exits
+# while the hub is meant to be running.
+#
+# In helper mode it starts and supervises only lucidd. There is no Postgres
+# service and no TownCompute service.
 #
 # Stop it with hubctl.ps1 stop, which writes run\stop.flag.
 
@@ -18,12 +23,116 @@ $StopFlag = Join-Path $RunDir 'stop.flag'
 
 New-Item -ItemType Directory -Force $LogDir, $RunDir | Out-Null
 
+# A scheduled task has no console: keep the reason it stopped in a log instead
+# of losing it.
+$SupervisorLog = Join-Path $LogDir 'supervisor.log'
+trap {
+    $message = "[{0}] {1}{3}{2}" -f (Get-Date -Format o), $_.Exception.Message, ($_ | Out-String), [Environment]::NewLine
+    Add-Content -Path $SupervisorLog -Value $message -ErrorAction SilentlyContinue
+    exit 1
+}
+
 if (-not (Test-Path $EnvFile)) { throw "missing config $EnvFile" }
 Get-Content -Path $EnvFile | ForEach-Object {
     if ($_ -match '^([A-Z0-9_]+)=(.*)$') { Set-Item -Path ('env:' + $Matches[1]) -Value $Matches[2] }
 }
 
+$Mode = if ($env:TOWNCOMPUTE_MODE) { $env:TOWNCOMPUTE_MODE.Trim().ToLower() } else { 'hub' }
 $InstallDir = $env:TOWNCOMPUTE_INSTALL_DIR
+$LucidPort = if ($env:LUCIDD_PORT) { [int]$env:LUCIDD_PORT } else { 11435 }
+Add-Content -Path $SupervisorLog -Value ("[{0}] starting mode={1} install={2} lucid_port={3}" -f (Get-Date -Format o), $Mode, $InstallDir, $LucidPort) -ErrorAction SilentlyContinue
+
+$env:LUCIDD_HOST = '127.0.0.1'
+$env:LUCIDD_PORT = "$LucidPort"
+
+$LucidExe = Join-Path $InstallDir 'lucid\lucidd.exe'
+$LlamaServer = Join-Path $InstallDir 'lucid\runtime\llama-server.exe'
+# LUCID imports VCRUNTIME140.dll, which the installer ships beside the bundled
+# PostgreSQL because a clean Windows machine has no Visual C++ runtime. Both
+# modes start LUCID, so both need that directory on PATH.
+$env:PATH = @(
+    (Join-Path $InstallDir 'lucid\runtime'),
+    (Join-Path $InstallDir 'postgres\bin'),
+    $env:PATH
+) -join ';'
+
+$IdentityPath = Join-Path $Root 'lucid\identity.key'
+$ControlToken = Join-Path $Root 'lucid\identity.key.control-token'
+$ModelsDir = Join-Path $Root 'models'
+$NodeToml = Join-Path $Root 'lucid\node.toml'
+
+if (Test-Path $StopFlag) { exit 0 }
+
+function Test-Listening([int]$Port) {
+    return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+}
+
+function Wait-Port([int]$Port, [int]$Seconds) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while (-not (Test-Listening $Port)) {
+        if ((Get-Date) -gt $deadline) { return $false }
+        Start-Sleep -Seconds 2
+    }
+    return $true
+}
+
+function Start-Lucid {
+    $log = Join-Path $LogDir ('lucid-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+    # Start-Process joins an array without quoting its items on Windows
+    # PowerShell, and the install path has a space in it, so quote every path
+    # argument ourselves. The p2p listener is on the LAN so peers in the circle
+    # can reach this computer; the control API stays on LUCIDD_HOST (loopback).
+    $arguments = @(
+        '--mode', 'worker', '--worker', 'llama-cpp',
+        '--identity-path', "`"$IdentityPath`"",
+        '--control-token-file', "`"$ControlToken`"",
+        '--llama-server-binary', "`"$LlamaServer`"",
+        '--node-config', "`"$NodeToml`"",
+        '--model-dir', "`"$ModelsDir`"",
+        '--listen-address', '/ip4/0.0.0.0/tcp/4002',
+        '--no-default-bootstrap'
+    ) -join ' '
+    $process = Start-Process -FilePath $LucidExe -ArgumentList $arguments -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
+    Set-Content -Path (Join-Path $RunDir 'lucid.pid') -Value $process.Id
+    return $process
+}
+
+function Start-ServiceProcess {
+    $log = Join-Path $LogDir ('service-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+    $process = Start-Process -FilePath $ServiceExe -PassThru -WindowStyle Hidden `
+        -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
+    Set-Content -Path (Join-Path $RunDir 'service.pid') -Value $process.Id
+    return $process
+}
+
+if ($Mode -eq 'helper') {
+    # --- Helper: LUCID only -------------------------------------------------
+    if (-not (Test-Listening $LucidPort)) { $lucid = Start-Lucid }
+    else { $lucid = $null }
+    if (-not (Wait-Port $LucidPort 120)) { throw "LUCID did not open 127.0.0.1:$LucidPort; see $LogDir" }
+
+    $lucidDelay = 5
+    while (-not (Test-Path $StopFlag)) {
+        if (-not (Test-Listening $LucidPort)) {
+            if ($lucid -and -not $lucid.HasExited) { }
+            else {
+                Start-Sleep -Seconds $lucidDelay
+                $lucidDelay = [Math]::Min($lucidDelay * 2, 60)
+                $lucid = Start-Lucid
+            }
+        }
+        else { $lucidDelay = 5 }
+        Start-Sleep -Seconds 10
+    }
+
+    if ($lucid -and -not $lucid.HasExited) {
+        Stop-Process -Id $lucid.Id -Force -ErrorAction SilentlyContinue
+    }
+    exit 0
+}
+
+# --- Hub: Postgres, LUCID and the service -----------------------------------
 $PgPort = [int]$env:PGPORT
 $ServicePort = ([Uri]('http://' + $env:BIND_ADDR)).Port
 
@@ -49,63 +158,8 @@ function Get-ServicePort {
     catch { }
     return $bindPort
 }
-$LucidPort = if ($env:LUCIDD_PORT) { [int]$env:LUCIDD_PORT } else { 11435 }
-
-$env:LUCIDD_HOST = '127.0.0.1'
-$env:LUCIDD_PORT = "$LucidPort"
 
 $ServiceExe = Join-Path $InstallDir 'service\towncompute-service.exe'
-$LucidExe = Join-Path $InstallDir 'lucid\lucidd.exe'
-$LlamaServer = Join-Path $InstallDir 'lucid\runtime\llama-server.exe'
-$IdentityPath = Join-Path $Root 'lucid\identity.key'
-$ControlToken = Join-Path $Root 'lucid\identity.key.control-token'
-$ModelsDir = Join-Path $Root 'models'
-
-$env:PATH = @((Join-Path $InstallDir 'postgres\bin'), $env:PATH) -join ';'
-
-if (Test-Path $StopFlag) { exit 0 }
-
-function Test-Listening([int]$Port) {
-    return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
-}
-
-function Wait-Port([int]$Port, [int]$Seconds) {
-    $deadline = (Get-Date).AddSeconds($Seconds)
-    while (-not (Test-Listening $Port)) {
-        if ((Get-Date) -gt $deadline) { return $false }
-        Start-Sleep -Seconds 2
-    }
-    return $true
-}
-
-function Start-Lucid {
-    $log = Join-Path $LogDir ('lucid-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
-    # Start-Process joins an array without quoting its items on Windows
-    # PowerShell, and the install path has a space in it, so quote every path
-    # argument ourselves.
-    $arguments = @(
-        '--mode', 'worker', '--worker', 'llama-cpp',
-        '--identity-path', "`"$IdentityPath`"",
-        '--control-token-file', "`"$ControlToken`"",
-        '--llama-server-binary', "`"$LlamaServer`"",
-        '--node-config', "`"$(Join-Path $Root 'lucid\node.toml')`"",
-        '--model-dir', "`"$ModelsDir`"",
-        '--listen-address', '/ip4/127.0.0.1/tcp/4002',
-        '--no-default-bootstrap'
-    ) -join ' '
-    $process = Start-Process -FilePath $LucidExe -ArgumentList $arguments -WindowStyle Hidden -PassThru `
-        -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
-    Set-Content -Path (Join-Path $RunDir 'lucid.pid') -Value $process.Id
-    return $process
-}
-
-function Start-ServiceProcess {
-    $log = Join-Path $LogDir ('service-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
-    $process = Start-Process -FilePath $ServiceExe -PassThru -WindowStyle Hidden `
-        -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
-    Set-Content -Path (Join-Path $RunDir 'service.pid') -Value $process.Id
-    return $process
-}
 
 # Postgres is a service; at boot it may still be starting.
 $postgres = Get-Service -Name 'TownComputePostgres' -ErrorAction SilentlyContinue

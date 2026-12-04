@@ -4,10 +4,11 @@
 # stuck run can never keep the sandbox (or the worker waiting on it) forever.
 
 param(
-    [int]$Minutes = 45
+    [int]$Minutes = 45,
+    [string]$ResultFile = 'C:\tc-logs\sandbox-result.txt'
 )
 
-$Result = 'C:\tc-logs\sandbox-result.txt'
+$Result = $ResultFile
 Start-Sleep -Seconds ($Minutes * 60)
 
 $text = if (Test-Path $Result) { [string](Get-Content -Path $Result -Raw -ErrorAction SilentlyContinue) } else { '' }
