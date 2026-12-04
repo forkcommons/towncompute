@@ -90,10 +90,10 @@ export function Machines() {
   }
 
   const machine = data?.machines.this_machine
-  const onDevice = data?.models.models.filter((model) => model.on_device) ?? []
+  const onDevice = data?.models.models.filter((model) => model.downloaded) ?? []
   const downloadable =
     data?.models.models.filter(
-      (model) => model.fits_hardware && !model.on_device,
+      (model) => model.fits_hardware && !model.downloaded,
     ) ?? []
   const progress = data?.progress
   const downloading =

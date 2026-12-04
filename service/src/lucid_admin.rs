@@ -277,17 +277,34 @@ fn bool_at(value: &Value, path: &[&str]) -> bool {
     current.as_bool().unwrap_or(false)
 }
 
+/// LUCID's `on_device` is true for every model it knows about; only
+/// `available_locally` means the files are really on this computer.
+fn downloaded(row: &Value) -> bool {
+    bool_at(row, &["available_locally"])
+}
+
+/// Same model with or without a `:latest` suffix.
+fn strip_latest(model: &str) -> &str {
+    model.strip_suffix(":latest").unwrap_or(model)
+}
+
 fn models_on_device(models: &Value) -> Vec<String> {
-    models
-        .get("models")
-        .and_then(Value::as_array)
-        .map(|rows| {
-            rows.iter()
-                .filter(|row| bool_at(row, &["on_device"]))
-                .filter_map(|row| string_at(row, &["name"]).or_else(|| string_at(row, &["id"])))
-                .collect()
-        })
-        .unwrap_or_default()
+    let Some(rows) = models.get("models").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut seen = Vec::new();
+    let mut names = Vec::new();
+    for row in rows.iter().filter(|row| downloaded(row)) {
+        let Some(name) = string_at(row, &["name"]).or_else(|| string_at(row, &["id"])) else {
+            continue;
+        };
+        let key = strip_latest(&name).to_string();
+        if !seen.contains(&key) {
+            seen.push(key);
+            names.push(name);
+        }
+    }
+    names
 }
 
 /// `GET /admin/machines`: one plain object for the "Your machines" page.
@@ -374,27 +391,44 @@ pub async fn models(
         }
     };
 
-    let rows = list
-        .get("models")
-        .and_then(Value::as_array)
-        .map(|models| {
-            models
-                .iter()
-                .map(|row| {
-                    let id = string_at(row, &["id"]).unwrap_or_default();
-                    let name = string_at(row, &["name"]).unwrap_or_else(|| id.clone());
-                    json!({
-                        "id": id,
-                        "name": name,
-                        "size_bytes": number_at(row, &["size_bytes"]),
-                        "on_device": bool_at(row, &["on_device"]),
-                        "fits_hardware": bool_at(row, &["fits_hardware"]),
-                        "in_use_for_members": name == member_model || id == member_model,
-                    })
-                })
-                .collect::<Vec<Value>>()
-        })
-        .unwrap_or_default();
+    // One entry per model: `phi4-mini` and `phi4-mini:latest` are the same
+    // model, and the downloaded row is the one worth showing.
+    let mut rows: Vec<Value> = Vec::new();
+    let mut shown: Vec<String> = Vec::new();
+    if let Some(models) = list.get("models").and_then(Value::as_array) {
+        for row in models {
+            let id = string_at(row, &["id"]).unwrap_or_default();
+            let name = string_at(row, &["name"]).unwrap_or_else(|| id.clone());
+            let entry = json!({
+                "id": id,
+                "name": name,
+                "size_bytes": number_at(row, &["size_bytes"]),
+                "downloaded": downloaded(row),
+                "on_device": bool_at(row, &["on_device"]),
+                "fits_hardware": bool_at(row, &["fits_hardware"]),
+                "in_use_for_members": false,
+            });
+            let key = strip_latest(&name).to_string();
+            match shown.iter().position(|seen| seen == &key) {
+                Some(at) if downloaded(row) && !bool_at(&rows[at], &["downloaded"]) => {
+                    rows[at] = entry;
+                }
+                Some(_) => {}
+                None => {
+                    shown.push(key);
+                    rows.push(entry);
+                }
+            }
+        }
+    }
+    let member_key = strip_latest(&member_model);
+    for row in &mut rows {
+        let name = row["name"].as_str().unwrap_or_default();
+        let id = row["id"].as_str().unwrap_or_default();
+        if strip_latest(name) == member_key || strip_latest(id) == member_key {
+            row["in_use_for_members"] = json!(true);
+        }
+    }
 
     Ok(Json(json!({
         "reachable": true,
@@ -425,18 +459,20 @@ pub async fn put_member_model(
         .get(&state, "/models")
         .await
         .map_err(|error| AppError::BadRequest(error.message()))?;
-    let on_device = list
+    let wanted = strip_latest(model);
+    let is_downloaded = list
         .get("models")
         .and_then(Value::as_array)
         .map(|models| {
             models.iter().any(|row| {
-                bool_at(row, &["on_device"])
-                    && (string_at(row, &["id"]).as_deref() == Some(model)
-                        || string_at(row, &["name"]).as_deref() == Some(model))
+                downloaded(row)
+                    && (string_at(row, &["id"]).is_some_and(|id| strip_latest(&id) == wanted)
+                        || string_at(row, &["name"])
+                            .is_some_and(|name| strip_latest(&name) == wanted))
             })
         })
         .unwrap_or(false);
-    if !on_device {
+    if !is_downloaded {
         return Err(AppError::BadRequest(
             "That AI model is not on this computer yet.".into(),
         ));

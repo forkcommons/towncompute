@@ -43,21 +43,23 @@ test('machines_page_real_lucid', async ({ page }) => {
     'accessibility on Your machines',
   ).toEqual([])
 
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await page.screenshot({ path: `${SCREENS}/machines-1440.png` })
-  await page.setViewportSize({ width: 360, height: 740 })
-  await page.screenshot({ path: `${SCREENS}/machines-360.png`, fullPage: true })
-  await page.setViewportSize({ width: 1440, height: 900 })
+  // Only models really downloaded are listed, and the model members use is
+  // marked (the fallback default is `phi4-mini:latest`, the row is `phi4-mini`).
+  const onDevice = page.getByTestId('models-on-device')
+  await expect(onDevice.getByRole('listitem')).toHaveCount(1)
+  await expect(onDevice.getByText('In use for members')).toBeVisible()
+  await expect(
+    onDevice.getByRole('button', { name: 'Use for members' }),
+  ).toHaveCount(0)
+  await expect(
+    page.getByTestId('models-to-download').getByText('phi4-mini', { exact: true }),
+  ).toHaveCount(0)
 
-  // One click is allowed: it only writes our database.
-  await page
-    .getByTestId('models-on-device')
-    .getByRole('button', { name: 'Use for members' })
-    .first()
-    .click()
-  await expect(page.getByRole('status')).toContainText(
-    'is now the AI model members use',
-  )
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.screenshot({ path: `${SCREENS}/machines-1440-fix.png` })
+  await page.setViewportSize({ width: 360, height: 740 })
+  await page.screenshot({ path: `${SCREENS}/machines-360-fix.png`, fullPage: true })
+  await page.setViewportSize({ width: 1440, height: 900 })
 
   expect(consoleErrors).toEqual([])
 })

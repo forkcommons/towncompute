@@ -236,6 +236,7 @@ export interface AiModel {
   id: string
   name: string
   size_bytes: number | null
+  downloaded: boolean
   on_device: boolean
   fits_hardware: boolean
   in_use_for_members: boolean

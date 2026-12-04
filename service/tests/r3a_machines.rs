@@ -429,11 +429,11 @@ async fn admin_sees_this_machine() {
     assert_eq!(body["this_machine"]["queued"], 0);
     assert_eq!(body["this_machine"]["max_slots"], 1);
     assert!(body["this_machine"]["disk_free_bytes"].as_i64().unwrap() > 0);
-    assert!(body["models_on_this_machine"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|model| model == "phi4-mini"));
+    assert_eq!(
+        body["models_on_this_machine"],
+        json!(["phi4-mini"]),
+        "only the downloaded model is on this computer"
+    );
     assert_eq!(body["peers"]["count"], 1);
     assert_eq!(body["peers"]["authorized_count"], 0);
 
@@ -572,18 +572,18 @@ async fn member_model_is_saved_and_used() {
         Method::PUT,
         "/admin/models/member-model",
         &admin,
-        json!({ "model": "gemma4:12b" }),
+        json!({ "model": "phi4-mini" }),
     )
     .await;
-    assert_eq!(status, 200, "listed model accepted: {body}");
-    assert_eq!(body["member_model"], "gemma4:12b");
+    assert_eq!(status, 200, "downloaded model accepted: {body}");
+    assert_eq!(body["member_model"], "phi4-mini");
 
     let saved: Option<String> =
         sqlx::query_scalar("SELECT member_model FROM org_settings WHERE id")
             .fetch_one(&pool)
             .await
             .expect("read member model");
-    assert_eq!(saved.as_deref(), Some("gemma4:12b"));
+    assert_eq!(saved.as_deref(), Some("phi4-mini"));
 
     // A member's chat with no model uses the saved choice.
     let (status, chat) = send_json(env, Method::POST, "/me/chats", &member, json!({})).await;
@@ -604,7 +604,7 @@ async fn member_model_is_saved_and_used() {
         .pop()
         .expect("chat reached the stub");
     assert_eq!(
-        sent.body["model"], "gemma4:12b",
+        sent.body["model"], "phi4-mini",
         "router used the member model"
     );
 
@@ -622,6 +622,107 @@ async fn member_model_is_saved_and_used() {
         .as_str()
         .unwrap_or_default()
         .contains("not on this computer"));
+}
+
+/// `phi4-mini` and `phi4-mini:latest` are the same model.
+fn plain(name: &str) -> &str {
+    name.strip_suffix(":latest").unwrap_or(name)
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn only_downloaded_models_are_on_this_computer() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset(env, &pool).await;
+    let admin = seed_admin(env, &pool).await;
+
+    let (status, body) = get_json(env, "/admin/models", &admin).await;
+    assert_eq!(status, 200);
+    let models = body["models"].as_array().unwrap();
+    let downloaded: Vec<_> = models
+        .iter()
+        .filter(|model| model["downloaded"] == true)
+        .collect();
+    assert_eq!(downloaded.len(), 1, "only phi4-mini is downloaded");
+    assert_eq!(downloaded[0]["name"], "phi4-mini");
+
+    // `phi4-mini` and `phi4-mini:latest` appear once, as the downloaded row.
+    let phi_rows: Vec<_> = models
+        .iter()
+        .filter(|model| plain(model["name"].as_str().unwrap_or_default()) == "phi4-mini")
+        .collect();
+    assert_eq!(phi_rows.len(), 1, "the same model is shown once");
+    assert_eq!(phi_rows[0]["downloaded"], true);
+
+    // Everything else fits but is not downloaded, so it can be downloaded.
+    let gemma = models
+        .iter()
+        .find(|model| model["name"] == "gemma4:12b")
+        .expect("gemma4:12b is listed");
+    assert_eq!(gemma["downloaded"], false);
+    assert_eq!(gemma["fits_hardware"], true);
+
+    let (status, machines) = get_json(env, "/admin/machines", &admin).await;
+    assert_eq!(status, 200);
+    assert_eq!(machines["models_on_this_machine"], json!(["phi4-mini"]));
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn put_of_a_listed_but_not_downloaded_model_is_refused() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset(env, &pool).await;
+    let admin = seed_admin(env, &pool).await;
+
+    // gemma4:12b is in LUCID's list and fits, but is not on this computer.
+    let (status, body) = send_json(
+        env,
+        Method::PUT,
+        "/admin/models/member-model",
+        &admin,
+        json!({ "model": "gemma4:12b" }),
+    )
+    .await;
+    assert_eq!(status, 400, "not downloaded is refused: {body}");
+    assert!(body["error"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("not on this computer"));
+
+    let saved: Option<String> =
+        sqlx::query_scalar("SELECT member_model FROM org_settings WHERE id")
+            .fetch_one(&pool)
+            .await
+            .expect("read member model");
+    assert_eq!(saved, None, "nothing was saved");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn default_model_with_latest_suffix_is_marked_in_use() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset(env, &pool).await;
+    let admin = seed_admin(env, &pool).await;
+
+    // No saved choice, so the fallback default (`phi4-mini:latest`) is used
+    // against LUCID's downloaded row named `phi4-mini`.
+    let (status, body) = get_json(env, "/admin/models", &admin).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["member_model"], "phi4-mini:latest");
+    let models = body["models"].as_array().unwrap();
+    let in_use: Vec<_> = models
+        .iter()
+        .filter(|model| model["in_use_for_members"] == true)
+        .collect();
+    assert_eq!(in_use.len(), 1, "exactly one model is marked in use");
+    assert_eq!(in_use[0]["name"], "phi4-mini");
+    assert_eq!(in_use[0]["downloaded"], true);
 }
 
 #[tokio::test]
