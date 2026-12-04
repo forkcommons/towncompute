@@ -1,0 +1,110 @@
+import { useCallback, useState } from 'react'
+import { api } from './api'
+import { when } from './format'
+import { Empty, PageHead, Pill } from './ui'
+import { useApiData } from './useApiData'
+import type { ProblemReport } from './types'
+
+function who(report: ProblemReport): string {
+  return report.display_name ?? 'Someone'
+}
+
+/**
+ * Staff page listing every "Report a problem" message, newest first. Open
+ * reports can be marked done.
+ */
+export function Reports() {
+  const load = useCallback(() => api.problemReports(), [])
+  const { data, error, loading, reload } = useApiData(load)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  async function markDone(id: string) {
+    setBusyId(id)
+    setActionError(null)
+    try {
+      await api.markReportDone(id)
+      reload()
+      window.dispatchEvent(new Event('reports-changed'))
+    } catch (cause) {
+      setActionError(
+        cause instanceof Error ? cause.message : 'That report could not be closed.',
+      )
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  return (
+    <section className="stack">
+      <PageHead
+        title="Problem reports"
+        intro="Messages people sent from inside TownCompute. Newest first."
+      />
+      {error ? <p className="error-text">{error}</p> : null}
+      {actionError ? <p className="error-text">{actionError}</p> : null}
+      {loading && !data ? <p className="muted">Loading…</p> : null}
+      {data && data.reports.length === 0 ? (
+        <Empty title="No problem reports yet">
+          When someone uses “Report a problem”, their message appears here.
+        </Empty>
+      ) : null}
+      {data && data.reports.length > 0 ? (
+        <div className="table-card">
+          <div className="table-scroll">
+            <table>
+              <caption className="sr-only">Problem reports, newest first</caption>
+              <thead>
+                <tr>
+                  <th scope="col">When</th>
+                  <th scope="col">Who</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Page</th>
+                  <th scope="col">Problem</th>
+                  <th scope="col">Contact</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.reports.map((report) => (
+                  <tr key={report.id}>
+                    <td>{when(report.created_at)}</td>
+                    <td>{who(report)}</td>
+                    <td>{report.role}</td>
+                    <td>
+                      <code>{report.page}</code>
+                    </td>
+                    <td className="report-message">{report.message}</td>
+                    <td>{report.contact_ok ? 'Yes' : 'No'}</td>
+                    <td>
+                      {report.status === 'open' ? (
+                        <Pill tone="warn">Open</Pill>
+                      ) : (
+                        <Pill tone="off">Done</Pill>
+                      )}
+                    </td>
+                    <td className="actions">
+                      {report.status === 'open' ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => void markDone(report.id)}
+                          disabled={busyId === report.id}
+                        >
+                          {busyId === report.id ? 'Closing…' : 'Mark done'}
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  )
+}

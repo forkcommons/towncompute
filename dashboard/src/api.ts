@@ -23,6 +23,8 @@ import type {
   OrgSettings,
   OverflowTestResult,
   Person,
+  ProblemReport,
+  ProblemReports,
   RedeemResult,
   SetupStatus,
   SetupWizardState,
@@ -192,6 +194,24 @@ export const api = {
   health: () => request<HealthReport>('/admin/health'),
 
   alerts: () => request<AlertEvent[]>('/admin/alerts'),
+
+  /** Send a "Report a problem" message from any signed-in person. */
+  reportProblem: (input: { page: string; message: string; contact_ok: boolean }) =>
+    request<{ ok: boolean }>('/feedback', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  problemReports: () => request<ProblemReports>('/admin/reports'),
+
+  openReportCount: () =>
+    request<{ open: number }>('/admin/reports/open-count'),
+
+  markReportDone: (id: string) =>
+    request<ProblemReport>(`/admin/reports/${id}/done`, {
+      method: 'POST',
+      body: '{}',
+    }),
 
   backupSettings: () => request<BackupSettings>('/admin/backups/settings'),
 

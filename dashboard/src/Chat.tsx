@@ -5,6 +5,7 @@ import { api, streamError } from './api'
 import { useAuth } from './auth'
 import { ChatMarkdown } from './ChatMarkdown'
 import { showsBalance } from './format'
+import { ReportProblem } from './ReportProblem'
 import {
   readChatStream,
   receiptFromHeaders,
@@ -511,7 +512,8 @@ export function Chat() {
           >
             Source code
           </a>{' '}
-          · TownCompute is free software under AGPL-3.0-or-later.
+          · TownCompute is free software under AGPL-3.0-or-later ·{' '}
+          <ReportProblem />
         </footer>
       </div>
     </div>

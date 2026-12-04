@@ -8,6 +8,7 @@ pub mod backups;
 pub mod chats;
 pub mod crypto;
 pub mod email;
+pub mod feedback;
 pub mod guests;
 pub mod health;
 pub mod local_only;
@@ -121,6 +122,10 @@ pub fn build_app(state: AppState) -> Router {
         )
         .route("/admin/health", get(health::status))
         .route("/admin/alerts", get(health::alerts))
+        .route("/feedback", post(feedback::create))
+        .route("/admin/reports", get(feedback::list_reports))
+        .route("/admin/reports/open-count", get(feedback::open_count))
+        .route("/admin/reports/{id}/done", post(feedback::mark_done))
         .route(
             "/admin/backups/settings",
             get(backups::get_settings).put(backups::put_settings),
