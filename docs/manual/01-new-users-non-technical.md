@@ -63,8 +63,31 @@ It creates the first admin and signs them in.
 | Password | At least 8 characters. |
 | Password again | The same password, typed once more. |
 
-Click **Create my account**. You land on the Activity screen as an admin. After
-this, the setup screen cannot be used again; new staff join by invite.
+Click **Create my account**. You land on the Activity screen as an admin. New
+staff join by invite afterwards.
+
+## Setup wizard
+
+After the first admin is made, the setup wizard has six more steps. The dashboard
+shows **Finish setup (step N of 7)** until you finish. You can stop after any step
+and come back: sign in again and you return to the step where you stopped.
+
+| Step | What it asks |
+| --- | --- |
+| 1. Organization and admin | Already done by the first-run screen. |
+| 2. Address | The address members type, like `ai.example.org` or this computer's name. TownCompute suggests this computer's names and network addresses. The port is 443 when HTTPS is on, otherwise 8090. |
+| 3. HTTPS | **I have a certificate**: type the two file paths; TownCompute checks that they load, match each other and cover the address, and shows who issued it and when it expires. **Make a test certificate**: makes one for testing; browsers will show a warning. **Not now**: only this computer can be used. |
+| 4. AI model | Pick the model that answers members, or download one that fits this computer. |
+| 5. Test chat | Send one real question and see the answer with the line "Answered on: this organization's computers". |
+| 6. Members and email | Two optional links: **Add a member** and **Set up email**. |
+| 7. Done | A quick-start sheet with the organization name, the address, how to sign in and who to ask for help. Fill in the help contact, then click **Print this sheet** or **Finish setup**. |
+
+HTTPS keeps what members type private on the way to this computer.
+
+After a change on the HTTPS step, TownCompute says **Restart TownCompute to use
+the new settings.** The new certificate is used the next time the service starts.
+Staff admins can open the wizard again from **Settings** → **Open the setup wizard
+again**.
 
 ## Signing in
 

@@ -15,6 +15,7 @@ pub mod metrics;
 pub mod overflow;
 pub mod router;
 pub mod settings;
+pub mod wizard;
 
 use std::path::PathBuf;
 
@@ -52,6 +53,8 @@ pub struct AppState {
     pub dashboard_dir: Option<PathBuf>,
     /// Staff control of the AI engine: token cache and download progress.
     pub lucid_admin: lucid_admin::LucidAdmin,
+    /// `TOWNCOMPUTE_DATA_DIR`: generated files, including a test certificate.
+    pub data_dir: PathBuf,
 }
 
 /// Select a process-wide TLS crypto provider. Call once before serving TLS.
@@ -116,6 +119,13 @@ pub fn build_app(state: AppState) -> Router {
             "/admin/models/download-progress",
             get(lucid_admin::download_progress),
         )
+        .route(
+            "/admin/setup",
+            get(wizard::get_setup).put(wizard::put_setup),
+        )
+        .route("/admin/setup/check-cert", post(wizard::check_cert))
+        .route("/admin/setup/tls", axum::routing::put(wizard::put_tls))
+        .route("/admin/setup/test-chat", post(wizard::test_chat))
         .route("/admin/allowance", get(admin::list_allowance))
         .route("/admin/guests", get(guests::list).post(guests::create))
         .route("/guest/redeem", post(guests::redeem))
@@ -805,6 +815,8 @@ pub struct Config {
     pub dashboard_dir: Option<PathBuf>,
     pub tls_cert_path: Option<PathBuf>,
     pub tls_key_path: Option<PathBuf>,
+    /// `TOWNCOMPUTE_DATA_DIR`: generated files live here (default `./data`).
+    pub data_dir: PathBuf,
 }
 
 impl Config {
@@ -839,6 +851,63 @@ impl Config {
             dashboard_dir: path("TOWNCOMPUTE_DASHBOARD_DIR"),
             tls_cert_path,
             tls_key_path,
+            data_dir: std::env::var("TOWNCOMPUTE_DATA_DIR")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("./data")),
         })
+    }
+}
+
+/// Where the service finds its TLS files on start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TlsChoice {
+    Custom { cert: PathBuf, key: PathBuf },
+    SelfSigned { cert: PathBuf, key: PathBuf },
+    None,
+}
+
+impl TlsChoice {
+    pub fn files(&self) -> Option<(PathBuf, PathBuf)> {
+        match self {
+            TlsChoice::Custom { cert, key } | TlsChoice::SelfSigned { cert, key } => {
+                Some((cert.clone(), key.clone()))
+            }
+            TlsChoice::None => None,
+        }
+    }
+}
+
+/// The environment wins over the wizard settings; the wizard settings are used
+/// when the environment names no certificate. No hot reload: a restart reads
+/// this again.
+pub fn choose_tls(
+    env_cert: Option<PathBuf>,
+    env_key: Option<PathBuf>,
+    tls_mode: Option<&str>,
+    cert_path: Option<&str>,
+    key_path: Option<&str>,
+    data_dir: &std::path::Path,
+) -> TlsChoice {
+    if let (Some(cert), Some(key)) = (env_cert, env_key) {
+        return TlsChoice::Custom { cert, key };
+    }
+    let saved_pair = || {
+        let cert = cert_path.map(str::trim).filter(|path| !path.is_empty())?;
+        let key = key_path.map(str::trim).filter(|path| !path.is_empty())?;
+        Some(TlsChoice::Custom {
+            cert: PathBuf::from(cert),
+            key: PathBuf::from(key),
+        })
+    };
+    match tls_mode {
+        Some("cert") => saved_pair().unwrap_or(TlsChoice::None),
+        Some("self_signed") => {
+            let (cert, key) = wizard::self_signed_paths(data_dir);
+            TlsChoice::SelfSigned { cert, key }
+        }
+        _ => TlsChoice::None,
     }
 }

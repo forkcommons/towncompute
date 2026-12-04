@@ -20,10 +20,14 @@ import type {
   Person,
   RedeemResult,
   SetupStatus,
+  SetupWizardState,
   StaffInvite,
   StaffMember,
+  TestChatResult,
+  TlsSaved,
   ToolKey,
   UsageRow,
+  CertificateInfo,
 } from './types'
 
 /** The service answered 401: the session is gone. */
@@ -87,6 +91,42 @@ export const api = {
     request<Me>('/setup', {
       method: 'POST',
       body: JSON.stringify(input),
+    }),
+
+  setupWizard: () => request<SetupWizardState>('/admin/setup'),
+
+  saveSetup: (input: {
+    step?: number
+    public_host?: string
+    public_port?: number
+    contact?: string
+    completed?: boolean
+  }) =>
+    request<SetupWizardState>('/admin/setup', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+
+  checkCertificate: (certPath: string, keyPath: string) =>
+    request<CertificateInfo>('/admin/setup/check-cert', {
+      method: 'POST',
+      body: JSON.stringify({ cert_path: certPath, key_path: keyPath }),
+    }),
+
+  saveTls: (input: {
+    mode: 'cert' | 'self_signed' | 'none'
+    cert_path?: string
+    key_path?: string
+  }) =>
+    request<TlsSaved>('/admin/setup/tls', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+
+  testChat: (question: string) =>
+    request<TestChatResult>('/admin/setup/test-chat', {
+      method: 'POST',
+      body: JSON.stringify({ question }),
     }),
 
   acceptInvite: (input: { token: string; name: string; password: string }) =>

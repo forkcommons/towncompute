@@ -57,11 +57,23 @@ never paste real values into a document, ticket or chat.
 | `TOWNCOMPUTE_COOKIE_SECURE` | no | Set to `1` to force `Secure` cookies; it is automatic when TLS is configured. |
 | `TOWNCOMPUTE_LOCAL_ONLY` | no | Set to `1` to pin local-only mode on. |
 | `TOWNCOMPUTE_DASHBOARD_DIR` | no | Serve the built dashboard from this directory. |
-| `TLS_CERT_PATH`, `TLS_KEY_PATH` | no | Serve HTTPS. Without them the service listens on plain HTTP. |
+| `TOWNCOMPUTE_DATA_DIR` | no | Where generated files live, including a test certificate. Default `./data`. |
+| `TLS_CERT_PATH`, `TLS_KEY_PATH` | no | Serve HTTPS. Without them the service listens on plain HTTP. These two win over the saved wizard settings. |
 | `TOWNCOMPUTE_NEW_STAFF_PASSWORD` | for `create-staff` | Password for the CLI helper; read from the environment. |
 | `TC_E2E_STAFF_PASSWORD` | for tests | Password for the end-to-end test staff account. |
 
 The service applies `service/migrations/` at startup.
+
+**TLS settings precedence.** On start the service uses `TLS_CERT_PATH` and
+`TLS_KEY_PATH` when both are set in the environment. Otherwise it reads
+`org_settings.tls_mode`, `tls_cert_path` and `tls_key_path`, saved by the setup
+wizard. `cert` means the two saved PEM paths; `self_signed` means
+`<TOWNCOMPUTE_DATA_DIR>/tls/self-signed-cert.pem` and
+`self-signed-key.pem`, made by the wizard for testing; `none` or empty means
+plain HTTP. There is no hot reload: changing the settings says "Restart
+TownCompute to use the new settings." and the next start reads them again.
+Cookies become `Secure` whenever TLS is in use, including a certificate saved by
+the wizard.
 
 For a local HTTPS check, `cargo run --example r1_live -- gen-cert` writes a
 self-signed certificate for `localhost`, `halo`, `halo.local` and `127.0.0.1`

@@ -33,11 +33,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::migrate!("./migrations").run(&pool).await?;
     tracing::info!("migrations applied");
 
+    // HTTPS: env names win; otherwise the wizard's saved choice is used.
+    type TlsRow = (Option<String>, Option<String>, Option<String>);
+    let saved_tls: Option<TlsRow> =
+        sqlx::query_as("SELECT tls_mode, tls_cert_path, tls_key_path FROM org_settings WHERE id")
+            .fetch_optional(&pool)
+            .await?;
+    let (mode, cert_path, key_path) = saved_tls.unwrap_or((None, None, None));
+    let tls = towncompute_service::choose_tls(
+        config.tls_cert_path.clone(),
+        config.tls_key_path.clone(),
+        mode.as_deref(),
+        cert_path.as_deref(),
+        key_path.as_deref(),
+        &config.data_dir,
+    );
+
     let state = towncompute_service::AppState {
         pool,
         crypto,
         default_model: config.default_model.clone(),
-        cookie_secure: config.cookie_secure,
+        cookie_secure: config.cookie_secure || tls.files().is_some(),
         http: reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(120))
             .build()?,
@@ -45,6 +61,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         local_only_forced: config.local_only_forced,
         dashboard_dir: config.dashboard_dir.clone(),
         lucid_admin: towncompute_service::lucid_admin::LucidAdmin::from_env(),
+        data_dir: config.data_dir.clone(),
     };
 
     // Daily metrics and guest expiry at 00:05 local, checked every five minutes.
@@ -55,8 +72,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = build_app(state);
     let addr: SocketAddr = config.bind_addr.parse()?;
-    match (config.tls_cert_path.clone(), config.tls_key_path.clone()) {
-        (Some(cert), Some(key)) => {
+    match tls.files() {
+        Some((cert, key)) => {
             towncompute_service::install_crypto_provider();
             let tls = RustlsConfig::from_pem_file(cert, key).await?;
             tracing::info!(%addr, "towncompute-service listening with TLS");
@@ -113,6 +130,9 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
              chat_retention_days = NULL, local_only = false, \
              monthly_allowance_cents = 0, mode = 'report_only', \
              reminder_at_pct = 80, grace_days = 3, lucid_base_url = $1, \
+             setup_step = 1, setup_completed_at = now(), public_host = NULL, \
+             public_port = NULL, tls_mode = NULL, tls_cert_path = NULL, \
+             tls_key_path = NULL, support_contact = NULL, \
              smtp_host = NULL, smtp_port = NULL, smtp_security = NULL, \
              smtp_username = NULL, smtp_password_ciphertext = NULL, \
              smtp_password_nonce = NULL, smtp_from_address = NULL, \
