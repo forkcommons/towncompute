@@ -939,6 +939,11 @@ td.actions .btn + .btn {
   color: #fff;
 }
 
+/* The empty-list hint sits on the dark sidebar (11.8:1 with this token). */
+.chat-list-hint {
+  color: var(--color-sidebar-link);
+}
+
 .chat-source {
   color: var(--color-sidebar-link);
   font-size: var(--text-xs);
