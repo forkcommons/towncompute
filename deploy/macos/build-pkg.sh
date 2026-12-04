@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Build the TownCompute macOS .pkg (Apple Silicon, unsigned) from parts that are
+# already built. Must run on macOS: it uses pkgbuild and productbuild.
+#
+#   deploy/macos/build-pkg.sh \
+#     --service  build/towncompute-service \
+#     --dashboard build/dashboard \
+#     --lucidd   build/lucidd \
+#     --llama-runtime build/llama-runtime \
+#     [--licenses DIR] [--out DIR] [--version X.Y.Z]
+#
+# No downloads: every input is a path the caller produced. The version defaults
+# to the one in service/Cargo.toml. Writes the .pkg and SHA256SUMS to --out.
+# The package is not signed or notarized.
+
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo_root=$(cd "$here/../.." && pwd)
+
+service=
+dashboard=
+lucidd=
+llama_runtime=
+licenses=
+out=$repo_root/build/macos
+version=
+
+usage() {
+    sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+die() { echo "build-pkg: $*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --service) service=${2:?--service needs a path}; shift 2 ;;
+    --dashboard) dashboard=${2:?--dashboard needs a path}; shift 2 ;;
+    --lucidd) lucidd=${2:?--lucidd needs a path}; shift 2 ;;
+    --llama-runtime) llama_runtime=${2:?--llama-runtime needs a path}; shift 2 ;;
+    --licenses) licenses=${2:?--licenses needs a path}; shift 2 ;;
+    --out) out=${2:?--out needs a path}; shift 2 ;;
+    --version) version=${2:?--version needs a value}; shift 2 ;;
+    -h | --help) usage; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+    esac
+done
+
+[ -n "$service" ] || die "--service is required"
+[ -n "$dashboard" ] || die "--dashboard is required"
+[ -n "$lucidd" ] || die "--lucidd is required"
+[ -n "$llama_runtime" ] || die "--llama-runtime is required"
+
+[ -f "$service" ] || die "service binary not found: $service"
+[ -d "$dashboard" ] || die "dashboard directory not found: $dashboard"
+[ -f "$dashboard/index.html" ] || die "dashboard has no index.html: $dashboard"
+[ -f "$lucidd" ] || die "lucidd binary not found: $lucidd"
+[ -x "$llama_runtime/llama-server" ] || die "llama-server not found or not executable in $llama_runtime"
+
+command -v pkgbuild >/dev/null 2>&1 || die "pkgbuild not found (run on macOS)"
+command -v productbuild >/dev/null 2>&1 || die "productbuild not found (run on macOS)"
+
+if [ -z "$version" ]; then
+    version=$(sed -n 's/^version *= *"\([^"]*\)"/\1/p' "$repo_root/service/Cargo.toml" | head -n 1)
+fi
+[ -n "$version" ] || die "could not read the version from service/Cargo.toml"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/towncompute-pkg.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+pkgroot=$work/root
+install_dir=$pkgroot/usr/local/towncompute
+
+install -d -m 0755 "$install_dir/service" "$install_dir/lucid/runtime" \
+    "$install_dir/dashboard" "$install_dir/bin" "$install_dir/licenses"
+install -m 0755 "$service" "$install_dir/service/towncompute-service"
+install -m 0755 "$lucidd" "$install_dir/lucid/lucidd"
+install -m 0755 "$here/towncompute-configure.sh" "$install_dir/bin/towncompute-configure"
+install -m 0755 "$here/uninstall.sh" "$install_dir/uninstall.sh"
+cp -a "$dashboard/." "$install_dir/dashboard/"
+cp -a "$llama_runtime/." "$install_dir/lucid/runtime/"
+
+install -d -m 0755 "$pkgroot/Library/LaunchDaemons"
+install -m 0644 "$here/launchd/org.towncompute.service.plist" \
+    "$pkgroot/Library/LaunchDaemons/org.towncompute.service.plist"
+install -m 0644 "$here/launchd/org.towncompute.lucid.plist" \
+    "$pkgroot/Library/LaunchDaemons/org.towncompute.lucid.plist"
+
+license_dir=$install_dir/licenses
+install -m 0644 "$repo_root/LICENSE" "$license_dir/LICENSE"
+install -m 0644 "$repo_root/NOTICE" "$license_dir/NOTICE"
+third_party=${licenses:-$repo_root/deploy/windows/licenses}
+if [ -d "$third_party" ]; then
+    cp -a "$third_party/." "$license_dir/"
+else
+    echo "build-pkg: warning: no third-party license directory at $third_party" >&2
+fi
+
+mkdir -p "$out"
+chmod 0755 "$here/scripts/postinstall"
+component=$work/towncompute-component.pkg
+pkgbuild \
+    --root "$pkgroot" \
+    --install-location / \
+    --identifier org.towncompute.hub \
+    --version "$version" \
+    --ownership recommended \
+    --scripts "$here/scripts" \
+    "$component"
+
+pkg=$out/towncompute_${version}_arm64.pkg
+rm -f "$pkg"
+productbuild --package "$component" "$pkg"
+
+(
+    cd "$out"
+    rm -f SHA256SUMS
+    shasum -a 256 "$(basename "$pkg")" >SHA256SUMS
+)
+
+echo "package: $pkg"
+echo "sha256:  $(cut -d' ' -f1 "$out/SHA256SUMS")"

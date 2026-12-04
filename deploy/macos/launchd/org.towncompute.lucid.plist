@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.towncompute.lucid</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>set -a; . /usr/local/etc/towncompute/hub.env; set +a; export RUST_LOG=info; exec /usr/local/towncompute/lucid/lucidd --mode worker --worker llama-cpp --identity-path "/Library/Application Support/TownCompute/lucid/identity.key" --control-token-file "/Library/Application Support/TownCompute/lucid/identity.key.control-token" --llama-server-binary /usr/local/towncompute/lucid/runtime/llama-server --model-dir "/Library/Application Support/TownCompute/models" --listen-address /ip4/127.0.0.1/tcp/4002 --no-default-bootstrap</string>
+	</array>
+	<key>UserName</key>
+	<string>_towncompute</string>
+	<key>GroupName</key>
+	<string>_towncompute</string>
+	<key>WorkingDirectory</key>
+	<string>/Library/Application Support/TownCompute</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+	<key>StandardOutPath</key>
+	<string>/Library/Logs/TownCompute/lucid.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Library/Logs/TownCompute/lucid.log</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+</dict>
+</plist>

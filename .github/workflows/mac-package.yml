@@ -1,0 +1,148 @@
+name: macOS package
+
+# Builds the TownCompute .pkg (Apple Silicon, unsigned) on a macOS runner and
+# tests install -> setup -> restart -> uninstall -> reinstall -> purge on a
+# throwaway runner. Runs by hand and on pushes to a feat/mac-* branch that
+# touch the package. Docs-only changes never start it.
+#
+# The package is not signed or notarized yet (Apple Developer ID pending).
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'feat/mac-*'
+    paths:
+      - 'deploy/macos/**'
+      - '.github/workflows/mac-package.yml'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # llama.cpp release asset for macOS arm64: pinned tag, asset, and its sha256
+  # (from the GitHub release asset digest).
+  LLAMA_TAG: b12977
+  LLAMA_ASSET: llama-b12977-bin-macos-arm64.tar.gz
+  LLAMA_SHA256: 3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9
+  # LUCID: our fork, commit b30b2d0.
+  LUCID_REPO: https://github.com/scottconverse/phase.git
+  LUCID_COMMIT: b30b2d0
+
+jobs:
+  build:
+    name: Build the .pkg
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the TownCompute service
+        run: cargo build --release --manifest-path service/Cargo.toml --target-dir target/service
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: dashboard/pnpm-lock.yaml
+
+      - name: Build the dashboard
+        working-directory: dashboard
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Fetch LUCID at the pinned commit
+        run: |
+          git clone --filter=blob:none --no-checkout "$LUCID_REPO" phase
+          git -C phase checkout --detach "$LUCID_COMMIT"
+          test "$(git -C phase rev-parse HEAD)" = "$(git -C phase rev-parse "$LUCID_COMMIT^{commit}")"
+          git -C phase log -1 --format='%H %s'
+
+      - name: Build lucidd (Metal via llama.cpp defaults)
+        run: cargo build --release -p lucidd --manifest-path phase/Cargo.toml --target-dir target/lucidd
+
+      - name: Fetch llama.cpp (pinned, checksum verified)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/llama-download /tmp/llama-extract /tmp/llama-runtime
+          url="https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG/$LLAMA_ASSET"
+          curl -fsSL --retry 3 -o "/tmp/llama-download/$LLAMA_ASSET" "$url"
+          printf '%s  %s\n' "$LLAMA_SHA256" "/tmp/llama-download/$LLAMA_ASSET" | shasum -a 256 -c -
+          tar -xzf "/tmp/llama-download/$LLAMA_ASSET" -C /tmp/llama-extract
+          server=$(find /tmp/llama-extract -maxdepth 3 -type f -name llama-server | head -n 1)
+          test -n "$server"
+          cp -a "$(dirname "$server")/." /tmp/llama-runtime/
+          test -x /tmp/llama-runtime/llama-server
+          /tmp/llama-runtime/llama-server --version 2>&1 | head -n 3 || true
+          ls -l /tmp/llama-runtime
+
+      - name: Build the .pkg
+        run: |
+          deploy/macos/build-pkg.sh \
+            --service target/service/release/towncompute-service \
+            --dashboard dashboard/dist \
+            --lucidd target/lucidd/release/lucidd \
+            --llama-runtime /tmp/llama-runtime \
+            --licenses deploy/windows/licenses \
+            --out build/macos
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: towncompute-pkg
+          path: |
+            build/macos/towncompute_*.pkg
+            build/macos/SHA256SUMS
+          if-no-files-found: error
+
+  test:
+    name: Install, test and remove
+    needs: build
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the package
+        uses: actions/download-artifact@v4
+        with:
+          name: towncompute-pkg
+          path: dist
+
+      - name: Show the package
+        run: |
+          ls -l dist
+          cat dist/SHA256SUMS
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+
+      - name: Install and start Homebrew PostgreSQL 17
+        run: |
+          brew install postgresql@17 || brew upgrade postgresql@17 || true
+          brew services start postgresql@17
+          for i in {1..60}; do
+            if /opt/homebrew/opt/postgresql@17/bin/pg_isready -q -h 127.0.0.1 -p 5432; then
+              echo "PostgreSQL is ready"
+              break
+            fi
+            sleep 2
+          done
+          /opt/homebrew/opt/postgresql@17/bin/psql -h 127.0.0.1 -p 5432 -d postgres -tAc 'SELECT version()'
+
+      - name: Install, configure, test and remove
+        run: sudo bash deploy/macos/ci-test.sh dist/towncompute_*.pkg
+
+      - name: Upload the result facts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-result
+          path: macos-result.txt
+          if-no-files-found: warn
+
+      - name: Show the result facts
+        if: always()
+        run: cat macos-result.txt || true
