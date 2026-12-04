@@ -265,9 +265,8 @@ async fn smtp_session(
         } else if upper == "QUIT" {
             write.write_all(b"221 Bye\r\n").await?;
             return Ok(());
-        } else if upper == "RSET" || upper == "NOOP" {
-            write.write_all(b"250 OK\r\n").await?;
         } else {
+            // RSET, NOOP and anything else: plain OK.
             write.write_all(b"250 OK\r\n").await?;
         }
     }
