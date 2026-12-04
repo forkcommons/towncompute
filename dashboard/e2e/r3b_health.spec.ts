@@ -138,7 +138,9 @@ test('backup_now_and_check', async ({ page }) => {
   const folder = `C:/dev/phase-logs/r3b/backups/e2e-${Date.now()}`
   await page.goto('/settings')
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Backups' })).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: 'Backups', exact: true }),
+  ).toBeVisible()
 
   await page.locator('#backup-folder').fill(folder)
   await page.getByRole('button', { name: 'Save backup settings' }).click()

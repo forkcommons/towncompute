@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from './auth'
+import { LanguageSwitch, useT } from './i18n'
 import { PasswordStrength } from './ui'
 
 /** A member opens the link from their invite, picks a name and password, and
@@ -9,6 +10,7 @@ import { PasswordStrength } from './ui'
 export function MemberAcceptInvite() {
   const { token } = useParams<{ token: string }>()
   const { acceptMemberInvite } = useAuth()
+  const { t } = useT()
   const navigate = useNavigate()
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
@@ -18,9 +20,9 @@ export function MemberAcceptInvite() {
   const [error, setError] = useState<string | null>(null)
 
   const errors = {
-    name: name.trim() ? '' : 'Enter your name.',
-    password: password.length >= 8 ? '' : 'Use at least 8 characters.',
-    confirm: confirm === password ? '' : 'The passwords do not match.',
+    name: name.trim() ? '' : t('invite.errName'),
+    password: password.length >= 8 ? '' : t('invite.errPassword'),
+    confirm: confirm === password ? '' : t('invite.errConfirm'),
   }
   const valid = Object.values(errors).every((value) => value === '')
 
@@ -34,9 +36,7 @@ export function MemberAcceptInvite() {
       await acceptMemberInvite(token, name.trim(), password)
       navigate('/chat', { replace: true })
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : 'Could not accept this invite',
-      )
+      setError(cause instanceof Error ? cause.message : t('invite.error'))
     } finally {
       setBusy(false)
     }
@@ -44,18 +44,19 @@ export function MemberAcceptInvite() {
 
   return (
     <main className="auth-screen">
-      <form className="auth-card" onSubmit={(event) => void submit(event)}>
+      <form
+        className="auth-card auth-card-lang"
+        onSubmit={(event) => void submit(event)}
+      >
+        <LanguageSwitch />
         <div>
-          <h1>Join this organization</h1>
-          <p className="intro">
-            Choose your name and a password, then start chatting. This invite
-            link works once.
-          </p>
+          <h1>{t('invite.title')}</h1>
+          <p className="intro">{t('invite.intro')}</p>
         </div>
 
         <div className="field">
           <label htmlFor="member-invite-name">
-            Your name<span className="required">*</span>
+            {t('invite.name')}<span className="required">*</span>
           </label>
           <input
             id="member-invite-name"
@@ -72,7 +73,7 @@ export function MemberAcceptInvite() {
 
         <div className="field">
           <label htmlFor="member-invite-password">
-            Password<span className="required">*</span>
+            {t('invite.password')}<span className="required">*</span>
           </label>
           <input
             id="member-invite-password"
@@ -90,7 +91,7 @@ export function MemberAcceptInvite() {
 
         <div className="field">
           <label htmlFor="member-invite-confirm">
-            Password again<span className="required">*</span>
+            {t('invite.passwordAgain')}<span className="required">*</span>
           </label>
           <input
             id="member-invite-confirm"
@@ -108,7 +109,7 @@ export function MemberAcceptInvite() {
         {error ? <p className="form-error">{error}</p> : null}
 
         <button type="submit" className="btn btn-primary" disabled={busy}>
-          {busy ? 'Joining…' : 'Create my account'}
+          {busy ? t('invite.joining') : t('invite.create')}
         </button>
       </form>
     </main>

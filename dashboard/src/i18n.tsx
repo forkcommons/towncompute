@@ -1,0 +1,366 @@
+/* oxlint-disable react/only-export-components -- context module exports its hook */
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
+
+/**
+ * The member pages (sign-in, welcome, chat, invites, guest, reset) speak
+ * English and Spanish. The dictionary is typed: every key in `en` must exist in
+ * `es`, and a test fails if one is missing. Staff pages stay English in this
+ * step.
+ */
+export const en = {
+  'language.label': 'Language',
+  'common.loading': 'Loading…',
+
+  'signin.title': 'Sign in',
+  'signin.intro':
+    'Staff see the dashboard. Members and guests go straight to the chat.',
+  'signin.email': 'Email',
+  'signin.password': 'Password',
+  'signin.submit': 'Sign in',
+  'signin.signingIn': 'Signing in…',
+  'signin.badCredentials': 'That email and password did not match.',
+  'signin.inviteSummary': 'I have an invite link',
+  'signin.inviteBody':
+    'Open the link from the email or message you were sent. It takes you to a page where you choose your name and a password.',
+  'signin.guestSummary': 'I have a guest code',
+  'signin.guestCode': 'Guest code',
+  'signin.continue': 'Continue',
+  'signin.forgotSummary': 'Forgot your password?',
+  'signin.forgotBody':
+    'Enter your email and, if email is set up, we will send a reset link that works once for one hour.',
+  'signin.forgotSend': 'Send a reset link',
+  'signin.forgotSending': 'Sending…',
+  'signin.forgotNote': 'If that email is on file, a reset link has been sent.',
+  'signin.foot':
+    'No email set up? Ask a staff member of your organization to reset your password.',
+
+  'invite.title': 'Join this organization',
+  'invite.intro':
+    'Choose your name and a password, then start chatting. This invite link works once.',
+  'invite.name': 'Your name',
+  'invite.password': 'Password',
+  'invite.passwordAgain': 'Password again',
+  'invite.create': 'Create my account',
+  'invite.joining': 'Joining…',
+  'invite.error': 'Could not accept this invite',
+  'invite.errName': 'Enter your name.',
+  'invite.errPassword': 'Use at least 8 characters.',
+  'invite.errConfirm': 'The passwords do not match.',
+
+  'guest.title': 'Join this organization as a guest',
+  'guest.intro':
+    'Enter your name and email, then start chatting. Your invite works once and gives you up to 200 credits for 60 days.',
+  'guest.name': 'Your name',
+  'guest.email': 'Email',
+  'guest.redeem': 'Redeem invite',
+  'guest.redeeming': 'Redeeming…',
+  'guest.error': 'Could not redeem this invite',
+
+  'reset.title': 'Choose a new password',
+  'reset.intro':
+    'This link works once and for one hour. Signing in with the new password signs out every older session.',
+  'reset.newPassword': 'New password',
+  'reset.newPasswordAgain': 'New password again',
+  'reset.save': 'Save my new password',
+  'reset.saving': 'Saving…',
+  'reset.error': 'Could not reset the password',
+
+  'welcome.title': 'Before you start',
+  'welcome.intro':
+    'Before you start chatting, please read this notice from your organization.',
+  'welcome.agree': 'I agree',
+  'welcome.signOut': 'Sign out',
+  'welcome.saving': 'Saving…',
+  'welcome.error': 'Your acceptance could not be saved. Please try again.',
+
+  'chat.newChat': 'New chat',
+  'chat.chats': 'Chats',
+  'chat.close': 'Close',
+  'chat.yourChats': 'Your chats',
+  'chat.chatList': 'Chats',
+  'chat.emptyTitle': 'Ask anything',
+  'chat.emptyBody':
+    "Your answers come from this organization's own computers.",
+  'chat.chatsHint': 'Your chats will appear here.',
+  'chat.signOut': 'Sign out',
+  'chat.copyReply': 'Copy reply',
+  'chat.regenerate': 'Regenerate',
+  'chat.thinking': 'Thinking…',
+  'chat.conversation': 'Conversation',
+  'chat.yourMessage': 'Your message',
+  'chat.answer': 'Answer',
+  'chat.inputLabel': 'Message',
+  'chat.inputPlaceholder': 'Type a message. Enter sends, Shift+Enter adds a line.',
+  'chat.inputHelp': 'Press Enter to send, or Shift and Enter for a new line.',
+  'chat.send': 'Send',
+  'chat.stop': 'Stop',
+  'chat.source': 'Source code',
+  'chat.license': 'TownCompute is free software under AGPL-3.0-or-later.',
+  'chat.privacy': 'Privacy and terms',
+  'chat.balance': '{amount} credits left this month',
+  'chat.opening': 'Opening chat…',
+  'chat.loadError': 'Your chats could not be loaded.',
+  'chat.openError': 'That chat could not be opened.',
+  'chat.newChatError': 'A new chat could not be started.',
+  'chat.receipt': 'Receipt',
+  'chat.model': 'Model',
+  'chat.notRecorded': 'not recorded',
+  'chat.answeredLocal': "Answered on: this organization's computers",
+  'chat.answeredPeer': 'Answered by: a computer in your circle (receipt verified)',
+  'chat.answeredBackup': 'Answered by: backup provider {name}',
+  'chat.genericError':
+    'The AI is not reachable right now. Please try again in a minute.',
+
+  'code.copy': 'Copy',
+  'code.copied': 'Copied',
+  'code.copyAria': 'Copy code',
+  'code.copiedAria': 'Code copied',
+
+  'error.notice_required': 'Please read and accept the notice first.',
+  'error.account_paused': 'Your account is paused. Please contact your organization.',
+  'error.allowance_exceeded': 'This account has reached its limit.',
+  'error.guest_limit': 'This guest invite has reached its limit.',
+  'error.ai_busy': 'The AI is busy right now. Please try again in a minute.',
+  'error.ai_not_configured': 'The AI is not set up yet.',
+  'error.ai_error': 'The AI is not reachable right now. Please try again in a minute.',
+  'error.local_only': 'This organization runs in local-only mode.',
+  'error.generic': 'Something went wrong. Please try again.',
+} as const
+
+export type MessageKey = keyof typeof en
+export type Lang = 'en' | 'es'
+
+export const es: Record<MessageKey, string> = {
+  'language.label': 'Idioma',
+  'common.loading': 'Cargando…',
+
+  'signin.title': 'Iniciar sesión',
+  'signin.intro':
+    'El personal ve el panel. Los miembros e invitados van directamente al chat.',
+  'signin.email': 'Correo electrónico',
+  'signin.password': 'Contraseña',
+  'signin.submit': 'Iniciar sesión',
+  'signin.signingIn': 'Iniciando sesión…',
+  'signin.badCredentials': 'El correo y la contraseña no coinciden.',
+  'signin.inviteSummary': 'Tengo un enlace de invitación',
+  'signin.inviteBody':
+    'Abre el enlace del correo o mensaje que recibiste. Te lleva a una página donde eliges tu nombre y una contraseña.',
+  'signin.guestSummary': 'Tengo un código de invitado',
+  'signin.guestCode': 'Código de invitado',
+  'signin.continue': 'Continuar',
+  'signin.forgotSummary': '¿Olvidaste tu contraseña?',
+  'signin.forgotBody':
+    'Escribe tu correo y, si el correo está configurado, te enviaremos un enlace que funciona una vez durante una hora.',
+  'signin.forgotSend': 'Enviar un enlace',
+  'signin.forgotSending': 'Enviando…',
+  'signin.forgotNote':
+    'Si ese correo está registrado, se ha enviado un enlace para restablecer la contraseña.',
+  'signin.foot':
+    '¿No hay correo configurado? Pide a una persona del personal de tu organización que restablezca tu contraseña.',
+
+  'invite.title': 'Únete a esta organización',
+  'invite.intro':
+    'Elige tu nombre y una contraseña, y empieza a chatear. Este enlace de invitación funciona una sola vez.',
+  'invite.name': 'Tu nombre',
+  'invite.password': 'Contraseña',
+  'invite.passwordAgain': 'Contraseña de nuevo',
+  'invite.create': 'Crear mi cuenta',
+  'invite.joining': 'Uniéndote…',
+  'invite.error': 'No se pudo aceptar esta invitación',
+  'invite.errName': 'Escribe tu nombre.',
+  'invite.errPassword': 'Usa al menos 8 caracteres.',
+  'invite.errConfirm': 'Las contraseñas no coinciden.',
+
+  'guest.title': 'Únete a esta organización como invitado',
+  'guest.intro':
+    'Escribe tu nombre y correo, y empieza a chatear. Tu invitación funciona una vez y te da hasta 200 créditos por 60 días.',
+  'guest.name': 'Tu nombre',
+  'guest.email': 'Correo electrónico',
+  'guest.redeem': 'Canjear invitación',
+  'guest.redeeming': 'Canjeando…',
+  'guest.error': 'No se pudo canjear esta invitación',
+
+  'reset.title': 'Elige una contraseña nueva',
+  'reset.intro':
+    'Este enlace funciona una vez y durante una hora. Al iniciar sesión con la contraseña nueva se cierran todas las sesiones anteriores.',
+  'reset.newPassword': 'Contraseña nueva',
+  'reset.newPasswordAgain': 'Contraseña nueva de nuevo',
+  'reset.save': 'Guardar mi contraseña nueva',
+  'reset.saving': 'Guardando…',
+  'reset.error': 'No se pudo restablecer la contraseña',
+
+  'welcome.title': 'Antes de empezar',
+  'welcome.intro':
+    'Antes de empezar a chatear, lee este aviso de tu organización.',
+  'welcome.agree': 'Acepto',
+  'welcome.signOut': 'Cerrar sesión',
+  'welcome.saving': 'Guardando…',
+  'welcome.error': 'No se pudo guardar tu aceptación. Inténtalo de nuevo.',
+
+  'chat.newChat': 'Chat nuevo',
+  'chat.chats': 'Chats',
+  'chat.close': 'Cerrar',
+  'chat.yourChats': 'Tus chats',
+  'chat.chatList': 'Chats',
+  'chat.emptyTitle': 'Pregunta lo que quieras',
+  'chat.emptyBody':
+    'Las respuestas vienen de las computadoras de esta organización.',
+  'chat.chatsHint': 'Tus chats aparecerán aquí.',
+  'chat.signOut': 'Cerrar sesión',
+  'chat.copyReply': 'Copiar respuesta',
+  'chat.regenerate': 'Generar de nuevo',
+  'chat.thinking': 'Pensando…',
+  'chat.conversation': 'Conversación',
+  'chat.yourMessage': 'Tu mensaje',
+  'chat.answer': 'Respuesta',
+  'chat.inputLabel': 'Mensaje',
+  'chat.inputPlaceholder':
+    'Escribe un mensaje. Enter envía, Mayús+Enter añade una línea.',
+  'chat.inputHelp':
+    'Pulsa Enter para enviar, o Mayús y Enter para una línea nueva.',
+  'chat.send': 'Enviar',
+  'chat.stop': 'Detener',
+  'chat.source': 'Código fuente',
+  'chat.license': 'TownCompute es software libre bajo AGPL-3.0-or-later.',
+  'chat.privacy': 'Privacidad y condiciones',
+  'chat.balance': 'Quedan {amount} créditos este mes',
+  'chat.opening': 'Abriendo el chat…',
+  'chat.loadError': 'No se pudieron cargar tus chats.',
+  'chat.openError': 'No se pudo abrir ese chat.',
+  'chat.newChatError': 'No se pudo empezar un chat nuevo.',
+  'chat.receipt': 'Recibo',
+  'chat.model': 'Modelo',
+  'chat.notRecorded': 'no registrado',
+  'chat.answeredLocal': 'Respondido en: las computadoras de esta organización',
+  'chat.answeredPeer':
+    'Respondido por: una computadora de tu círculo (recibo verificado)',
+  'chat.answeredBackup': 'Respondido por: proveedor de respaldo {name}',
+  'chat.genericError':
+    'La IA no está disponible ahora. Inténtalo de nuevo en un minuto.',
+
+  'code.copy': 'Copiar',
+  'code.copied': 'Copiado',
+  'code.copyAria': 'Copiar código',
+  'code.copiedAria': 'Código copiado',
+
+  'error.notice_required': 'Primero lee y acepta el aviso.',
+  'error.account_paused':
+    'Tu cuenta está en pausa. Ponte en contacto con tu organización.',
+  'error.allowance_exceeded': 'Esta cuenta ha alcanzado su límite.',
+  'error.guest_limit': 'Esta invitación de invitado ha alcanzado su límite.',
+  'error.ai_busy': 'La IA está ocupada ahora. Inténtalo de nuevo en un minuto.',
+  'error.ai_not_configured': 'La IA aún no está configurada.',
+  'error.ai_error': 'La IA no está disponible ahora. Inténtalo de nuevo en un minuto.',
+  'error.local_only': 'Esta organización funciona en modo solo local.',
+  'error.generic': 'Algo salió mal. Inténtalo de nuevo.',
+}
+
+const STORAGE_KEY = 'tc_lang'
+
+/** Saved choice first, then the browser language (`es*`), then English. */
+export function resolveLanguage(
+  saved: string | null | undefined,
+  browserLanguage: string | null | undefined,
+): Lang {
+  if (saved === 'en' || saved === 'es') return saved
+  if ((browserLanguage ?? '').toLowerCase().startsWith('es')) return 'es'
+  return 'en'
+}
+
+function initialLanguage(): Lang {
+  if (typeof window === 'undefined') return 'en'
+  let saved: string | null = null
+  try {
+    saved = window.localStorage.getItem(STORAGE_KEY)
+  } catch {
+    // Storage can be refused; the browser language still decides.
+  }
+  return resolveLanguage(saved, window.navigator.language)
+}
+
+interface I18nValue {
+  lang: Lang
+  setLang: (lang: Lang) => void
+  t: (key: MessageKey, vars?: Record<string, string | number>) => string
+}
+
+const I18nContext = createContext<I18nValue | null>(null)
+
+export function I18nProvider({ children }: { children: ReactNode }) {
+  const [lang, setLangState] = useState<Lang>(initialLanguage)
+
+  const setLang = useCallback((next: Lang) => {
+    setLangState(next)
+    try {
+      window.localStorage.setItem(STORAGE_KEY, next)
+    } catch {
+      // The choice still applies to this tab.
+    }
+  }, [])
+
+  const t = useCallback(
+    (key: MessageKey, vars?: Record<string, string | number>) => {
+      let text: string = (lang === 'es' ? es : en)[key] ?? en[key]
+      for (const [name, value] of Object.entries(vars ?? {})) {
+        text = text.split(`{${name}}`).join(String(value))
+      }
+      return text
+    },
+    [lang],
+  )
+
+  const value = useMemo(() => ({ lang, setLang, t }), [lang, setLang, t])
+
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
+}
+
+export function useT(): I18nValue {
+  const value = useContext(I18nContext)
+  if (!value) throw new Error('useT outside I18nProvider')
+  return value
+}
+
+/** Translate a service error code; unknown codes fall back to the message. */
+export function serviceError(
+  t: I18nValue['t'],
+  code: string | null | undefined,
+  fallback?: string,
+): string {
+  if (code && code in en) return t(`error.${code}` as MessageKey)
+  return fallback || t('error.generic')
+}
+
+/** A visible English / Español switch. */
+export function LanguageSwitch({ className }: { className?: string }) {
+  const { lang, setLang, t } = useT()
+  return (
+    <div className={className ? `lang-switch ${className}` : 'lang-switch'}>
+      <span className="sr-only">{t('language.label')}</span>
+      <button
+        type="button"
+        className={`btn-link${lang === 'en' ? ' is-active' : ''}`}
+        aria-pressed={lang === 'en'}
+        onClick={() => setLang('en')}
+      >
+        English
+      </button>
+      <span aria-hidden="true">/</span>
+      <button
+        type="button"
+        className={`btn-link${lang === 'es' ? ' is-active' : ''}`}
+        aria-pressed={lang === 'es'}
+        onClick={() => setLang('es')}
+      >
+        Español
+      </button>
+    </div>
+  )
+}
+
+/** Set the page title in the chosen language when it is shown to a member. */
+export function useDocumentLanguage(lang: Lang) {
+  useEffect(() => {
+    document.documentElement.lang = lang
+  }, [lang])
+}

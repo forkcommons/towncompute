@@ -4,6 +4,42 @@ export interface Me {
   email: string | null
   role: string
   staff_role?: 'admin' | 'staff' | null
+  /** A member or guest who has not accepted the current notice yet. */
+  notice_required?: boolean
+}
+
+/** `GET /me/notice` */
+export interface NoticeView {
+  version: number
+  accepted_version: number | null
+  en: string
+  es: string
+}
+
+/** `GET /admin/notice` */
+export interface AdminNotice {
+  version: number
+  en: string
+  es: string
+}
+
+/** An invite that was sent but not accepted yet. */
+export interface PendingInvite {
+  id: string
+  email: string
+  display_name: string | null
+  sent_at: string
+  expires_at: string
+  emailed: boolean
+}
+
+export interface ResentInvite {
+  id: string
+  token: string
+  email: string
+  expires_at: string
+  email_sent: boolean
+  email_error: string | null
 }
 
 export interface SetupStatus {

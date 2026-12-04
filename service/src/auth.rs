@@ -47,7 +47,7 @@ impl IntoResponse for AuthError {
                 .into_response(),
             AuthError::Paused(message) => (
                 StatusCode::FORBIDDEN,
-                Json(serde_json::json!({ "error": message })),
+                Json(serde_json::json!({ "error": message, "code": "account_paused" })),
             )
                 .into_response(),
             AuthError::Hash => (

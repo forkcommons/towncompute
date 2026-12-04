@@ -2,9 +2,12 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { ChatMarkdown } from './ChatMarkdown'
+import { I18nProvider } from './i18n'
 
 function render(content: string): string {
-  return renderToStaticMarkup(createElement(ChatMarkdown, { content }))
+  return renderToStaticMarkup(
+    createElement(I18nProvider, null, createElement(ChatMarkdown, { content })),
+  )
 }
 
 describe('ChatMarkdown', () => {

@@ -14,6 +14,7 @@ pub mod local_only;
 pub mod lucid_admin;
 pub mod members;
 pub mod metrics;
+pub mod notice;
 pub mod overflow;
 pub mod router;
 pub mod settings;
@@ -84,6 +85,8 @@ pub fn build_app(state: AppState) -> Router {
         .route("/auth/reset-password", post(members::reset_password))
         .route("/me", get(members::me))
         .route("/me/usage", get(members::usage))
+        .route("/me/notice", get(notice::get_me_notice))
+        .route("/me/accept-notice", post(notice::accept_notice))
         .route("/me/chats", get(chats::list).post(chats::create))
         .route("/me/chats/{id}", get(chats::get).delete(chats::delete))
         .route("/me/chats/{id}/messages", post(chats::post_message))
@@ -92,6 +95,19 @@ pub fn build_app(state: AppState) -> Router {
         .route("/admin/staff/{id}/reset", post(accounts::reset))
         .route("/admin/members/invite", post(members::invite))
         .route("/admin/members/invite/email", post(members::email_invite))
+        .route("/admin/members/invites", get(members::list_invites))
+        .route(
+            "/admin/members/invites/{id}/resend",
+            post(members::resend_invite),
+        )
+        .route(
+            "/admin/members/invites/{id}/cancel",
+            post(members::cancel_invite),
+        )
+        .route(
+            "/admin/notice",
+            get(notice::get_admin_notice).put(notice::put_admin_notice),
+        )
         .route("/admin/people/{id}/suspend", post(admin::suspend))
         .route("/admin/people/{id}/restore", post(admin::restore))
         .route("/admin/people/{id}/remove", post(admin::remove))
@@ -323,6 +339,9 @@ async fn login(
         return Err(AuthError::Paused(auth::paused_message(&state.pool).await?));
     }
 
+    let notice_required = notice::required(&state.pool, id, &role)
+        .await
+        .unwrap_or(false);
     let token = auth::create_session(&state.pool, id).await?;
     let mut response = Json(json!({
         "id": id,
@@ -330,6 +349,7 @@ async fn login(
         "email": email,
         "role": role,
         "staff_role": staff_role,
+        "notice_required": notice_required,
     }))
     .into_response();
     response.headers_mut().append(
@@ -380,6 +400,13 @@ pub enum AppError {
     Allowance(#[from] allowance::AllowanceError),
     #[error("database error: {0}")]
     Database(#[from] sqlx::Error),
+    /// A refusal the member pages translate themselves. `code` is stable.
+    #[error("{message}")]
+    Coded {
+        status: StatusCode,
+        code: &'static str,
+        message: String,
+    },
 }
 
 /// A short random id shown to the caller so a staff member can find the
@@ -390,6 +417,14 @@ pub(crate) fn reference_id() -> String {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        if let AppError::Coded {
+            status,
+            code,
+            message,
+        } = &self
+        {
+            return (*status, Json(json!({ "error": message, "code": code }))).into_response();
+        }
         let status = match &self {
             AppError::AccountNotFound | AppError::PersonNotFound | AppError::ProviderNotFound => {
                 StatusCode::NOT_FOUND
@@ -405,6 +440,7 @@ impl IntoResponse for AppError {
             AppError::Allowance(_) | AppError::Crypto(_) | AppError::Database(_) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
+            AppError::Coded { .. } => StatusCode::INTERNAL_SERVER_ERROR,
         };
         (status, Json(json!({ "error": self.to_string() }))).into_response()
     }
@@ -465,9 +501,16 @@ pub(crate) fn error_response(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
-/// A resolved chat caller: the account that pays.
+/// A refusal whose `code` lets the member pages show their own translation.
+pub(crate) fn error_response_code(status: StatusCode, message: &str, code: &str) -> Response {
+    (status, Json(json!({ "error": message, "code": code }))).into_response()
+}
+
+/// A resolved chat caller: the account that pays, and who is asking.
 struct Caller {
     account_id: Uuid,
+    person_id: Uuid,
+    role: String,
 }
 
 /// Resolve the caller of a chat request: a signed-in session cookie (staff,
@@ -497,17 +540,30 @@ async fn caller(state: &AppState, headers: &HeaderMap) -> Result<Caller, Respons
         .ok_or_else(|| error_response(StatusCode::UNAUTHORIZED, "sign in to chat"))?;
 
     let hash = auth::hash_token(&token);
-    let row: Option<(Uuid,)> = sqlx::query_as(
-        "SELECT p.id FROM sessions s JOIN people p ON p.id = s.person_id \
+    let row: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT p.id, p.status FROM sessions s JOIN people p ON p.id = s.person_id \
          WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()",
     )
     .bind(&hash)
     .fetch_optional(&state.pool)
     .await
     .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "database error"))?;
-    let person_id = row
-        .map(|(id,)| id)
-        .ok_or_else(|| error_response(StatusCode::UNAUTHORIZED, "sign in to chat"))?;
+    let (person_id, status) =
+        row.ok_or_else(|| error_response(StatusCode::UNAUTHORIZED, "sign in to chat"))?;
+    match status.as_str() {
+        "removed" => return Err(error_response(StatusCode::UNAUTHORIZED, "sign in to chat")),
+        "suspended" => {
+            let message = auth::paused_message(&state.pool)
+                .await
+                .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "database error"))?;
+            return Err(error_response_code(
+                StatusCode::FORBIDDEN,
+                &message,
+                "account_paused",
+            ));
+        }
+        _ => {}
+    }
     resolve_account(state, person_id).await
 }
 
@@ -540,16 +596,21 @@ async fn tool_key_caller(state: &AppState, token: &str) -> Result<Caller, Respon
 
 /// The first account for a person, or a refusal when they have none.
 async fn resolve_account(state: &AppState, person_id: Uuid) -> Result<Caller, Response> {
-    let account: Option<(Uuid,)> =
-        sqlx::query_as("SELECT id FROM accounts WHERE person_id = $1 ORDER BY created_at LIMIT 1")
-            .bind(person_id)
-            .fetch_optional(&state.pool)
-            .await
-            .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "database error"))?;
-    let account_id = account
-        .map(|(id,)| id)
+    let account: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT a.id, p.role FROM accounts a JOIN people p ON p.id = a.person_id \
+         WHERE a.person_id = $1 ORDER BY a.created_at LIMIT 1",
+    )
+    .bind(person_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "database error"))?;
+    let (account_id, role) = account
         .ok_or_else(|| error_response(StatusCode::FORBIDDEN, "no account for this person"))?;
-    Ok(Caller { account_id })
+    Ok(Caller {
+        account_id,
+        person_id,
+        role,
+    })
 }
 
 /// `POST /v1/chat/completions`: check the allowance, route through the provider
@@ -574,8 +635,15 @@ async fn injector_chat(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    if let Err(response) =
-        chat_precheck(&state, caller.account_id, &request_model, local_only).await
+    if let Err(response) = chat_precheck(
+        &state,
+        caller.person_id,
+        &caller.role,
+        caller.account_id,
+        &request_model,
+        local_only,
+    )
+    .await
     {
         return response;
     }
@@ -584,24 +652,27 @@ async fn injector_chat(
         Ok(routed) => routed,
         Err(router::RouteFailure::Unreachable) => {
             tracing::error!("no AI provider answered");
-            return error_response(
+            return error_response_code(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "The AI service is not reachable right now. Please try again in a few minutes.",
+                "ai_busy",
             );
         }
         Err(router::RouteFailure::NoProvider) => {
             tracing::error!("no AI provider is configured");
-            return error_response(
+            return error_response_code(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "The AI service is not configured yet.",
+                "ai_not_configured",
             );
         }
         Err(router::RouteFailure::UpstreamError { status, body }) => {
             let reference = reference_id();
             tracing::error!(status, %reference, body = %body, "upstream AI error");
-            return error_response(
+            return error_response_code(
                 StatusCode::BAD_GATEWAY,
                 &format!("The AI service returned an error. Reference {reference}."),
+                "ai_error",
             );
         }
     };
@@ -639,14 +710,33 @@ async fn injector_chat(
 /// Returns a plain-language response to send when the request is refused.
 pub(crate) async fn chat_precheck(
     state: &AppState,
+    person_id: Uuid,
+    role: &str,
     account_id: Uuid,
     model: &str,
     local_only: bool,
 ) -> Result<(), Response> {
+    if let Err(error) = notice::require_accepted(&state.pool, person_id, role).await {
+        let (status, code, message) = match error {
+            AppError::Coded {
+                status,
+                code,
+                message,
+            } => (status, code, message),
+            other => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "unknown",
+                other.to_string(),
+            ),
+        };
+        return Err(error_response_code(status, &message, code));
+    }
+
     if local_only && !local_only::is_lucid_model(state, model).await {
-        return Err(error_response(
+        return Err(error_response_code(
             StatusCode::FORBIDDEN,
             "This organization runs in local-only mode.",
+            "local_only",
         ));
     }
 
@@ -669,9 +759,10 @@ pub(crate) async fn chat_precheck(
         }
     };
     if !decision.allowed {
-        return Err(error_response(
+        return Err(error_response_code(
             StatusCode::PAYMENT_REQUIRED,
             &decision.reason,
+            "allowance_exceeded",
         ));
     }
 
@@ -684,9 +775,10 @@ pub(crate) async fn chat_precheck(
             .ok()
             .flatten();
         if kind.as_deref() == Some("guest") && spent >= guests::GUEST_CAP_CENTS as f64 {
-            return Err(error_response(
+            return Err(error_response_code(
                 StatusCode::PAYMENT_REQUIRED,
                 "This guest invite has reached its limit.",
+                "guest_limit",
             ));
         }
     }

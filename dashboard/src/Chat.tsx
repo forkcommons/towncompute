@@ -5,6 +5,7 @@ import { api, streamError } from './api'
 import { useAuth } from './auth'
 import { ChatMarkdown } from './ChatMarkdown'
 import { showsBalance } from './format'
+import { LanguageSwitch, serviceError, useT } from './i18n'
 import {
   readChatStream,
   receiptFromHeaders,
@@ -47,27 +48,28 @@ function storedToUi(message: StoredMessage): UIMessage {
 
 /** The small receipt line under an answer, with details on click. */
 function Receipt({ receipt }: { receipt: ChatReceipt }) {
+  const { t } = useT()
   let line: string
   if (receipt.providerKind === 'lucid') {
     line =
       receipt.routedVia === 'peer' || receipt.routedVia === 'coop'
-        ? 'Answered by: a computer in your circle (receipt verified)'
-        : "Answered on: this organization's computers"
+        ? t('chat.answeredPeer')
+        : t('chat.answeredLocal')
   } else {
-    line = `Answered by: backup provider ${receipt.servedBy}`
+    line = t('chat.answeredBackup', { name: receipt.servedBy })
   }
   return (
     <details className="receipt">
       <summary>{line}</summary>
       <dl className="receipt-details">
         <div>
-          <dt>Receipt</dt>
+          <dt>{t('chat.receipt')}</dt>
           <dd className="mono">
-            {receipt.receiptId ?? receipt.requestId ?? 'not recorded'}
+            {receipt.receiptId ?? receipt.requestId ?? t('chat.notRecorded')}
           </dd>
         </div>
         <div>
-          <dt>Model</dt>
+          <dt>{t('chat.model')}</dt>
           <dd className="mono">{receipt.model}</dd>
         </div>
       </dl>
@@ -77,6 +79,7 @@ function Receipt({ receipt }: { receipt: ChatReceipt }) {
 
 export function Chat() {
   const { me, setup, signOut } = useAuth()
+  const { t } = useT()
   const navigate = useNavigate()
   const [summary, setSummary] = useState<MeSummary | null>(null)
   const [chats, setChats] = useState<ChatSummary[]>([])
@@ -117,12 +120,12 @@ export function Chat() {
         if (live) setChats(rows)
       })
       .catch(() => {
-        if (live) setError('Your chats could not be loaded.')
+        if (live) setError(t('chat.loadError'))
       })
     return () => {
       live = false
     }
-  }, [summary?.keep_chat_history])
+  }, [summary?.keep_chat_history, t])
 
   useEffect(() => {
     logRef.current?.scrollTo?.({ top: logRef.current.scrollHeight })
@@ -140,12 +143,12 @@ export function Chat() {
         setMessages(detail.messages.map(storedToUi))
       } catch {
         setMessages([])
-        setError('That chat could not be opened.')
+        setError(t('chat.openError'))
       } finally {
         setLoadingChat(false)
       }
     },
-    [keepHistory],
+    [keepHistory, t],
   )
 
   function newChat() {
@@ -165,7 +168,7 @@ export function Chat() {
         setActiveId(chat.id)
         draftRef.current?.focus()
       })
-      .catch(() => setError('A new chat could not be started.'))
+      .catch(() => setError(t('chat.newChatError')))
   }
 
   function stop() {
@@ -183,7 +186,7 @@ export function Chat() {
         setChats((current) => [created, ...current])
         setActiveId(created.id)
       } catch {
-        setError('A new chat could not be started.')
+        setError(t('chat.newChatError'))
         return
       }
     }
@@ -237,7 +240,10 @@ export function Chat() {
         setMessages((current) =>
           current.filter((message) => message.id !== assistantId),
         )
-        setError(await streamError(response))
+        {
+          const refused = await streamError(response)
+          setError(serviceError(t, refused.code, refused.message))
+        }
         return
       }
 
@@ -287,7 +293,7 @@ export function Chat() {
         setError(
           cause instanceof Error && cause.message
             ? cause.message
-            : 'The AI is not reachable right now. Please try again in a minute.',
+            : t('chat.genericError'),
         )
       }
     } finally {
@@ -329,7 +335,7 @@ export function Chat() {
   // A balance only means something when the organization enforces a cutoff
   // and there is an allowance or top-up behind it. Otherwise show nothing.
   const balance = showsBalance(summary)
-    ? `${(summary!.balance_cents / 100).toFixed(2)} credits left this month`
+    ? t('chat.balance', { amount: (summary!.balance_cents / 100).toFixed(2) })
     : null
 
   return (
@@ -337,7 +343,7 @@ export function Chat() {
       <aside
         id="chat-sidebar"
         className={`chat-sidebar${menuOpen ? ' is-open' : ''}`}
-        aria-label="Your chats"
+        aria-label={t('chat.yourChats')}
       >
         <div className="chat-sidebar-head">
           <span className="chat-brand">{setup?.org_name ?? 'TownCompute'}</span>
@@ -346,15 +352,15 @@ export function Chat() {
             className="btn btn-secondary btn-sm chat-menu-close"
             onClick={() => setMenuOpen(false)}
           >
-            Close
+            {t('chat.close')}
           </button>
         </div>
         <button type="button" className="btn btn-primary" onClick={newChat}>
-          New chat
+          {t('chat.newChat')}
         </button>
-        <nav className="chat-list" aria-label="Chats">
+        <nav className="chat-list" aria-label={t('chat.chatList')}>
           {chats.length === 0 ? (
-            <p className="muted small">Your chats will appear here.</p>
+            <p className="muted small">{t('chat.chatsHint')}</p>
           ) : (
             chats.map((chat) => (
               <button
@@ -374,7 +380,7 @@ export function Chat() {
           href="https://github.com/forkcommons/towncompute"
           rel="noreferrer noopener"
         >
-          Source code
+          {t('chat.source')}
         </a>
       </aside>
 
@@ -387,7 +393,7 @@ export function Chat() {
             aria-controls="chat-sidebar"
             onClick={() => setMenuOpen((open) => !open)}
           >
-            Chats
+            {t('chat.chats')}
           </button>
           <span className="chat-org">{setup?.org_name ?? 'TownCompute'}</span>
           {balance ? <span className="chat-balance">{balance}</span> : null}
@@ -400,7 +406,7 @@ export function Chat() {
                 void signOut().then(() => navigate('/signin', { replace: true }))
               }}
             >
-              Sign out
+              {t('chat.signOut')}
             </button>
           </span>
         </header>
@@ -409,30 +415,28 @@ export function Chat() {
           className="chat-log"
           role="log"
           aria-live="polite"
-          aria-label="Conversation"
+          aria-label={t('chat.conversation')}
           ref={logRef}
         >
-          {loadingChat ? <p className="loading">Opening chat…</p> : null}
+          {loadingChat ? <p className="loading">{t('chat.opening')}</p> : null}
           {!loadingChat && messages.length === 0 ? (
             <div className="chat-empty">
-              <h1>Ask anything</h1>
-              <p className="muted">
-                Your answers come from this organization&apos;s own computers.
-              </p>
+              <h1>{t('chat.emptyTitle')}</h1>
+              <p className="muted">{t('chat.emptyBody')}</p>
             </div>
           ) : null}
           {messages.map((message) => (
             <article
               key={message.id}
               className={`message message-${message.role}`}
-              aria-label={message.role === 'user' ? 'Your message' : 'Answer'}
+              aria-label={message.role === 'user' ? t('chat.yourMessage') : t('chat.answer')}
             >
               <div className="message-body">
                 {message.role === 'assistant' ? (
                   message.content ? (
                     <ChatMarkdown content={message.content} />
                   ) : (
-                    <p className="muted">Thinking…</p>
+                    <p className="muted">{t('chat.thinking')}</p>
                   )
                 ) : (
                   <p className="plain-text">{message.content}</p>
@@ -445,7 +449,7 @@ export function Chat() {
                     className="btn-link"
                     onClick={() => void copy(message.content)}
                   >
-                    Copy reply
+                    {t('chat.copyReply')}
                   </button>
                   {lastAssistant?.id === message.id ? (
                     <button
@@ -454,7 +458,7 @@ export function Chat() {
                       onClick={() => void send('', true)}
                       disabled={busy}
                     >
-                      Regenerate
+                      {t('chat.regenerate')}
                     </button>
                   ) : null}
                 </div>
@@ -468,25 +472,25 @@ export function Chat() {
 
         <form className="composer" onSubmit={submit}>
           <label className="sr-only" htmlFor="chat-input">
-            Message
+            {t('chat.inputLabel')}
           </label>
           <textarea
             id="chat-input"
             ref={draftRef}
             rows={2}
-            placeholder="Type a message. Enter sends, Shift+Enter adds a line."
+            placeholder={t('chat.inputPlaceholder')}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
             aria-describedby="chat-input-help"
           />
           <span id="chat-input-help" className="sr-only">
-            Press Enter to send, or Shift and Enter for a new line.
+            {t('chat.inputHelp')}
           </span>
           <div className="composer-actions">
             {busy ? (
               <button type="button" className="btn btn-secondary" onClick={stop}>
-                Stop
+                {t('chat.stop')}
               </button>
             ) : (
               <button
@@ -494,7 +498,7 @@ export function Chat() {
                 className="btn btn-primary"
                 disabled={!draft.trim()}
               >
-                Send
+                {t('chat.send')}
               </button>
             )}
           </div>
@@ -509,9 +513,17 @@ export function Chat() {
             href="https://github.com/forkcommons/towncompute"
             rel="noreferrer noopener"
           >
-            Source code
+            {t('chat.source')}
           </a>{' '}
-          · TownCompute is free software under AGPL-3.0-or-later.
+          · {t('chat.license')}
+          {me?.role !== 'staff' ? (
+            <>
+              {' · '}
+              <a href="/welcome">{t('chat.privacy')}</a>
+            </>
+          ) : null}
+          {' · '}
+          <LanguageSwitch />
         </footer>
       </div>
     </div>

@@ -109,6 +109,27 @@ async fn seed_staff(env: &TestEnv, pool: &PgPool) -> String {
     set_cookie(&response)
 }
 
+async fn accept_notice(env: &TestEnv, cookie: &str) {
+    let view: Value = client()
+        .get(format!("http://{}/me/notice", env.addr))
+        .header(reqwest::header::COOKIE, cookie)
+        .send()
+        .await
+        .expect("notice")
+        .json()
+        .await
+        .expect("notice json");
+    let version = view["version"].as_i64().expect("notice version");
+    let response = client()
+        .post(format!("http://{}/me/accept-notice", env.addr))
+        .header(reqwest::header::COOKIE, cookie)
+        .json(&json!({ "version": version }))
+        .send()
+        .await
+        .expect("accept notice");
+    assert_eq!(response.status(), 200, "accept notice in a test member");
+}
+
 async fn seed_member(env: &TestEnv, pool: &PgPool) -> (String, Uuid) {
     let staff_cookie = seed_staff(env, pool).await;
     let email = format!("member-{}@example.test", Uuid::new_v4());
@@ -139,6 +160,7 @@ async fn seed_member(env: &TestEnv, pool: &PgPool) -> (String, Uuid) {
         .fetch_one(pool)
         .await
         .expect("member person");
+    accept_notice(env, &cookie).await;
     (cookie, person_id)
 }
 
@@ -167,7 +189,9 @@ async fn seed_guest(env: &TestEnv, pool: &PgPool) -> String {
         .await
         .expect("redeem guest");
     assert_eq!(redeem.status(), 200, "guest redeem");
-    set_cookie(&redeem)
+    let cookie = set_cookie(&redeem);
+    accept_notice(env, &cookie).await;
+    cookie
 }
 
 async fn create_chat(env: &TestEnv, cookie: &str) -> Uuid {

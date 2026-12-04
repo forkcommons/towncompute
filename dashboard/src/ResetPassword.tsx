@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from './api'
+import { LanguageSwitch, useT } from './i18n'
 import { PasswordStrength } from './ui'
 
 /** A person opens the one-hour reset link from their email and chooses a new
@@ -9,6 +10,7 @@ import { PasswordStrength } from './ui'
 export function ResetPassword() {
   const { token } = useParams<{ token: string }>()
   const navigate = useNavigate()
+  const { t } = useT()
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [touched, setTouched] = useState(false)
@@ -16,8 +18,8 @@ export function ResetPassword() {
   const [error, setError] = useState<string | null>(null)
 
   const errors = {
-    password: password.length >= 8 ? '' : 'Use at least 8 characters.',
-    confirm: confirm === password ? '' : 'The passwords do not match.',
+    password: password.length >= 8 ? '' : t('invite.errPassword'),
+    confirm: confirm === password ? '' : t('invite.errConfirm'),
   }
   const valid = Object.values(errors).every((value) => value === '')
 
@@ -32,7 +34,7 @@ export function ResetPassword() {
       navigate('/signin', { replace: true })
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : 'Could not reset the password',
+        cause instanceof Error ? cause.message : t('reset.error'),
       )
     } finally {
       setBusy(false)
@@ -42,17 +44,15 @@ export function ResetPassword() {
   return (
     <main className="auth-screen">
       <form className="auth-card" onSubmit={(event) => void submit(event)}>
+        <LanguageSwitch />
         <div>
-          <h1>Choose a new password</h1>
-          <p className="intro">
-            This link works once and for one hour. Signing in with the new
-            password signs out every older session.
-          </p>
+          <h1>{t('reset.title')}</h1>
+          <p className="intro">{t('reset.intro')}</p>
         </div>
 
         <div className="field">
           <label htmlFor="reset-password">
-            New password<span className="required">*</span>
+            {t('reset.newPassword')}<span className="required">*</span>
           </label>
           <input
             id="reset-password"
@@ -70,7 +70,7 @@ export function ResetPassword() {
 
         <div className="field">
           <label htmlFor="reset-confirm">
-            New password again<span className="required">*</span>
+            {t('reset.newPasswordAgain')}<span className="required">*</span>
           </label>
           <input
             id="reset-confirm"
@@ -88,7 +88,7 @@ export function ResetPassword() {
         {error ? <p className="form-error">{error}</p> : null}
 
         <button type="submit" className="btn btn-primary" disabled={busy}>
-          {busy ? 'Saving…' : 'Save my new password'}
+          {busy ? t('reset.saving') : t('reset.save')}
         </button>
       </form>
     </main>

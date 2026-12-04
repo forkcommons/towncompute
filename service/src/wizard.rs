@@ -591,7 +591,7 @@ pub async fn test_chat(
         .await
         .unwrap_or_else(|| state.default_model.clone());
     let local_only = crate::local_only::enabled(&state).await;
-    crate::chat_precheck(&state, account_id, &model, local_only)
+    crate::chat_precheck(&state, session.id, "staff", account_id, &model, local_only)
         .await
         .map_err(|response| {
             let status = response.status();

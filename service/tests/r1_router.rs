@@ -115,6 +115,27 @@ async fn seed_staff(env: &TestEnv, pool: &PgPool) -> String {
     set_cookie(&response)
 }
 
+async fn accept_notice(env: &TestEnv, cookie: &str) {
+    let view: Value = client()
+        .get(format!("http://{}/me/notice", env.addr))
+        .header(reqwest::header::COOKIE, cookie)
+        .send()
+        .await
+        .expect("notice")
+        .json()
+        .await
+        .expect("notice json");
+    let version = view["version"].as_i64().expect("notice version");
+    let response = client()
+        .post(format!("http://{}/me/accept-notice", env.addr))
+        .header(reqwest::header::COOKIE, cookie)
+        .json(&json!({ "version": version }))
+        .send()
+        .await
+        .expect("accept notice");
+    assert_eq!(response.status(), 200, "accept notice in a test member");
+}
+
 /// Full member invite flow: staff invites, the member sets a password, signs in.
 async fn seed_member(env: &TestEnv, pool: &PgPool) -> (String, String, String, Uuid, Uuid) {
     let staff_cookie = seed_staff(env, pool).await;
@@ -151,6 +172,7 @@ async fn seed_member(env: &TestEnv, pool: &PgPool) -> (String, String, String, U
         .fetch_one(pool)
         .await
         .expect("member account");
+    accept_notice(env, &cookie).await;
     (staff_cookie, email, cookie, person_id, account_id)
 }
 
@@ -658,6 +680,7 @@ async fn guest_session_is_limited() {
         .expect("id")
         .parse()
         .expect("uuid");
+    accept_notice(env, &guest_cookie).await;
 
     // Below the limit the guest can chat.
     let response = chat(

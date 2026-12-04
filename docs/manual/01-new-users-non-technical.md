@@ -101,12 +101,22 @@ Staff land on the dashboard. Members and guests land on the chat page. There is
 no separate member login.
 
 **If you are a member and have been sent an invite link**, open the link. Choose
-your name and a password (typed twice), then click **Create my account**. You go
-straight to the chat page. The link works once and lasts 7 days.
+your name and a password (typed twice), then click **Create my account**. The
+link works once and lasts 7 days.
 
 **If you have a guest code**, click **I have a guest code** on the sign-in page,
-type the code and click **Continue**. Enter your name and email, then you are in
-the chat.
+type the code and click **Continue**. Enter your name and email, then click
+**Redeem invite**.
+
+Before your first chat, a page shows your organization's **privacy notice and
+terms**. Read it and click **I agree**. It is shown once, and again whenever
+staff save a new version. Until you agree, the chat is closed. You can sign out
+instead if you do not agree.
+
+Every member page works in **English and Spanish**. Use the **English / Español**
+switch on the sign-in page, the notice page or the chat page. Your choice is
+remembered in that browser. If you have not chosen, a Spanish-language browser
+starts in Spanish.
 
 Your session lasts 8 hours. Use **Sign out** in the top-right corner when you
 finish, especially on a shared computer.
@@ -135,6 +145,9 @@ left. On a phone, the list is behind the **Chats** button.
   because a balance without an allowance would only be confusing.
 - If your organization keeps chat history, your chats are listed when you come
   back. If not, they last only while the browser tab is open.
+
+The footer of the chat page has a **Privacy and terms** link that shows the
+notice again at any time.
 
 If the page says the AI is busy or not reachable, wait a minute and try again.
 If it says you are out of credit, ask a staff member.
@@ -185,8 +198,20 @@ and remove them.
    set up.
 
 The link works once and lasts 7 days. The member chooses a name and a password,
-then lands on the chat page. There is only one way to add someone; the old
-"Add person" and "Make key" buttons are gone.
+reads the privacy notice and agrees, then lands on the chat page. There is only
+one way to add someone; the old "Add person" and "Make key" buttons are gone.
+
+**Waiting to join** appears above the table while any invite is sent but not
+accepted yet. It lists the name, email, when the invite was sent, when it
+expires, and whether it was emailed.
+
+- **Send again** makes a new link and emails it when email is set up.
+- **Copy new link** makes a new link for you to copy and send yourself.
+- **Cancel invite** stops the old link from working. You can invite the person
+  again later.
+
+A new link or a cancelled invite makes the old link stop working at once. A
+person leaves **Waiting to join** when they accept and join the People table.
 
 **To pause a member** (stop them at once, even while they are chatting):
 
@@ -428,6 +453,18 @@ is repeated at most every six hours. If email is not set up, the change is
 still listed under Recent alerts.
 
 ### Settings (admins only)
+
+**Notice for members** is where you edit the privacy notice and terms every
+member and guest accepts. There are two Markdown boxes, English and Español, with
+a preview under each. Use the **English / Español** switch on the member pages to
+see how each reads. Click **Save the notice** when you are done. Members are
+asked to accept the new version at their next sign-in.
+
+The default text is a short plain template. It is not legal advice: have your
+organization's lawyer or records officer review this text before you rely on it.
+Write in plain words, name the organization rather than a person, and describe
+what is stored, who can see it, how long it is kept, that AI answers can be
+wrong, what counts as acceptable use, and who to contact.
 
 The **Settings** screen has the organization-wide settings that staff enter.
 

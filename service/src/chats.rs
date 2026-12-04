@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::auth::Session;
-use crate::{error_response, reference_id, router, AppError, AppState};
+use crate::{reference_id, router, AppError, AppState};
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct ChatRow {
@@ -103,6 +103,7 @@ pub async fn list(
     State(state): State<AppState>,
     session: Session,
 ) -> Result<Json<Vec<ChatRow>>, AppError> {
+    crate::notice::require_accepted(&state.pool, session.id, &session.role).await?;
     apply_retention(&state, session.id).await?;
     let rows = sqlx::query_as::<_, ChatRow>(
         "SELECT id, title, created_at, updated_at FROM chats \
@@ -120,6 +121,7 @@ pub async fn create(
     State(state): State<AppState>,
     session: Session,
 ) -> Result<(StatusCode, Json<ChatRow>), AppError> {
+    crate::notice::require_accepted(&state.pool, session.id, &session.role).await?;
     if !keep_history(&state).await? {
         return Err(AppError::Forbidden);
     }
@@ -152,6 +154,7 @@ pub async fn get(
     session: Session,
     Path(chat_id): Path<Uuid>,
 ) -> Result<Json<ChatDetail>, AppError> {
+    crate::notice::require_accepted(&state.pool, session.id, &session.role).await?;
     apply_retention(&state, session.id).await?;
     let chat = load_chat(&state, session.id, chat_id).await?;
     let messages = sqlx::query_as::<_, MessageRow>(
@@ -174,6 +177,7 @@ pub async fn delete(
     session: Session,
     Path(chat_id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
+    crate::notice::require_accepted(&state.pool, session.id, &session.role).await?;
     let result = sqlx::query(
         "UPDATE chats SET deleted_at = now() \
          WHERE id = $1 AND person_id = $2 AND deleted_at IS NULL",
@@ -221,6 +225,7 @@ pub async fn post_message(
     Path(chat_id): Path<Uuid>,
     Json(body): Json<MessageRequest>,
 ) -> Result<Response, AppError> {
+    crate::notice::require_accepted(&state.pool, session.id, &session.role).await?;
     if !keep_history(&state).await? {
         return Err(AppError::Forbidden);
     }
@@ -277,7 +282,16 @@ pub async fn post_message(
         .collect();
 
     let local_only = crate::local_only::enabled(&state).await;
-    if let Err(response) = crate::chat_precheck(&state, account_id, &model, local_only).await {
+    if let Err(response) = crate::chat_precheck(
+        &state,
+        session.id,
+        &session.role,
+        account_id,
+        &model,
+        local_only,
+    )
+    .await
+    {
         return Ok(response);
     }
 
@@ -291,23 +305,26 @@ pub async fn post_message(
         Ok(started) => started,
         Err(router::RouteFailure::Unreachable) => {
             tracing::error!("no AI provider answered");
-            return Ok(error_response(
+            return Ok(crate::error_response_code(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "The AI is busy right now. Please try again in a minute.",
+                "ai_busy",
             ));
         }
         Err(router::RouteFailure::NoProvider) => {
-            return Ok(error_response(
+            return Ok(crate::error_response_code(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "The AI is not set up yet.",
+                "ai_not_configured",
             ));
         }
         Err(router::RouteFailure::UpstreamError { status, body }) => {
             let reference = reference_id();
             tracing::error!(status, %reference, body = %body, "upstream AI error");
-            return Ok(error_response(
+            return Ok(crate::error_response_code(
                 StatusCode::BAD_GATEWAY,
                 &format!("The AI is not reachable right now. Please try again in a minute. Reference {reference}."),
+                "ai_error",
             ));
         }
     };

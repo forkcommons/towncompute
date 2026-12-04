@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { createServer, type Server } from 'node:net'
-import { ADMIN } from './helpers'
+import { acceptNotice, ADMIN } from './helpers'
 
 const SCREENS = 'C:/dev/phase-logs/r3c/screens'
 
@@ -55,7 +55,7 @@ async function acceptMember(browser: Browser, link: string): Promise<Page> {
   await page.locator('#member-invite-password').fill(MEMBER_PASSWORD)
   await page.locator('#member-invite-confirm').fill(MEMBER_PASSWORD)
   await page.getByRole('button', { name: 'Create my account' }).click()
-  await expect(page).toHaveURL(/\/chat$/)
+  await acceptNotice(page)
   return page
 }
 

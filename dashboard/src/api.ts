@@ -18,6 +18,10 @@ import type {
   Me,
   MeSummary,
   MemberInvite,
+  NoticeView,
+  AdminNotice,
+  PendingInvite,
+  ResentInvite,
   OverflowInput,
   OverflowProvider,
   OrgSettings,
@@ -46,11 +50,14 @@ export class UnauthorizedError extends Error {
 /** Any other non-2xx answer from the service. */
 export class ApiError extends Error {
   readonly status: number
+  /** A stable code the member pages translate themselves, when the service sends one. */
+  readonly code: string | null
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code: string | null = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = code
   }
 }
 
@@ -68,13 +75,15 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   if (!response.ok) {
     let message = response.statusText
+    let code: string | null = null
     try {
-      const body = (await response.json()) as { error?: string }
+      const body = (await response.json()) as { error?: string; code?: string }
       if (body.error) message = body.error
+      if (body.code) code = body.code
     } catch {
       // keep the status text
     }
-    throw new ApiError(message, response.status)
+    throw new ApiError(message, response.status, code)
   }
   if (response.status === 204) {
     return undefined as T
@@ -181,6 +190,35 @@ export const api = {
     }),
 
   meSummary: () => request<MeSummary>('/me'),
+
+  notice: () => request<NoticeView>('/me/notice'),
+
+  acceptNotice: (version: number) =>
+    request<{ accepted_version: number }>('/me/accept-notice', {
+      method: 'POST',
+      body: JSON.stringify({ version }),
+    }),
+
+  adminNotice: () => request<AdminNotice>('/admin/notice'),
+
+  saveNotice: (en: string, es: string) =>
+    request<AdminNotice>('/admin/notice', {
+      method: 'PUT',
+      body: JSON.stringify({ en, es }),
+    }),
+
+  pendingInvites: () => request<PendingInvite[]>('/admin/members/invites'),
+
+  resendInvite: (id: string) =>
+    request<ResentInvite>(`/admin/members/invites/${id}/resend`, {
+      method: 'POST',
+      body: JSON.stringify({ invite_base: window.location.origin }),
+    }),
+
+  cancelInvite: (id: string) =>
+    request<{ ok: boolean }>(`/admin/members/invites/${id}/cancel`, {
+      method: 'POST',
+    }),
 
   chats: () => request<ChatSummary[]>('/me/chats'),
 
@@ -417,13 +455,15 @@ export const api = {
     }),
 }
 
-/** Turn a refused streaming request into a plain-language message. */
-export async function streamError(response: Response): Promise<string> {
+/** Turn a refused streaming request into its message and stable code. */
+export async function streamError(
+  response: Response,
+): Promise<{ message: string; code: string | null }> {
   try {
-    const body = (await response.json()) as { error?: string }
-    if (body.error) return body.error
+    const body = (await response.json()) as { error?: string; code?: string }
+    if (body.error) return { message: body.error, code: body.code ?? null }
   } catch {
     // fall through
   }
-  return 'Something went wrong. Please try again.'
+  return { message: 'Something went wrong. Please try again.', code: null }
 }

@@ -3,11 +3,14 @@ import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, ApiError } from './api'
 import { useAuth } from './auth'
+import { LanguageSwitch, serviceError, useT } from './i18n'
 
 /** One sign-in form for everyone: staff land on the dashboard, members and
- * guests land on the chat page. */
+ * guests land on the chat page (or the welcome page until they accept the
+ * notice). */
 export function SignIn() {
   const { signIn } = useAuth()
+  const { t } = useT()
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -36,11 +39,11 @@ export function SignIn() {
       }
       navigate(user.role === 'staff' ? '/activity' : '/chat', { replace: true })
     } catch (cause) {
-      // A paused account gets the plain message the service sends.
+      // A paused account carries a stable code; the page shows its own words.
       if (cause instanceof ApiError && cause.status === 403) {
-        setError(cause.message)
+        setError(serviceError(t, cause.code, cause.message))
       } else {
-        setError('That email and password did not match.')
+        setError(t('signin.badCredentials'))
       }
     } finally {
       setBusy(false)
@@ -54,10 +57,10 @@ export function SignIn() {
     setForgotNote(null)
     try {
       await api.forgotPassword(forgotEmail.trim())
-      setForgotNote('If that email is on file, a reset link has been sent.')
+      setForgotNote(t('signin.forgotNote'))
       setForgotEmail('')
     } catch {
-      setForgotNote('If that email is on file, a reset link has been sent.')
+      setForgotNote(t('signin.forgotNote'))
     } finally {
       setForgotBusy(false)
     }
@@ -72,17 +75,17 @@ export function SignIn() {
   return (
     <main className="auth-screen">
       <div className="auth-card">
+        <div className="auth-lang">
+          <LanguageSwitch />
+        </div>
         <form className="stack" onSubmit={(event) => void submit(event)}>
           <div>
-            <h1>Sign in</h1>
-            <p className="intro">
-              Staff see the dashboard. Members and guests go straight to the
-              chat.
-            </p>
+            <h1>{t('signin.title')}</h1>
+            <p className="intro">{t('signin.intro')}</p>
           </div>
 
           <div className="field">
-            <label htmlFor="signin-email">Email</label>
+            <label htmlFor="signin-email">{t('signin.email')}</label>
             <input
               id="signin-email"
               name="email"
@@ -95,7 +98,7 @@ export function SignIn() {
           </div>
 
           <div className="field">
-            <label htmlFor="signin-password">Password</label>
+            <label htmlFor="signin-password">{t('signin.password')}</label>
             <input
               id="signin-password"
               name="password"
@@ -114,17 +117,14 @@ export function SignIn() {
           ) : null}
 
           <button type="submit" className="btn btn-primary" disabled={busy}>
-            {busy ? 'Signing in…' : 'Sign in'}
+            {busy ? t('signin.signingIn') : t('signin.submit')}
           </button>
         </form>
 
         <div className="signin-options">
           <details className="details">
-            <summary>I have an invite link</summary>
-            <p className="small muted">
-              Open the link from the email or message you were sent. It takes
-              you to a page where you choose your name and a password.
-            </p>
+            <summary>{t('signin.inviteSummary')}</summary>
+            <p className="small muted">{t('signin.inviteBody')}</p>
           </details>
 
           <details
@@ -132,10 +132,10 @@ export function SignIn() {
             open={guestOpen}
             onToggle={(event) => setGuestOpen(event.currentTarget.open)}
           >
-            <summary>I have a guest code</summary>
+            <summary>{t('signin.guestSummary')}</summary>
             <form className="stack invite-code" onSubmit={redeemCode}>
               <div className="field">
-                <label htmlFor="signin-guest-code">Guest code</label>
+                <label htmlFor="signin-guest-code">{t('signin.guestCode')}</label>
                 <input
                   id="signin-guest-code"
                   type="text"
@@ -149,21 +149,21 @@ export function SignIn() {
                 className="btn btn-secondary"
                 disabled={!code.trim()}
               >
-                Continue
+                {t('signin.continue')}
               </button>
             </form>
           </details>
         </div>
 
         <details className="details">
-          <summary>Forgot your password?</summary>
-          <form className="stack invite-code" onSubmit={(event) => void requestReset(event)}>
-            <p className="small muted">
-              Enter your email and, if email is set up, we will send a reset
-              link that works once for one hour.
-            </p>
+          <summary>{t('signin.forgotSummary')}</summary>
+          <form
+            className="stack invite-code"
+            onSubmit={(event) => void requestReset(event)}
+          >
+            <p className="small muted">{t('signin.forgotBody')}</p>
             <div className="field">
-              <label htmlFor="signin-forgot-email">Email</label>
+              <label htmlFor="signin-forgot-email">{t('signin.email')}</label>
               <input
                 id="signin-forgot-email"
                 type="email"
@@ -177,16 +177,13 @@ export function SignIn() {
               className="btn btn-secondary"
               disabled={forgotBusy || !forgotEmail.trim()}
             >
-              {forgotBusy ? 'Sending…' : 'Send a reset link'}
+              {forgotBusy ? t('signin.forgotSending') : t('signin.forgotSend')}
             </button>
             {forgotNote ? <p className="small muted">{forgotNote}</p> : null}
           </form>
         </details>
 
-        <p className="auth-foot">
-          No email set up? Ask a staff member of your organization to reset your
-          password.
-        </p>
+        <p className="auth-foot">{t('signin.foot')}</p>
       </div>
     </main>
   )

@@ -5,7 +5,13 @@ import { useAuth } from './auth'
 import { when } from './format'
 import { Drawer, Empty, Modal, PageHead, Pill, type Tone } from './ui'
 import { useApiData } from './useApiData'
-import type { MemberInvite, Person, ToolKey } from './types'
+import type {
+  MemberInvite,
+  PendingInvite,
+  Person,
+  ResentInvite,
+  ToolKey,
+} from './types'
 
 /** Plain words for who someone is: staff role first, then person kind. */
 function roleLabel(person: Person): string {
@@ -249,6 +255,12 @@ export function People() {
   const { data, error, loading, reload } = useApiData(load)
   const emailStatus = useApiData(useCallback(() => api.emailStatus(), []))
   const emailConfigured = emailStatus.data?.configured ?? false
+  const invitesLoad = useCallback(() => api.pendingInvites(), [])
+  const invites = useApiData(invitesLoad)
+  const [resent, setResent] = useState<ResentInvite | null>(null)
+  const [canceling, setCanceling] = useState<PendingInvite | null>(null)
+  const [cancelBusy, setCancelBusy] = useState(false)
+  const [inviteBusy, setInviteBusy] = useState<string | null>(null)
 
   const [busyId, setBusyId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -320,8 +332,50 @@ export function People() {
     }
   }
 
+  async function resendInvite(invite: PendingInvite, showLink: boolean) {
+    setInviteBusy(invite.id)
+    setInviteNote(null)
+    try {
+      const result = await api.resendInvite(invite.id)
+      invites.reload()
+      if (showLink) {
+        setResent(result)
+      } else if (result.email_sent) {
+        setInviteNote(`The invite email was sent again to ${result.email}.`)
+      } else {
+        setResent(result)
+      }
+    } catch (cause) {
+      setInviteNote(
+        cause instanceof Error ? cause.message : 'The invite could not be sent again',
+      )
+    } finally {
+      setInviteBusy(null)
+    }
+  }
+
+  async function confirmCancelInvite() {
+    if (!canceling) return
+    setCancelBusy(true)
+    setInviteNote(null)
+    try {
+      await api.cancelInvite(canceling.id)
+      setCanceling(null)
+      invites.reload()
+    } catch (cause) {
+      setInviteNote(
+        cause instanceof Error ? cause.message : 'The invite could not be cancelled',
+      )
+    } finally {
+      setCancelBusy(false)
+    }
+  }
+
   const inviteLink = memberInvite
     ? `${window.location.origin}/accept-member-invite/${memberInvite.token}`
+    : ''
+  const resentLink = resent
+    ? `${window.location.origin}/accept-member-invite/${resent.token}`
     : ''
 
   return (
@@ -342,6 +396,80 @@ export function People() {
       {error ? <p className="error-text">{error}</p> : null}
       {actionError ? <p className="error-text">{actionError}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
+
+      {invites.data && invites.data.length > 0 ? (
+        <section className="card stack" aria-labelledby="waiting-heading">
+          <div>
+            <h2 id="waiting-heading">Waiting to join</h2>
+            <p className="muted small">
+              These people were invited but have not chosen a password yet. Send
+              the link again or cancel the invite.
+            </p>
+            {inviteNote ? (
+              <p className="muted small" role="status">
+                {inviteNote}
+              </p>
+            ) : null}
+          </div>
+          <div className="table-scroll">
+            <table data-testid="waiting-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Sent</th>
+                  <th>Expires</th>
+                  <th>Emailed</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {invites.data.map((invite) => (
+                  <tr key={invite.id}>
+                    <td>{invite.display_name ?? '—'}</td>
+                    <td>{invite.email}</td>
+                    <td>{when(invite.sent_at)}</td>
+                    <td>{when(invite.expires_at)}</td>
+                    <td>{invite.emailed ? 'Yes' : 'No'}</td>
+                    <td className="actions">
+                      <span className="row-actions">
+                        {emailConfigured ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={inviteBusy === invite.id}
+                            onClick={() => void resendInvite(invite, false)}
+                          >
+                            {inviteBusy === invite.id ? 'Sending…' : 'Send again'}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={inviteBusy === invite.id}
+                          onClick={() => void resendInvite(invite, true)}
+                        >
+                          Copy new link
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => {
+                            setInviteNote(null)
+                            setCanceling(invite)
+                          }}
+                        >
+                          Cancel invite
+                        </button>
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
 
       <label className="check-row filter-row">
         <input
@@ -445,6 +573,79 @@ export function People() {
         <AdvancedKeys people={data} onMade={setToolKey} />
       ) : null}
 
+      {canceling ? (
+        <Modal
+          title="Cancel this invite?"
+          onClose={() => setCanceling(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setCanceling(null)}
+              >
+                Keep the invite
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={cancelBusy}
+                onClick={() => void confirmCancelInvite()}
+              >
+                {cancelBusy ? 'Cancelling…' : 'Cancel invite'}
+              </button>
+            </>
+          }
+        >
+          <p>
+            Cancel the invite for {canceling.email}? Their link stops working.
+            You can invite them again later.
+          </p>
+        </Modal>
+      ) : null}
+
+      {resent ? (
+        <Modal
+          title="New invite link"
+          onClose={() => setResent(null)}
+          footer={
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setResent(null)}
+            >
+              Done
+            </button>
+          }
+        >
+          <p className="muted small">
+            Send this new link to {resent.email}. The old link no longer works.
+            It works once, for 7 days.
+            {resent.email_sent ? ' The invite email was also sent.' : ''}
+          </p>
+          <div className="invite-link" data-testid="resent-invite-link">
+            <input
+              type="text"
+              readOnly
+              aria-label="New member invite link"
+              value={resentLink}
+              onFocus={(event) => event.target.select()}
+            />
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                void navigator.clipboard
+                  .writeText(resentLink)
+                  .catch(() => undefined)
+              }}
+            >
+              Copy
+            </button>
+          </div>
+        </Modal>
+      ) : null}
+
       {inviting ? (
         <InviteMemberDrawer
           emailConfigured={emailConfigured}
@@ -459,6 +660,7 @@ export function People() {
                   : null,
             )
             setMemberInvite(invite)
+            invites.reload()
           }}
         />
       ) : null}

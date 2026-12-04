@@ -82,6 +82,13 @@ export async function freshStaff(
   return { page, email, password }
 }
 
+/** A member or guest lands on the welcome page and accepts the notice. */
+export async function acceptNotice(page: Page): Promise<void> {
+  await expect(page).toHaveURL(/\/welcome$/)
+  await page.getByRole('button', { name: 'I agree' }).click()
+  await expect(page).toHaveURL(/\/chat$/)
+}
+
 export async function screenshot(
   page: Page,
   name: string,

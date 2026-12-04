@@ -3,12 +3,14 @@ import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from './api'
 import { useAuth } from './auth'
+import { LanguageSwitch, useT } from './i18n'
 
 /** A guest opens their invite code, enters a name and email, and lands signed
  * in on the chat page. */
 export function GuestRedeem() {
   const { code = '' } = useParams()
   const { refresh } = useAuth()
+  const { t } = useT()
   const navigate = useNavigate()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -33,7 +35,7 @@ export function GuestRedeem() {
       navigate('/chat', { replace: true })
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : 'Could not redeem this invite',
+        cause instanceof Error ? cause.message : t('guest.error'),
       )
     } finally {
       setBusy(false)
@@ -43,14 +45,12 @@ export function GuestRedeem() {
   return (
     <main className="page guest-page">
       <div className="card guest-card">
-        <h1>Join this organization as a guest</h1>
+        <h1>{t('guest.title')}</h1>
         <form className="stack" onSubmit={(event) => void submit(event)}>
-          <p className="intro">
-            Enter your name and email, then start chatting. Your invite works
-            once and gives you up to 200 credits for 60 days.
-          </p>
+          <LanguageSwitch />
+          <p className="intro">{t('guest.intro')}</p>
           <div className="field">
-            <label htmlFor="guest-name">Your name</label>
+            <label htmlFor="guest-name">{t('guest.name')}</label>
             <input
               id="guest-name"
               type="text"
@@ -59,7 +59,7 @@ export function GuestRedeem() {
             />
           </div>
           <div className="field">
-            <label htmlFor="guest-email">Email</label>
+            <label htmlFor="guest-email">{t('guest.email')}</label>
             <input
               id="guest-email"
               type="email"
@@ -73,7 +73,7 @@ export function GuestRedeem() {
             className="btn btn-primary"
             disabled={busy || !valid}
           >
-            {busy ? 'Redeeming…' : 'Redeem invite'}
+            {busy ? t('guest.redeeming') : t('guest.redeem')}
           </button>
         </form>
       </div>
