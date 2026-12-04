@@ -1,8 +1,13 @@
 # TownCompute for new users without a technical background
 
 This guide is for the people who run TownCompute: library staff, a co-op
-coordinator, a nonprofit administrator or a local government employee. You use the staff
-dashboard in a web browser. You do not need to use a terminal.
+coordinator, a nonprofit administrator, a school employee or a local government
+employee. You use the staff dashboard in a web browser. You do not need to use a
+terminal.
+
+Members do not use the dashboard. They use the chat page on the same web
+address. If you are a member, read [Chatting as a member](#chatting-as-a-member)
+and [What members see](#what-members-see).
 
 If you will install or repair the parts, read the
 [technical guide](02-new-users-technical.md) instead.
@@ -53,8 +58,9 @@ dashboard sees the setup screen.
 
 ## Installing on Windows
 
-Someone technical builds one file, `TownCompute-Setup.exe`. You copy it to the
-computer that will run the hub and double-click it. Windows asks for permission;
+The Windows installer is **not published yet**. Someone technical builds one
+file, `TownCompute-Setup.exe`, and gives it to you with its checksum; it is not
+signed. You copy it to the computer that will run the hub and double-click it. Windows asks for permission;
 allow it. The installer sets up everything the hub needs: the database, the
 TownCompute service and the local AI software (LUCID). You do not install
 anything else, and you do not need Python or a separate database.
@@ -79,8 +85,9 @@ organization's data. Answer **No** to keep the data for a later reinstall.
 
 ## Installing on Linux
 
-Someone technical builds one `.deb` file for Ubuntu or Debian and installs it on
-the computer that will run the hub. It sets up everything the same way the
+The Linux package is **not published yet**. Someone technical builds one `.deb`
+file for Ubuntu or Debian, checks it, and installs it on the computer that will
+run the hub. It sets up everything the same way the
 Windows installer does: the database, the TownCompute service and the local AI
 software (LUCID). When it finishes, open `http://<this computer>:8090/setup` in a
 web browser and follow the setup screen below. Your organization's data stays in
@@ -165,6 +172,8 @@ do if someone forgets a password.
 
 ## Chatting as a member
 
+![The member chat page: an answer with a Copy button and the line "Answered on: this organization's computers"](../img/chat.png)
+
 The chat page has a **New chat** button and a list of your earlier chats on the
 left. On a phone, the list is behind the **Chats** button.
 
@@ -196,6 +205,8 @@ If the page says the AI is busy or not reachable, wait a minute and try again.
 If it says you are out of credit, ask a staff member.
 
 ## The dashboard screens
+
+![The staff dashboard People screen, showing the sidebar, the "Finish setup" banner, members, guests and their status](../img/people.png)
 
 The left sidebar has **Chat** and seven screens for every staff member: Activity,
 People, Guest invites, Monthly allowance, Backup AI providers, System status and
@@ -604,11 +615,14 @@ account and allowance.
 - **History:** if the organization keeps chat history, earlier chats are listed
   when the member returns. History is on by default today; there is no dashboard
   switch for it yet.
-- **Help:** members use **Forgot your password?** on the sign-in page, or ask a
-  staff member. There is no "Report a problem" button yet.
+- **Help:** members use **Forgot your password?** on the sign-in page, ask a
+  staff member, or click **Report a problem** at the bottom of the chat page.
+- **Language:** every member page works in English and Spanish. The choice is
+  remembered in that browser.
+- **Privacy notice:** before the first chat, the member reads the notice and
+  clicks **I agree**. Staff edit the text on **Settings**.
 
-Library-card sign-in, member pages in Spanish and a privacy notice at first
-sign-in are planned, not built.
+Library-card sign-in is planned, not built.
 
 ## Common questions
 

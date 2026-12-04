@@ -1,28 +1,56 @@
 # TownCompute manual
 
 TownCompute is a community AI utility hub that an organization runs for its
-members. This manual has three parts.
+members. This manual has two audiences, plus a short question-and-answer page.
 
-| Guide | Read it if you... |
-| --- | --- |
-| [For new users without a technical background](01-new-users-non-technical.md) | run the hub, add members, make keys, set allowances, or answer questions from staff |
-| [For technical users and operators](02-new-users-technical.md) | install, configure, back up, upgrade or troubleshoot the parts |
-| [Questions and answers](03-faq.md) | want a short answer to a common question |
+## New users: non-technical
+
+You use a web browser and the staff dashboard. You do not need a terminal.
+
+- **Staff:** [TownCompute for new users without a technical background](01-new-users-non-technical.md)
+  walks through every dashboard screen: people and invites, guest codes, the
+  monthly allowance, backup providers, your machines, system status, problem
+  reports and settings. It also covers the seven-step setup wizard.
+- **Members:** the same guide's [Chatting as a member](01-new-users-non-technical.md#chatting-as-a-member)
+  and [What members see](01-new-users-non-technical.md#what-members-see)
+  sections explain the chat page: signing in, invite links, guest codes, the
+  receipt line, history, English/Spanish, the privacy notice and Report a
+  problem.
+
+![The member chat page, with a streamed answer and the "Answered on" receipt line](../img/chat.png)
+
+## New users: technical
+
+You run commands, edit `.env` files, or install and repair the parts.
+
+- **Install and configure:** [TownCompute for technical users and operators](02-new-users-technical.md)
+  covers prerequisites, ports, environment variables, the Windows installer,
+  the Linux `.deb`, the developer setup, HTTPS, backups and restore,
+  troubleshooting and the security model.
+- **How the parts fit together:** the [architecture document](../architecture.md)
+  has diagrams, the data model and request flows.
+
+![The seven-step setup wizard](../img/wizard.png)
+
+## Questions and answers
+
+[Questions and answers](03-faq.md) gives short answers about the project,
+accounts and keys, allowances, chat and providers, guests, and operations.
 
 ## Which guide do I need?
 
-- **You will use the staff dashboard, not a terminal.** Start with guide 1. It
-  explains every screen and every button in plain words.
-- **You will run commands, edit `.env` files or restore a database.** Start with
-  guide 2.
-- **You are deciding whether TownCompute fits your organization.** Read the
-  [README](../../README.md) and the
-  [architecture document](../architecture.md).
+| You will... | Start with |
+| --- | --- |
+| use the staff dashboard, add members, make invites or set allowances | [Non-technical guide](01-new-users-non-technical.md) |
+| use the chat page as a member or guest | [Chatting as a member](01-new-users-non-technical.md#chatting-as-a-member) |
+| install, configure, back up or troubleshoot the parts | [Technical guide](02-new-users-technical.md) |
+| decide whether TownCompute fits your organization | the [README](../../README.md) and [architecture](../architecture.md) |
+| plan a trial with real people | the [pilot kit](../pilot/README.md) |
 
 ## Words used in this manual
 
-- **Organization**: the town, library, co-op, nonprofit or other group running
-  TownCompute.
+- **Organization**: the town, library, co-op, nonprofit, school or other group
+  running TownCompute.
 - **Member**: a person who uses the chat page. Members do not sign in to the
   staff dashboard.
 - **Staff**: a person who signs in to the dashboard. Staff can be an **admin** or
@@ -34,6 +62,7 @@ members. This manual has three parts.
 
 ## Status of this manual
 
-It describes the code in this repository on Dec 3 2026. Some parts of the plan
+It describes the code in this repository on Dec 4 2026. Some parts of the plan
 are not built yet. Where that matters, the manual says "coming" or "not built"
-instead of describing a feature as if it works.
+instead of describing a feature as if it works. The [README](../../README.md)
+lists what works today and what is not built.

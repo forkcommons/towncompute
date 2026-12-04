@@ -385,6 +385,39 @@ a:hover { color: var(--accent-strong); }
 }
 .checklist strong { color: var(--ink); }
 
+/* ---------- Readiness ---------- */
+
+.readiness {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+.readiness-col {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 30px 28px;
+}
+.readiness-col h3 { font-size: 1.12rem; margin-bottom: 18px; }
+.next-list {
+  display: grid;
+  gap: 16px;
+  color: var(--muted);
+  font-size: .98rem;
+}
+.next-list li {
+  position: relative;
+  padding-left: 30px;
+}
+.next-list li::before {
+  content: "";
+  position: absolute;
+  left: 2px; top: .72em;
+  width: 14px; height: 2px;
+  background: var(--faint);
+  border-radius: 1px;
+}
+
 .quote-card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -532,6 +565,7 @@ a:hover { color: var(--accent-strong); }
   .hero-grid { grid-template-columns: 1fr; }
   .hero-copy { max-width: 640px; }
   .how-grid, .trust-grid { grid-template-columns: 1fr; }
+  .readiness { grid-template-columns: 1fr; }
   .quote-card { position: static; }
   .diagram { max-width: 620px; }
 }

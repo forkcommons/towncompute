@@ -1,26 +1,31 @@
 # TownCompute
 
 TownCompute is a community AI utility hub that any organization can run. A town,
-library, co-op or nonprofit can offer members a private chat page without sending
-their words to a big AI company. Local machines answer first; paid backup providers
-answer only when they cannot.
+library, co-op, nonprofit or school can give its members a private chat page
+without sending their words to a big AI company. Local machines answer first;
+paid backup providers answer only when they cannot.
 
 The project is early. The service, its own chat router, the staff dashboard, the
-member chat page and the setup wizard work in a developer setup. A Windows
-installer is built but is not signed or published yet; a Linux package
-(.deb for Ubuntu/Debian) is built and tested in CI but not published; a macOS
-installer is not built. A few parts are still being built. This README says plainly what
+member chat page and the seven-step setup wizard work today. A Windows installer
+is built and Sandbox-tested but is unsigned and **not published**; a Linux
+package (.deb for Ubuntu/Debian) is built and tested in CI but **not published**;
+a macOS installer is in progress and not built. This README says plainly what
 works today and what does not.
+
+| Member chat | Staff dashboard | System status |
+| --- | --- | --- |
+| ![Member chat page with a streamed answer and the "Answered on" receipt line](docs/img/chat.png) | ![Staff dashboard People screen with staff, guests and members and their status](docs/img/people.png) | ![Staff System status screen checking the database, AI, email, disk, backups and HTTPS](docs/img/status.png) |
 
 ## Who it is for
 
-- **Staff and administrators** who run the hub and need to add members, make chat
-  keys, set allowances and watch spending. Start with the
+- **Staff and administrators** who run the hub and need to add members, make
+  invites, set allowances and watch spending. Start with the
   [non-technical manual](docs/manual/01-new-users-non-technical.md).
 - **Operators and developers** who install and run the parts. Start with the
   [technical manual](docs/manual/02-new-users-technical.md).
 - **Anyone evaluating the project** who wants the design. Read the
   [architecture document](docs/architecture.md).
+- **Organizations planning a trial** can use the [pilot kit](docs/pilot/README.md).
 
 Full manual index: [docs/manual/README.md](docs/manual/README.md).
 
@@ -28,69 +33,53 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 
 | Part | State |
 | --- | --- |
-| Staff sign-in, first-run setup, staff invites and roles | Works |
+| One sign-in for staff, members and guests; staff land on the dashboard, everyone else on the chat page | Works |
+| Member chat page: streamed answers, Markdown, receipt line, chat history, English/Spanish | Works |
 | Member sign-in: one-time invite link, password, guest code | Works |
-| People: add a member, pause, restore, remove; tool keys for apps | Works |
+| Privacy notice at first sign-in, edited by staff in English and Spanish | Works |
+| People: add a member, pending invites, pause, restore, remove; tool keys for apps | Works |
 | Guest invites: create, redeem and chat | Works |
-| Monthly allowance: renewal, top-up credit, reminder, grace, cutoff | Works |
-| Report-only and enforce modes | Works |
-| Usage receipts with the four LUCID headers | Works |
-| Backup providers: Inference Co-op, Ollama, OpenAI-compatible, Azure OpenAI | Works in the dashboard and router |
-| Staff dashboard screens: Activity, People, Guest invites, Monthly allowance, Backup AI providers, Your machines, System status, Staff, Settings | Works |
-| Setup wizard with seven steps, HTTPS with your certificate or a test certificate | Works |
-| Local LUCID inference | Works when LUCID is installed |
-| Members' chat page (built into the dashboard app) | Works: streaming answers, Markdown, receipts, chat history |
-| Staff chat page from the dashboard | Works |
-| Daily totals and energy estimates | Works on Activity (energy is estimated) |
+| Monthly allowance: renewal, top-up credit, reminder, grace, cutoff, report-only or enforce | Works |
+| Backup providers: Inference Co-op, Ollama, OpenAI-compatible, Azure OpenAI, in a priority order | Works in the dashboard and router |
 | Local-only mode: no backup providers, every chat stays on the machine | Works |
-| Nightly backups, "Back up now" and "Check this backup" | Works |
-| Email alerts when a part of the hub breaks or is fixed | Works when email is set up |
-| Windows installer | Built; not signed or published yet |
-| Linux package (.deb, Ubuntu/Debian) | Built and tested in CI; not published yet |
-| macOS installer | Not built |
-| Privacy notice at first sign-in (staff edit the text), Spanish member pages, pending-invite list on People | Works |
+| Usage receipts with the four LUCID headers | Works |
+| Staff dashboard screens: Activity, People, Guest invites, Monthly allowance, Backup AI providers, Your machines, System status, Problem reports, Staff, Settings | Works |
+| Your machines: GPU, memory and disk, installed models, choose the model, download another | Works |
+| System status: checks each part, shows recent alerts, emails staff when something breaks or is fixed | Works when email is set up |
 | "Report a problem" for members and staff, with a Problem reports page | Works |
-| Automatic HTTPS certificates (ACME), two-factor sign-in, staff audit log, library-card sign-in, updates from the dashboard | Not built |
+| Backups: nightly copy, **Back up now**, **Check this backup** | Works |
+| Settings: open the setup wizard again, Email/SMTP, member notice editor, backups | Works |
+| Seven-step setup wizard, with HTTPS from your certificate or a test certificate | Works |
+| Local LUCID inference | Works when LUCID is installed |
+| Daily totals and energy estimates on Activity | Works (energy is estimated) |
+| Windows installer | Built and Sandbox-tested; unsigned and not published |
+| Linux package (.deb, Ubuntu/Debian) | Built and tested in CI; not published |
+| Developer setup in `deploy/dev` | Works |
 
-Today's setup is a **developer setup**. You start Postgres, LUCID, the service
-and the dashboard by hand. The Windows installer is built from this repository
-by `deploy\windows\build.ps1`, but it is not signed or published; do not treat it
-as a general release yet.
+## Not built yet
 
-## Parts
+| Part | State |
+| --- | --- |
+| macOS installer | In progress; not built, not signed, not published |
+| Automatic HTTPS certificates (ACME) | Not built; use your own certificate or the test certificate |
+| Records screens: retention setting UI, export, delete on request | Not built; the settings columns exist, no dashboard screen sets them |
+| Staff two-factor sign-in, lockout and audit log | Not built |
+| Joining other machines to the circle from the dashboard | Not built; screens show the circle, joining is a later step |
+| Updates from the dashboard | Not built |
+| Support bundle | Not built |
+| Library-card sign-in | Not built |
 
-```mermaid
-flowchart LR
-    Member["Member<br/>chat page"]
-    Staff["Staff<br/>dashboard"]
-    Service["TownCompute service<br/>Rust + Postgres<br/>router, sign-in, allowance"]
-    Local["LUCID on this computer<br/>local machines and peers"]
-    Backup["Backup providers<br/>Co-op, Ollama,<br/>OpenAI-compatible, Azure"]
+Today's supported way to run TownCompute without an installer is a **developer
+setup**. You start Postgres, LUCID, the service and the dashboard by hand. The
+Windows installer is built from this repository by `deploy\windows\build.ps1`
+and the Linux package by `deploy/linux/build-deb.sh`, but neither is signed or
+published; do not treat them as a general release yet.
 
-    Member -->|"chat request"| Service
-    Staff -->|"manage people,<br/>allowance, providers"| Service
-    Service -->|"local first"| Local
-    Service -.->|"fallback in order"| Backup
-    Local -.->|"receipt headers"| Service
-```
+## Try it
 
-- **LUCID** is a separate peer-to-peer inference project. It runs as-is and is
-  licensed AGPL-3.0-or-later. The Windows installer bundles `lucidd` and its
-  llama.cpp runtime.
-- **TownCompute service** is the Rust + Postgres backend in `service/`. It owns
-  people, accounts, allowances, encrypted keys, chat routing and the receipt
-  fields. It routes chats itself; there is no separate gateway.
-- **Staff dashboard** and the **member chat page** are one React/TypeScript app
-  in `dashboard/`. The service serves the built app, so members and staff use one
-  address.
-- **LiteLLM** and **LibreChat** were used in earlier versions. The current
-  service does not use them.
-
-## Developer quick start
-
-These commands match the current developer setup. You need Rust, Node 22 with
-pnpm, Postgres 18 and LUCID already installed. The helper scripts live in
-[`deploy/dev/`](deploy/dev/).
+Installers are **not published yet**, so there is no download link to give you.
+To try TownCompute today, use the developer setup below. It needs Rust, Node 22
+with pnpm, Postgres 18 and LUCID already installed.
 
 1. **Start Postgres and LUCID.** From PowerShell:
 
@@ -98,17 +87,14 @@ pnpm, Postgres 18 and LUCID already installed. The helper scripts live in
    .\deploy\dev\start-gateway.ps1
    ```
 
-   *Backward compatibility:* the script's `-Root` defaults to
-   `C:\dev\towncompute-gateway`, so an existing beside-the-repo copy still
-   works; `deploy/dev/README.md` explains the layout.
-
    This starts Postgres on `127.0.0.1:5544` and LUCID on `127.0.0.1:11435`. The
-   script also still starts the old LiteLLM gateway on `127.0.0.1:4100`, which
-   the service no longer uses. The script is idempotent: a port already listening
-   is left alone.
+   script is idempotent: a port already listening is left alone. It also still
+   starts the old LiteLLM gateway on `127.0.0.1:4100`, which the service no
+   longer uses. `deploy/dev/README.md` explains the layout. The `-Root` default
+   keeps an existing beside-the-repo copy working.
 
-2. **Configure the service.** Create `.env` in the repo root and fill it in.
-   Variable names only: `DATABASE_URL`, `TOWNCOMPUTE_KEY_ENC_KEY`, `BIND_ADDR`,
+2. **Configure the service.** Create `.env` in the repo root. Variable names:
+   `DATABASE_URL`, `TOWNCOMPUTE_KEY_ENC_KEY`, `BIND_ADDR`,
    `TOWNCOMPUTE_DEFAULT_MODEL`, `TOWNCOMPUTE_LUCID_URL`,
    `TOWNCOMPUTE_COOKIE_SECURE`, and optionally `TOWNCOMPUTE_DATA_DIR` and
    `TOWNCOMPUTE_PG_BIN_DIR` for backups. Never commit `.env`.
@@ -151,9 +137,54 @@ pnpm, Postgres 18 and LUCID already installed. The helper scripts live in
    .\deploy\dev\stop-gateway.ps1 -KeepPostgres
    ```
 
-Checks: `cd service && cargo test`; `cd dashboard && pnpm typecheck && pnpm lint && pnpm test`.
-End-to-end tests need the service and `towncompute_dev`; see
+Checks: `cd service && cargo test`; `cd dashboard && pnpm typecheck && pnpm lint
+&& pnpm test`. End-to-end tests need the service and `towncompute_dev`; see
 [dashboard/README.md](dashboard/README.md).
+
+## Quick links
+
+- **Manual:** [index](docs/manual/README.md) ·
+  [for staff, no terminal](docs/manual/01-new-users-non-technical.md) ·
+  [for operators](docs/manual/02-new-users-technical.md) ·
+  [questions and answers](docs/manual/03-faq.md)
+- **Pilot:** [pilot kit](docs/pilot/README.md) ·
+  [pilot plan](docs/pilot/pilot-plan-template.md) ·
+  [records worksheet](docs/pilot/records-worksheet.md)
+- **Design:** [architecture](docs/architecture.md) ·
+  [community AI plan](docs/community-ai-plan-v3.md)
+- **Contributing:** open an
+  [issue](https://github.com/forkcommons/towncompute/issues) or send a pull
+  request
+- **License:** [AGPL-3.0-or-later](LICENSE) · [third-party notices](NOTICE)
+
+## Parts
+
+```mermaid
+flowchart LR
+    Member["Member<br/>chat page"]
+    Staff["Staff<br/>dashboard"]
+    Service["TownCompute service<br/>Rust + Postgres<br/>router, sign-in, allowance"]
+    Local["LUCID on this computer<br/>local machines and peers"]
+    Backup["Backup providers<br/>Co-op, Ollama,<br/>OpenAI-compatible, Azure"]
+
+    Member -->|"chat request"| Service
+    Staff -->|"manage people,<br/>allowance, providers"| Service
+    Service -->|"local first"| Local
+    Service -.->|"fallback in order"| Backup
+    Local -.->|"receipt headers"| Service
+```
+
+- **LUCID** is a separate peer-to-peer inference project (our fork, commit
+  `b30b2d0`). It runs as-is and is licensed AGPL-3.0-or-later. The Windows
+  installer and Linux package bundle `lucidd` and its llama.cpp runtime.
+- **TownCompute service** is the Rust + Postgres backend in `service/`. It owns
+  people, accounts, allowances, encrypted keys, chat routing and the receipt
+  fields. It routes chats itself; there is no separate gateway.
+- **Staff dashboard** and the **member chat page** are one React/TypeScript app
+  in `dashboard/`. The service serves the built app, so members and staff use one
+  address.
+- **LiteLLM** and **LibreChat** were used in earlier versions. The current
+  service does not use them.
 
 ## Repository layout
 
@@ -165,13 +196,15 @@ service/            Rust service (axum, sqlx, Postgres)
 dashboard/          React/TypeScript staff dashboard (Vite)
   src/              screens and API client
   e2e/              Playwright tests
-docs/               user manual, architecture and pilot kit
+docs/               user manual, architecture, pilot kit and screenshots
   manual/           non-technical, technical and FAQ
   pilot/            pilot plan, quick-starts, records worksheet, usability test
   architecture.md   diagrams, data model, request flows
-deploy/             developer setup scripts and installer
-  dev/              start/stop scripts (legacy LiteLLM config included)
+deploy/             developer setup scripts and installers
+  dev/              start/stop scripts
   windows/          Windows installer build and scripts
+  linux/            Linux .deb build
+website/            landing page (static HTML and CSS)
 ```
 
 ## License
@@ -182,7 +215,7 @@ If you change TownCompute and let other people use it over a network, the AGPL
 requires you to offer them your changed source. [NOTICE](NOTICE) lists the
 third-party parts it bundles or depends on and their licenses.
 
-## Acknowledgements
+## Credits
 
 The account, allowance, key-injector and guest designs follow the Inference
 Cooperative's member portal, as described in
