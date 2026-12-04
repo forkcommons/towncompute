@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest'
+import {
+  actionLabel,
+  deleteWarning,
+  parseDays,
+  retentionSummary,
+} from './records'
+
+describe('parseDays', () => {
+  it('treats an empty field as no limit', () => {
+    expect(parseDays('')).toBeNull()
+    expect(parseDays('   ')).toBeNull()
+  })
+
+  it('accepts whole days of 1 or more', () => {
+    expect(parseDays('1')).toBe(1)
+    expect(parseDays(' 30 ')).toBe(30)
+  })
+
+  it('refuses zero, fractions and words', () => {
+    expect(parseDays('0')).toBe('invalid')
+    expect(parseDays('1.5')).toBe('invalid')
+    expect(parseDays('-3')).toBe('invalid')
+    expect(parseDays('thirty')).toBe('invalid')
+  })
+})
+
+describe('retentionSummary', () => {
+  it('says when new chats are not saved', () => {
+    expect(retentionSummary(false, 30)).toMatch(/not saved/)
+  })
+
+  it('says chats are kept until deleted when there is no limit', () => {
+    expect(retentionSummary(true, null)).toMatch(/until a person deletes/)
+  })
+
+  it('names the day limit', () => {
+    expect(retentionSummary(true, 1)).toContain('after 1 day.')
+    expect(retentionSummary(true, 30)).toContain('after 30 days.')
+  })
+})
+
+describe('deleteWarning', () => {
+  it('counts chats and messages and says receipts are kept', () => {
+    const warning = deleteWarning({ chats: 1, messages: 2 })
+    expect(warning).toContain('1 chat')
+    expect(warning).toContain('2 messages')
+    expect(warning).toContain('Usage receipts are kept')
+    expect(warning).toContain('cannot be undone')
+  })
+})
+
+describe('actionLabel', () => {
+  it('uses plain words for every action', () => {
+    expect(actionLabel('retention_delete')).toBe('Retention deletion')
+    expect(actionLabel('export')).toBe('Export')
+    expect(actionLabel('delete_on_request')).toBe('Deleted on request')
+  })
+})

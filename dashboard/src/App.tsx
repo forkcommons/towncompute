@@ -19,6 +19,7 @@ import { Machines } from './Machines'
 import { MemberAcceptInvite } from './MemberAcceptInvite'
 import { People } from './People'
 import { Providers } from './Providers'
+import { RecordsLog } from './RecordsLog'
 import { ReportProblem } from './ReportProblem'
 import { Reports } from './Reports'
 import { ResetPassword } from './ResetPassword'
@@ -161,6 +162,12 @@ function SettingsOnly() {
   return <Settings />
 }
 
+function RecordsOnly() {
+  const { me } = useAuth()
+  if (me?.staff_role !== 'admin') return <Navigate to="/activity" replace />
+  return <RecordsLog />
+}
+
 export default function App() {
   const { me, setup, ready } = useAuth()
   const location = useLocation()
@@ -291,6 +298,7 @@ export default function App() {
         <Route path="/reports" element={<Reports />} />
         <Route path="/staff" element={<StaffOnly />} />
         <Route path="/settings" element={<SettingsOnly />} />
+        <Route path="/records" element={<RecordsOnly />} />
         <Route path="/signin" element={<Navigate to="/activity" replace />} />
         {/* Old addresses keep working. */}
         <Route path="/usage" element={<Navigate to="/activity" replace />} />

@@ -4,9 +4,17 @@ import { Link } from 'react-router-dom'
 import { api } from './api'
 import { ChatMarkdown } from './ChatMarkdown'
 import { bytes, when } from './format'
-import { PageHead, Pill } from './ui'
+import { deleteWarning, parseDays, retentionSummary } from './records'
+import { Modal, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
-import type { AdminNotice, BackupRow, BackupSettings, EmailSettings } from './types'
+import type {
+  AdminNotice,
+  BackupRow,
+  BackupSettings,
+  EmailSettings,
+  RecordsPreview,
+  RecordsSettings,
+} from './types'
 
 type Security = EmailSettings['security']
 
@@ -338,6 +346,196 @@ function EmailSection({ initial }: { initial: EmailSettings }) {
   )
 }
 
+/** Records rules: keep chat text or not, and for how long. */
+function RecordsSection() {
+  const load = useCallback(() => api.recordsSettings(), [])
+  const { data, error, loading, reload } = useApiData(load)
+
+  if (!data) {
+    return (
+      <section className="card stack" aria-labelledby="records-heading">
+        <h2 id="records-heading">Records</h2>
+        {error ? <p className="error-text">{error}</p> : null}
+        {loading ? <p className="muted">Loading…</p> : null}
+      </section>
+    )
+  }
+  return <RecordsBody initial={data} reload={reload} />
+}
+
+function RecordsBody({
+  initial,
+  reload,
+}: {
+  initial: RecordsSettings
+  reload: () => void
+}) {
+  const [keep, setKeep] = useState(initial.keep_chat_history)
+  const [daysText, setDaysText] = useState(
+    initial.retention_days === null ? '' : String(initial.retention_days),
+  )
+  const [busy, setBusy] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  const [pending, setPending] = useState<RecordsPreview | null>(null)
+
+  async function save(confirmed: boolean) {
+    const days = parseDays(daysText)
+    if (days === 'invalid') {
+      setFormError('Enter a whole number of days, 1 or more, or leave it empty.')
+      return
+    }
+    setBusy(true)
+    setFormError(null)
+    setNote(null)
+    try {
+      if (!confirmed) {
+        const preview = await api.previewRecords(keep, days)
+        if (preview.chats > 0) {
+          setPending(preview)
+          return
+        }
+      }
+      const saved = await api.saveRecordsSettings(keep, days, confirmed)
+      setKeep(saved.keep_chat_history)
+      setDaysText(
+        saved.retention_days === null ? '' : String(saved.retention_days),
+      )
+      setPending(null)
+      setNote(
+        saved.deleted_chats > 0
+          ? `Saved. ${saved.deleted_chats} ${
+              saved.deleted_chats === 1 ? 'chat was' : 'chats were'
+            } deleted.`
+          : 'Saved.',
+      )
+      reload()
+    } catch (cause) {
+      setFormError(
+        cause instanceof Error
+          ? cause.message
+          : 'The records settings could not be saved',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const days = parseDays(daysText)
+  return (
+    <section className="card stack" aria-labelledby="records-heading">
+      <div>
+        <h2 id="records-heading">Records</h2>
+        <p className="muted small">
+          These settings follow your organization&apos;s records rules. Decide
+          them with your records officer or lawyer. This screen gives settings,
+          not legal advice.
+        </p>
+        <p className="muted small">
+          <strong>Chat text</strong> is the questions and answers. Usage counts
+          and receipts are separate: they are always kept, because they are the
+          organization&apos;s billing records.
+        </p>
+        <p className="small" data-testid="records-summary">
+          {retentionSummary(keep, days === 'invalid' ? null : days)}
+        </p>
+      </div>
+
+      <form
+        className="stack"
+        id="records-form"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void save(false)
+        }}
+      >
+        <div className="field field-inline">
+          <label htmlFor="records-keep">Keep chat history</label>
+          <input
+            id="records-keep"
+            type="checkbox"
+            checked={keep}
+            onChange={(event) => setKeep(event.target.checked)}
+          />
+          <span className="field-help">
+            When off, new chats are not stored. Existing chats are deleted when
+            you save, after a confirmation.
+          </span>
+        </div>
+        <div className="field">
+          <label htmlFor="records-days">Delete chats older than (days)</label>
+          <input
+            id="records-days"
+            type="number"
+            inputMode="numeric"
+            min="1"
+            step="1"
+            value={daysText}
+            onChange={(event) => setDaysText(event.target.value)}
+            aria-invalid={days === 'invalid' ? 'true' : undefined}
+            aria-describedby="records-days-help"
+          />
+          <span className="field-help" id="records-days-help">
+            Leave empty to keep chats until someone deletes them. The service
+            checks every hour and deletes old chats. Minimum 1 day.
+          </span>
+          {days === 'invalid' ? (
+            <span className="field-error">
+              Enter a whole number of days, 1 or more.
+            </span>
+          ) : null}
+        </div>
+        {formError ? <p className="form-error">{formError}</p> : null}
+        {note ? (
+          <p className="small" role="status" data-testid="records-note">
+            {note}
+          </p>
+        ) : null}
+        <div className="btn-row">
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={busy || days === 'invalid'}
+          >
+            {busy ? 'Saving…' : 'Save records settings'}
+          </button>
+          <Link className="btn btn-secondary" to="/records">
+            Open the records log
+          </Link>
+        </div>
+      </form>
+
+      {pending ? (
+        <Modal
+          title="Delete chats and save?"
+          onClose={() => setPending(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setPending(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy}
+                onClick={() => void save(true)}
+              >
+                {busy ? 'Deleting…' : 'Delete and save'}
+              </button>
+            </>
+          }
+        >
+          <p>{deleteWarning(pending)}</p>
+        </Modal>
+      ) : null}
+    </section>
+  )
+}
+
 function BackupsSection() {
   const load = useCallback(async () => {
     const [settings, backups] = await Promise.all([
@@ -631,6 +829,7 @@ export function Settings() {
       {loading && !data ? <p className="muted">Loading…</p> : null}
       {data ? <EmailSection initial={data} /> : null}
       <NoticeLoader />
+      <RecordsSection />
       <BackupsSection />
     </section>
   )

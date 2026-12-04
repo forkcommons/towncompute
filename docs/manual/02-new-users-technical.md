@@ -679,7 +679,3 @@ and depended-on third-party parts and their licenses.
 - Library-card sign-in for the chat page.
 - Updating TownCompute from inside the dashboard.
 - A support bundle to collect logs and configuration for a bug report.
-- Dashboard screens or supported API calls for chat history retention, records
-  export or per-person deletion. The columns exist in `org_settings`, but no
-  dashboard screen sets them. See the
-  [records worksheet](../pilot/records-worksheet.md).

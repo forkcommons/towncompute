@@ -186,6 +186,228 @@ function RemoveMemberModal({
   )
 }
 
+function downloadBlob(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+/** Export one person's records for a records request. A reason is required. */
+function ExportRecordsModal({
+  person,
+  onClose,
+  onDone,
+}: {
+  person: Person
+  onClose: () => void
+  onDone: (note: string) => void
+}) {
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const valid = reason.trim() !== ''
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!valid || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const { blob, fileName } = await api.exportPersonRecords(
+        person.id,
+        reason.trim(),
+      )
+      downloadBlob(blob, fileName)
+      onDone(`Exported the records for ${person.display_name}.`)
+      onClose()
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : 'The export could not be made',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      title={`Export records for ${person.display_name}?`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="export-records-form"
+            className="btn btn-primary"
+            disabled={busy || !valid}
+          >
+            {busy ? 'Preparing…' : 'Export records'}
+          </button>
+        </>
+      }
+    >
+      <form
+        id="export-records-form"
+        className="stack"
+        onSubmit={(event) => void submit(event)}
+      >
+        <p className="muted small">
+          Makes a ZIP with this person&apos;s chats, usage receipts and profile,
+          for a public-records or other legal request. The export is written in
+          the records log with the reason you type.
+        </p>
+        <div className="field">
+          <label htmlFor="export-reason">
+            Reason<span className="required">*</span>
+          </label>
+          <input
+            id="export-reason"
+            type="text"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder="For example: request PR-2026-77"
+            aria-invalid={!valid && reason !== '' ? 'true' : undefined}
+          />
+          <span className="field-help">
+            The request number or who asked, so the log shows why.
+          </span>
+        </div>
+        {error ? <p className="form-error">{error}</p> : null}
+      </form>
+    </Modal>
+  )
+}
+
+/** Delete one person's chat history on request; usage receipts stay. */
+function DeleteChatsModal({
+  person,
+  onClose,
+  onDone,
+}: {
+  person: Person
+  onClose: () => void
+  onDone: (note: string) => void
+}) {
+  const [reason, setReason] = useState('')
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const valid = reason.trim() !== ''
+
+  async function remove() {
+    if (!valid || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await api.deletePersonChats(person.id, reason.trim())
+      onDone(
+        `Deleted ${result.deleted_chats} ${
+          result.deleted_chats === 1 ? 'chat' : 'chats'
+        } for ${person.display_name}. Usage receipts were kept.`,
+      )
+      onClose()
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : 'The chats could not be deleted',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      title={
+        confirming
+          ? `Delete the chat history for ${person.display_name}?`
+          : `Delete chat history for ${person.display_name}`
+      }
+      onClose={onClose}
+      footer={
+        confirming ? (
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={busy}
+              onClick={() => setConfirming(false)}
+            >
+              Keep the chats
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={busy}
+              onClick={() => void remove()}
+            >
+              {busy ? 'Deleting…' : 'Delete the chat history'}
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" className="btn btn-secondary" onClick={onClose}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={!valid}
+              onClick={() => setConfirming(true)}
+            >
+              Continue
+            </button>
+          </>
+        )
+      }
+    >
+      {confirming ? (
+        <div className="stack">
+          <p>
+            This deletes every chat and message for {person.display_name}. This
+            cannot be undone.
+          </p>
+          <p className="muted small">
+            Usage receipts are kept, because they are the organization&apos;s
+            billing records. The deletion is written in the records log.
+          </p>
+          <p className="small">
+            Reason: <strong>{reason.trim()}</strong>
+          </p>
+        </div>
+      ) : (
+        <div className="stack">
+          <p className="muted small">
+            Deletes this person&apos;s chats and messages. Usage receipts are
+            kept. The deletion is written in the records log with the reason you
+            type.
+          </p>
+          <div className="field">
+            <label htmlFor="delete-chats-reason">
+              Reason<span className="required">*</span>
+            </label>
+            <input
+              id="delete-chats-reason"
+              type="text"
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              placeholder="For example: request PR-2026-78"
+            />
+          </div>
+        </div>
+      )}
+      {error ? <p className="form-error">{error}</p> : null}
+    </Modal>
+  )
+}
+
 /** The collapsed home for tool keys, admins only. */
 function AdvancedKeys({
   people,
@@ -270,6 +492,9 @@ export function People() {
   const [removeBusy, setRemoveBusy] = useState(false)
   const [removeError, setRemoveError] = useState<string | null>(null)
   const [toolKey, setToolKey] = useState<ToolKey | null>(null)
+  const [exporting, setExporting] = useState<Person | null>(null)
+  const [deletingChats, setDeletingChats] = useState<Person | null>(null)
+  const [recordsNote, setRecordsNote] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [inviteCopied, setInviteCopied] = useState(false)
   const [emailing, setEmailing] = useState(false)
@@ -395,6 +620,11 @@ export function People() {
       />
       {error ? <p className="error-text">{error}</p> : null}
       {actionError ? <p className="error-text">{actionError}</p> : null}
+      {recordsNote ? (
+        <p className="small" role="status" data-testid="records-note">
+          {recordsNote}
+        </p>
+      ) : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
 
       {invites.data && invites.data.length > 0 ? (
@@ -516,13 +746,13 @@ export function People() {
                       </td>
                       <td>{when(person.last_used)}</td>
                       <td className="actions">
-                        {person.role === 'member' ? (
+                        {person.role === 'member' || admin ? (
                           <details className="row-menu">
                             <summary className="btn btn-secondary btn-sm">
                               Actions
                             </summary>
                             <div className="row-menu-list">
-                              {person.status === 'active' ? (
+                              {person.role === 'member' && person.status === 'active' ? (
                                 <button
                                   type="button"
                                   className="btn btn-secondary btn-sm"
@@ -532,7 +762,8 @@ export function People() {
                                   Pause
                                 </button>
                               ) : null}
-                              {person.status === 'suspended' ? (
+                              {person.role === 'member' &&
+                              person.status === 'suspended' ? (
                                 <button
                                   type="button"
                                   className="btn btn-secondary btn-sm"
@@ -542,7 +773,8 @@ export function People() {
                                   Restore
                                 </button>
                               ) : null}
-                              {person.status !== 'removed' ? (
+                              {person.role === 'member' &&
+                              person.status !== 'removed' ? (
                                 <button
                                   type="button"
                                   className="btn btn-danger btn-sm"
@@ -553,6 +785,30 @@ export function People() {
                                 >
                                   Remove
                                 </button>
+                              ) : null}
+                              {admin ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() => {
+                                      setRecordsNote(null)
+                                      setExporting(person)
+                                    }}
+                                  >
+                                    Export records
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-danger btn-sm"
+                                    onClick={() => {
+                                      setRecordsNote(null)
+                                      setDeletingChats(person)
+                                    }}
+                                  >
+                                    Delete chat history
+                                  </button>
+                                </>
                               ) : null}
                             </div>
                           </details>
@@ -773,6 +1029,25 @@ export function People() {
             </button>
           </div>
         </Modal>
+      ) : null}
+
+      {exporting ? (
+        <ExportRecordsModal
+          person={exporting}
+          onClose={() => setExporting(null)}
+          onDone={setRecordsNote}
+        />
+      ) : null}
+
+      {deletingChats ? (
+        <DeleteChatsModal
+          person={deletingChats}
+          onClose={() => setDeletingChats(null)}
+          onDone={(note) => {
+            setRecordsNote(note)
+            reload()
+          }}
+        />
       ) : null}
     </section>
   )

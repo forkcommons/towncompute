@@ -85,6 +85,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(async move {
         towncompute_service::backups::run_scheduler(backup_state).await;
     });
+    // Chat retention: delete chats older than the organization's rule once an
+    // hour, in batches, and write one records log line per run.
+    let records_state = state.clone();
+    tokio::spawn(async move {
+        towncompute_service::records::run_scheduler(records_state).await;
+    });
 
     let app = build_app(state);
     let addr: SocketAddr = config.bind_addr.parse()?;
@@ -133,7 +139,7 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
          sessions, staff_credentials, encrypted_keys, accounts, guest_ledger, guests, \
          tool_api_keys, usage_receipts, allowance_log, credit_ledger, allowance_decisions, \
          chat_messages, chats, overflow_providers, router_events, daily_metrics, people, \
-         backups, alert_events, problem_reports \
+         backups, alert_events, problem_reports, records_log \
          RESTART IDENTITY CASCADE",
     )
     .execute(&pool)

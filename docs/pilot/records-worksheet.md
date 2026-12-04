@@ -4,8 +4,9 @@ Use this with your clerk, records officer or lawyer. It lists the decisions your
 organization must make before and during a TownCompute pilot.
 
 This worksheet is not legal advice. TownCompute does not choose these answers
-for you. It does not have a screen for most of them yet. Where that is true, the
-worksheet says so plainly, so you can decide whether the pilot can go ahead.
+for you. Where the dashboard has a setting that matches a decision, the
+worksheet names it. Where it does not, the worksheet says so plainly, so you can
+decide whether the pilot can go ahead.
 
 Write your answers here, sign it, and keep a copy with the pilot plan.
 
@@ -33,10 +34,10 @@ and local machines cannot answer.
 | Keep it | Members see their earlier chats when they return. The text stays in the database. |
 | Do not keep it | Chats last only while the browser tab is open. Nothing is written to the history. |
 
-**Setting that matches:** none in the dashboard today. The database setting
-`keep_chat_history` is on by default, and no dashboard screen or supported API
-changes it. Turning it off is a database change by a technical operator. A
-dashboard setting is planned but not built.
+**Setting that matches:** **Settings > Records > Keep chat history**. It is on
+by default. Turning it off stops new chats from being stored; when you save, the
+screen shows how many existing chats and messages would go and asks you to
+confirm. Usage receipts are kept either way.
 
 Our choice: keep / do not keep (circle one)
 
@@ -54,10 +55,11 @@ ____________________________________________________________________________
 | Delete after N days | Chats older than N days are removed automatically. |
 | Keep only for the pilot, then delete all | A clean end to the pilot. |
 
-**Setting that matches:** none in the dashboard today. The database column
-`chat_retention_days` exists, but it is empty (keep all) by default, and no
-dashboard screen sets it. Automatic deletion also runs only when that person
-next uses the chat page, so old rows can remain until then.
+**Setting that matches:** **Settings > Records > Delete chats older than
+(days)**. Empty keeps chats until someone deletes them; a number is the
+retention period, minimum 1 day. The service checks every hour and deletes old
+chats in batches of 500. Saving a rule that would delete chats shows the count
+first and asks you to confirm. Each run writes one line in the records log.
 
 Our choice: ________ days / keep until deleted / delete all at the end
 
@@ -109,30 +111,33 @@ How will you tell members? ______________________________
 
 ## Decision 5: records requests
 
-A records request may ask for a person's chats, usage or account details. There
-is no export button in TownCompute today.
+A records request may ask for a person's chats, usage or account details.
 
-**What the product does today:** a technical operator can read the database or
-restore a backup to a temporary database. The **Check this backup** button
-already restores a copy and counts people, chats and usage, then deletes the
-copy. It does not export a file.
+**What the product does today:** an admin opens **People**, finds the person,
+and chooses **Actions > Export records**. A reason is required, such as a request
+number. The service makes a ZIP with `chats.json` (chats, messages and
+timestamps), `usage.csv` (usage receipts), `person.json` (profile without
+password data) and `README.txt` (what it is, when, by whom, why). The export is
+written in **Settings > Records > Open the records log**. The log cannot be
+edited or deleted from the dashboard.
 
 Decide:
 
 - Who may approve a records request: ______________________________
-- Who performs the extraction: ______________________________
-- How you will log each request (who asked, what was given, when):
-  ______________________________
+- Who performs the extraction (only admins can export): ______________
+- How you will log each request outside TownCompute, if you keep a separate
+  register: ______________________________
 - How you will tell the person, if the law allows it: ______________________
 
 This part needs your clerk or lawyer. TownCompute gives no legal advice.
 
 ## Decision 6: deletion on request
 
-**What TownCompute does today:** members cannot delete their own chats from the
-chat page. Staff have no screen to delete a person's chats. The service has an
-internal delete call, but the dashboard does not use it. Deletion is a database
-operation by a technical operator.
+**What TownCompute does today:** a member can delete their own chats from the
+chat page. An admin can delete all of a person's chats from **People > Actions >
+Delete chat history**, with a required reason and a confirmation that says the
+deletion cannot be undone. Usage receipts are kept, and the deletion is written
+in the records log. Backups are not changed.
 
 Decide:
 
@@ -188,11 +193,11 @@ days. Guest chats are stored like member chats.
 
 These gaps matter for records. Check that your plan works without them:
 
-- No dashboard switch for keeping or deleting chat history.
-- No dashboard setting for a retention period.
-- No export for records requests.
-- No member or staff screen to delete chats.
-- No log of who viewed usage.
+- No log of who viewed usage. The records log covers exports and deletions, not
+  who opened which screen.
+- Chat text still exists in backups until those backups age out (Decision 7).
+- The settings and log are in the dashboard; they do not replace your own
+  written records policy.
 - The privacy notice shown at first sign-in is a template: staff edit it under Settings. Have your records officer or lawyer review it.
 - No two-factor sign-in and no staff audit log.
 

@@ -30,6 +30,10 @@ import type {
   ProblemReport,
   ProblemReports,
   RedeemResult,
+  RecordsAction,
+  RecordsLogRow,
+  RecordsPreview,
+  RecordsSettings,
   SetupStatus,
   SetupWizardState,
   StaffInvite,
@@ -374,6 +378,74 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ display_name: displayName, email }),
     }),
+
+  recordsSettings: () => request<RecordsSettings>('/admin/records/settings'),
+
+  previewRecords: (keepHistory: boolean, retentionDays: number | null) => {
+    const query = new URLSearchParams({
+      keep_chat_history: keepHistory ? 'true' : 'false',
+    })
+    if (retentionDays !== null) query.set('retention_days', String(retentionDays))
+    return request<RecordsPreview>(`/admin/records/preview?${query.toString()}`)
+  },
+
+  saveRecordsSettings: (
+    keepHistory: boolean,
+    retentionDays: number | null,
+    confirm = false,
+  ) =>
+    request<RecordsSettings & { deleted_chats: number }>(
+      '/admin/records/settings',
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          keep_chat_history: keepHistory,
+          retention_days: retentionDays,
+          confirm,
+        }),
+      },
+    ),
+
+  recordsLog: (action?: RecordsAction) =>
+    request<RecordsLogRow[]>(
+      `/admin/records/log${action ? `?action=${encodeURIComponent(action)}` : ''}`,
+    ),
+
+  /** Download one person's records as a ZIP. The service logs the export. */
+  exportPersonRecords: async (
+    personId: string,
+    reason: string,
+  ): Promise<{ blob: Blob; fileName: string }> => {
+    const response = await fetch(
+      `/admin/people/${personId}/records/export?reason=${encodeURIComponent(reason)}`,
+      { credentials: 'same-origin' },
+    )
+    if (!response.ok) {
+      let message = response.statusText
+      try {
+        const body = (await response.json()) as { error?: string }
+        if (body.error) message = body.error
+      } catch {
+        // keep the status text
+      }
+      throw new ApiError(message, response.status)
+    }
+    const disposition = response.headers.get('Content-Disposition') ?? ''
+    const match = /filename="([^"]+)"/.exec(disposition)
+    return {
+      blob: await response.blob(),
+      fileName: match?.[1] ?? 'records.zip',
+    }
+  },
+
+  deletePersonChats: (personId: string, reason: string) =>
+    request<{ deleted_chats: number }>(
+      `/admin/people/${personId}/records/chats`,
+      {
+        method: 'DELETE',
+        body: JSON.stringify({ reason }),
+      },
+    ),
 
   orgSettings: () => request<OrgSettings>('/admin/org-settings'),
 

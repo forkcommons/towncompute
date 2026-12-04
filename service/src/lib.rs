@@ -17,6 +17,7 @@ pub mod members;
 pub mod metrics;
 pub mod notice;
 pub mod overflow;
+pub mod records;
 pub mod router;
 pub mod settings;
 pub mod wizard;
@@ -135,6 +136,20 @@ pub fn build_app(state: AppState) -> Router {
         .route(
             "/admin/org-settings",
             get(admin::get_org_settings).put(admin::put_org_settings),
+        )
+        .route(
+            "/admin/records/settings",
+            get(records::get_settings).put(records::put_settings),
+        )
+        .route("/admin/records/preview", get(records::preview))
+        .route("/admin/records/log", get(records::list_log))
+        .route(
+            "/admin/people/{id}/records/export",
+            get(records::export_person),
+        )
+        .route(
+            "/admin/people/{id}/records/chats",
+            axum::routing::delete(records::delete_on_request),
         )
         .route("/admin/health", get(health::status))
         .route("/admin/alerts", get(health::alerts))

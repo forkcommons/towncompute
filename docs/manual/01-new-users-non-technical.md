@@ -248,7 +248,7 @@ and remove them.
 | Email | The person's email. |
 | Status | **Active**, **Paused** or **Removed**. |
 | Last used | The last time they signed in or chatted. |
-| Actions | **Pause**, **Restore** or **Remove** for a member. |
+| Actions | **Pause**, **Restore** or **Remove** for a member. Admins also see **Export records** and **Delete chat history**. |
 
 **To add a member:**
 
@@ -289,8 +289,9 @@ chat again immediately.
 2. Confirm that you want to remove them.
 
 They can no longer sign in and their tool keys stop working. Their chats and
-usage history are kept. Removed people are hidden from the list; tick **Show
-removed** to see them.
+usage history are kept, so a records request can still be answered. An admin can
+delete the chats separately under **Actions > Delete chat history**. Removed
+people are hidden from the list; tick **Show removed** to see them.
 
 **Advanced: keys for tools** (admins only) is a collapsed section at the bottom
 of the page. Use it only when someone needs a key for a tool such as the VS Code
@@ -552,6 +553,34 @@ organization's lawyer or records officer review this text before you rely on it.
 Write in plain words, name the organization rather than a person, and describe
 what is stored, who can see it, how long it is kept, that AI answers can be
 wrong, what counts as acceptable use, and who to contact.
+
+**Records** holds the organization's chat retention rule and the records log.
+Decide these with your records officer or lawyer; this screen gives settings,
+not legal advice. Chat text means the questions and answers. Usage counts and
+receipts are separate and are always kept, because they are the
+organization's billing records.
+
+| Setting | Meaning |
+| --- | --- |
+| Keep chat history | On by default. When off, new chats are not stored at all. Turning it off deletes existing chats when you save, after a confirmation. |
+| Delete chats older than (days) | Empty keeps chats until a person deletes them. A number means the service deletes chats older than that many days. Minimum 1 day. |
+
+The service checks the rule once an hour and deletes old chats in small batches.
+Before saving a rule that would delete chats, the screen shows how many chats
+and messages would go and asks you to confirm. Usage receipts are kept.
+
+**Open the records log** lists every export and deletion, newest first: when,
+what, whose records, which staff member, the reason, and how many chats. You can
+show one kind of action at a time. The log is read-only; there is no delete
+button, in the dashboard or in the service.
+
+**Export records** and **Delete chat history** are on the **People** screen,
+under **Actions** for a person. Both are for admins and both ask for a reason,
+such as a request number. The export makes a ZIP with `chats.json` (every chat
+and message), `usage.csv` (usage receipts), `person.json` (the profile, without
+password data) and `README.txt` (what it is, when, by whom and why). Deleting
+chat history removes the person's chats and messages but keeps usage receipts.
+Every export and deletion is written in the records log.
 
 The **Settings** screen has the organization-wide settings that staff enter.
 

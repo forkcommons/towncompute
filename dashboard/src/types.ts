@@ -432,6 +432,34 @@ export interface TlsSaved {
   certificate?: CertificateInfo
 }
 
+/** `GET /admin/records/settings` */
+export interface RecordsSettings {
+  keep_chat_history: boolean
+  /** Empty means chats are kept until someone deletes them. */
+  retention_days: number | null
+}
+
+/** `GET /admin/records/preview` */
+export interface RecordsPreview {
+  chats: number
+  messages: number
+}
+
+export type RecordsAction = 'retention_delete' | 'export' | 'delete_on_request'
+
+/** One line in the read-only records log. */
+export interface RecordsLogRow {
+  id: string
+  action: RecordsAction
+  person_id: string | null
+  person_name: string | null
+  staff_id: string | null
+  staff_name: string | null
+  reason: string | null
+  chat_count: number
+  created_at: string
+}
+
 export interface TestChatResult {
   answer: string
   model: string

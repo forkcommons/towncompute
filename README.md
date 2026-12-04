@@ -62,7 +62,7 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | --- | --- |
 | macOS installer | In progress; not built, not signed, not published |
 | Automatic HTTPS certificates (ACME) | Not built; use your own certificate or the test certificate |
-| Records screens: retention setting UI, export, delete on request | Not built; the settings columns exist, no dashboard screen sets them |
+| Records screens: retention setting UI, export, delete on request | Works: Settings > Records, People actions, read-only records log |
 | Staff two-factor sign-in, lockout and audit log | Not built |
 | Joining other machines to the circle from the dashboard | Not built; screens show the circle, joining is a later step |
 | Updates from the dashboard | Not built |
