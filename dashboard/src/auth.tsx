@@ -45,8 +45,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // /auth/me there would only log an expected 401.
     const path = window.location.pathname
     const isAuthScreen =
-      /^\/(signin|accept-invite|accept-member-invite)(\/|$)/.test(path) ||
-      /^\/guest\//.test(path)
+      /^\/(signin|accept-invite|accept-member-invite|reset-password)(\/|$)/.test(
+        path,
+      ) || /^\/guest\//.test(path)
 
     api
       .setupStatus()

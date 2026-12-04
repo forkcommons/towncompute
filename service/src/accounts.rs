@@ -235,6 +235,12 @@ pub struct InviteRequest {
     pub email: String,
     #[serde(default)]
     pub role: Option<String>,
+    /// Also email the link now (requires email to be set up).
+    #[serde(default)]
+    pub email_invite: bool,
+    /// The dashboard's origin, used in the emailed link.
+    #[serde(default)]
+    pub invite_base: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -244,6 +250,8 @@ pub struct InviteResponse {
     pub email: String,
     pub role: String,
     pub expires_at: DateTime<Utc>,
+    pub email_sent: bool,
+    pub email_error: Option<String>,
 }
 
 fn clean_role(role: Option<String>) -> Result<String, AppError> {
@@ -278,6 +286,8 @@ async fn insert_invite(
         email: email.to_string(),
         role: role.to_string(),
         expires_at,
+        email_sent: false,
+        email_error: None,
     })
 }
 
@@ -293,7 +303,33 @@ pub async fn invite(
         return Err(AppError::BadRequest("enter a valid email address".into()));
     }
     let role = clean_role(body.role)?;
-    let invite = insert_invite(&state.pool, &email, &role, staff.id).await?;
+    let mut invite = insert_invite(&state.pool, &email, &role, staff.id).await?;
+    if body.email_invite {
+        let base = body
+            .invite_base
+            .as_deref()
+            .and_then(crate::email::valid_base_url)
+            .ok_or_else(|| AppError::BadRequest("invite_base must be a valid URL".into()))?;
+        if !crate::email::configured(&state.pool).await? {
+            return Err(AppError::BadRequest(
+                "Email is not set up. Copy the link and send it yourself.".into(),
+            ));
+        }
+        let text = format!(
+            "You have been invited to join the staff of this organization's AI service.\n\n\
+             Open this link to choose your name and a password:\n\
+             {base}/accept-invite/{}\n\n\
+             The link works once and lasts 7 days.\n",
+            invite.token
+        );
+        match crate::email::send(&state, &email, "Your staff invitation", &text).await {
+            Ok(()) => invite.email_sent = true,
+            Err(error) => {
+                tracing::warn!(%error, "staff invite email was not sent");
+                invite.email_error = Some(error.to_string());
+            }
+        }
+    }
     Ok((axum::http::StatusCode::CREATED, Json(invite)))
 }
 

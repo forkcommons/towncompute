@@ -6,6 +6,7 @@ pub mod allowance;
 pub mod auth;
 pub mod chats;
 pub mod crypto;
+pub mod email;
 pub mod guests;
 pub mod local_only;
 pub mod members;
@@ -68,6 +69,8 @@ pub fn build_app(state: AppState) -> Router {
         .route("/auth/me", get(me))
         .route("/auth/accept-invite", post(accounts::accept_invite))
         .route("/auth/accept-member-invite", post(members::accept_invite))
+        .route("/auth/forgot-password", post(members::forgot_password))
+        .route("/auth/reset-password", post(members::reset_password))
         .route("/me", get(members::me))
         .route("/me/usage", get(members::usage))
         .route("/me/chats", get(chats::list).post(chats::create))
@@ -77,6 +80,16 @@ pub fn build_app(state: AppState) -> Router {
         .route("/admin/staff/{id}", axum::routing::delete(accounts::remove))
         .route("/admin/staff/{id}/reset", post(accounts::reset))
         .route("/admin/members/invite", post(members::invite))
+        .route("/admin/members/invite/email", post(members::email_invite))
+        .route("/admin/people/{id}/suspend", post(admin::suspend))
+        .route("/admin/people/{id}/restore", post(admin::restore))
+        .route("/admin/people/{id}/remove", post(admin::remove))
+        .route("/admin/email-status", get(admin::email_status))
+        .route(
+            "/admin/email-settings",
+            get(admin::get_email_settings).put(admin::put_email_settings),
+        )
+        .route("/admin/email-settings/test", post(admin::test_email))
         .route("/admin/people/{id}/key", post(admin::create_tool_key))
         .route("/admin/people/{id}/tool-key", post(admin::create_tool_key))
         .route("/admin/accounts/{id}/topup", post(topup_account))
@@ -220,8 +233,16 @@ pub struct LoginRequest {
     pub password: String,
 }
 
-/// `(id, display_name, email, role, staff_role, password_hash)`.
-type LoginRow = (Uuid, String, Option<String>, String, Option<String>, String);
+/// `(id, display_name, email, role, staff_role, password_hash, status)`.
+type LoginRow = (
+    Uuid,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    String,
+    String,
+);
 
 async fn login(
     State(state): State<AppState>,
@@ -231,7 +252,7 @@ async fn login(
     // Staff passwords first, then member passwords. Guests sign in by
     // redeeming an invite; they have no password.
     let mut row: Option<LoginRow> = sqlx::query_as(
-        "SELECT p.id, p.display_name, p.email, p.role, p.staff_role, c.password_hash \
+        "SELECT p.id, p.display_name, p.email, p.role, p.staff_role, c.password_hash, p.status \
              FROM people p JOIN staff_credentials c ON c.person_id = p.id \
              WHERE lower(p.email) = lower($1)",
     )
@@ -240,7 +261,7 @@ async fn login(
     .await?;
     if row.is_none() {
         row = sqlx::query_as(
-            "SELECT p.id, p.display_name, p.email, p.role, p.staff_role, c.password_hash \
+            "SELECT p.id, p.display_name, p.email, p.role, p.staff_role, c.password_hash, p.status \
                  FROM people p JOIN member_credentials c ON c.person_id = p.id \
                  WHERE lower(p.email) = lower($1)",
         )
@@ -249,12 +270,19 @@ async fn login(
         .await?;
     }
 
-    // Unknown email and wrong password get the same 401.
-    let Some((id, display_name, email, role, staff_role, password_hash)) = row else {
+    // Unknown email and wrong password get the same 401. A removed person is
+    // refused exactly like an unknown one.
+    let Some((id, display_name, email, role, staff_role, password_hash, status)) = row else {
         return Err(AuthError::Unauthorized);
     };
     if !auth::verify_password(&password_hash, &body.password) {
         return Err(AuthError::Unauthorized);
+    }
+    if status == "removed" {
+        return Err(AuthError::Unauthorized);
+    }
+    if status == "suspended" {
+        return Err(AuthError::Paused(auth::paused_message(&state.pool).await?));
     }
 
     let token = auth::create_session(&state.pool, id).await?;
@@ -446,15 +474,29 @@ async fn caller(state: &AppState, headers: &HeaderMap) -> Result<Caller, Respons
 }
 
 async fn tool_key_caller(state: &AppState, token: &str) -> Result<Caller, Response> {
-    let person: Option<Uuid> = sqlx::query_scalar(
-        "SELECT person_id FROM tool_api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
+    // A paused person's key is refused at once; a removed person's keys are
+    // deleted when they are removed, and any straggler reads as a bad key.
+    let person: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT k.person_id, p.status FROM tool_api_keys k \
+         JOIN people p ON p.id = k.person_id \
+         WHERE k.key_hash = $1 AND k.revoked_at IS NULL",
     )
     .bind(tool_key_hash(token))
     .fetch_optional(&state.pool)
     .await
     .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "database error"))?;
-    let person_id =
+    let (person_id, status) =
         person.ok_or_else(|| error_response(StatusCode::UNAUTHORIZED, "bad API key"))?;
+    match status.as_str() {
+        "removed" => return Err(error_response(StatusCode::UNAUTHORIZED, "bad API key")),
+        "suspended" => {
+            let message = auth::paused_message(&state.pool)
+                .await
+                .map_err(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "database error"))?;
+            return Err(error_response(StatusCode::FORBIDDEN, &message));
+        }
+        _ => {}
+    }
     resolve_account(state, person_id).await
 }
 

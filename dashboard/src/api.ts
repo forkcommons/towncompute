@@ -4,6 +4,8 @@ import type {
   ChatSummary,
   CreatedGuest,
   DailyMetric,
+  EmailSettings,
+  EmailTestResult,
   GuestRow,
   Me,
   MeSummary,
@@ -92,10 +94,15 @@ export const api = {
 
   staff: () => request<StaffMember[]>('/admin/staff'),
 
-  inviteStaff: (email: string, role: 'admin' | 'staff') =>
+  inviteStaff: (email: string, role: 'admin' | 'staff', emailInvite = false) =>
     request<StaffInvite>('/admin/staff', {
       method: 'POST',
-      body: JSON.stringify({ email, role }),
+      body: JSON.stringify({
+        email,
+        role,
+        email_invite: emailInvite,
+        invite_base: window.location.origin,
+      }),
     }),
 
   resetStaff: (id: string) =>
@@ -134,12 +141,84 @@ export const api = {
 
   chat: (id: string) => request<ChatDetail>(`/me/chats/${id}`),
 
-  people: () => request<Person[]>('/admin/people'),
+  people: (includeRemoved = false) =>
+    request<Person[]>(
+      `/admin/people${includeRemoved ? '?include_removed=true' : ''}`,
+    ),
 
-  inviteMember: (email: string, displayName?: string) =>
+  inviteMember: (
+    email: string,
+    displayName?: string,
+    emailInvite = false,
+  ) =>
     request<MemberInvite>('/admin/members/invite', {
       method: 'POST',
-      body: JSON.stringify({ email, display_name: displayName }),
+      body: JSON.stringify({
+        email,
+        display_name: displayName,
+        email_invite: emailInvite,
+        invite_base: window.location.origin,
+      }),
+    }),
+
+  emailMemberInvite: (token: string) =>
+    request<{ ok: boolean }>('/admin/members/invite/email', {
+      method: 'POST',
+      body: JSON.stringify({
+        token,
+        invite_base: window.location.origin,
+      }),
+    }),
+
+  suspendPerson: (id: string) =>
+    request<{ id: string; status: string }>(`/admin/people/${id}/suspend`, {
+      method: 'POST',
+    }),
+
+  restorePerson: (id: string) =>
+    request<{ id: string; status: string }>(`/admin/people/${id}/restore`, {
+      method: 'POST',
+    }),
+
+  removePerson: (id: string) =>
+    request<{ id: string; status: string }>(`/admin/people/${id}/remove`, {
+      method: 'POST',
+    }),
+
+  emailStatus: () => request<{ configured: boolean }>('/admin/email-status'),
+
+  emailSettings: () => request<EmailSettings>('/admin/email-settings'),
+
+  saveEmailSettings: (input: {
+    server: string
+    port: number
+    security: 'starttls' | 'tls' | 'none'
+    username?: string
+    password?: string
+    from_address: string
+    from_name?: string
+  }) =>
+    request<EmailSettings>('/admin/email-settings', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+
+  testEmail: (to: string) =>
+    request<EmailTestResult>('/admin/email-settings/test', {
+      method: 'POST',
+      body: JSON.stringify({ to }),
+    }),
+
+  forgotPassword: (email: string) =>
+    request<{ ok: boolean }>('/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email, invite_base: window.location.origin }),
+    }),
+
+  resetPassword: (token: string, password: string) =>
+    request<{ ok: boolean }>('/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ token, password }),
     }),
 
   createPerson: (displayName: string, email: string) =>

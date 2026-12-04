@@ -88,8 +88,10 @@ the chat.
 Your session lasts 8 hours. Use **Sign out** in the top-right corner when you
 finish, especially on a shared computer.
 
-If you forget your password, ask a staff member of your organization to send you
-a reset link. There is no "forgot password" email yet.
+If you forget your password, use **Forgot your password?** on the sign-in page.
+When email is set up, a one-time reset link arrives by email and works for one
+hour. When email is not set up, ask a staff member of your organization to reset
+your password.
 
 ## Chatting as a member
 
@@ -105,7 +107,9 @@ left. On a phone, the list is behind the **Chats** button.
 - Under each answer is a line saying where it came from, such as "Answered on:
   this organization's computers". Click that line to see the receipt number and
   the model name.
-- The top bar shows how much credit you have left this month.
+- If your organization sets a monthly allowance and enforces it, the top bar
+  shows how much credit you have left this month. Otherwise no balance is shown,
+  because a balance without an allowance would only be confusing.
 - If your organization keeps chat history, your chats are listed when you come
   back. If not, they last only while the browser tab is open.
 
@@ -114,8 +118,8 @@ If it says you are out of credit, ask a staff member.
 
 ## The dashboard screens
 
-The left sidebar has five screens for every staff member, plus **Staff** for
-admins. The top bar shows the organization name and your name.
+The left sidebar has five screens for every staff member, plus **Staff** and
+**Settings** for admins. The top bar shows the organization name and your name.
 
 ### Activity
 
@@ -136,47 +140,52 @@ there for audits and troubleshooting.
 If the table says "No chats yet", nobody has used the chat page since the hub
 started keeping records.
 
-### People & keys
+### People
 
-This screen lists everyone with an account. It is where you add members and make
-their chat keys.
+This screen lists everyone who can chat. It is where you add members, pause them
+and remove them.
 
 | Column | Meaning |
 | --- | --- |
-| Name | The person's display name. |
+| Name | The person's display name, with their role (Admin, Staff, Member or Guest). |
 | Email | The person's email. |
-| Role | Admin, Staff, Member or Guest. |
-| Key | "Key ready" means the person has an active chat key. "No key" means they do not. |
-| Key made | When the current key was made. |
-| Button | **Make key**, or **Make a new key** if one already exists. |
+| Status | **Active**, **Paused** or **Removed**. |
+| Last used | The last time they signed in or chatted. |
+| Actions | **Pause**, **Restore** or **Remove** for a member. |
 
 **To add a member:**
 
-1. Click **Add person**.
-2. Enter the member's name and email.
-3. Click **Add person**.
-
-The member appears in the list with "No key". Members do not see this dashboard;
-they use the chat page.
-
-**To invite a member to sign in:**
-
-1. Click **Invite a member**.
+1. Click **Add a member**.
 2. Enter the member's email (and a name if you like).
-3. Click **Make invite link**, then **Copy**.
-4. Send the link to the member in an email or message.
+3. Click **Make invite link**.
+4. Click **Copy** and send the link yourself, or click **Email it** when email is
+   set up.
 
 The link works once and lasts 7 days. The member chooses a name and a password,
-then lands on the chat page.
+then lands on the chat page. There is only one way to add someone; the old
+"Add person" and "Make key" buttons are gone.
 
-**To make a member's key:**
+**To pause a member** (stop them at once, even while they are chatting):
 
-1. Find the member in the list.
-2. Click **Make key**.
+1. Find the member, open **Actions** and click **Pause**.
+2. Their next request is refused, and their next sign-in shows "Your account is
+   paused." Every record is kept.
 
-The key is created and stored encrypted. The dashboard never shows the key, and
-you cannot copy it later. If a key is lost or must be replaced, click **Make a new
-key**; the old key stops working.
+**To restore a paused member:** open **Actions** and click **Restore**. They can
+chat again immediately.
+
+**To remove a member:**
+
+1. Open **Actions** and click **Remove**.
+2. Confirm that you want to remove them.
+
+They can no longer sign in and their tool keys stop working. Their chats and
+usage history are kept. Removed people are hidden from the list; tick **Show
+removed** to see them.
+
+**Advanced: keys for tools** (admins only) is a collapsed section at the bottom
+of the page. Use it only when someone needs a key for a tool such as the VS Code
+plugin. The key is shown once, stored encrypted, and never shown again.
 
 ### Guest invites
 
@@ -342,6 +351,29 @@ it, chooses a name and password, and joins.
 
 **To remove a staff member:** click **Remove** and confirm. They are signed out
 and cannot sign in again. You cannot remove yourself or the last admin.
+
+### Settings (admins only)
+
+The **Settings** screen has the organization-wide settings that staff enter.
+
+**Email** lets the service send invites and password reset links. Fill in:
+
+| Field | Meaning |
+| --- | --- |
+| Mail server | The address of the outgoing mail server, such as `smtp.example.org`. |
+| Port | Usually 587 for STARTTLS or 465 for TLS. |
+| Security | STARTTLS, TLS or None. Your mail provider's help page says which. |
+| User name | The account name from your mail provider, if it needs one. |
+| Password | The mail account password. It is stored encrypted and never shown again. Leave it blank to keep the saved one. |
+| From address | The address members see as the sender, such as `ai@example.org`. |
+| From name | Optional friendly name, such as your organization's name. |
+
+Click **Save email settings**. Type your own address under **Send a test email**
+and click **Send a test email** to check it works.
+
+Until email is set up, everything still works: invite and reset links are shown
+on screen so staff can copy them and send them another way. The dashboard says
+"Email is not set up. Copy the link and send it yourself."
 
 ## What members see
 

@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { api, streamError } from './api'
 import { useAuth } from './auth'
 import { ChatMarkdown } from './ChatMarkdown'
+import { showsBalance } from './format'
 import {
   readChatStream,
   receiptFromHeaders,
@@ -325,10 +326,11 @@ export function Chat() {
   const lastAssistant = [...messages]
     .reverse()
     .find((message) => message.role === 'assistant')
-  const balance =
-    summary && summary.account_id
-      ? `${(summary.balance_cents / 100).toFixed(2)} credits left this month`
-      : null
+  // A balance only means something when the organization enforces a cutoff
+  // and there is an allowance or top-up behind it. Otherwise show nothing.
+  const balance = showsBalance(summary)
+    ? `${(summary!.balance_cents / 100).toFixed(2)} credits left this month`
+    : null
 
   return (
     <div className="chat-app">

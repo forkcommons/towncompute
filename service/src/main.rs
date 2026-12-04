@@ -95,9 +95,9 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
     sqlx::query(
-        "TRUNCATE staff_invites, member_invites, member_credentials, sessions, \
-         staff_credentials, encrypted_keys, accounts, guest_ledger, guests, tool_api_keys, \
-         usage_receipts, allowance_log, credit_ledger, allowance_decisions, \
+        "TRUNCATE password_resets, staff_invites, member_invites, member_credentials, \
+         sessions, staff_credentials, encrypted_keys, accounts, guest_ledger, guests, \
+         tool_api_keys, usage_receipts, allowance_log, credit_ledger, allowance_decisions, \
          chat_messages, chats, overflow_providers, router_events, daily_metrics, people \
          RESTART IDENTITY CASCADE",
     )
@@ -109,7 +109,13 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "http://127.0.0.1:11435/v1".to_string());
     sqlx::query(
         "UPDATE org_settings SET org_name = 'TownCompute', keep_chat_history = true, \
-             chat_retention_days = NULL, lucid_base_url = $1, updated_at = now()",
+             chat_retention_days = NULL, local_only = false, \
+             monthly_allowance_cents = 0, mode = 'report_only', \
+             reminder_at_pct = 80, grace_days = 3, lucid_base_url = $1, \
+             smtp_host = NULL, smtp_port = NULL, smtp_security = NULL, \
+             smtp_username = NULL, smtp_password_ciphertext = NULL, \
+             smtp_password_nonce = NULL, smtp_from_address = NULL, \
+             smtp_from_name = NULL, updated_at = now()",
     )
     .bind(&lucid_url)
     .execute(&pool)

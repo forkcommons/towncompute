@@ -3,11 +3,12 @@ import { screenshot } from './helpers'
 
 const SCREENS = [
   { path: '/activity', name: 'activity', title: 'Activity' },
-  { path: '/people', name: 'people', title: 'People & keys' },
+  { path: '/people', name: 'people', title: 'People' },
   { path: '/guests', name: 'guests', title: 'Guest invites' },
   { path: '/allowance', name: 'allowance', title: 'Monthly allowance' },
   { path: '/providers', name: 'providers', title: 'Backup AI providers' },
   { path: '/staff', name: 'staff', title: 'Staff' },
+  { path: '/settings', name: 'settings', title: 'Settings' },
 ]
 
 test('screenshots: every screen at 1440 and 1024 wide', async ({ page, browser }) => {
