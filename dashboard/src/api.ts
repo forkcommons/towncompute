@@ -4,6 +4,9 @@ import type {
   ChatSummary,
   CreatedGuest,
   DailyMetric,
+  DownloadProgress,
+  MachinesResponse,
+  ModelsResponse,
   GuestRow,
   Me,
   MeSummary,
@@ -133,6 +136,25 @@ export const api = {
     request<ChatSummary>('/me/chats', { method: 'POST' }),
 
   chat: (id: string) => request<ChatDetail>(`/me/chats/${id}`),
+
+  machines: () => request<MachinesResponse>('/admin/machines'),
+
+  models: () => request<ModelsResponse>('/admin/models'),
+
+  setMemberModel: (model: string) =>
+    request<{ member_model: string }>('/admin/models/member-model', {
+      method: 'PUT',
+      body: JSON.stringify({ model }),
+    }),
+
+  downloadModel: (model: string) =>
+    request<{ state: string; model: string }>('/admin/models/download', {
+      method: 'POST',
+      body: JSON.stringify({ model }),
+    }),
+
+  downloadProgress: () =>
+    request<DownloadProgress>('/admin/models/download-progress'),
 
   people: () => request<Person[]>('/admin/people'),
 

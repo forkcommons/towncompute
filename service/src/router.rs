@@ -388,11 +388,25 @@ pub async fn chat(
         return Err(RouteFailure::NoProvider);
     }
 
+    let mut request = request;
+    // A request without a model uses the organization's member model, then the
+    // environment default.
+    let missing_model = request
+        .get("model")
+        .and_then(Value::as_str)
+        .map(|model| model.trim().is_empty())
+        .unwrap_or(true);
+    if missing_model {
+        if let Some(model) = crate::lucid_admin::member_model(&state.pool).await {
+            if let Some(object) = request.as_object_mut() {
+                object.insert("model".into(), json!(model));
+            }
+        }
+    }
     let request_model = request
         .get("model")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let mut request = request;
     let is_stream = request
         .get("stream")
         .and_then(Value::as_bool)

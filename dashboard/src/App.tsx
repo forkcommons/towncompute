@@ -13,6 +13,7 @@ import { useAuth } from './auth'
 import { Chat } from './Chat'
 import { GuestRedeem } from './GuestRedeem'
 import { Guests } from './Guests'
+import { Machines } from './Machines'
 import { MemberAcceptInvite } from './MemberAcceptInvite'
 import { People } from './People'
 import { Providers } from './Providers'
@@ -20,12 +21,13 @@ import { Setup } from './Setup'
 import { SignIn } from './SignIn'
 import { Staff } from './Staff'
 
-const NAV = [
+const NAV: { to: string; label: string; adminOnly?: boolean }[] = [
   { to: '/activity', label: 'Activity' },
   { to: '/people', label: 'People & keys' },
   { to: '/guests', label: 'Guest invites' },
   { to: '/allowance', label: 'Monthly allowance' },
   { to: '/providers', label: 'Backup AI providers' },
+  { to: '/machines', label: 'Your machines', adminOnly: true },
 ]
 
 function Layout() {
@@ -40,7 +42,7 @@ function Layout() {
         </div>
         <nav aria-label="Main">
           <NavLink to="/chat">Chat</NavLink>
-          {NAV.map((item) => (
+          {NAV.filter((item) => !item.adminOnly || admin).map((item) => (
             <NavLink key={item.to} to={item.to}>
               {item.label}
             </NavLink>
@@ -78,6 +80,12 @@ function Layout() {
       </div>
     </div>
   )
+}
+
+function MachinesOnly() {
+  const { me } = useAuth()
+  if (me?.staff_role !== 'admin') return <Navigate to="/activity" replace />
+  return <Machines />
 }
 
 function StaffOnly() {
@@ -173,6 +181,7 @@ export default function App() {
         <Route path="/guests" element={<Guests />} />
         <Route path="/allowance" element={<Allowance />} />
         <Route path="/providers" element={<Providers />} />
+        <Route path="/machines" element={<MachinesOnly />} />
         <Route path="/staff" element={<StaffOnly />} />
         <Route path="/signin" element={<Navigate to="/activity" replace />} />
         {/* Old addresses keep working. */}

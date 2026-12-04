@@ -1207,3 +1207,115 @@ td.actions .btn + .btn {
     scroll-behavior: auto !important;
   }
 }
+
+/* Your machines (R3a) */
+.notice {
+  border: 1px solid var(--color-border);
+  border-left-width: 6px;
+  border-radius: var(--radius);
+  padding: var(--space-4) var(--space-5);
+  background: var(--color-surface);
+}
+
+.notice p {
+  margin: var(--space-2) 0 0;
+}
+
+.notice-danger {
+  border-color: var(--color-danger);
+  background: var(--tone-danger-bg);
+  color: var(--tone-danger-text);
+}
+
+.machine-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--space-4);
+  margin: var(--space-4) 0 0;
+}
+
+.machine-facts dt {
+  color: var(--color-muted);
+  font-size: var(--text-sm);
+  margin-bottom: var(--space-1);
+}
+
+.machine-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.model-list {
+  list-style: none;
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.model-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-3);
+}
+
+.model-name {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.download-status {
+  margin-top: var(--space-4);
+}
+
+.download-status p {
+  margin: 0 0 var(--space-2);
+}
+
+.download-bar {
+  height: 0.75rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+}
+
+.download-bar span {
+  display: block;
+  height: 100%;
+  width: 40%;
+  background: var(--color-primary);
+  animation: download-slide 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes download-slide {
+  from {
+    transform: translateX(-20%);
+  }
+  to {
+    transform: translateX(170%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .download-bar span {
+    animation: none;
+    width: 100%;
+  }
+}
+
+@media (max-width: 520px) {
+  .notice {
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .card {
+    padding: var(--space-4);
+  }
+}

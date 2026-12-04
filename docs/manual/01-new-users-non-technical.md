@@ -343,6 +343,29 @@ it, chooses a name and password, and joins.
 **To remove a staff member:** click **Remove** and confirm. They are signed out
 and cannot sign in again. You cannot remove yourself or the last admin.
 
+### Your machines: see your AI computer and choose the AI model (admins only)
+
+This screen shows the computer that runs AI for your organization, starting
+with this one.
+
+- **This computer**: its name, graphics card, free memory and free disk space.
+  It also says **Busy** or **Idle** and how many people are waiting.
+- **AI models on this computer**: the models that are ready to use. The model
+  members currently use is marked **In use for members**. To change it, click
+  **Use for members** next to another model. The change applies to the next
+  question someone asks.
+- **Get another AI model**: models that fit this computer and are not here yet.
+  Click **Download** to get one. A bar shows that the download is running and
+  a note says when it has finished.
+- **Other computers in your circle**: how many other computers are connected.
+  Joining and inviting computers comes in a later step.
+
+The screen refreshes by itself every few seconds.
+
+If a red box says **The AI service on this computer is not answering**, restart
+this computer. If it still does not answer, restart the TownCompute service.
+Members cannot chat while it is down.
+
 ## What members see
 
 Members use the chat page, not this dashboard. In the current developer setup

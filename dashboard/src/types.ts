@@ -209,3 +209,47 @@ export interface StoredMessage {
 export interface ChatDetail extends ChatSummary {
   messages: StoredMessage[]
 }
+
+export interface ThisMachine {
+  name: string
+  os: string
+  gpu_name: string | null
+  gpu_backend: string | null
+  memory_total_bytes: number | null
+  memory_free_bytes: number | null
+  disk_free_bytes: number | null
+  busy: boolean
+  queued: number
+  max_slots: number
+  paused_reason: string | null
+}
+
+export interface MachinesResponse {
+  reachable: boolean
+  message?: string
+  this_machine?: ThisMachine
+  models_on_this_machine?: string[]
+  peers?: { count: number; authorized_count: number }
+}
+
+export interface AiModel {
+  id: string
+  name: string
+  size_bytes: number | null
+  on_device: boolean
+  fits_hardware: boolean
+  in_use_for_members: boolean
+}
+
+export interface ModelsResponse {
+  reachable: boolean
+  message?: string
+  member_model: string
+  models: AiModel[]
+}
+
+export interface DownloadProgress {
+  state: 'idle' | 'downloading' | 'done' | 'failed'
+  model?: string
+  message?: string
+}

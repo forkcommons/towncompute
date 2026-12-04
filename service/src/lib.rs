@@ -8,6 +8,7 @@ pub mod chats;
 pub mod crypto;
 pub mod guests;
 pub mod local_only;
+pub mod lucid_admin;
 pub mod members;
 pub mod metrics;
 pub mod overflow;
@@ -48,6 +49,8 @@ pub struct AppState {
     pub local_only_forced: bool,
     /// `TOWNCOMPUTE_DASHBOARD_DIR`: serve the built dashboard from here.
     pub dashboard_dir: Option<PathBuf>,
+    /// Staff control of the AI engine: token cache and download progress.
+    pub lucid_admin: lucid_admin::LucidAdmin,
 }
 
 /// Select a process-wide TLS crypto provider. Call once before serving TLS.
@@ -88,6 +91,17 @@ pub fn build_app(state: AppState) -> Router {
         .route(
             "/admin/org-settings",
             get(admin::get_org_settings).put(admin::put_org_settings),
+        )
+        .route("/admin/machines", get(lucid_admin::machines))
+        .route("/admin/models", get(lucid_admin::models))
+        .route(
+            "/admin/models/member-model",
+            axum::routing::put(lucid_admin::put_member_model),
+        )
+        .route("/admin/models/download", post(lucid_admin::download))
+        .route(
+            "/admin/models/download-progress",
+            get(lucid_admin::download_progress),
         )
         .route("/admin/allowance", get(admin::list_allowance))
         .route("/admin/guests", get(guests::list).post(guests::create))

@@ -226,11 +226,12 @@ pub async fn post_message(
     }
     let chat = load_chat(&state, session.id, chat_id).await?;
     let account_id = account_for(&state, session.id).await?;
-    let model = body
-        .model
-        .clone()
-        .filter(|model| !model.trim().is_empty())
-        .unwrap_or_else(|| state.default_model.clone());
+    let model = match body.model.clone().filter(|model| !model.trim().is_empty()) {
+        Some(model) => model,
+        None => crate::lucid_admin::member_model(&state.pool)
+            .await
+            .unwrap_or_else(|| state.default_model.clone()),
+    };
 
     if body.regenerate {
         sqlx::query(
