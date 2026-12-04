@@ -16,12 +16,13 @@ choose.
 
 Three things make it a utility rather than a website:
 
-1. **Each member gets a key.** The key is a secret code that lets that member
-   use the AI gateway. You make keys; members never see the dashboard.
+1. **Each member gets their own account.** You invite a member with a one-time
+   link; they choose a name and password. Members never see the dashboard.
 2. **Each account has a monthly allowance.** You decide how much AI spending a
    person may use each month. You can add credit on top.
-3. **Every chat leaves a record.** The dashboard shows what was asked, which
-   machine answered and what it cost.
+3. **Every chat leaves a record.** The dashboard shows when it happened, which
+   machine answered and what it cost. Staff screens do not show the text of a
+   member's chats.
 
 You can run TownCompute for a town, a library, a co-op, a nonprofit or any other
 organization. Nothing in the product assumes a town.
@@ -139,8 +140,9 @@ finish, especially on a shared computer.
 
 If you forget your password, use **Forgot your password?** on the sign-in page.
 When email is set up, a one-time reset link arrives by email and works for one
-hour. When email is not set up, ask a staff member of your organization to reset
-your password.
+hour. When email is not set up, there is no member password reset today: the dashboard
+has no button for it. Set up email before the pilot, or decide with staff what to
+do if someone forgets a password.
 
 ## Chatting as a member
 
@@ -167,12 +169,19 @@ If it says you are out of credit, ask a staff member.
 
 ## The dashboard screens
 
-The left sidebar has five screens for every staff member, plus **Staff** and
-**Settings** for admins. The top bar shows the organization name and your name.
+The left sidebar has **Chat** and six screens for every staff member: Activity,
+People, Guest invites, Monthly allowance, Backup AI providers and System status.
+Admins also see **Your machines**, **Staff** and **Settings**. The top bar shows
+the organization name and your name.
 
 ### Activity
 
-This screen lists recent chats. It shows the newest 50 across all accounts.
+The top of the screen shows **Daily totals** for the last 14 days: requests,
+tokens, spend, estimated energy, and the share answered by LUCID, peers and
+backup providers. A row is written each day after midnight.
+
+Below that is a list of recent chats. It shows the newest 50 across all
+accounts.
 
 | Column | Meaning |
 | --- | --- |
@@ -245,8 +254,9 @@ who needs to try the chat without becoming a member.
 | --- | --- |
 | Code starts with | The first characters of the code, so you can tell invites apart. |
 | Invited by | The staff member who made the invite. |
-| Expires | When the code stops working. The default is 7 days. |
-| Status | "Ready to use" or "Used". |
+| Guest | The guest's name, once they have redeemed the code. |
+| Status | **Waiting** (not redeemed yet), **Active until** a date, or **Expired**. |
+| Used | How much of the guest's credit has been spent. |
 
 **To make a guest invite:**
 
@@ -255,8 +265,9 @@ who needs to try the chat without becoming a member.
 3. Give the code to your guest.
 
 The guest opens the link (or types the code on the sign-in page), enters their
-name and email, and goes straight to the chat page. A guest gets up to 200
-credits for 60 days.
+name and email, and goes straight to the chat page. An invite code works for 30
+days. Once redeemed, a guest gets up to $2.00 (200 credits) for 60 days. Each
+staff member can make one guest invite every 30 days.
 
 ### Monthly allowance
 
@@ -340,7 +351,7 @@ order matters: the hub tries the first ready provider, then the next.
 **What the co-op costs:** TownCompute does not set or display the co-op's price.
 The co-op bills for the usage on its own terms. Ask the co-op for its current
 rate and how it bills your organization. The dashboard's cost figures come from
-the gateway and may lag behind the co-op's invoice.
+the service's own price list and may lag behind the co-op's invoice.
 
 **To add another provider type:**
 
@@ -501,29 +512,42 @@ entered again.
 
 ## What members see
 
-Members use the chat page, not this dashboard. In the current developer setup
-the chat page is LibreChat. A member opens the page, types a question and reads
-the answer.
+Members sign in on the same page as staff, but they land on the chat page, not
+this dashboard. A member opens your organization's web address, enters their
+email and password, and asks a question. Their name is shown, and they can open
+**New chat**, read earlier chats, and sign out.
 
-The member does not choose a model or see a key. The service quietly uses that
-member's key and allowance.
+The member does not choose a model or see a key. The service uses that member's
+account and allowance.
 
-**Not built yet:** members do not yet have their own sign-in to the chat page.
-Library-card sign-in and member accounts on the chat page are planned. Today the
-chat page is reached through the developer setup. Do not promise members a
-self-service sign-in until that ships.
+- **Invite link:** a one-time link, valid for 7 days. The member chooses a name
+  and password and goes straight to the chat.
+- **Guest code:** a one-time code for a visitor, who enters a name and email and
+  goes straight to the chat.
+- **Your chat page:** the page is part of the same TownCompute app as the
+  dashboard. The member does not see the dashboard screens.
+- **Where answers run:** under each answer is a line such as "Answered on: this
+  organization's computers". Clicking it shows the receipt number and model.
+- **History:** if the organization keeps chat history, earlier chats are listed
+  when the member returns. History is on by default today; there is no dashboard
+  switch for it yet.
+- **Help:** members use **Forgot your password?** on the sign-in page, or ask a
+  staff member. There is no "Report a problem" button yet.
+
+Library-card sign-in, member pages in Spanish and a privacy notice at first
+sign-in are planned, not built.
 
 ## Common questions
 
 **A member says the chat is not working. What do I check?**
-Open **People & keys** and confirm the person has "Key ready". Then open
+Open **People** and confirm the person is listed and **Active**. Then open
 **Monthly allowance** and check the person is not "Cut off". Then open
-**Activity**; if no new chats appear, the gateway or LUCID may be down. Ask your
-technical operator.
+**System status**; if the AI or database card is red, follow the advice there.
+If no new chats appear in **Activity**, ask your technical operator.
 
-**Can I see a member's key?**
-No. Keys are stored encrypted and are never shown in the dashboard. Make a new
-key if the old one must be replaced.
+**Can I see a member's password?**
+No. Passwords are stored as one-way hashes. Send a reset link instead; the
+member chooses a new password.
 
 **Does the monthly allowance carry over?**
 No. The monthly allowance resets each period. Credit you add with **Add credit**
@@ -539,12 +563,15 @@ Only an admin can change the organization settings. Any staff member can add
 credit to one account.
 
 **Do guest invites work?**
-You can create and list them, but redeeming a code is not built yet.
+Yes. A staff member makes a code, and the guest redeems it on the sign-in page.
+Each staff member can make one invite every 30 days. The code works for 30 days.
+After redeeming it, the guest gets up to $2.00 (200 credits) for 60 days.
 
 **Is there an installer?**
 Yes, for Windows: one `TownCompute-Setup.exe` installs the database, the service
-and LUCID. macOS and Linux installers are not built yet, so those use the
-developer setup in the [technical guide](02-new-users-technical.md).
+and LUCID. It is built from this repository but is not signed or published yet.
+macOS and Linux installers are not built, so those use the developer setup in the
+[technical guide](02-new-users-technical.md).
 
 ## Glossary
 
@@ -553,9 +580,12 @@ developer setup in the [technical guide](02-new-users-technical.md).
 - **Backup provider**: an AI service used when LUCID cannot answer.
 - **Credit**: extra money added to one account, on top of the allowance.
 - **Cutoff**: the point where an account has no balance and no grace left.
-- **Gateway**: LiteLLM, the part that holds keys and routes chats.
+- **Router**: part of the TownCompute service; it sends each chat to LUCID first
+  and to a backup provider only when needed.
 - **Grace period**: extra days of service after the balance reaches zero.
-- **Key**: a secret code that lets one member use the gateway.
+- **Tool key**: an optional secret code (`tc_`…) that lets one app, such as the
+  VS Code plugin, use a person's account. Members sign in with a password and do
+  not need one.
 - **LUCID**: the local AI software that answers chats on your machines.
 - **Member**: a person who uses the chat page.
 - **Receipt**: a record from LUCID saying which machine produced an answer.

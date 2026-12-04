@@ -1,0 +1,81 @@
+# TownCompute member quick-start
+
+Print this page. Keep it with your invite.
+
+## Open the link
+
+Your organization sends you a link or a guest code.
+
+- **Invite link:** open it. Choose your name and a password (at least 8
+  characters, typed twice). Click **Create my account**. The link works once and
+  lasts 7 days.
+- **Guest code:** open your organization's web address, click **I have a guest
+  code**, type the code and click **Continue**. Enter your name and email.
+
+After that, sign in at the same web address with your email and password.
+
+Forgot your password? Click **Forgot your password?** on the sign-in page. If
+email is set up, a reset link arrives by email and works for one hour. If email
+is not set up, ask a staff member; the dashboard has no reset button for members
+yet.
+
+## Ask a question
+
+1. Type in the box at the bottom of the page.
+2. Press **Enter** to send, or **Shift+Enter** for a new line.
+3. Read the answer as it arrives. Click **Stop** to stop a long answer.
+4. Click **New chat** to start something else. Your earlier chats are on the left;
+   on a phone, they are behind **Chats**.
+
+Use **Sign out** in the top-right corner when you finish, especially on a shared
+computer. Your session lasts 8 hours.
+
+## The line under each answer
+
+Under every answer is a short line, such as:
+
+> Answered on: this organization's computers
+
+Click it to see the receipt number and the model name. If the answer came from
+another computer in your organization's circle, the line says so and notes that
+the receipt was verified. If it came from a backup AI provider, the line names
+the provider.
+
+The line tells you where the answer ran. It does not mean the answer is correct.
+
+## AI answers can be wrong
+
+TownCompute uses AI. AI makes things up, gets facts wrong, and can be out of
+date. Check important answers against another source. Do not use it as the only
+source for legal, medical, money or safety decisions.
+
+## Do not paste secrets
+
+Do not type or paste:
+
+- passwords or passkeys;
+- bank or card numbers;
+- Social Security or other government ID numbers;
+- private medical details you would not want stored;
+- anything you are not allowed to share.
+
+Your question and the answer are saved on your organization's computer so you
+can come back to them. Staff screens show counts and cost, not the text of your
+chats. Your organization decides how long chats are kept and who can open the
+database; ask them if you are not sure.
+
+## If something goes wrong
+
+- **The page says the AI is busy or not reachable:** wait a minute and try again.
+- **The page says you are out of credit:** ask a staff member.
+- **You cannot sign in:** use **Forgot your password?**, or ask a staff member.
+- **Something looks wrong or unsafe:** tell ______________________________
+  at ______________________________.
+
+## Who to ask for help
+
+Name: ______________________________
+
+Phone or email: ______________________________
+
+Hours: ______________________________
