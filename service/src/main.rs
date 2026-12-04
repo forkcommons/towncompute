@@ -133,7 +133,7 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
          sessions, staff_credentials, encrypted_keys, accounts, guest_ledger, guests, \
          tool_api_keys, usage_receipts, allowance_log, credit_ledger, allowance_decisions, \
          chat_messages, chats, overflow_providers, router_events, daily_metrics, people, \
-         backups, alert_events \
+         backups, alert_events, problem_reports \
          RESTART IDENTITY CASCADE",
     )
     .execute(&pool)
@@ -157,7 +157,7 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
              backup_folder = NULL, backup_keep_days = 14, \
              backup_daily_time = '02:30', backup_enabled = true, \
              email_last_ok_at = NULL, email_last_error = NULL, \
-             email_last_error_at = NULL, \
+             email_last_error_at = NULL, reports_email_at = NULL, \
              updated_at = now()",
     )
     .bind(&lucid_url)

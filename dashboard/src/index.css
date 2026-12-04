@@ -818,6 +818,63 @@ td.actions .btn + .btn {
   font-size: var(--text-xs);
 }
 
+.sidebar .report-problem-link {
+  display: block;
+  margin-top: var(--space-2);
+  color: var(--color-sidebar-link);
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.chat-footer .report-problem-link {
+  font-size: inherit;
+}
+
+.sidebar nav a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.nav-badge {
+  min-width: 1.35rem;
+  padding: 0 0.4rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: #fff;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  text-align: center;
+}
+
+.report-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.report-form > label {
+  font-weight: 600;
+}
+
+.report-form .checkbox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: 400;
+}
+
+.report-thanks {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.report-message {
+  min-width: 16rem;
+  overflow-wrap: anywhere;
+}
+
 .chat-app {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
@@ -880,6 +937,11 @@ td.actions .btn + .btn {
 .chat-list-item.active {
   background: var(--color-sidebar-active);
   color: #fff;
+}
+
+/* The empty-list hint sits on the dark sidebar (11.8:1 with this token). */
+.chat-list-hint {
+  color: var(--color-sidebar-link);
 }
 
 .chat-source {

@@ -799,13 +799,6 @@ async fn check_restores_into_a_throwaway_database_and_drops_it() {
     assert_eq!(row["ok"], true);
     let id = row["id"].as_str().expect("id");
 
-    let before: Vec<String> = sqlx::query_scalar(
-        "SELECT datname FROM pg_database WHERE datname LIKE 'towncompute_restore_check_%'",
-    )
-    .fetch_all(&pool)
-    .await
-    .expect("list restore-check databases");
-
     let (status, result) = send_json(
         env,
         Method::POST,
@@ -824,19 +817,28 @@ async fn check_restores_into_a_throwaway_database_and_drops_it() {
     assert!(result["message"]
         .as_str()
         .unwrap_or_default()
-        .contains("This backup works: 1 people"));
+        .contains("This backup works: 1 person, 0 chats"));
 
-    let after: Vec<String> = sqlx::query_scalar(
-        "SELECT datname FROM pg_database WHERE datname LIKE 'towncompute_restore_check_%'",
-    )
-    .fetch_all(&pool)
-    .await
-    .expect("list restore-check databases");
-    let mut before = before;
-    let mut after = after;
-    before.sort();
-    after.sort();
-    assert_eq!(before, after, "the restore-check database was dropped");
+    // Only the database this check created matters. Another test run may make
+    // its own restore-check database at the same time; looking at all of them
+    // made this test fail.
+    let created = result["check_database"]
+        .as_str()
+        .expect("the check reports the database it created");
+    assert!(
+        created.starts_with("towncompute_restore_check_"),
+        "unexpected name {created}"
+    );
+    let still_there: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM pg_database WHERE datname = $1")
+            .bind(created)
+            .fetch_optional(&pool)
+            .await
+            .expect("look for the restore-check database");
+    assert!(
+        still_there.is_none(),
+        "the restore-check database was dropped"
+    );
 }
 
 #[tokio::test]

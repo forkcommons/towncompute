@@ -43,7 +43,6 @@ choose these answers for you.
 
 Do not promise these during a pilot:
 
-- A "Report a problem" button.
 - macOS and Linux installers.
 - Automatic HTTPS certificates (ACME).
 - Two-factor sign-in.

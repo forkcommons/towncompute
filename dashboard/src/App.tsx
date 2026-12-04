@@ -19,6 +19,8 @@ import { Machines } from './Machines'
 import { MemberAcceptInvite } from './MemberAcceptInvite'
 import { People } from './People'
 import { Providers } from './Providers'
+import { ReportProblem } from './ReportProblem'
+import { Reports } from './Reports'
 import { ResetPassword } from './ResetPassword'
 import { Settings } from './Settings'
 import { Setup } from './Setup'
@@ -37,6 +39,7 @@ const NAV: { to: string; label: string; adminOnly?: boolean }[] = [
   { to: '/providers', label: 'Backup AI providers' },
   { to: '/machines', label: 'Your machines', adminOnly: true },
   { to: '/status', label: 'System status' },
+  { to: '/reports', label: 'Problem reports' },
 ]
 
 /** A thin amber or red bar on every staff page when something is not ok. */
@@ -58,6 +61,28 @@ function HealthBar() {
   )
 }
 
+/** The "Problem reports" nav link with the number still open. */
+function ReportsNavLink() {
+  const load = useCallback(() => api.openReportCount(), [])
+  const { data, reload } = useApiData(load)
+  useEffect(() => {
+    const changed = () => reload()
+    window.addEventListener('reports-changed', changed)
+    return () => window.removeEventListener('reports-changed', changed)
+  }, [reload])
+  const open = data?.open ?? 0
+  return (
+    <NavLink to="/reports">
+      Problem reports
+      {open > 0 ? (
+        <span className="nav-badge" aria-label={`${open} open`}>
+          {open}
+        </span>
+      ) : null}
+    </NavLink>
+  )
+}
+
 function Layout() {
   const { me, setup, signOut } = useAuth()
   const admin = me?.staff_role === 'admin'
@@ -70,11 +95,15 @@ function Layout() {
         </div>
         <nav aria-label="Main">
           <NavLink to="/chat">Chat</NavLink>
-          {NAV.filter((item) => !item.adminOnly || admin).map((item) => (
-            <NavLink key={item.to} to={item.to}>
-              {item.label}
-            </NavLink>
-          ))}
+          {NAV.filter((item) => !item.adminOnly || admin).map((item) =>
+            item.to === '/reports' ? (
+              <ReportsNavLink key={item.to} />
+            ) : (
+              <NavLink key={item.to} to={item.to}>
+                {item.label}
+              </NavLink>
+            ),
+          )}
           {admin ? <NavLink to="/staff">Staff</NavLink> : null}
           {admin ? <NavLink to="/settings">Settings</NavLink> : null}
         </nav>
@@ -87,6 +116,7 @@ function Layout() {
           >
             Source code
           </a>
+          <ReportProblem />
         </div>
       </aside>
       <div className="content">
@@ -258,6 +288,7 @@ export default function App() {
         <Route path="/providers" element={<Providers />} />
         <Route path="/machines" element={<MachinesOnly />} />
         <Route path="/status" element={<Status />} />
+        <Route path="/reports" element={<Reports />} />
         <Route path="/staff" element={<StaffOnly />} />
         <Route path="/settings" element={<SettingsOnly />} />
         <Route path="/signin" element={<Navigate to="/activity" replace />} />

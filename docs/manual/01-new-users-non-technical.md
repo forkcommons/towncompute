@@ -182,6 +182,12 @@ left. On a phone, the list is behind the **Chats** button.
   because a balance without an allowance would only be confusing.
 - If your organization keeps chat history, your chats are listed when you come
   back. If not, they last only while the browser tab is open.
+- **Report a problem** at the bottom of the page opens a small box. Say what
+  went wrong, tick "You may contact me about this" if a staff member may get in
+  touch, and click **Send**. Staff see it on the Problem reports screen. The
+  report carries the page you were on, the TownCompute version and your browser
+  name; it does not carry your chat messages. You can send at most ten reports
+  in an hour.
 
 The footer of the chat page has a **Privacy and terms** link that shows the
 notice again at any time.
@@ -191,10 +197,10 @@ If it says you are out of credit, ask a staff member.
 
 ## The dashboard screens
 
-The left sidebar has **Chat** and six screens for every staff member: Activity,
-People, Guest invites, Monthly allowance, Backup AI providers and System status.
-Admins also see **Your machines**, **Staff** and **Settings**. The top bar shows
-the organization name and your name.
+The left sidebar has **Chat** and seven screens for every staff member: Activity,
+People, Guest invites, Monthly allowance, Backup AI providers, System status and
+Problem reports. Admins also see **Your machines**, **Staff** and **Settings**.
+The top bar shows the organization name and your name.
 
 ### Activity
 
@@ -500,6 +506,27 @@ staff page. Click it to open System status. Staff admins also get an email when
 a part breaks and another when it is fixed. While a part stays bad, the email
 is repeated at most every six hours. If email is not set up, the change is
 still listed under Recent alerts.
+
+### Problem reports
+
+Every signed-in person can click **Report a problem**: at the bottom of the
+member chat page, and at the foot of the staff sidebar. They write what went
+wrong in their own words. The service adds the page, the TownCompute version and
+the browser's user agent; it never adds chat messages. One person may send at
+most ten reports in an hour.
+
+The **Problem reports** screen lists every report, newest first, with when it
+arrived, who sent it, their role, the page, the message and whether they said
+staff may contact them. The number of open reports shows beside the link in the
+sidebar.
+
+Click **Mark done** on a report you have dealt with. A report disappears from
+the open count but stays in the list, marked **Done**.
+
+If email is set up in Settings, staff admins get one email summarizing new
+reports. It is sent at most once every 15 minutes, so reports arriving close
+together travel in one message. If email is not set up, every report still
+appears on this screen.
 
 ### Settings (admins only)
 

@@ -548,6 +548,17 @@ pub struct CheckResult {
     pub people: i64,
     pub chats: i64,
     pub usage: i64,
+    /// The throwaway database the check created. Tests use it to confirm that
+    /// exactly that database was dropped, without looking at other runs.
+    pub check_database: String,
+}
+
+/// "1 person", "3 people": the count with the right word.
+pub fn plural(count: i64, singular: &str, plural_form: &str) -> String {
+    format!(
+        "{count} {}",
+        if count == 1 { singular } else { plural_form }
+    )
 }
 
 fn safe_identifier(name: &str) -> bool {
@@ -693,10 +704,15 @@ pub async fn check_backup(state: &AppState, id: Uuid) -> Result<CheckResult, App
     })?;
     Ok(CheckResult {
         ok: true,
-        message: format!("This backup works: {people} people, {chats} chats"),
+        message: format!(
+            "This backup works: {}, {}",
+            plural(people, "person", "people"),
+            plural(chats, "chat", "chats")
+        ),
         people,
         chats,
         usage,
+        check_database: name,
     })
 }
 
@@ -834,6 +850,15 @@ mod tests {
         let message = short_error(output, Some("s3cret"));
         assert!(!message.contains("s3cret"), "got {message}");
         assert!(message.contains("***"));
+    }
+
+    #[test]
+    fn plural_says_one_person_and_many_people() {
+        assert_eq!(plural(0, "person", "people"), "0 people");
+        assert_eq!(plural(1, "person", "people"), "1 person");
+        assert_eq!(plural(2, "person", "people"), "2 people");
+        assert_eq!(plural(1, "chat", "chats"), "1 chat");
+        assert_eq!(plural(5, "chat", "chats"), "5 chats");
     }
 
     #[test]

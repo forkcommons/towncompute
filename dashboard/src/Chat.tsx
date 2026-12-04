@@ -5,6 +5,7 @@ import { api, streamError } from './api'
 import { useAuth } from './auth'
 import { ChatMarkdown } from './ChatMarkdown'
 import { showsBalance } from './format'
+import { ReportProblem } from './ReportProblem'
 import { LanguageSwitch, serviceError, useT } from './i18n'
 import {
   readChatStream,
@@ -360,7 +361,7 @@ export function Chat() {
         </button>
         <nav className="chat-list" aria-label={t('chat.chatList')}>
           {chats.length === 0 ? (
-            <p className="muted small">{t('chat.chatsHint')}</p>
+            <p className="chat-list-hint small">{t('chat.chatsHint')}</p>
           ) : (
             chats.map((chat) => (
               <button
@@ -524,6 +525,8 @@ export function Chat() {
           ) : null}
           {' · '}
           <LanguageSwitch />
+          {' · '}
+          <ReportProblem />
         </footer>
       </div>
     </div>

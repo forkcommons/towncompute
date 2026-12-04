@@ -369,6 +369,29 @@ export interface BackupCheckResult {
   people: number
   chats: number
   usage: number
+  check_database?: string
+}
+
+/** One "Report a problem" message from a member, guest or staff member. */
+export interface ProblemReport {
+  id: string
+  person_id: string | null
+  display_name: string | null
+  role: string
+  page: string
+  message: string
+  contact_ok: boolean
+  app_version: string | null
+  user_agent: string | null
+  created_at: string
+  status: 'open' | 'done'
+  done_at: string | null
+  done_by: string | null
+}
+
+export interface ProblemReports {
+  open: number
+  reports: ProblemReport[]
 }
 
 /** `GET /admin/setup`: saved wizard progress and this computer's suggestions. */

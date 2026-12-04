@@ -47,7 +47,7 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Windows installer | Built; not signed or published yet |
 | macOS and Linux installers | Not built |
 | Privacy notice at first sign-in (staff edit the text), Spanish member pages, pending-invite list on People | Works |
-| "Report a problem" | Coming |
+| "Report a problem" for members and staff, with a Problem reports page | Works |
 | Automatic HTTPS certificates (ACME), two-factor sign-in, staff audit log, library-card sign-in, updates from the dashboard | Not built |
 
 Today's setup is a **developer setup**. You start Postgres, LUCID, the service

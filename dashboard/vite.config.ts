@@ -24,6 +24,8 @@ const proxy = {
   '/v1': proxyTarget,
   // The chat page's profile, balance and chat-history routes.
   '/me': proxyTarget,
+  // "Report a problem" from the member chat page and staff sidebar.
+  '/feedback': proxyTarget,
   // Only the redeem API call goes to the service. `/guest/<code>` is the
   // public page and is served by the SPA fallback like any other route.
   '/guest/redeem': proxyTarget,
