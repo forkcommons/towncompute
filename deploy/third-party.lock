@@ -17,17 +17,17 @@ llama_build = "b12651"
 [[archive]]
 system = "windows-x64"
 file = "towncompute-deps-deps-b30b2d0-llama-b12651-windows-x64.zip"
-sha256 = "PENDING_RELEASE"
-size_bytes = 0
+sha256 = "6c1e600e39ef640de717160b81826eac7062020cee48f1fadb4a4f58a335ff6f"
+size_bytes = 49676119
 
 [[archive]]
 system = "linux-x64"
 file = "towncompute-deps-deps-b30b2d0-llama-b12651-linux-x64.tar.gz"
-sha256 = "PENDING_RELEASE"
-size_bytes = 0
+sha256 = "2c3a12287ac38a57a4699a14298da8ad6ce92c8287000f59202214ff3f6c6cd4"
+size_bytes = 93650388
 
 [[archive]]
 system = "macos-arm64"
 file = "towncompute-deps-deps-b30b2d0-llama-b12651-macos-arm64.tar.gz"
-sha256 = "PENDING_RELEASE"
-size_bytes = 0
+sha256 = "57fdf1e09ce8d27c5cff3958c10b4e6b15012cdc6d174a6f777b90f96e268ae9"
+size_bytes = 39446566
