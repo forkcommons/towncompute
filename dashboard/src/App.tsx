@@ -29,6 +29,7 @@ import { SignIn } from './SignIn'
 import { Staff } from './Staff'
 import { Status } from './Status'
 import { useApiData } from './useApiData'
+import { Welcome } from './Welcome'
 
 const NAV: { to: string; label: string; adminOnly?: boolean }[] = [
   { to: '/activity', label: 'Activity' },
@@ -250,9 +251,20 @@ export default function App() {
     return <Navigate to="/signin" replace />
   }
 
-  // Members and guests only ever see the chat page. There is no dashboard
-  // route for them, and an old bookmark cannot open one.
+  // Members and guests only ever see the chat page and the welcome page.
+  // Until they accept the current notice, every page leads to the welcome
+  // page. There is no dashboard route for them.
   if (me.role !== 'staff') {
+    if (location.pathname === '/welcome') {
+      return (
+        <Routes>
+          <Route path="/welcome" element={<Welcome />} />
+        </Routes>
+      )
+    }
+    if (me.notice_required) {
+      return <Navigate to="/welcome" replace />
+    }
     if (location.pathname === '/chat') {
       return (
         <Routes>

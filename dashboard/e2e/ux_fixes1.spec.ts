@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { acceptNotice } from './helpers'
 
 const SCREENSHOT_DIR = 'C:/dev/phase-logs/ux3'
 
@@ -48,7 +49,7 @@ test('people: admins read as Admin and a member can be added and given a tool ke
   await joining.locator('#member-invite-password').fill('rita-password-123')
   await joining.locator('#member-invite-confirm').fill('rita-password-123')
   await joining.getByRole('button', { name: 'Create my account' }).click()
-  await expect(joining).toHaveURL(/\/chat$/)
+  await acceptNotice(joining)
   await context.close()
   await page.reload()
 

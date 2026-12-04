@@ -310,6 +310,13 @@ mod allowance {
         .fetch_one(pool)
         .await
         .expect("insert member");
+        sqlx::query(
+            "UPDATE people SET notice_accepted_version =                  (SELECT member_notice_version FROM org_settings WHERE id),                  notice_accepted_at = now() WHERE id = $1",
+        )
+        .bind(id)
+        .execute(pool)
+        .await
+        .expect("accept notice");
         (id, email)
     }
 

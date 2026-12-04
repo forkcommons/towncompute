@@ -2,12 +2,121 @@ import { useCallback, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from './api'
+import { ChatMarkdown } from './ChatMarkdown'
 import { bytes, when } from './format'
 import { PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
-import type { BackupRow, BackupSettings, EmailSettings } from './types'
+import type { AdminNotice, BackupRow, BackupSettings, EmailSettings } from './types'
 
 type Security = EmailSettings['security']
+
+/** The notice every member and guest accepts at first sign-in. */
+function NoticeSection({ initial }: { initial: AdminNotice }) {
+  const [en, setEn] = useState(initial.en)
+  const [es, setEs] = useState(initial.es)
+  const [version, setVersion] = useState(initial.version)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    setNote(null)
+    try {
+      const saved = await api.saveNotice(en, es)
+      setEn(saved.en)
+      setEs(saved.es)
+      setVersion(saved.version)
+      setNote(
+        'Saved. Members will be asked to accept the new version at their next sign-in.',
+      )
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'The notice could not be saved',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="card stack" aria-labelledby="notice-heading">
+      <div>
+        <h2 id="notice-heading">Notice for members</h2>
+        <p className="muted small">
+          Every member and guest reads this before their first chat and must
+          agree. Save a new version and everyone is asked again at their next
+          sign-in. This is a template: have your organization&apos;s lawyer or
+          records officer review this text. Saving does not give legal advice.
+        </p>
+        <p className="muted small">Version {version}.</p>
+      </div>
+      <form className="stack" id="notice-form" onSubmit={(event) => void save(event)}>
+        <div className="field">
+          <label htmlFor="notice-en">English</label>
+          <textarea
+            id="notice-en"
+            rows={14}
+            value={en}
+            onChange={(event) => setEn(event.target.value)}
+          />
+          <span className="field-help">Preview</span>
+          <div className="notice-preview" data-testid="notice-preview-en">
+            <ChatMarkdown content={en} />
+          </div>
+        </div>
+        <div className="field">
+          <label htmlFor="notice-es">Español</label>
+          <textarea
+            id="notice-es"
+            rows={14}
+            value={es}
+            onChange={(event) => setEs(event.target.value)}
+          />
+          <span className="field-help">Vista previa / Preview</span>
+          <div className="notice-preview" data-testid="notice-preview-es">
+            <ChatMarkdown content={es} />
+          </div>
+        </div>
+        {error ? <p className="form-error">{error}</p> : null}
+        {note ? (
+          <p className="small" role="status">
+            {note}
+          </p>
+        ) : null}
+        <div className="btn-row">
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={busy || !en.trim() || !es.trim()}
+          >
+            {busy ? 'Saving…' : 'Save the notice'}
+          </button>
+        </div>
+      </form>
+    </section>
+  )
+}
+
+function NoticeLoader() {
+  const load = useCallback(() => api.adminNotice(), [])
+  const { data, error, loading } = useApiData(load)
+  if (!data) {
+    return (
+      <section className="card stack" aria-labelledby="notice-heading">
+        <h2 id="notice-heading">Notice for members</h2>
+        {error ? <p className="error-text">{error}</p> : null}
+        {loading ? <p className="muted">Loading…</p> : null}
+      </section>
+    )
+  }
+  return <NoticeSection initial={data} />
+}
 
 function EmailSection({ initial }: { initial: EmailSettings }) {
   const [server, setServer] = useState(initial.server ?? '')
@@ -521,6 +630,7 @@ export function Settings() {
       {error ? <p className="error-text">{error}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
       {data ? <EmailSection initial={data} /> : null}
+      <NoticeLoader />
       <BackupsSection />
     </section>
   )

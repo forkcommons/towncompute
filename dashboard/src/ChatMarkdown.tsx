@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import type { ComponentPropsWithoutRef } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { useT } from './i18n'
 
 /**
  * A fenced code block with a copy button.
@@ -11,6 +12,7 @@ import remarkGfm from 'remark-gfm'
  * chat page should show.
  */
 function CodeBlock({ children }: ComponentPropsWithoutRef<'pre'>) {
+  const { t } = useT()
   const ref = useRef<HTMLPreElement>(null)
   const [copied, setCopied] = useState(false)
 
@@ -31,9 +33,9 @@ function CodeBlock({ children }: ComponentPropsWithoutRef<'pre'>) {
         type="button"
         className="btn btn-secondary btn-sm code-copy"
         onClick={() => void copy()}
-        aria-label={copied ? 'Code copied' : 'Copy code'}
+        aria-label={copied ? t('code.copiedAria') : t('code.copyAria')}
       >
-        {copied ? 'Copied' : 'Copy'}
+        {copied ? t('code.copied') : t('code.copy')}
       </button>
       <pre ref={ref}>{children}</pre>
     </div>

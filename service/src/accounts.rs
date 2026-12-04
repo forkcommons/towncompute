@@ -28,6 +28,8 @@ pub struct MeResponse {
     pub email: Option<String>,
     pub role: String,
     pub staff_role: Option<String>,
+    /// True for a member or guest who has not accepted the current notice yet.
+    pub notice_required: bool,
 }
 
 impl MeResponse {
@@ -39,12 +41,14 @@ impl MeResponse {
         .fetch_optional(pool)
         .await?;
         let (display_name, email, role, staff_role) = row.ok_or(AppError::PersonNotFound)?;
+        let notice_required = crate::notice::required(pool, person_id, &role).await?;
         Ok(Self {
             id: person_id,
             display_name,
             email,
             role,
             staff_role,
+            notice_required,
         })
     }
 }

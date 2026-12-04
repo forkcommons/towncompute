@@ -39,7 +39,8 @@ openssl rand -base64 32
 | TownCompute over HTTPS | whatever `BIND_ADDR` says, e.g. `0.0.0.0:8443` |
 | Dashboard dev server | `127.0.0.1:5173` |
 
-Everything binds to localhost by default. To reach members on the network, set
+In the dev setup everything binds to localhost by default. The Windows installer
+listens on `0.0.0.0:8090`. To reach members on the network in a dev setup, set
 `BIND_ADDR` and the TLS variables below.
 
 ## Configuration
@@ -214,8 +215,8 @@ Prices and optional monthly provider budgets are set in the dashboard.
 ### 3. Member and staff sign-in
 
 Staff use the first-run setup page, then invite staff from **Staff**. Staff can
-invite a member from **People & keys**; the invite link is valid for 7 days and
-the member sets a password on it. Guests redeem a guest invite and are signed in
+invite a member from **People**; the invite link is valid for 7 days and the
+member sets a password on it. Guests redeem a guest invite and are signed in
 with a 200-credit, 60-day window.
 
 ### 4. LUCID
@@ -295,9 +296,10 @@ The built files can be served by the service with `TOWNCOMPUTE_DASHBOARD_DIR`
 ```
 
 The start script is idempotent: a port already listening is left alone. It
-records PIDs under `<hub root>
-un`. The stop script also stops LUCID's child
-`llama-server`, which otherwise keeps the port bound.
+records PIDs under `<hub root>\run`. It also still starts the old LiteLLM gateway
+on `127.0.0.1:4100`; the service no longer uses it, so it can be ignored or
+removed from the script. The stop script also stops LUCID's child `llama-server`,
+which otherwise keeps the port bound.
 
 ## How a request flows
 
@@ -393,7 +395,8 @@ the backup provider's label.
 
 The dashboard makes a nightly backup, checks that a backup restores, and can
 make one on demand. All three need `pg_dump` and `pg_restore` from the same
-PostgreSQL major version as the server (18 at the time of writing). Set
+PostgreSQL major version as the server (18 in the dev setup, 17 in the Windows
+installer). Set
 `TOWNCOMPUTE_PG_BIN_DIR` to the folder that holds them; the installer will set
 it. Without it the service looks on `PATH`.
 
@@ -502,7 +505,7 @@ you investigate.
 ### A member cannot chat
 
 The member is not signed in, or the account has no `tc_` key for a tool. Check
-that the session cookie is present and that People & keys shows the person and
+that the session cookie is present and that **People** shows the person and
 their account.
 
 ### Chats work locally but no receipts show a verified value
@@ -527,7 +530,7 @@ The code default is `127.0.0.1:8080`; the dashboard dev proxy expects 8090. Set
 - **Session tokens** are 32 random bytes. Only their SHA-256 hash is stored. The
   cookie is `tc_session`, `HttpOnly`, `SameSite=Strict`, `Path=/`, valid for 8
   hours. It is `Secure` automatically when TLS is configured.
-- **Per-person chat keys** are `tc_` + 32 random bytes; only the SHA-256 hash is
+- **Per-person tool keys** are `tc_` + 32 random bytes; only the SHA-256 hash is
   stored. **Provider keys** are encrypted with AES-256-GCM and a 12-byte nonce
   using `TOWNCOMPUTE_KEY_ENC_KEY`; provider rows keep only the last four
   characters in clear text.
@@ -556,10 +559,14 @@ and depended-on third-party parts and their licenses.
 
 ## What is not built yet
 
-- Guest invite redemption. Codes can be created and listed only.
-- A local-only install that forces `X-Lucid-Local-Only` and disables overflow.
 - macOS and Linux installers (the Windows installer is built by
   `deploy\windows\build.ps1`).
-- A member sign-in path for the chat page (for example, library cards).
-- Daily metrics and energy estimates in this branch. The step-10 work is not
-  merged here.
+- Automatic HTTPS certificates (ACME).
+- A "Report a problem" button.
+- Two-factor sign-in and a staff lockout or audit log.
+- Library-card sign-in for the chat page.
+- Updating TownCompute from inside the dashboard.
+- Dashboard screens or supported API calls for chat history retention, records
+  export or per-person deletion. The columns exist in `org_settings`, but no
+  dashboard screen sets them. See the
+  [records worksheet](../pilot/records-worksheet.md).

@@ -16,12 +16,15 @@ No. A town, library, co-op, nonprofit or any other organization can run it. The
 product uses the word "organization" and calls non-staff people "members".
 
 **Is it finished?**
-No. Steps 1 to 9 of the plan work in a developer setup. Step 10 is in progress.
-The local-only install and the installers are not built.
+No. The service, staff dashboard, member chat page, setup wizard, nightly backups
+and Windows installer work. The installer is built but not signed or published.
+macOS and Linux installers are not built. The [pilot kit](../pilot/README.md)
+lists what is still coming.
 
 **Is there an installer?**
-No. You start the parts by hand today. Installers for Windows, macOS and Linux
-are not built.
+Yes, for Windows. `TownCompute-Setup.exe` installs PostgreSQL, the service, the
+dashboard and LUCID. It is built from this repository but is not signed or
+published yet. macOS and Linux installers are not built.
 
 **What license is it under?**
 The GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). You may
@@ -29,23 +32,27 @@ run, study, change and share it. If you change it and let others use it over a
 network, you must offer them your changes.
 
 **Does it work without internet?**
-Local LUCID inference does. Backup providers need their own network access. A
-fully local-only install that refuses overflow is not built yet.
+Local LUCID inference does. Backup providers need their own network access.
+Local-only mode is built: when it is on, every chat stays on the machine and
+backup providers are refused. You still need a model on the computer.
 
 ## Accounts and keys
 
 **Do members sign in to the dashboard?**
-No. Members use the chat page. Only staff sign in to the dashboard.
+No. Members use the chat page. They sign in on the same page as staff and land on
+the chat page; only staff reach the dashboard.
 
-**Can I see a member's key?**
-No. Keys are encrypted and never shown after they are made. Make a new key to
-replace one.
+**Can I see a member's password?**
+No. Passwords are stored as one-way hashes. You can send a reset link instead;
+the member chooses a new password.
 
-**What happens to the old key when I make a new one?**
-It is revoked. The member's next chat uses the new key.
+**What is a tool key?**
+An optional `tc_` code that lets one app, such as the VS Code plugin, use a
+person's account. It is shown once and stored encrypted. A member who signs in
+on the chat page does not need one.
 
-**Can two people share one key?**
-No. Each person has one active key, so usage and allowance stay per person.
+**Can two people share one account?**
+No. Each person gets their own account, so usage and allowance stay per person.
 
 **How do I reset a staff password?**
 An admin opens Staff, clicks Reset password, and sends the one-time link to the
@@ -73,8 +80,9 @@ Grace starts. When grace ends, the account is cut off in enforce mode, or marked
 "would block" in report-only mode.
 
 **How is cost measured?**
-LiteLLM reports a cost for each request. The service saves it with the usage row.
-The exact figure depends on the pricing configured in LiteLLM.
+The service prices each request from its own `prices` table and saves the figure
+with the usage row. The exact figure depends on those prices and on the backup
+provider's own billing.
 
 **What does the Inference Co-op cost?**
 TownCompute does not set or show the co-op's price. The co-op bills on its own
@@ -105,31 +113,39 @@ OpenAI-compatible servers do not.
 ## Guests
 
 **Do guest invites work?**
-You can create and list them, but redeeming a code is not built yet.
+Yes. A staff member makes a code, and the guest redeems it on the sign-in page.
+Each staff member can make one invite every 30 days.
 
 **How long does a guest code last?**
-7 days by default. The code is shown once.
+The code works for 30 days. It is shown once. After it is redeemed, the guest
+gets up to $2.00 (200 credits) for 60 days.
 
 ## Operations
 
 **Where are the logs?**
-The gateway writes to `C:\dev\phase-logs\s2gw` in the dev setup. The service logs
-to standard output. See the technical guide.
+The service logs to standard output. In the dev setup the start script writes
+Postgres and LUCID logs to `C:\dev\phase-logs\s2gw`. The Windows installer writes
+logs under `C:\ProgramData\TownCompute\logs`. See the technical guide.
 
 **How do I back up?**
-Use `pg_dump` on both the service database and the LiteLLM database, and back up
-the `.env` files securely. Test a restore.
+Open **Settings → Backups**, choose a folder, and turn on nightly backups. Click
+**Back up now** for a copy at once, and **Check this backup** to test one. Keep a
+copy of `TOWNCOMPUTE_KEY_ENC_KEY` and the `.env` file separately. See the
+technical guide to restore.
 
-**Why does the gateway start script hang when I pipe it?**
-Redirect its output to a file instead. LiteLLM's Unicode banner needs UTF-8, and
-piping can lose that setup.
+**Why does the developer start script hang when I pipe it?**
+Redirect its output to a file instead. The old LiteLLM gateway it still starts
+prints a Unicode banner and needs UTF-8, and piping can lose that setup.
 
 **Can I run two dashboard dev servers?**
 Vite 8 allows one per folder. Start the second with `--bypass-lock`.
 
 **Is it safe to expose the dashboard to the internet?**
-Not as shipped. Everything binds to localhost. Put a TLS reverse proxy in front
-and set `TOWNCOMPUTE_COOKIE_SECURE=1` before exposing anything.
+Not without care. The Windows installer listens on port 8090 and adds a firewall
+rule for private and domain networks only. To reach members beyond your network,
+turn on HTTPS in the setup wizard (a real certificate, not the test one) or set
+the TLS paths, and do not forward the port to the internet until you have done
+that. Two-factor sign-in and a staff audit log are not built yet.
 
 ## Still unsure?
 

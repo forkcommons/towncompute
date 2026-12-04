@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { freshStaff } from './helpers'
+import { acceptNotice, freshStaff } from './helpers'
 
 // Plan step 10: a guest invite works end to end.
 // Invite -> open /guest/<code> -> redeem -> land in chat -> listed Active.
@@ -46,8 +46,8 @@ test('guest_invite_redeems_end_to_end', async ({ page, browser }) => {
   await guestPage.locator('#guest-name').fill(guestName)
   await guestPage.locator('#guest-email').fill(guestEmail)
   await guestPage.getByRole('button', { name: 'Redeem invite' }).click()
-  // Redeeming signs the guest in and takes them straight to the chat page.
-  await expect(guestPage).toHaveURL(/\/chat$/)
+  // Redeeming signs the guest in; they accept the notice, then chat.
+  await acceptNotice(guestPage)
   await expect(guestPage.getByRole('heading', { name: 'Ask anything' })).toBeVisible()
   await guestContext.close()
 

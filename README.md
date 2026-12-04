@@ -5,10 +5,11 @@ library, co-op or nonprofit can offer members a private chat page without sendin
 their words to a big AI company. Local machines answer first; paid backup providers
 answer only when they cannot.
 
-The project is early. The service, its own chat router, the staff dashboard and
-the member chat page work in a developer setup. There are no installers yet, and
-a few parts are still being built. This README says plainly what works today and
-what does not.
+The project is early. The service, its own chat router, the staff dashboard, the
+member chat page and the setup wizard work in a developer setup. A Windows
+installer is built but is not signed or published yet; macOS and Linux installers
+are not built. A few parts are still being built. This README says plainly what
+works today and what does not.
 
 ## Who it is for
 
@@ -28,59 +29,68 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | --- | --- |
 | Staff sign-in, first-run setup, staff invites and roles | Works |
 | Member sign-in: one-time invite link, password, guest code | Works |
-| People and member accounts, one chat key per person | Works |
+| People: add a member, pause, restore, remove; tool keys for apps | Works |
 | Guest invites: create, redeem and chat | Works |
 | Monthly allowance: renewal, top-up credit, reminder, grace, cutoff | Works |
 | Report-only and enforce modes | Works |
 | Usage receipts with the four LUCID headers | Works |
 | Backup providers: Inference Co-op, Ollama, OpenAI-compatible, Azure OpenAI | Works in the dashboard and router |
-| Staff dashboard screens | Works |
-| Local LUCID inference and peer routing | Works when LUCID is installed separately |
+| Staff dashboard screens: Activity, People, Guest invites, Monthly allowance, Backup AI providers, Your machines, System status, Staff, Settings | Works |
+| Setup wizard with seven steps, HTTPS with your certificate or a test certificate | Works |
+| Local LUCID inference | Works when LUCID is installed |
 | Members' chat page (built into the dashboard app) | Works: streaming answers, Markdown, receipts, chat history |
 | Staff chat page from the dashboard | Works |
-| Daily metrics, energy estimates, VS Code plugin | In progress (plan step 10) |
-| Local-only mode: no backup providers, every chat stays on the machine | Works (plan step 11) |
-| Windows, macOS and Linux installers | Not built (plan step 12) |
+| Daily totals and energy estimates | Works on Activity (energy is estimated) |
+| Local-only mode: no backup providers, every chat stays on the machine | Works |
+| Nightly backups, "Back up now" and "Check this backup" | Works |
+| Email alerts when a part of the hub breaks or is fixed | Works when email is set up |
+| Windows installer | Built; not signed or published yet |
+| macOS and Linux installers | Not built |
+| Privacy notice at first sign-in (staff edit the text), Spanish member pages, pending-invite list on People | Works |
+| "Report a problem" | Coming |
+| Automatic HTTPS certificates (ACME), two-factor sign-in, staff audit log, library-card sign-in, updates from the dashboard | Not built |
 
-Today's setup is a **developer setup**. You start Postgres, LUCID, LiteLLM, the
-service and the dashboard by hand. Do not describe installers as available: they
-do not exist yet.
+Today's setup is a **developer setup**. You start Postgres, LUCID, the service
+and the dashboard by hand. The Windows installer is built from this repository
+by `deploy\windows\build.ps1`, but it is not signed or published; do not treat it
+as a general release yet.
 
 ## Parts
 
 ```mermaid
 flowchart LR
-    Member["Member<br/>chat page (LibreChat)"]
+    Member["Member<br/>chat page"]
     Staff["Staff<br/>dashboard"]
-    Service["TownCompute service<br/>Rust + Postgres"]
-    Gateway["LiteLLM gateway<br/>keys, budgets, routing"]
-    Local["LUCID<br/>local machines and peers"]
+    Service["TownCompute service<br/>Rust + Postgres<br/>router, sign-in, allowance"]
+    Local["LUCID on this computer<br/>local machines and peers"]
     Backup["Backup providers<br/>Co-op, Ollama,<br/>OpenAI-compatible, Azure"]
 
     Member -->|"chat request"| Service
-    Staff -->|"manage people, keys,<br/>allowance, providers"| Service
-    Service -->|"person's key"| Gateway
-    Gateway -->|"local model"| Local
-    Gateway -.->|"fallback in order"| Backup
-    Local -.->|"signed receipts"| Gateway
+    Staff -->|"manage people,<br/>allowance, providers"| Service
+    Service -->|"local first"| Local
+    Service -.->|"fallback in order"| Backup
+    Local -.->|"receipt headers"| Service
 ```
 
 - **LUCID** is a separate peer-to-peer inference project. It runs as-is and is
-  licensed AGPL-3.0-or-later.
-- **LiteLLM 1.112.1** is the gateway. It holds keys, budgets and spend, and it
-  routes to LUCID or a backup provider. It is installed as-is with `uv`.
+  licensed AGPL-3.0-or-later. The Windows installer bundles `lucidd` and its
+  llama.cpp runtime.
 - **TownCompute service** is the Rust + Postgres backend in `service/`. It owns
-  people, accounts, allowances, encrypted keys and the key injector.
-- **Staff dashboard** is the React/TypeScript app in `dashboard/`.
-- **LibreChat** is the members' chat page, installed as-is.
+  people, accounts, allowances, encrypted keys, chat routing and the receipt
+  fields. It routes chats itself; there is no separate gateway.
+- **Staff dashboard** and the **member chat page** are one React/TypeScript app
+  in `dashboard/`. The service serves the built app, so members and staff use one
+  address.
+- **LiteLLM** and **LibreChat** were used in earlier versions. The current
+  service does not use them.
 
 ## Developer quick start
 
 These commands match the current developer setup. You need Rust, Node 22 with
-pnpm, Postgres 18, `uv`, LiteLLM and LUCID already installed. The gateway scripts
-and an example config live in [`deploy/dev/`](deploy/dev/).
+pnpm, Postgres 18 and LUCID already installed. The helper scripts live in
+[`deploy/dev/`](deploy/dev/).
 
-1. **Start Postgres, LUCID and LiteLLM.** From PowerShell:
+1. **Start Postgres and LUCID.** From PowerShell:
 
    ```powershell
    .\deploy\dev\start-gateway.ps1
@@ -90,16 +100,16 @@ and an example config live in [`deploy/dev/`](deploy/dev/).
    `C:\dev\towncompute-gateway`, so an existing beside-the-repo copy still
    works; `deploy/dev/README.md` explains the layout.
 
-   This starts Postgres on `127.0.0.1:5544`, LUCID on `127.0.0.1:11435` and
-   LiteLLM on `127.0.0.1:4100`. It is idempotent: a port already listening is
-   left alone. Redirect its output to a file rather than piping it; LiteLLM
-   prints a Unicode banner and needs UTF-8.
+   This starts Postgres on `127.0.0.1:5544` and LUCID on `127.0.0.1:11435`. The
+   script also still starts the old LiteLLM gateway on `127.0.0.1:4100`, which
+   the service no longer uses. The script is idempotent: a port already listening
+   is left alone.
 
-2. **Configure the service.** Copy the example values into `.env` in the repo
-   root and fill them in. Variable names only:
-   `DATABASE_URL`, `LITELLM_BASE_URL`, `LITELLM_MASTER_KEY`,
-   `TOWNCOMPUTE_KEY_ENC_KEY`, `TOWNCOMPUTE_APP_TOKEN`, `BIND_ADDR`,
-   `LITELLM_DEFAULT_MODEL`, `TOWNCOMPUTE_COOKIE_SECURE`. Never commit `.env`.
+2. **Configure the service.** Create `.env` in the repo root and fill it in.
+   Variable names only: `DATABASE_URL`, `TOWNCOMPUTE_KEY_ENC_KEY`, `BIND_ADDR`,
+   `TOWNCOMPUTE_DEFAULT_MODEL`, `TOWNCOMPUTE_LUCID_URL`,
+   `TOWNCOMPUTE_COOKIE_SECURE`, and optionally `TOWNCOMPUTE_DATA_DIR` and
+   `TOWNCOMPUTE_PG_BIN_DIR` for backups. Never commit `.env`.
 
 3. **Run the service.** It applies migrations at startup.
 
@@ -112,7 +122,8 @@ and an example config live in [`deploy/dev/`](deploy/dev/).
    `BIND_ADDR=127.0.0.1:8090` so the dashboard proxy can point at it.
 
 4. **Create the first staff account.** Open the dashboard and use the first-run
-   setup screen, or create one from the command line:
+   setup screen (the same screen starts the seven-step setup wizard), or create
+   one from the command line:
 
    ```sh
    TOWNCOMPUTE_NEW_STAFF_PASSWORD='choose-a-password' \
@@ -129,8 +140,8 @@ and an example config live in [`deploy/dev/`](deploy/dev/).
    ```
 
    Open http://127.0.0.1:5173. The dev server proxies `/auth`, `/admin`,
-   `/setup` and `/v1` to the service on port 8090, so the session cookie stays
-   same-origin.
+   `/setup`, `/me` and `/v1` to the service on port 8090, so the session cookie
+   stays same-origin.
 
 6. **Stop the stack.**
 
@@ -152,11 +163,13 @@ service/            Rust service (axum, sqlx, Postgres)
 dashboard/          React/TypeScript staff dashboard (Vite)
   src/              screens and API client
   e2e/              Playwright tests
-docs/               user manual and architecture
+docs/               user manual, architecture and pilot kit
   manual/           non-technical, technical and FAQ
+  pilot/            pilot plan, quick-starts, records worksheet, usability test
   architecture.md   diagrams, data model, request flows
-deploy/             developer setup scripts and examples
-  dev/              gateway start/stop scripts, litellm.yaml.example
+deploy/             developer setup scripts and installer
+  dev/              start/stop scripts (legacy LiteLLM config included)
+  windows/          Windows installer build and scripts
 ```
 
 ## License
@@ -172,7 +185,8 @@ third-party parts it bundles or depends on and their licenses.
 The account, allowance, key-injector and guest designs follow the Inference
 Cooperative's member portal, as described in
 [docs/community-ai-plan-v3.md](docs/community-ai-plan-v3.md). No co-op code was
-copied. LUCID is Michael Sitarzewski's project. LiteLLM and LibreChat are
-upstream open-source projects used as-is.
+copied. LUCID is Michael Sitarzewski's project. Earlier versions used LiteLLM
+and LibreChat; the current service routes chats itself and serves its own chat
+page.
 
 Built with AI coding assistants; designed, reviewed and tested by people.

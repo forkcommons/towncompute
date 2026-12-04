@@ -4,7 +4,7 @@
 //! create a one-time invite link (7 days) where the member sets a password.
 //! Guests redeem a guest invite and get a session directly.
 
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -144,7 +144,14 @@ pub async fn invite(
             )
             .await
             {
-                Ok(()) => email_sent = true,
+                Ok(()) => {
+                    email_sent = true;
+                    let _ =
+                        sqlx::query("UPDATE member_invites SET emailed_at = now() WHERE id = $1")
+                            .bind(invite_id)
+                            .execute(&state.pool)
+                            .await;
+                }
                 Err(error) => {
                     // The invite exists and the link is still returned; staff
                     // copy it themselves when the email could not go out.
@@ -193,15 +200,16 @@ pub async fn email_invite(
         .and_then(email::valid_base_url)
         .ok_or_else(|| AppError::BadRequest("invite_base must be a valid URL".into()))?;
     let hash = Sha256::digest(body.token.trim().as_bytes()).to_vec();
-    let email_address: Option<String> = sqlx::query_scalar(
-        "SELECT email FROM member_invites \
-         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()",
+    let found: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, email FROM member_invites \
+         WHERE token_hash = $1 AND used_at IS NULL AND cancelled_at IS NULL \
+           AND expires_at > now()",
     )
     .bind(&hash)
     .fetch_optional(&state.pool)
     .await?;
-    let email_address =
-        email_address.ok_or_else(|| AppError::BadRequest("this invite has expired".into()))?;
+    let (invite_id, email_address) =
+        found.ok_or_else(|| AppError::BadRequest("this invite has expired".into()))?;
     email::send(
         &state,
         &email_address,
@@ -209,6 +217,154 @@ pub async fn email_invite(
         &invite_email_text(&base, body.token.trim()),
     )
     .await?;
+    sqlx::query("UPDATE member_invites SET emailed_at = now() WHERE id = $1")
+        .bind(invite_id)
+        .execute(&state.pool)
+        .await?;
+    Ok(Json(OkResponse { ok: true }))
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct PendingInviteRow {
+    pub id: Uuid,
+    pub email: String,
+    pub display_name: Option<String>,
+    pub sent_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    /// True when the invite was sent by email at least once.
+    pub emailed: bool,
+}
+
+/// `GET /admin/members/invites` (staff session): invites that were sent but not
+/// accepted, cancelled or expired. Someone who already has a person row is
+/// never listed: that invite was accepted (or the person was added another way).
+pub async fn list_invites(
+    State(state): State<AppState>,
+    _staff: StaffSession,
+) -> Result<Json<Vec<PendingInviteRow>>, AppError> {
+    let rows = sqlx::query_as::<_, PendingInviteRow>(
+        "SELECT i.id, i.email, i.display_name, i.created_at AS sent_at, i.expires_at, \
+                (i.emailed_at IS NOT NULL) AS emailed \
+         FROM member_invites i \
+         WHERE i.used_at IS NULL AND i.cancelled_at IS NULL AND i.expires_at > now() \
+           AND NOT EXISTS ( \
+               SELECT 1 FROM people p WHERE lower(p.email) = lower(i.email) \
+           ) \
+         ORDER BY i.created_at DESC",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct ResendInviteRequest {
+    #[serde(default)]
+    pub invite_base: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ResendInviteResponse {
+    pub id: Uuid,
+    /// The new plaintext token: returned once and never stored.
+    pub token: String,
+    pub email: String,
+    pub expires_at: DateTime<Utc>,
+    pub email_sent: bool,
+    pub email_error: Option<String>,
+}
+
+/// `POST /admin/members/invites/:id/resend` (staff session): a new token for the
+/// same invite. The old link stops working at once. Emails the new link when
+/// email is set up; otherwise the caller copies the returned link.
+pub async fn resend_invite(
+    State(state): State<AppState>,
+    _staff: StaffSession,
+    Path(invite_id): Path<Uuid>,
+    Json(body): Json<ResendInviteRequest>,
+) -> Result<Json<ResendInviteResponse>, AppError> {
+    let base = match body.invite_base.as_deref() {
+        Some(value) => Some(
+            email::valid_base_url(value)
+                .ok_or_else(|| AppError::BadRequest("invite_base must be a valid URL".into()))?,
+        ),
+        None => None,
+    };
+    let (token, hash) = new_invite_token();
+    let expires_at = Utc::now() + Duration::days(INVITE_TTL_DAYS);
+    let row: Option<(String,)> = sqlx::query_as(
+        "UPDATE member_invites SET token_hash = $2, created_at = now(), \
+             expires_at = $3, emailed_at = NULL \
+         WHERE id = $1 AND used_at IS NULL AND cancelled_at IS NULL \
+           AND expires_at > now() \
+         RETURNING email",
+    )
+    .bind(invite_id)
+    .bind(&hash)
+    .bind(expires_at)
+    .fetch_optional(&state.pool)
+    .await?;
+    let (email_address,) = row.ok_or_else(|| {
+        AppError::NotFound("this invite is no longer waiting to be accepted".into())
+    })?;
+
+    let mut email_sent = false;
+    let mut email_error = None;
+    if let Some(base) = base.as_deref() {
+        if email::configured(&state.pool).await? {
+            match email::send(
+                &state,
+                &email_address,
+                "Your invitation to chat",
+                &invite_email_text(base, &token),
+            )
+            .await
+            {
+                Ok(()) => {
+                    email_sent = true;
+                    let _ =
+                        sqlx::query("UPDATE member_invites SET emailed_at = now() WHERE id = $1")
+                            .bind(invite_id)
+                            .execute(&state.pool)
+                            .await;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "resent invite email was not sent");
+                    email_error = Some(error.to_string());
+                }
+            }
+        }
+    }
+
+    Ok(Json(ResendInviteResponse {
+        id: invite_id,
+        token,
+        email: email_address,
+        expires_at,
+        email_sent,
+        email_error,
+    }))
+}
+
+/// `POST /admin/members/invites/:id/cancel` (staff session): the link stops
+/// working; nothing is deleted.
+pub async fn cancel_invite(
+    State(state): State<AppState>,
+    _staff: StaffSession,
+    Path(invite_id): Path<Uuid>,
+) -> Result<Json<OkResponse>, AppError> {
+    let result = sqlx::query(
+        "UPDATE member_invites SET cancelled_at = now() \
+         WHERE id = $1 AND used_at IS NULL AND cancelled_at IS NULL AND expires_at > now()",
+    )
+    .bind(invite_id)
+    .execute(&state.pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound(
+            "this invite is no longer waiting to be accepted".into(),
+        ));
+    }
     Ok(Json(OkResponse { ok: true }))
 }
 
@@ -370,7 +526,8 @@ pub async fn accept_invite(
     let mut tx = state.pool.begin().await?;
     let invite: Option<(Uuid, String, Option<String>)> = sqlx::query_as(
         "SELECT id, email, display_name FROM member_invites \
-         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() \
+         WHERE token_hash = $1 AND used_at IS NULL AND cancelled_at IS NULL \
+           AND expires_at > now() \
          FOR UPDATE",
     )
     .bind(&hash)

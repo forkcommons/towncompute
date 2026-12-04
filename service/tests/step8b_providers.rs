@@ -106,6 +106,14 @@ async fn seed_member_with_key(pool: &PgPool) -> (Uuid, String) {
     .fetch_one(pool)
     .await
     .expect("insert account");
+    sqlx::query(
+        "UPDATE people SET notice_accepted_version =              (SELECT member_notice_version FROM org_settings WHERE id),              notice_accepted_at = now() WHERE id = $1",
+    )
+    .bind(person_id)
+    .execute(pool)
+    .await
+    .expect("accept notice");
+
     let key = format!("tc_{}", Uuid::new_v4());
     let hash: String = Sha256::digest(key.as_bytes())
         .iter()

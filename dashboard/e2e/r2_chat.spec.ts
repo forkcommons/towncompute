@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Page } from '@playwright/test'
-import { freshStaff } from './helpers'
+import { acceptNotice, freshStaff } from './helpers'
 
 const SCREENS = 'C:/dev/phase-logs/r2/screens'
 
@@ -63,7 +63,7 @@ async function acceptMember(browser: Browser, link: string): Promise<Page> {
   await page.locator('#member-invite-password').fill(MEMBER.password)
   await page.locator('#member-invite-confirm').fill(MEMBER.password)
   await page.getByRole('button', { name: 'Create my account' }).click()
-  await expect(page).toHaveURL(/\/chat$/)
+  await acceptNotice(page)
   return page
 }
 
@@ -168,7 +168,7 @@ test('guest_code_to_chat', async ({ page, browser }) => {
   await guestPage.locator('#guest-name').fill('Guest Reader')
   await guestPage.locator('#guest-email').fill(`guest-${Date.now()}@example.test`)
   await guestPage.getByRole('button', { name: 'Redeem invite' }).click()
-  await expect(guestPage).toHaveURL(/\/chat$/)
+  await acceptNotice(guestPage)
   await expect(
     guestPage.getByRole('heading', { name: 'Ask anything' }),
   ).toBeVisible()
