@@ -1,0 +1,34 @@
+[Unit]
+Description=TownCompute hub service (dashboard and chat page)
+After=network-online.target postgresql.service towncompute-lucid.service
+Wants=network-online.target postgresql.service
+Requires=towncompute-lucid.service
+
+[Service]
+Type=simple
+User=towncompute
+Group=towncompute
+EnvironmentFile=/etc/towncompute/hub.env
+Environment=RUST_LOG=info
+WorkingDirectory=/var/lib/towncompute
+ExecStart=/opt/towncompute/service/towncompute-service
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+# Hardening. The service reads the dashboard from /opt and writes only data,
+# generated certificates and backups under /var/lib/towncompute.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/towncompute
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

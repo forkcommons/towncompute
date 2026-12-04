@@ -1,0 +1,16 @@
+#!/bin/sh
+# TownCompute pre-removal. Stops the hub on remove and upgrade; disables the
+# units on remove only. Data and the database stay unless the package is purged.
+set -e
+
+if [ -d /run/systemd/system ]; then
+    if command -v deb-systemd-invoke >/dev/null 2>&1; then
+        deb-systemd-invoke stop towncompute.service towncompute-lucid.service >/dev/null || true
+    fi
+    if [ "$1" = remove ] && command -v deb-systemd-helper >/dev/null 2>&1; then
+        deb-systemd-helper disable towncompute.service >/dev/null || true
+        deb-systemd-helper disable towncompute-lucid.service >/dev/null || true
+    fi
+fi
+
+exit 0

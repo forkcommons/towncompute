@@ -6,8 +6,10 @@ variables, Postgres and HTTP.
 
 It describes the code in this repository on Dec 4 2026. Where a part is not
 built, it says so. A Windows installer is built by `deploy\windows\build.ps1`
-(see [Windows installer](#windows-installer)); macOS and Linux installers are not
-built. Everything below also works as a developer setup without the installer.
+(see [Windows installer](#windows-installer)) and a Linux `.deb` is built by
+`deploy/linux/build-deb.sh` (see [Linux package](#linux-package-deb)); a macOS
+installer is not built. Everything below also works as a developer setup without
+an installer.
 
 ## Prerequisites
 
@@ -16,7 +18,7 @@ built. Everything below also works as a developer setup without the installer.
 | Rust | stable | Builds the service (router, auth, HTTPS). |
 | Node.js | 22 | Builds the dashboard. |
 | pnpm | 10 | Dashboard package manager. |
-| Postgres | 18.6 in the dev setup; 17.6 in the Windows installer | Stores all service data. |
+| Postgres | 18.6 in the dev setup; 17.6 in the Windows installer; the distribution's package on Linux | Stores all service data. |
 | LUCID | separate project | Installed or built as-is; AGPL-3.0-or-later. |
 
 The service now includes its own chat router and member sign-in. LiteLLM,
@@ -169,6 +171,104 @@ reinstall. Silent runs: `/VERYSILENT /SUPPRESSMSGBOXES` keeps data,
 `/VERYSILENT /SUPPRESSMSGBOXES /REMOVEDATA=1` removes it. Uninstall stops the hub,
 removes the boot task, the Postgres service, the firewall rule, the Start Menu
 group, the Add/Remove Programs entry and the program folder.
+
+## Linux package (.deb)
+
+`deploy/linux/build-deb.sh` builds one `.deb` for Ubuntu 24.04 and Debian 12
+from parts that are already built: the TownCompute service, the dashboard,
+`lucidd` from our fork, and the llama.cpp `llama-server` runtime. The package
+uses the distribution's PostgreSQL instead of bundling one.
+
+```sh
+deploy/linux/build-deb.sh \
+  --service build/towncompute-service \
+  --dashboard build/dashboard \
+  --lucidd build/lucidd \
+  --llama-runtime build/llama-runtime \
+  --out build/linux
+```
+
+The output is `build/linux/towncompute_<version>_amd64.deb` and `SHA256SUMS`.
+The version comes from `service/Cargo.toml`. The full build and test run happens
+in GitHub Actions, `.github/workflows/linux-package.yml`, on an Ubuntu 24.04
+runner; see `deploy/linux/README.md` for the pinned LUCID commit and llama.cpp
+release checksum.
+
+### Install
+
+```sh
+sudo apt-get install -y ./towncompute_0.1.0_amd64.deb
+```
+
+`Depends:` installs `postgresql` and `postgresql-client`. The post-install
+script creates the system user `towncompute`, creates the PostgreSQL role and
+database `towncompute` with `runuser -u postgres psql`, writes
+`/etc/towncompute/hub.env` (mode 600, owner root:towncompute) with the generated
+encryption key and database password, enables `towncompute-lucid.service` and
+`towncompute.service`, starts them, and prints:
+
+```
+TownCompute configured. Open http://<this computer>:8090/setup
+```
+
+The wizard's HTTPS step can add TLS later; the service reads the saved
+certificate on its next start. No AI model is bundled; the wizard downloads one
+through LUCID.
+
+### What is installed where
+
+| Path | Contents |
+| --- | --- |
+| `/opt/towncompute/service/towncompute-service` | The Rust service. |
+| `/opt/towncompute/dashboard/` | The built dashboard (the service serves it). |
+| `/opt/towncompute/lucid/lucidd` | LUCID. |
+| `/opt/towncompute/lucid/runtime/` | `llama-server` and its shared libraries. |
+| `/opt/towncompute/bin/towncompute-configure` | Creates the database, role and `hub.env`; re-runnable. |
+| `/opt/towncompute/licenses/` | `LICENSE`, `NOTICE` and third-party license texts. |
+| `/lib/systemd/system/towncompute.service` | The hub service unit. |
+| `/lib/systemd/system/towncompute-lucid.service` | The LUCID unit. |
+
+| Path | Contents |
+| --- | --- |
+| `/var/lib/towncompute/data/` | `TOWNCOMPUTE_DATA_DIR`: generated files, including a test certificate. |
+| `/var/lib/towncompute/lucid/` | LUCID identity key and its `.control-token` file. |
+| `/var/lib/towncompute/models/` | Models downloaded by the wizard. |
+| `/var/lib/towncompute/backups/` | Default place for database backups. |
+| `/etc/towncompute/hub.env` | Secrets and settings; root:towncompute, mode 600. |
+
+Logs go to journald. Both units run as the unprivileged `towncompute` user with
+`NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp` and writes limited to
+`/var/lib/towncompute`.
+
+### Ports and services
+
+LUCID listens on 127.0.0.1:11435 (with its p2p listener on
+`/ip4/127.0.0.1/tcp/4002`), the service on `0.0.0.0:8090`, and PostgreSQL on the
+distribution's default 5432. Both units restart on failure. The service is
+ordered after `postgresql.service` and `towncompute-lucid.service` and requires
+LUCID; PostgreSQL is a soft dependency because `postgresql.service` is generated
+by the distribution's init script.
+
+### Start, stop and status
+
+```sh
+systemctl status towncompute towncompute-lucid postgresql
+sudo systemctl restart towncompute
+sudo systemctl stop towncompute towncompute-lucid
+sudo systemctl start towncompute-lucid towncompute
+```
+
+### Remove and purge
+
+```sh
+sudo apt-get remove towncompute    # keeps data, configuration and database
+sudo apt-get purge towncompute     # removes data, configuration, user and database
+```
+
+A remove keeps `/var/lib/towncompute`, `/etc/towncompute/hub.env`, the
+`towncompute` database and role, so a reinstall resumes with the same
+organization and secrets. A purge drops the database and role, deletes the data
+and configuration directories, and removes the system user and group.
 
 ## Setting up each part
 

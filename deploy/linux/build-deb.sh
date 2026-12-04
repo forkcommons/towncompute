@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Build the TownCompute .deb from parts that are already built.
+#
+#   deploy/linux/build-deb.sh \
+#     --service  build/towncompute-service \
+#     --dashboard build/dashboard \
+#     --lucidd   build/lucidd \
+#     --llama-runtime build/llama-runtime \
+#     [--licenses DIR] [--out DIR] [--version X.Y.Z] [--arch amd64]
+#
+# No downloads: every input is a path the caller produced. The version defaults
+# to the one in service/Cargo.toml. Writes the .deb and SHA256SUMS to --out.
+
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo_root=$(cd "$here/../.." && pwd)
+
+service=
+dashboard=
+lucidd=
+llama_runtime=
+licenses=
+out=$repo_root/build/linux
+version=
+arch=amd64
+
+usage() {
+    sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+die() { echo "build-deb: $*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --service) service=${2:?--service needs a path}; shift 2 ;;
+    --dashboard) dashboard=${2:?--dashboard needs a path}; shift 2 ;;
+    --lucidd) lucidd=${2:?--lucidd needs a path}; shift 2 ;;
+    --llama-runtime) llama_runtime=${2:?--llama-runtime needs a path}; shift 2 ;;
+    --licenses) licenses=${2:?--licenses needs a path}; shift 2 ;;
+    --out) out=${2:?--out needs a path}; shift 2 ;;
+    --version) version=${2:?--version needs a value}; shift 2 ;;
+    --arch) arch=${2:?--arch needs a value}; shift 2 ;;
+    -h | --help) usage; exit 0 ;;
+    *) die "unknown argument: $1" ;;
+    esac
+done
+
+[ -n "$service" ] || die "--service is required"
+[ -n "$dashboard" ] || die "--dashboard is required"
+[ -n "$lucidd" ] || die "--lucidd is required"
+[ -n "$llama_runtime" ] || die "--llama-runtime is required"
+
+[ -f "$service" ] || die "service binary not found: $service"
+[ -d "$dashboard" ] || die "dashboard directory not found: $dashboard"
+[ -f "$dashboard/index.html" ] || die "dashboard has no index.html: $dashboard"
+[ -f "$lucidd" ] || die "lucidd binary not found: $lucidd"
+[ -x "$llama_runtime/llama-server" ] || die "llama-server not found or not executable in $llama_runtime"
+
+if [ -z "$version" ]; then
+    version=$(sed -n 's/^version *= *"\([^"]*\)"/\1/p' "$repo_root/service/Cargo.toml" | head -n 1)
+fi
+[ -n "$version" ] || die "could not read the version from service/Cargo.toml"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/towncompute-deb.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+pkgroot=$work/towncompute_${version}_${arch}
+mkdir -p "$pkgroot/DEBIAN"
+
+install -D -m 0755 "$service" "$pkgroot/opt/towncompute/service/towncompute-service"
+install -D -m 0755 "$lucidd" "$pkgroot/opt/towncompute/lucid/lucidd"
+install -D -m 0755 "$here/towncompute-configure.sh" "$pkgroot/opt/towncompute/bin/towncompute-configure"
+
+mkdir -p "$pkgroot/opt/towncompute/dashboard" "$pkgroot/opt/towncompute/lucid/runtime"
+cp -a "$dashboard/." "$pkgroot/opt/towncompute/dashboard/"
+cp -a "$llama_runtime/." "$pkgroot/opt/towncompute/lucid/runtime/"
+
+install -D -m 0644 "$here/systemd/towncompute.service" \
+    "$pkgroot/lib/systemd/system/towncompute.service"
+install -D -m 0644 "$here/systemd/towncompute-lucid.service" \
+    "$pkgroot/lib/systemd/system/towncompute-lucid.service"
+
+install -D -m 0755 "$here/debian/postinst" "$pkgroot/DEBIAN/postinst"
+install -D -m 0755 "$here/debian/prerm" "$pkgroot/DEBIAN/prerm"
+install -D -m 0755 "$here/debian/postrm" "$pkgroot/DEBIAN/postrm"
+
+license_dir=$pkgroot/opt/towncompute/licenses
+mkdir -p "$license_dir"
+install -m 0644 "$repo_root/LICENSE" "$license_dir/LICENSE"
+install -m 0644 "$repo_root/NOTICE" "$license_dir/NOTICE"
+third_party=${licenses:-$repo_root/deploy/windows/licenses}
+if [ -d "$third_party" ]; then
+    cp -a "$third_party/." "$license_dir/"
+else
+    echo "build-deb: warning: no third-party license directory at $third_party" >&2
+fi
+
+installed_size=$(du -sk "$pkgroot" | awk '{print $1}')
+
+cat >"$pkgroot/DEBIAN/control" <<EOF
+Package: towncompute
+Version: $version
+Architecture: $arch
+Maintainer: TownCompute <noreply@towncompute.invalid>
+Installed-Size: $installed_size
+Depends: postgresql, postgresql-client, libgomp1, libstdc++6, libgcc-s1, ca-certificates
+Section: web
+Priority: optional
+Homepage: https://github.com/scottconverse/phase
+Description: TownCompute community AI hub
+ TownCompute serves a staff dashboard and a member chat page and routes
+ chats to the local LUCID engine first. This package installs the
+ TownCompute service, the built dashboard, LUCID with its llama.cpp
+ runtime, and systemd units that use the distribution's PostgreSQL.
+EOF
+
+mkdir -p "$out"
+deb=$out/towncompute_${version}_${arch}.deb
+rm -f "$deb"
+dpkg-deb --root-owner-group --build "$pkgroot" "$deb"
+
+(
+    cd "$out"
+    rm -f SHA256SUMS
+    sha256sum "$(basename "$deb")" >SHA256SUMS
+)
+
+echo "package: $deb"
+echo "sha256:  $(cut -d' ' -f1 "$out/SHA256SUMS")"

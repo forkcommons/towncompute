@@ -1,0 +1,41 @@
+#!/bin/sh
+# TownCompute post-removal. A normal remove keeps the hub data, the database
+# and the system user. A purge removes all three.
+set -e
+
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null 2>&1 || true
+fi
+
+case "$1" in
+purge)
+    if command -v deb-systemd-helper >/dev/null 2>&1; then
+        deb-systemd-helper purge towncompute.service >/dev/null || true
+        deb-systemd-helper purge towncompute-lucid.service >/dev/null || true
+        deb-systemd-helper unmask towncompute.service >/dev/null || true
+        deb-systemd-helper unmask towncompute-lucid.service >/dev/null || true
+    fi
+
+    # Drop the hub database and role while PostgreSQL is still installed.
+    PG_BIN=$(find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -type d -name bin 2>/dev/null |
+        sort -V | tail -n 1 || true)
+    if [ -n "$PG_BIN" ] && getent passwd postgres >/dev/null 2>&1; then
+        if [ -d /run/systemd/system ]; then
+            systemctl start postgresql.service >/dev/null 2>&1 || true
+        fi
+        runuser -u postgres -- "$PG_BIN/dropdb" --if-exists towncompute >/dev/null 2>&1 || true
+        runuser -u postgres -- "$PG_BIN/dropuser" --if-exists towncompute >/dev/null 2>&1 || true
+    fi
+
+    rm -rf /var/lib/towncompute /etc/towncompute
+
+    if getent passwd towncompute >/dev/null 2>&1; then
+        deluser --system towncompute >/dev/null 2>&1 || true
+    fi
+    if getent group towncompute >/dev/null 2>&1; then
+        delgroup --system towncompute >/dev/null 2>&1 || true
+    fi
+    ;;
+esac
+
+exit 0

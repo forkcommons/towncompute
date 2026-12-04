@@ -1,0 +1,38 @@
+#!/bin/sh
+# TownCompute post-install configuration. Creates the system user, writes the
+# hub configuration (secrets generated once, kept on upgrade) and starts both
+# systemd units. A failure here fails the install on purpose: the hub cannot
+# run without its database and secrets.
+set -e
+
+case "$1" in
+configure)
+    if ! getent group towncompute >/dev/null 2>&1; then
+        addgroup --system towncompute
+    fi
+    if ! getent passwd towncompute >/dev/null 2>&1; then
+        adduser --system --ingroup towncompute --home /var/lib/towncompute \
+            --no-create-home --shell /usr/sbin/nologin --gecos "TownCompute" towncompute
+    fi
+    install -d -o towncompute -g towncompute -m 0750 /var/lib/towncompute
+
+    /opt/towncompute/bin/towncompute-configure
+
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload || true
+        if command -v deb-systemd-helper >/dev/null 2>&1; then
+            deb-systemd-helper enable towncompute-lucid.service >/dev/null || true
+            deb-systemd-helper enable towncompute.service >/dev/null || true
+            deb-systemd-helper unmask towncompute-lucid.service >/dev/null || true
+            deb-systemd-helper unmask towncompute.service >/dev/null || true
+        fi
+        if command -v deb-systemd-invoke >/dev/null 2>&1; then
+            deb-systemd-invoke restart towncompute-lucid.service >/dev/null || true
+            deb-systemd-invoke restart towncompute.service >/dev/null || true
+        fi
+    fi
+    ;;
+abort-upgrade | abort-remove | abort-deconfigure) ;;
+esac
+
+exit 0

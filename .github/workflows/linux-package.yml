@@ -1,0 +1,139 @@
+name: Linux package
+
+# Builds the TownCompute .deb on Ubuntu 24.04 and tests install -> setup ->
+# stop/start -> remove -> reinstall -> purge on a throwaway runner.
+# Runs by hand and on pushes to a feat/linux-* branch that touch the package.
+# Docs-only changes never start it.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'feat/linux-*'
+    paths:
+      - 'deploy/linux/**'
+      - '.github/workflows/linux-package.yml'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # llama.cpp release asset: pinned tag, asset, and its sha256 (from the
+  # GitHub release asset digest).
+  LLAMA_TAG: b12977
+  LLAMA_ASSET: llama-b12977-bin-ubuntu-x64.tar.gz
+  LLAMA_SHA256: 59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b
+  # LUCID: our fork, branch fix/registry-catalog-refresh, commit b30b2d0.
+  LUCID_REPO: https://github.com/scottconverse/phase.git
+  LUCID_COMMIT: b30b2d0
+
+jobs:
+  build:
+    name: Build the .deb
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the TownCompute service
+        run: cargo build --release --manifest-path service/Cargo.toml --target-dir target/service
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: dashboard/pnpm-lock.yaml
+
+      - name: Build the dashboard
+        working-directory: dashboard
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Fetch LUCID at the pinned commit
+        run: |
+          git clone --filter=blob:none --no-checkout "$LUCID_REPO" phase
+          git -C phase checkout --detach "$LUCID_COMMIT"
+          test "$(git -C phase rev-parse HEAD)" = "$(git -C phase rev-parse "$LUCID_COMMIT^{commit}")"
+          git -C phase log -1 --format='%H %s'
+
+      - name: Build lucidd
+        run: cargo build --release -p lucidd --manifest-path phase/Cargo.toml --target-dir target/lucidd
+
+      - name: Fetch llama.cpp (pinned, checksum verified)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/llama-download /tmp/llama-extract /tmp/llama-runtime
+          url="https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG/$LLAMA_ASSET"
+          curl -fsSL --retry 3 -o "/tmp/llama-download/$LLAMA_ASSET" "$url"
+          printf '%s  %s\n' "$LLAMA_SHA256" "/tmp/llama-download/$LLAMA_ASSET" | sha256sum -c -
+          tar -xzf "/tmp/llama-download/$LLAMA_ASSET" -C /tmp/llama-extract
+          server=$(find /tmp/llama-extract -maxdepth 3 -type f -name llama-server | head -n 1)
+          test -n "$server"
+          cp -a "$(dirname "$server")/." /tmp/llama-runtime/
+          test -x /tmp/llama-runtime/llama-server
+          /tmp/llama-runtime/llama-server --version 2>&1 | head -n 3 || true
+          ls -l /tmp/llama-runtime
+
+      - name: Build the .deb
+        run: |
+          deploy/linux/build-deb.sh \
+            --service target/service/release/towncompute-service \
+            --dashboard dashboard/dist \
+            --lucidd target/lucidd/release/lucidd \
+            --llama-runtime /tmp/llama-runtime \
+            --licenses deploy/windows/licenses \
+            --out build/linux
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: towncompute-deb
+          path: |
+            build/linux/towncompute_*.deb
+            build/linux/SHA256SUMS
+          if-no-files-found: error
+
+  test:
+    name: Install, test and remove
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the package
+        uses: actions/download-artifact@v4
+        with:
+          name: towncompute-deb
+          path: dist
+
+      - name: Show the package
+        run: |
+          ls -l dist
+          cat dist/SHA256SUMS
+          (cd dist && sha256sum -c SHA256SUMS)
+
+      - name: Install PostgreSQL from the distribution
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql
+          pg_lsclusters
+
+      - name: Install, configure, test and remove
+        run: sudo bash deploy/linux/ci-test.sh dist/towncompute_*.deb
+
+      - name: Upload the result facts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-result
+          path: linux-result.txt
+          if-no-files-found: warn
+
+      - name: Show the result facts
+        if: always()
+        run: cat linux-result.txt || true

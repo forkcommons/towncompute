@@ -77,6 +77,15 @@ To remove TownCompute, open **Settings → Apps → Installed apps**, find
 **TownCompute** and choose **Uninstall**. It asks whether to also remove your
 organization's data. Answer **No** to keep the data for a later reinstall.
 
+## Installing on Linux
+
+Someone technical builds one `.deb` file for Ubuntu or Debian and installs it on
+the computer that will run the hub. It sets up everything the same way the
+Windows installer does: the database, the TownCompute service and the local AI
+software (LUCID). When it finishes, open `http://<this computer>:8090/setup` in a
+web browser and follow the setup screen below. Your organization's data stays in
+place if you remove and reinstall; it is removed only if the package is purged.
+
 ## First-run setup screen
 
 The setup screen appears only when the organization has no staff account at all.
@@ -605,9 +614,10 @@ Each staff member can make one invite every 30 days. The code works for 30 days.
 After redeeming it, the guest gets up to $2.00 (200 credits) for 60 days.
 
 **Is there an installer?**
-Yes, for Windows: one `TownCompute-Setup.exe` installs the database, the service
-and LUCID. It is built from this repository but is not signed or published yet.
-macOS and Linux installers are not built, so those use the developer setup in the
+Yes. For Windows, one `TownCompute-Setup.exe` installs the database, the service
+and LUCID. For Ubuntu and Debian there is a `.deb` package that does the same.
+Both are built from this repository but are not signed or published yet. macOS
+has no installer, so it uses the developer setup in the
 [technical guide](02-new-users-technical.md).
 
 ## Glossary
