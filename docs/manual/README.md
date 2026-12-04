@@ -27,7 +27,8 @@ members. This manual has three parts.
   staff dashboard.
 - **Staff**: a person who signs in to the dashboard. Staff can be an **admin** or
   a **staff** member; admins can change settings and manage staff.
-- **Key**: a secret code that lets one member use the AI gateway.
+- **Tool key**: an optional secret code that lets one app use a person's
+  account. Members sign in with an email and password.
 - **Allowance**: the amount of AI spending an account may use in a month.
 - **Backup provider**: a paid or other AI service used when LUCID cannot answer.
 
