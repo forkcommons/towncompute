@@ -19,7 +19,7 @@ export const KINDS: KindInfo[] = [
   {
     value: 'coop',
     label: 'Inference Co-op',
-    help: 'The co-op gateway. Chats go here only when LUCID cannot answer.',
+    help: 'The co-op gateway. Chats go here only when the computers here cannot answer.',
     keyRequired: true,
     modelLabel: 'Model',
   },
@@ -32,8 +32,8 @@ export const KINDS: KindInfo[] = [
   },
   {
     value: 'openai_compatible',
-    label: 'OpenAI-compatible',
-    help: 'LM Studio, vLLM or llama.cpp with an OpenAI-compatible API.',
+    label: 'Another AI service',
+    help: 'For LM Studio, vLLM or llama.cpp. The service must speak the OpenAI API.',
     keyRequired: false,
     modelLabel: 'Model',
   },

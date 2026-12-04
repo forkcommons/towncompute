@@ -647,20 +647,20 @@ async fn providers_part(state: &AppState) -> HealthPart {
     if count == 0 {
         HealthPart::new(
             "providers",
-            "Backup AI providers",
+            "Backup AI services",
             PartState::Warning,
-            "No backup AI provider is saved.",
-            Some("Add one on the Backup AI providers page if this computer should fall back to another service. Not checked live.".into()),
+            "No backup AI service is saved.",
+            Some("Add one on the Backup AI services page if this computer should fall back to another service. Not checked live.".into()),
         )
     } else {
         HealthPart::new(
             "providers",
-            "Backup AI providers",
+            "Backup AI services",
             PartState::Ok,
             if count == 1 {
-                "1 backup AI provider is saved.".to_string()
+                "1 backup AI service is saved.".to_string()
             } else {
-                format!("{count} backup AI providers are saved.")
+                format!("{count} backup AI services are saved.")
             },
             Some("These are not checked live on this page.".into()),
         )

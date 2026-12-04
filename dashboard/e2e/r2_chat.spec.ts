@@ -146,7 +146,7 @@ test('member_cannot_open_dashboard', async ({ page, browser }) => {
 test('staff_sees_dashboard_and_chat_link', async ({ page }) => {
   await page.goto('/activity')
   await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible()
-  const chatLink = page.getByRole('link', { name: 'Chat' })
+  const chatLink = page.getByRole('link', { name: 'Open the chat' })
   await expect(chatLink).toBeVisible()
   await page.screenshot({ path: `${SCREENS}/staff-dashboard-chat-link-1440.png` })
 

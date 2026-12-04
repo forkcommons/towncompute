@@ -196,7 +196,7 @@ test.afterAll(() => {
   writeFileSync(
     `${OUT}/INDEX.md`,
     [
-      '# Screenshot index (before)',
+      `# Screenshot index (${OUT.includes('after') ? 'after' : 'before'})`,
       '',
       'Every page, dialog and state of TownCompute at 1440x900 and 390x844. ',
       'No product code was changed for this tour.',
@@ -208,7 +208,7 @@ test.afterAll(() => {
   writeFileSync(
     `${OUT}/axe.md`,
     [
-      '# axe summary (before)',
+      `# axe summary (${OUT.includes('after') ? 'after' : 'before'})`,
       '',
       'Serious and critical violations only, one row per page state. ',
       'Run at 1440x900 with axe-core via @axe-core/playwright.',
@@ -300,8 +300,8 @@ test('1: first run, setup wizard and the empty organization', async ({ page, bro
     ['people', '/people', 'People'],
     ['guests', '/guests', 'Guest invites'],
     ['allowance', '/allowance', 'Monthly allowance'],
-    ['providers', '/providers', 'Backup AI providers'],
-    ['machines', '/machines', 'Your machines'],
+    ['providers', '/providers', 'Backup AI services'],
+    ['machines', '/machines', 'Your computers'],
     ['status', '/status', 'System status'],
     ['reports', '/reports', 'Problem reports'],
     ['staff', '/staff', 'Staff'],
@@ -530,11 +530,11 @@ test('3: every staff screen and dialog with data', async ({ browser }) => {
   await capture(page, 'allowance', 'dialog-topup', 'Add credit dialog for one person', 'Allowance > a person > Add credit')
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
 
-  await goto(page, '/providers', 'Backup AI providers')
-  await capture(page, 'providers', 'data', 'Backup AI providers with two saved providers', 'Open /providers after seeding')
-  await page.getByRole('button', { name: 'Add provider' }).click()
-  await expect(page.getByRole('dialog', { name: 'Add a backup provider' })).toBeVisible()
-  await capture(page, 'providers', 'dialog-add', 'Add a backup provider dialog', 'Providers > Add provider')
+  await goto(page, '/providers', 'Backup AI services')
+  await capture(page, 'providers', 'data', 'Backup AI services with two saved providers', 'Open /providers after seeding')
+  await page.getByRole('button', { name: 'Add a backup service' }).click()
+  await expect(page.getByRole('dialog', { name: 'Add a backup service' })).toBeVisible()
+  await capture(page, 'providers', 'dialog-add', 'Add a backup service dialog', 'Providers > Add provider')
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   await page
     .getByTestId('providers-table')
@@ -545,12 +545,12 @@ test('3: every staff screen and dialog with data', async ({ browser }) => {
   await capture(page, 'providers', 'dialog-edit', 'Edit a provider, with the saved key masked', 'Providers > Edit')
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
 
-  await goto(page, '/machines', 'Your machines')
+  await goto(page, '/machines', 'Your computers')
   await capture(
     page,
     'machines',
     'overview',
-    'Your machines: this computer, sharing rules, network computers, models, big models and AI engine',
+    'Your computers: this computer, sharing rules, network computers, models, big models and AI engine',
     'Open /machines with the stub LUCID',
     'The amber health bar comes from the stub circle reporting one helper offline.',
   )
@@ -566,7 +566,7 @@ test('3: every staff screen and dialog with data', async ({ browser }) => {
       'machines',
       state,
       `[data-testid="${testId}"]`,
-      `Your machines section: ${state.replace('-', ' ')}`,
+      `Your computers section: ${state.replace('-', ' ')}`,
       'Scroll to the section on /machines',
     )
   }

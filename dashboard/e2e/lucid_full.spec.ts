@@ -32,7 +32,7 @@ async function noSeriousAxe(page: Page, label: string) {
 test('admin_pauses_sharing', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/machines')
-  await expect(page.getByRole('heading', { name: 'Your machines' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Your computers' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Sharing rules' })).toBeVisible()
 
   const pause = page.getByTestId('pause-sharing')
@@ -88,10 +88,10 @@ test('admin_offers_a_model', async ({ page }) => {
     .getByTestId('models-on-device')
     .locator('li')
     .filter({ hasText: 'phi4-mini' })
-  await row.getByRole('button', { name: 'Offer to the circle' }).click()
+  await row.getByRole('button', { name: 'Offer to your group' }).click()
   await expect(page.getByRole('dialog', { name: /Offer phi4-mini/ })).toBeVisible()
   await page.getByTestId('confirm-action').click()
-  await expect(row.getByText('Offered to the circle')).toBeVisible()
+  await expect(row.getByText('Offered to your group')).toBeVisible()
   await page.screenshot({ path: `${SCREENS}/admin_offers_a_model.png`, fullPage: true })
   expect(errors).toEqual([])
 })
@@ -124,7 +124,7 @@ test('staff_cannot_change', async ({ page, browser }) => {
   const staff = await freshStaff(browser, page, 'lucidstaff')
   const errors = watchConsole(staff.page)
   await staff.page.goto('/machines')
-  await expect(staff.page.getByRole('heading', { name: 'Your machines' })).toBeVisible()
+  await expect(staff.page.getByRole('heading', { name: 'Your computers' })).toBeVisible()
 
   // Plain staff see the page but no change controls.
   await expect(staff.page.getByTestId('pause-sharing')).toBeDisabled()
@@ -145,14 +145,14 @@ test('staff_cannot_change', async ({ page, browser }) => {
 test('machines_page_accessibility', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/machines')
-  await expect(page.getByRole('heading', { name: 'Your machines' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Your computers' })).toBeVisible()
 
   await page.setViewportSize({ width: 1440, height: 900 })
-  await noSeriousAxe(page, 'Your machines at 1440')
+  await noSeriousAxe(page, 'Your computers at 1440')
   await page.screenshot({ path: `${SCREENS}/machines-full-1440.png`, fullPage: true })
 
   await page.setViewportSize({ width: 360, height: 740 })
-  await noSeriousAxe(page, 'Your machines at 360')
+  await noSeriousAxe(page, 'Your computers at 360')
   await page.screenshot({ path: `${SCREENS}/machines-full-360.png`, fullPage: true })
 
   expect(errors).toEqual([])

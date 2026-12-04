@@ -52,6 +52,7 @@ test('wizard_full_path: the first three steps, ending on the AI model step', asy
   await expectStep(page, 'Address')
   await expect(page.getByText('Suggestions from this computer')).toBeVisible()
   await page.locator('#wizard-host').fill('127.0.0.1')
+  await page.getByText('Advanced', { exact: true }).click()
   await page.locator('#wizard-port').fill('8092')
   await noAxeProblems(page, 'step 2')
   await shot(page, 'wizard-step2-1440')
@@ -135,7 +136,7 @@ test('wizard_finish: model, test chat, quick-start sheet and done', async ({
   await page.getByRole('button', { name: 'Finish setup' }).click()
   await expect(page).toHaveURL(/\/activity$/)
   await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible()
-  await expect(page.locator('.setup-banner')).toHaveCount(0)
+  await expect(page.locator('.setup-checklist')).toHaveCount(0)
 })
 
 test('wizard_mobile_360: every step fits a phone and passes axe', async ({
@@ -153,6 +154,7 @@ test('wizard_mobile_360: every step fits a phone and passes axe', async ({
 
   await expectStep(page, 'Address')
   await page.locator('#wizard-host').fill('127.0.0.1')
+  await page.getByText('Advanced', { exact: true }).click()
   await page.locator('#wizard-port').fill('8092')
   await noAxeProblems(page, 'step 2 at 360px')
   await shot(page, 'wizard-step2-360')
@@ -161,6 +163,7 @@ test('wizard_mobile_360: every step fits a phone and passes axe', async ({
   await expectStep(page, 'HTTPS')
   await noAxeProblems(page, 'step 3 at 360px')
   await shot(page, 'wizard-step3-360')
+  await page.getByRole('radio', { name: 'Not now' }).check()
   await page.getByRole('button', { name: 'Continue' }).click()
 
   await expectStep(page, 'AI model')

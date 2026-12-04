@@ -157,6 +157,28 @@ a {
   gap: var(--space-1);
 }
 
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-bottom: var(--space-2);
+}
+
+.nav-group-title {
+  padding: 0 0.75rem;
+  color: rgb(255 255 255 / 55%);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.nav-chat {
+  margin-top: var(--space-2);
+  border-top: 1px solid rgb(255 255 255 / 15%);
+  padding-top: var(--space-3);
+}
+
 .sidebar nav a {
   color: var(--color-sidebar-link);
   text-decoration: none;
@@ -842,6 +864,12 @@ details.details summary {
   table.responsive-table td[data-label=''] {
     justify-content: flex-end;
     text-align: left;
+  }
+
+  table.responsive-table td.actions .row-actions,
+  table.responsive-table td.actions .btn-row {
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 }
 
@@ -2003,4 +2031,36 @@ td.actions .btn + .btn {
   border-radius: 0.375rem;
   padding: 0.75rem;
   background: #fafafa;
+}
+
+/* Plain-language extras from the UX pass */
+.suggestion-recommended {
+  color: var(--color-primary);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.activity-details,
+.report-details {
+  padding: 0 var(--space-4) var(--space-4);
+}
+
+.activity-details > summary,
+.report-details > summary,
+.guest-code-details > summary {
+  cursor: pointer;
+  color: var(--color-primary);
+}
+
+.report-details,
+.guest-code-details {
+  margin-top: 0.15rem;
+}
+
+/* The report label sits left like every other form label. */
+.report-form > label {
+  text-align: left;
+  font-size: var(--text-sm);
 }

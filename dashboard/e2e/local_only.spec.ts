@@ -27,7 +27,7 @@ test('local_only_mode_switch: on turns backup providers off, off restores them',
   await expect(page.getByTestId('local-only-banner')).toContainText(
     'Off: local-only mode',
   )
-  await expect(page.getByRole('button', { name: 'Add provider' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Add a backup service' })).toBeDisabled()
 
   // Turn it back off so later specs see a normal organization.
   await page.goto('/allowance')
@@ -36,6 +36,6 @@ test('local_only_mode_switch: on turns backup providers off, off restores them',
   await expect(page.getByTestId('org-settings-status')).toHaveText('Saved.')
 
   await page.goto('/providers')
-  await expect(page.getByRole('button', { name: 'Add provider' })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Add a backup service' })).toBeEnabled()
   await expect(page.getByTestId('local-only-banner')).toHaveCount(0)
 })

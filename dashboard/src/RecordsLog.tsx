@@ -62,7 +62,7 @@ export function RecordsLog() {
             role="region"
             aria-label="Records log"
           >
-            <table data-testid="records-log-table">
+            <table data-testid="records-log-table" className="responsive-table">
               <thead>
                 <tr>
                   <th>When</th>
@@ -76,12 +76,12 @@ export function RecordsLog() {
               <tbody>
                 {data.map((row) => (
                   <tr key={row.id}>
-                    <td>{when(row.created_at)}</td>
-                    <td>{actionLabel(row.action)}</td>
-                    <td>{row.person_name ?? '—'}</td>
-                    <td>{row.staff_name ?? 'Automatic'}</td>
-                    <td>{row.reason ?? '—'}</td>
-                    <td>{row.chat_count}</td>
+                    <td data-label="When">{when(row.created_at)}</td>
+                    <td data-label="What">{actionLabel(row.action)}</td>
+                    <td data-label="Whose records">{row.person_name ?? '—'}</td>
+                    <td data-label="By">{row.staff_name ?? 'Automatic'}</td>
+                    <td data-label="Reason">{row.reason ?? '—'}</td>
+                    <td data-label="Chats">{row.chat_count}</td>
                   </tr>
                 ))}
               </tbody>

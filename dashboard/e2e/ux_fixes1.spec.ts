@@ -144,7 +144,7 @@ test('provider: Test connection keeps the saved model chosen when the server omi
 
   const name = 'UX Saved Model Provider'
   await page.goto('/providers')
-  await page.getByRole('button', { name: 'Add provider' }).click()
+  await page.getByRole('button', { name: 'Add a backup service' }).click()
   await page.locator('#provider-kind').selectOption('openai_compatible')
   await page.locator('#provider-label').fill(name)
   await page.locator('#provider-base-url').fill('http://127.0.0.1:5999/v1')

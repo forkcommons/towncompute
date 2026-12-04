@@ -6,7 +6,7 @@ const SCREENS = [
   { path: '/people', title: 'People' },
   { path: '/guests', title: 'Guest invites' },
   { path: '/allowance', title: 'Monthly allowance' },
-  { path: '/providers', title: 'Backup AI providers' },
+  { path: '/providers', title: 'Backup AI services' },
   { path: '/staff', title: 'Staff' },
   { path: '/settings', title: 'Settings' },
 ]
@@ -46,9 +46,9 @@ test('every_screen_loads: no console errors and no serious axe violations', asyn
 
   // The provider panel and the staff invite drawer are screens too.
   await page.goto('/providers')
-  await page.getByRole('button', { name: 'Add provider' }).click()
+  await page.getByRole('button', { name: 'Add a backup service' }).click()
   await expect(
-    page.getByRole('dialog', { name: 'Add a backup provider' }),
+    page.getByRole('dialog', { name: 'Add a backup service' }),
   ).toBeVisible()
   expect(await seriousViolations(page), 'accessibility on provider panel').toEqual(
     [],

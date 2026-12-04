@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api } from './api'
 import { useAuth } from './auth'
-import { money } from './format'
+import { moneyWithCredits } from './format'
 import { Drawer, Empty, PageHead, Pill, type Tone } from './ui'
 import { useApiData } from './useApiData'
 import type { AllowanceRow, OrgSettings } from './types'
@@ -12,6 +12,17 @@ const STATE: Record<AllowanceRow['state'], { label: string; tone: Tone }> = {
   reminded: { label: 'Reminder sent', tone: 'warn' },
   grace: { label: 'Grace period', tone: 'warn' },
   cutoff: { label: 'Cut off', tone: 'danger' },
+}
+
+/** "Dec 4 to Jan 3" instead of two ISO dates. */
+function periodLabel(start: string, end: string): string {
+  const fmt = (value: string) => {
+    const parsed = new Date(`${value}T00:00:00`)
+    return Number.isNaN(parsed.getTime())
+      ? value
+      : parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  }
+  return `${fmt(start)} to ${fmt(end)}`
 }
 
 function TopupDrawer({
@@ -173,6 +184,9 @@ function OrgSettingsCard({
               disabled={!admin}
               onChange={(event) => setDollars(event.target.value)}
             />
+            <span className="field-help">
+              Each person gets this much credit each month.
+            </span>
           </div>
           <div className="field">
             <label htmlFor="org-allowance-mode">Mode</label>
@@ -184,9 +198,12 @@ function OrgSettingsCard({
                 setMode(event.target.value === 'enforce' ? 'enforce' : 'report_only')
               }
             >
-              <option value="report_only">Just report</option>
-              <option value="enforce">Enforce limits</option>
+              <option value="report_only">Only tell me</option>
+              <option value="enforce">Stop at the limit</option>
             </select>
+            <span className="field-help">
+              Choose whether to only warn you, or stop chats at the limit.
+            </span>
           </div>
           <div className="field">
             <label htmlFor="org-allowance-reminder">Remind at (% used)</label>
@@ -200,6 +217,9 @@ function OrgSettingsCard({
               disabled={!admin}
               onChange={(event) => setReminder(event.target.value)}
             />
+            <span className="field-help">
+              Send a reminder when this share of the allowance is used.
+            </span>
           </div>
           <div className="field">
             <label htmlFor="org-allowance-grace">Grace period (days)</label>
@@ -212,6 +232,9 @@ function OrgSettingsCard({
               disabled={!admin}
               onChange={(event) => setGrace(event.target.value)}
             />
+            <span className="field-help">
+              Extra days of chat after the allowance runs out, before a stop.
+            </span>
           </div>
         </div>
         <div className="switch-row">
@@ -295,7 +318,7 @@ export function Allowance() {
             </Empty>
           ) : (
             <div className="table-scroll">
-              <table data-testid="allowance-table">
+              <table data-testid="allowance-table" className="responsive-table">
                 <thead>
                   <tr>
                     <th>Person</th>
@@ -312,23 +335,33 @@ export function Allowance() {
                 <tbody>
                   {data.map((row) => (
                     <tr key={row.account_id}>
-                      <td>{row.email ?? row.display_name}</td>
-                      <td>
-                        {row.period_start} → {row.period_end}
+                      <td data-label="Person">{row.email ?? row.display_name}</td>
+                      <td data-label="Period">
+                        {periodLabel(row.period_start, row.period_end)}
                       </td>
-                      <td>{money(row.allowance_cents)}</td>
-                      <td>{money(row.topup_cents)}</td>
-                      <td>{money(row.spend_cents)}</td>
-                      <td>{money(row.balance_cents)}</td>
-                      <td>
-                        <Pill tone={STATE[row.state].tone}>
-                          {STATE[row.state].label}
-                        </Pill>
+                      <td data-label="Allowance">
+                        {moneyWithCredits(row.allowance_cents)}
                       </td>
-                      <td>
-                        {row.mode === 'enforce' ? 'Enforced' : 'Report only'}
+                      <td data-label="Credit added">
+                        {moneyWithCredits(row.topup_cents)}
                       </td>
-                      <td className="actions">
+                      <td data-label="Spent">{moneyWithCredits(row.spend_cents)}</td>
+                      <td data-label="Left">{moneyWithCredits(row.balance_cents)}</td>
+                      <td data-label="Status">
+                        {row.state === 'grace' &&
+                        row.allowance_cents === 0 &&
+                        row.topup_cents === 0 ? (
+                          <Pill tone="off">No limit</Pill>
+                        ) : (
+                          <Pill tone={STATE[row.state].tone}>
+                            {STATE[row.state].label}
+                          </Pill>
+                        )}
+                      </td>
+                      <td data-label="Rules">
+                        {row.mode === 'enforce' ? 'Stop at the limit' : 'Only tell me'}
+                      </td>
+                      <td className="actions" data-label="">
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"

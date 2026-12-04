@@ -7,8 +7,11 @@ import {
   canLeaveModelStep,
   cleanHost,
   defaultPort,
+  downloadEstimate,
   hostError,
+  modelBlurb,
   quickStartUrl,
+  recommendedModel,
   STEP_COUNT,
   WIZARD_STEPS,
 } from './setupSteps'
@@ -352,6 +355,7 @@ export function SetupWizard() {
   const downloaded = models?.models.filter((model) => model.downloaded) ?? []
   const downloadable = models?.models.filter((model) => model.fits_hardware && !model.downloaded) ?? []
   const downloadedNames = downloaded.flatMap((model) => [model.name, model.id])
+  const recommended = models ? recommendedModel(models.models) : null
   const address = quickStartUrl(host, Number.parseInt(port, 10), tlsChoice)
   const lastStep = step === STEP_COUNT
 
@@ -425,7 +429,8 @@ export function SetupWizard() {
                   <span className="field-error">{hostError(host)}</span>
                 ) : null}
                 <span className="field-help">
-                  Do not include https:// or a port.
+                  The name or number people type to reach this computer. Pick
+                  one of the suggestions if you are not sure.
                 </span>
               </div>
               {state.suggestions.hostnames.length + state.suggestions.addresses.length > 0 ? (
@@ -433,7 +438,7 @@ export function SetupWizard() {
                   <span className="field-label">Suggestions from this computer</span>
                   <div className="btn-row">
                     {[...state.suggestions.hostnames, ...state.suggestions.addresses].map(
-                      (suggestion) => (
+                      (suggestion, index) => (
                         <button
                           key={suggestion}
                           type="button"
@@ -441,29 +446,37 @@ export function SetupWizard() {
                           onClick={() => setHost(suggestion)}
                         >
                           {suggestion}
+                          {index === 0 ? (
+                            <strong className="suggestion-recommended">
+                              {' '}
+                              Recommended
+                            </strong>
+                          ) : null}
                         </button>
                       ),
                     )}
                   </div>
                 </div>
               ) : null}
-              <div className="field">
-                <label htmlFor="wizard-port">Port</label>
-                <input
-                  id="wizard-port"
-                  type="number"
-                  inputMode="numeric"
-                  min="1"
-                  max="65535"
-                  value={port}
-                  onChange={(event) => setPort(event.target.value)}
-                />
-                <span className="field-help">
-                  {defaultPort(tlsChoice) === 443
-                    ? '443 is the usual port for HTTPS.'
-                    : '8090 is the port TownCompute uses without HTTPS.'}
-                </span>
-              </div>
+              <details className="details">
+                <summary>Advanced</summary>
+                <div className="field">
+                  <label htmlFor="wizard-port">Port</label>
+                  <input
+                    id="wizard-port"
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    max="65535"
+                    value={port}
+                    onChange={(event) => setPort(event.target.value)}
+                  />
+                  <span className="field-help">
+                    The number after the address. Leave it unless your network
+                    needs a different one.
+                  </span>
+                </div>
+              </details>
             </div>
           ) : null}
 
@@ -633,7 +646,18 @@ export function SetupWizard() {
                             onChange={() => void chooseModel(model)}
                             disabled={modelBusy !== null}
                           />
-                          {model.name} <span className="muted small">{bytes(model.size_bytes)}</span>
+                          <span>
+                            {model.name}{' '}
+                            <span className="muted small">{bytes(model.size_bytes)}</span>
+                            {model.id === recommended ? (
+                              <strong className="suggestion-recommended">
+                                {' '}Recommended for this computer
+                              </strong>
+                            ) : null}
+                            <span className="muted small block">
+                              {modelBlurb(model.size_bytes)}
+                            </span>
+                          </span>
                         </label>
                       </li>
                     ))}
@@ -654,6 +678,17 @@ export function SetupWizard() {
                         <span>
                           {model.name}{' '}
                           <span className="muted small">{bytes(model.size_bytes)}</span>
+                          {model.id === recommended ? (
+                            <strong className="suggestion-recommended">
+                              {' '}Recommended for this computer
+                            </strong>
+                          ) : null}
+                          <span className="muted small block">
+                            {modelBlurb(model.size_bytes)}
+                            {downloadEstimate(model.size_bytes)
+                              ? ` Download takes ${downloadEstimate(model.size_bytes)}.`
+                              : ''}
+                          </span>
                         </span>
                         <button
                           type="button"

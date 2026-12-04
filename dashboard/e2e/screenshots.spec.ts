@@ -6,7 +6,7 @@ const SCREENS = [
   { path: '/people', name: 'people', title: 'People' },
   { path: '/guests', name: 'guests', title: 'Guest invites' },
   { path: '/allowance', name: 'allowance', title: 'Monthly allowance' },
-  { path: '/providers', name: 'providers', title: 'Backup AI providers' },
+  { path: '/providers', name: 'providers', title: 'Backup AI services' },
   { path: '/staff', name: 'staff', title: 'Staff' },
   { path: '/settings', name: 'settings', title: 'Settings' },
 ]
@@ -20,9 +20,9 @@ test('screenshots: every screen at 1440 and 1024 wide', async ({ page, browser }
   }
 
   await page.goto('/providers')
-  await page.getByRole('button', { name: 'Add provider' }).click()
+  await page.getByRole('button', { name: 'Add a backup service' }).click()
   await expect(
-    page.getByRole('dialog', { name: 'Add a backup provider' }),
+    page.getByRole('dialog', { name: 'Add a backup service' }),
   ).toBeVisible()
   await screenshot(page, 'provider-panel-add', 1440, 900)
   await screenshot(page, 'provider-panel-add', 1024, 768)

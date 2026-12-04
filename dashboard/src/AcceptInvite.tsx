@@ -18,16 +18,15 @@ export function AcceptInvite() {
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [link, setLink] = useState<'checking' | 'valid' | 'invalid'>('checking')
+  const [link, setLink] = useState<'checking' | 'valid' | 'invalid'>(
+    token ? 'checking' : 'invalid',
+  )
 
   const org = setup?.org_name?.trim() || t('org.this')
 
   useEffect(() => {
     let live = true
-    if (!token) {
-      setLink('invalid')
-      return
-    }
+    if (!token) return
     api
       .checkToken(token, 'staff')
       .then((result) => {

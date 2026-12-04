@@ -27,12 +27,12 @@ test('backup_provider_add_edit_with_paste: defaults, paste, save, reload, keep v
 
   await page.goto('/providers')
   await expect(
-    page.getByRole('heading', { name: 'Backup AI providers' }),
+    page.getByRole('heading', { name: 'Backup AI services' }),
   ).toBeVisible()
 
-  await page.getByRole('button', { name: 'Add provider' }).click()
+  await page.getByRole('button', { name: 'Add a backup service' }).click()
   await expect(
-    page.getByRole('dialog', { name: 'Add a backup provider' }),
+    page.getByRole('dialog', { name: 'Add a backup service' }),
   ).toBeVisible()
 
   // Choosing Co-op fills the address and a model choice.

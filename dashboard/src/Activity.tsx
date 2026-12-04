@@ -1,78 +1,131 @@
 import { useCallback } from 'react'
 import { api } from './api'
-import { money, when } from './format'
+import { moneyWithCredits, when } from './format'
 import { PageHead, Empty } from './ui'
 import { useApiData } from './useApiData'
 import type { DailyMetric, UsageRow } from './types'
 
+/** Who answered, in words a clerk understands. */
 function answeredBy(row: UsageRow): string {
-  if (!row.served_by) return 'LUCID'
-  if (row.served_by === 'lucid') return 'LUCID'
-  if (row.served_by === 'overflow') return 'Backup provider'
-  return row.served_by
+  if (!row.served_by || row.served_by === 'lucid') {
+    return row.x_lucid_routed_via === 'peer' || row.x_lucid_routed_via === 'coop'
+      ? 'another computer here'
+      : 'this computer'
+  }
+  return row.served_by === 'overflow'
+    ? 'backup service'
+    : `backup service (${row.served_by})`
 }
 
-/** Split a day's served_by counts into LUCID, peers and named backups. */
-function shares(metric: DailyMetric): { lucid: string; peer: string; backup: string } {
+/** Split a day's served_by counts into a plain "answered by" sentence. */
+function answeredByDay(metric: DailyMetric): string {
   const total = Object.values(metric.served_by).reduce((sum, n) => sum + n, 0)
-  if (total === 0) return { lucid: '—', peer: '—', backup: '—' }
+  if (total === 0) return '—'
   const lucid = metric.served_by['lucid'] ?? 0
   const peer = metric.served_by['overflow'] ?? 0
   const backup = total - lucid - peer
-  const pct = (n: number) => `${Math.round((n / total) * 100)}%`
-  return { lucid: pct(lucid), peer: pct(peer), backup: pct(backup) }
+  const pct = (n: number) => Math.round((n / total) * 100)
+  const parts: string[] = []
+  if (lucid > 0) parts.push(`${pct(lucid)}% this computer`)
+  if (peer > 0) parts.push(`${pct(peer)}% another computer here`)
+  if (backup > 0) parts.push(`${pct(backup)}% backup service`)
+  return parts.join(', ')
 }
 
 function dayLabel(day: string): string {
   const parsed = new Date(`${day}T00:00:00`)
-  return Number.isNaN(parsed.getTime()) ? day : parsed.toLocaleDateString()
+  return Number.isNaN(parsed.getTime())
+    ? day
+    : parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+/** True when every value in a column is the em dash. */
+function allDash(values: string[]): boolean {
+  return values.length > 0 && values.every((value) => value === '—')
 }
 
 function DailyTotals({ metrics }: { metrics: DailyMetric[] }) {
+  const shares = metrics.map((metric) => {
+    const total = Object.values(metric.served_by).reduce((sum, n) => sum + n, 0)
+    if (total === 0) return { lucid: '—', peer: '—', backup: '—' }
+    const lucid = metric.served_by['lucid'] ?? 0
+    const peer = metric.served_by['overflow'] ?? 0
+    const backup = total - lucid - peer
+    const pct = (n: number) => `${Math.round((n / total) * 100)}%`
+    return { lucid: pct(lucid), peer: pct(peer), backup: pct(backup) }
+  })
+  const lucidDash = allDash(shares.map((share) => share.lucid))
+  const peerDash = allDash(shares.map((share) => share.peer))
+  const backupDash = allDash(shares.map((share) => share.backup))
+  const answeredValues = metrics.map(answeredByDay)
+  const answeredDash = allDash(answeredValues)
+
   return (
     <div className="table-card">
       <div className="table-title">
         <h2>Daily totals</h2>
-        <span className="muted small">Last 14 days · energy is estimated</span>
+        <span className="muted small">Last 14 days</span>
       </div>
       {metrics.length === 0 ? (
         <Empty title="No daily totals yet.">
           A row is written each day after midnight.
         </Empty>
       ) : (
-        <div className="table-scroll">
-          <table data-testid="daily-totals">
-            <thead>
-              <tr>
-                <th>Day</th>
-                <th>Requests</th>
-                <th>Tokens</th>
-                <th>Spend</th>
-                <th>Energy (est.)</th>
-                <th>LUCID</th>
-                <th>Peers</th>
-                <th>Backup</th>
-              </tr>
-            </thead>
-            <tbody>
-              {metrics.map((metric) => {
-                const share = shares(metric)
-                return (
+        <>
+          <div className="table-scroll">
+            <table data-testid="daily-totals" className="responsive-table">
+              <thead>
+                <tr>
+                  <th>Day</th>
+                  <th>Requests</th>
+                  <th>Spend</th>
+                  {answeredDash ? null : <th>Answered by</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {metrics.map((metric, index) => (
                   <tr key={metric.day}>
-                    <td>{dayLabel(metric.day)}</td>
-                    <td>{metric.requests}</td>
-                    <td>{metric.tokens}</td>
-                    <td>{money(metric.spend_cents)}</td>
-                    <td>{metric.energy_wh_est.toFixed(2)} Wh</td>
-                    <td>{share.lucid}</td>
-                    <td>{share.peer}</td>
-                    <td>{share.backup}</td>
+                    <td data-label="Day">{dayLabel(metric.day)}</td>
+                    <td data-label="Requests">{metric.requests}</td>
+                    <td data-label="Spend">{moneyWithCredits(metric.spend_cents)}</td>
+                    {answeredDash ? null : (
+                      <td data-label="Answered by">{answeredValues[index]}</td>
+                    )}
                   </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <details className="details activity-details">
+            <summary>Details: tokens and energy</summary>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Day</th>
+                    <th>Tokens</th>
+                    <th>Energy (est.)</th>
+                    {lucidDash ? null : <th>This computer</th>}
+                    {peerDash ? null : <th>Another computer here</th>}
+                    {backupDash ? null : <th>Backup service</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {metrics.map((metric, index) => (
+                    <tr key={metric.day}>
+                      <td>{dayLabel(metric.day)}</td>
+                      <td>{metric.tokens}</td>
+                      <td>{metric.energy_wh_est.toFixed(2)} Wh</td>
+                      {lucidDash ? null : <td>{shares[index].lucid}</td>}
+                      {peerDash ? null : <td>{shares[index].peer}</td>}
+                      {backupDash ? null : <td>{shares[index].backup}</td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </>
       )}
     </div>
   )
@@ -88,6 +141,13 @@ export function Activity() {
         ),
       ),
     ]
+    const names = new Map(
+      people.flatMap((person) =>
+        person.account_id
+          ? [[person.account_id, person.display_name] as const]
+          : [],
+      ),
+    )
     const lists = await Promise.all(
       accounts.map((accountId) => api.usage(accountId, 50)),
     )
@@ -95,7 +155,7 @@ export function Activity() {
       .flat()
       .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
       .slice(0, 50)
-    return { rows, metrics }
+    return { rows, metrics, names }
   }, [])
 
   const { data, error, loading } = useApiData(load)
@@ -120,37 +180,40 @@ export function Activity() {
             ) : (
               <>
                 <div className="table-scroll">
-                  <table data-testid="activity-table">
+                  <table data-testid="activity-table" className="responsive-table">
                     <thead>
                       <tr>
+                        <th>Who</th>
                         <th>When</th>
-                        <th>Answered by</th>
-                        <th>Tokens in</th>
-                        <th>Tokens out</th>
                         <th>Cost</th>
+                        <th>Answered by</th>
                       </tr>
                     </thead>
                     <tbody>
                       {data.rows.map((row) => (
                         <tr key={row.id}>
-                          <td>{when(row.created_at)}</td>
-                          <td>{answeredBy(row)}</td>
-                          <td>{row.tokens_in}</td>
-                          <td>{row.tokens_out}</td>
-                          <td>{money(row.spend_cents)}</td>
+                          <td data-label="Who">
+                            {data.names.get(row.account_id) ?? '—'}
+                          </td>
+                          <td data-label="When">{when(row.created_at)}</td>
+                          <td data-label="Cost">
+                            {moneyWithCredits(row.spend_cents)}
+                          </td>
+                          <td data-label="Answered by">{answeredBy(row)}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-                <details className="details" style={{ padding: '0 1rem 1rem' }}>
-                  <summary>Show technical details</summary>
-                  <div className="table-scroll" style={{ marginTop: '0.75rem' }}>
+                <details className="details activity-details">
+                  <summary>Details: tokens and technical</summary>
+                  <div className="table-scroll">
                     <table>
                       <thead>
                         <tr>
                           <th>When</th>
                           <th>Model</th>
+                          <th>Tokens</th>
                           <th>Routed via</th>
                           <th>Trust label</th>
                           <th>Receipt verified</th>
@@ -163,6 +226,9 @@ export function Activity() {
                           <tr key={row.id}>
                             <td>{when(row.created_at)}</td>
                             <td className="mono">{row.model}</td>
+                            <td>
+                              {row.tokens_in} in / {row.tokens_out} out
+                            </td>
                             <td>{row.x_lucid_routed_via ?? '—'}</td>
                             <td>{row.x_lucid_trust_label ?? '—'}</td>
                             <td>{row.x_lucid_receipt_verified ?? '—'}</td>

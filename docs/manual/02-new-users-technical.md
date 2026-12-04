@@ -67,7 +67,7 @@ never paste real values into a document, ticket or chat.
 | `TOWNCOMPUTE_DATA_DIR` | no | Where generated files live, including a test certificate. Default `./data`. |
 | `TLS_CERT_PATH`, `TLS_KEY_PATH` | no | Serve HTTPS. Without them the service listens on plain HTTP. These two win over the saved wizard settings. |
 | `TOWNCOMPUTE_PG_BIN_DIR` | for backups | Folder holding `pg_dump` and `pg_restore`. Without it the service looks on `PATH`. |
-| `TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE` | for staff machine pages | File holding LUCID's control token; used by Your machines and System status. |
+| `TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE` | for staff machine pages | File holding LUCID's control token; used by Your computers and System status. |
 | `TOWNCOMPUTE_NEW_STAFF_PASSWORD` | for `create-staff` | Password for the CLI helper; read from the environment. |
 | `TC_E2E_STAFF_PASSWORD` | for tests | Password for the end-to-end test staff account. |
 
@@ -492,7 +492,7 @@ from `TEST_DATABASE_URL` (then `DATABASE_URL`) in `.env`, and `psql` from
 
 There is no gateway to install. The service forwards chats itself: LUCID first
 (`TOWNCOMPUTE_LUCID_URL`, default `http://127.0.0.1:11435/v1`), then the enabled
-providers from **Backup AI providers** in the dashboard, in priority order.
+providers from **Backup AI services** in the dashboard, in priority order.
 Provider keys are entered in the dashboard and sealed with `TOWNCOMPUTE_KEY_ENC_KEY`.
 Prices and optional monthly provider budgets are set in the dashboard.
 
@@ -606,7 +606,7 @@ which otherwise keeps the port bound.
 
 ## Adding backup providers
 
-The dashboard's **Backup AI providers** screen writes to `overflow_providers`.
+The dashboard's **Backup AI services** screen writes to `overflow_providers`.
 The router reads the list on every request; there is no deployment to register.
 
 | Type | Request URL | Other fields |
@@ -634,7 +634,7 @@ When it is on:
 - A request whose model belongs to a backup provider is refused with HTTP 403
   "This organization runs in local-only mode."
 - Usage rows record `served_by = 'lucid'`.
-- The **Backup AI providers** screen shows "Off: local-only mode" and cannot
+- The **Backup AI services** screen shows "Off: local-only mode" and cannot
   add providers; the API refuses provider create/update too.
 
 ## Allowance engine rules

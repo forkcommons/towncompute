@@ -32,15 +32,41 @@ import { Status } from './Status'
 import { useApiData } from './useApiData'
 import { Welcome } from './Welcome'
 
-const NAV: { to: string; label: string; adminOnly?: boolean }[] = [
-  { to: '/activity', label: 'Activity' },
-  { to: '/people', label: 'People' },
-  { to: '/guests', label: 'Guest invites' },
-  { to: '/allowance', label: 'Monthly allowance' },
-  { to: '/providers', label: 'Backup AI providers' },
-  { to: '/machines', label: 'Your machines' },
-  { to: '/status', label: 'System status' },
-  { to: '/reports', label: 'Problem reports' },
+interface NavItem {
+  to: string
+  label: string
+  adminOnly?: boolean
+}
+
+const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
+  {
+    title: 'Daily',
+    items: [
+      { to: '/activity', label: 'Activity' },
+      { to: '/people', label: 'People' },
+      { to: '/guests', label: 'Guest invites' },
+      { to: '/reports', label: 'Problem reports' },
+    ],
+  },
+  {
+    title: 'Money',
+    items: [{ to: '/allowance', label: 'Monthly allowance' }],
+  },
+  {
+    title: 'AI and computers',
+    items: [
+      { to: '/machines', label: 'Your computers' },
+      { to: '/providers', label: 'Backup AI services' },
+    ],
+  },
+  {
+    title: 'Admin',
+    items: [
+      { to: '/status', label: 'System status' },
+      { to: '/staff', label: 'Staff', adminOnly: true },
+      { to: '/settings', label: 'Settings', adminOnly: true },
+    ],
+  },
 ]
 
 /** A thin amber or red bar on every staff page when something is not ok. */
@@ -97,13 +123,7 @@ function ReportsNavLink() {
 function Layout() {
   const { me, setup, signOut } = useAuth()
   const admin = me?.staff_role === 'admin'
-  const location = useLocation()
   const [menuOpen, setMenuOpen] = useState(false)
-
-  // A phone menu closes as soon as the person reaches another page.
-  useEffect(() => {
-    setMenuOpen(false)
-  }, [location.pathname])
 
   return (
     <div className={menuOpen ? 'app menu-open' : 'app'}>
@@ -119,19 +139,30 @@ function Layout() {
             Close
           </button>
         </div>
-        <nav aria-label="Main">
-          <NavLink to="/chat">Chat</NavLink>
-          {NAV.filter((item) => !item.adminOnly || admin).map((item) =>
-            item.to === '/reports' ? (
-              <ReportsNavLink key={item.to} />
-            ) : (
-              <NavLink key={item.to} to={item.to}>
-                {item.label}
-              </NavLink>
-            ),
-          )}
-          {admin ? <NavLink to="/staff">Staff</NavLink> : null}
-          {admin ? <NavLink to="/settings">Settings</NavLink> : null}
+        <nav aria-label="Main" onClick={() => setMenuOpen(false)}>
+          {NAV_GROUPS.map((group) => {
+            const items = group.items.filter(
+              (item) => !item.adminOnly || admin,
+            )
+            if (items.length === 0) return null
+            return (
+              <div className="nav-group" key={group.title}>
+                <span className="nav-group-title">{group.title}</span>
+                {items.map((item) =>
+                  item.to === '/reports' ? (
+                    <ReportsNavLink key={item.to} />
+                  ) : (
+                    <NavLink key={item.to} to={item.to}>
+                      {item.label}
+                    </NavLink>
+                  ),
+                )}
+              </div>
+            )
+          })}
+          <NavLink to="/chat" className="nav-chat">
+            Open the chat
+          </NavLink>
         </nav>
         <div className="sidebar-foot">
           Signed in as {me?.display_name ?? 'staff'}

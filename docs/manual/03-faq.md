@@ -94,7 +94,7 @@ terms. Ask the co-op for its current rate.
 
 **Which provider answers first?**
 LUCID, on your own machines. If it cannot answer, the enabled backup providers
-are tried in the order shown on the Backup AI providers screen.
+are tried in the order shown on the Backup AI services screen.
 
 **Why is "Receipt verified" empty?**
 Receipt verification appears only when LUCID routes a request to another

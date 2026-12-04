@@ -79,9 +79,14 @@ export function Status() {
                     {stateLabel(part.state)}
                   </Pill>
                 </div>
-                <p>{part.message}</p>
+                <p>{part.message.replace(/:latest\b/g, '')}</p>
                 {part.link ? <Link to={part.link.href}>{part.link.label}</Link> : null}
-                {part.detail ? <Detail text={part.detail} /> : null}
+                {part.detail ? (
+                  <details className="details">
+                    <summary>Details</summary>
+                    <Detail text={part.detail} />
+                  </details>
+                ) : null}
               </li>
             ))}
           </ul>

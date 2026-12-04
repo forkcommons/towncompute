@@ -59,7 +59,7 @@ test('guest_invite_redeems_end_to_end', async ({ page, browser }) => {
     .filter({ hasText: guestName })
   await expect(row).toBeVisible()
   await expect(row).toContainText('Active until')
-  await expect(row).toContainText('$0.00 of $2.00')
+  await expect(row).toContainText('$0.00 (0 credits) of $2.00 (200 credits)')
 
   expect(consoleErrors).toEqual([])
 })

@@ -64,6 +64,9 @@ function NoticeSection({ initial }: { initial: AdminNotice }) {
         </p>
         <p className="muted small">Version {version}.</p>
       </div>
+      <p className="field-help">
+        Use # for a heading, ** ** for bold. The preview shows the result.
+      </p>
       <form className="stack" id="notice-form" onSubmit={(event) => void save(event)}>
         <div className="field">
           <label htmlFor="notice-en">English</label>
@@ -141,6 +144,25 @@ function EmailSection({ initial }: { initial: EmailSettings }) {
   const [testTo, setTestTo] = useState('')
   const [testBusy, setTestBusy] = useState(false)
   const [testResult, setTestResult] = useState<string | null>(null)
+  const [provider, setProvider] = useState<'gmail' | 'microsoft' | 'other'>(() => {
+    const name = (initial.server ?? '').toLowerCase()
+    if (name.includes('gmail')) return 'gmail'
+    if (name.includes('office365') || name.includes('outlook')) return 'microsoft'
+    return 'other'
+  })
+
+  function chooseProvider(next: 'gmail' | 'microsoft' | 'other') {
+    setProvider(next)
+    if (next === 'gmail') {
+      setServer('smtp.gmail.com')
+      setPort('587')
+      setSecurity('starttls')
+    } else if (next === 'microsoft') {
+      setServer('smtp.office365.com')
+      setPort('587')
+      setSecurity('starttls')
+    }
+  }
 
   const portNumber = Number.parseInt(port, 10)
   const portValid = Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535
@@ -216,48 +238,88 @@ function EmailSection({ initial }: { initial: EmailSettings }) {
 
       <form className="stack" id="email-form" onSubmit={(event) => void save(event)}>
         <div className="field">
-          <label htmlFor="email-server">
-            Mail server<span className="required">*</span>
-          </label>
-          <input
-            id="email-server"
-            type="text"
-            autoComplete="off"
-            value={server}
-            onChange={(event) => setServer(event.target.value)}
-            placeholder="smtp.example.org"
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="email-port">
-            Port<span className="required">*</span>
-          </label>
-          <input
-            id="email-port"
-            type="number"
-            inputMode="numeric"
-            min="1"
-            max="65535"
-            value={port}
-            onChange={(event) => setPort(event.target.value)}
-            aria-invalid={port !== '' && !portValid ? 'true' : undefined}
-          />
-          {port !== '' && !portValid ? (
-            <span className="field-error">Enter a port between 1 and 65535.</span>
+          <label htmlFor="email-provider">My email is with</label>
+          <select
+            id="email-provider"
+            value={provider}
+            onChange={(event) =>
+              chooseProvider(event.target.value as 'gmail' | 'microsoft' | 'other')
+            }
+          >
+            <option value="gmail">Gmail</option>
+            <option value="microsoft">Microsoft 365</option>
+            <option value="other">Other</option>
+          </select>
+          {provider === 'gmail' ? (
+            <span className="field-help">
+              Gmail needs an App Password.{' '}
+              <a
+                href="https://support.google.com/accounts/answer/185833"
+                target="_blank"
+                rel="noreferrer noopener"
+              >
+                How to make one
+              </a>
+              . The mail server and port are filled in for you.
+            </span>
+          ) : provider === 'microsoft' ? (
+            <span className="field-help">
+              The mail server and port are filled in for you.
+            </span>
           ) : null}
         </div>
-        <div className="field">
-          <label htmlFor="email-security">Security</label>
-          <select
-            id="email-security"
-            value={security}
-            onChange={(event) => setSecurity(event.target.value as Security)}
-          >
-            <option value="starttls">STARTTLS</option>
-            <option value="tls">TLS</option>
-            <option value="none">None</option>
-          </select>
-        </div>
+        {provider === 'other' ? (
+          <>
+            <div className="field">
+              <label htmlFor="email-server">
+                Mail server<span className="required">*</span>
+              </label>
+              <input
+                id="email-server"
+                type="text"
+                autoComplete="off"
+                value={server}
+                onChange={(event) => setServer(event.target.value)}
+                placeholder="smtp.example.org"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="email-port">
+                Port<span className="required">*</span>
+              </label>
+              <input
+                id="email-port"
+                type="number"
+                inputMode="numeric"
+                min="1"
+                max="65535"
+                value={port}
+                onChange={(event) => setPort(event.target.value)}
+                aria-invalid={port !== '' && !portValid ? 'true' : undefined}
+              />
+              {port !== '' && !portValid ? (
+                <span className="field-error">Enter a port between 1 and 65535.</span>
+              ) : null}
+            </div>
+            <div className="field">
+              <label htmlFor="email-security">Security</label>
+              <select
+                id="email-security"
+                value={security}
+                onChange={(event) => setSecurity(event.target.value as Security)}
+              >
+                <option value="starttls">STARTTLS</option>
+                <option value="tls">TLS</option>
+                <option value="none">None</option>
+              </select>
+            </div>
+          </>
+        ) : (
+          <p className="muted small">
+            Server: {server}, port {port},{' '}
+            {security === 'starttls' ? 'STARTTLS' : security === 'tls' ? 'TLS' : 'no security'}.
+          </p>
+        )}
         <div className="field">
           <label htmlFor="email-username">User name (optional)</label>
           <input
@@ -735,11 +797,12 @@ function BackupsBody({
       </form>
 
       <div className="notice notice-warning" role="note">
-        <strong>Backups do not include the secret key.</strong>
+        <strong>Backups do not include your secret key. Save the key file now.</strong>
         <p>
-          Keep a copy of the TownCompute key (TOWNCOMPUTE_KEY_ENC_KEY) in a safe
-          place. Without it, a restored system needs the backup-provider keys and
-          the email password entered again.
+          The key file is kept with the TownCompute settings on the server. Ask
+          whoever installed TownCompute for a copy and keep it somewhere safe.
+          Without it, a restored system needs the backup service keys and the
+          email password entered again.
         </p>
       </div>
 
@@ -754,8 +817,7 @@ function BackupsBody({
             <table>
               <thead>
                 <tr>
-                  <th>File</th>
-                  <th>Made</th>
+                  <th>Date</th>
                   <th>Size</th>
                   <th>Result</th>
                   <th>
@@ -766,8 +828,13 @@ function BackupsBody({
               <tbody>
                 {backups.map((row) => (
                   <tr key={row.id}>
-                    <td className="mono">{row.file_name}</td>
-                    <td>{when(row.finished_at ?? row.started_at)}</td>
+                    <td>
+                      {when(row.finished_at ?? row.started_at)}
+                      <details className="guest-code-details">
+                        <summary className="small muted">File name</summary>
+                        <span className="mono small">{row.file_name}</span>
+                      </details>
+                    </td>
                     <td>{bytes(row.size_bytes)}</td>
                     <td>
                       <Pill tone={row.ok ? 'ready' : 'danger'}>

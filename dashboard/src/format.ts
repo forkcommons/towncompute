@@ -12,9 +12,25 @@ export function moneyWithCredits(cents: number): string {
   return `${money(cents)} (${credits(cents)})`
 }
 
+/** "Dec 4, 1:55 PM", or "Today 1:55 PM" for today. No seconds. */
 export function when(iso: string | null): string {
   if (!iso) return '—'
-  return new Date(iso).toLocaleString()
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return '—'
+  const now = new Date()
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  const time = date.toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+  if (sameDay) return `Today ${time}`
+  return `${date.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  })}, ${time}`
 }
 
 /** A size in bytes as a short plain-language size, e.g. "2.5 GB". */

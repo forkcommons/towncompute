@@ -21,7 +21,7 @@ test('machines_page_real_lucid', async ({ page }) => {
   page.on('pageerror', (error) => consoleErrors.push(error.message))
 
   await page.goto('/machines')
-  await expect(page.getByRole('heading', { name: 'Your machines' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Your computers' })).toBeVisible()
 
   // This computer's real data, as LUCID reports it. The real engine takes a
   // couple of seconds per read, so give the first load room.
@@ -55,7 +55,7 @@ test('machines_page_real_lucid', async ({ page }) => {
         id: violation.id,
         nodes: violation.nodes.map((node) => node.target.join(' ')),
       })),
-      `accessibility on Your machines at ${width}`,
+      `accessibility on Your computers at ${width}`,
     ).toEqual([])
     await page.screenshot({
       path: `${SCREENS}/machines-real-${width}.png`,

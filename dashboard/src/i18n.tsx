@@ -116,7 +116,7 @@ export const en = {
   'chat.model': 'Model',
   'chat.notRecorded': 'not recorded',
   'chat.answeredLocal': "Answered on: this organization's computers",
-  'chat.answeredPeer': 'Answered by: a computer in your circle (receipt verified)',
+  'chat.answeredPeer': 'Answered by: a computer in your group (receipt verified)',
   'chat.answeredBackup': 'Answered by: backup provider {name}',
   'chat.stoppedEarly': 'The answer stopped early. Please try again.',
   'chat.genericError':
@@ -275,7 +275,7 @@ export const es: Record<MessageKey, string> = {
   'chat.notRecorded': 'no registrado',
   'chat.answeredLocal': 'Respondido en: las computadoras de esta organización',
   'chat.answeredPeer':
-    'Respondido por: una computadora de tu círculo (recibo verificado)',
+    'Respondido por: una computadora de tu grupo (recibo verificado)',
   'chat.answeredBackup': 'Respondido por: proveedor de respaldo {name}',
   'chat.stoppedEarly': 'La respuesta se cortó. Inténtalo de nuevo.',
   'chat.genericError':

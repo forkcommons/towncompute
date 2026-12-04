@@ -58,10 +58,7 @@ export function peerLabel(peer: {
   nickname?: string | null
 }): string {
   const nickname = peer.nickname?.trim()
-  if (nickname) return nickname
-  const id = peer.peer_id
-  if (id.length <= 12) return id
-  return `${id.slice(0, 6)}…${id.slice(-4)}`
+  return nickname || 'Unnamed computer'
 }
 
 /** The one sentence to show when LUCID says a restart is needed. */

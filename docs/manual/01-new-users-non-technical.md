@@ -170,7 +170,7 @@ link works once and lasts 7 days.
 
 **If you have a guest code**, click **I have a guest code** on the sign-in page,
 type the code and click **Continue**. Enter your name and email, then click
-**Redeem invite**.
+**Start chatting**.
 
 Before your first chat, a page shows your organization's **privacy notice and
 terms**. Read it and click **I agree**. It is shown once, and again whenever
@@ -230,8 +230,8 @@ If it says you are out of credit, ask a staff member.
 ![The staff dashboard People screen, showing the sidebar, the "Finish setup" banner, members, guests and their status](../img/people.png)
 
 The left sidebar has **Chat** and seven screens for every staff member: Activity,
-People, Guest invites, Monthly allowance, Backup AI providers, System status and
-Problem reports and **Your machines** (which every staff member can look at;
+People, Guest invites, Monthly allowance, Backup AI services, System status and
+Problem reports and **Your computers** (which every staff member can look at;
 only admins can change it). Admins also see **Staff** and **Settings**.
 The top bar shows the organization name and your name.
 
@@ -394,7 +394,7 @@ Credit is added on top of the monthly allowance. It is not reset each month.
 - **Cut off**: the grace period ended. In enforce mode, chats are blocked. In
   report-only mode, the hub only records that it would block them.
 
-### Backup AI providers
+### Backup AI services
 
 This screen lists the services the hub may use when LUCID cannot answer. The
 order matters: the hub tries the first ready provider, then the next.
@@ -446,7 +446,7 @@ Only an admin can change it.
 
 When it is on, chats never leave this machine: the hub never uses a backup
 provider, and it refuses any request that is not for the local LUCID model. The
-**Backup AI providers** screen shows **Off: local-only mode** and you cannot add
+**Backup AI services** screen shows **Off: local-only mode** and you cannot add
 a provider. The help text next to the switch says: "Chats never leave this
 machine. Backup providers are turned off."
 
@@ -486,7 +486,7 @@ it, chooses a name and password, and joins.
 **To remove a staff member:** click **Remove** and confirm. They are signed out
 and cannot sign in again. You cannot remove yourself or the last admin.
 
-### Your machines: the computers that run AI here
+### Your computers: the computers that run AI here
 
 This screen shows the computers that run AI for your organization, starting
 with this one. Every staff member can look. Only an admin can change anything;
@@ -566,7 +566,7 @@ and what to do if something is wrong:
   only a test one, and how long it lasts. If the setup wizard saved a new HTTPS
   choice, it says a restart is needed. If HTTPS is off, a link opens the setup
   wizard.
-- **Backup AI providers**: how many are saved and on. These are not checked live.
+- **Backup AI services**: how many are saved and on. These are not checked live.
 
 The page refreshes by itself every 30 seconds. It also lists the last ten
 **Recent alerts**.

@@ -173,13 +173,13 @@ export function Machines() {
     if (model.provided) {
       void act(`stop offering ${model.name}`, async () => {
         await api.provideModel({ model_name: model.name, enable: false })
-        return `${model.name} is no longer offered to the circle.`
+        return `${model.name} is no longer offered to your group.`
       })
       return
     }
     setConfirm({
-      title: `Offer ${model.name} to the circle?`,
-      body: 'Other computers in your circle can then use this AI model. Only do this for a model you are allowed to share.',
+      title: `Offer ${model.name} to your group?`,
+      body: 'Other computers in your group can then use this AI model. Only do this for a model you are allowed to share.',
       label: 'Offer this model',
       run: async () => {
         await act(`offer ${model.name}`, async () => {
@@ -190,7 +190,7 @@ export function Machines() {
           })
           return (
             restartNotice(result.restart_required) ??
-            `${model.name} is now offered to the circle.`
+            `${model.name} is now offered to your group.`
           )
         })
       },
@@ -207,7 +207,7 @@ export function Machines() {
       const result = await api.modelFolder('add', folderPath.trim())
       setFolderPath('')
       return result.model_dirs?.length
-        ? `Folder added. LUCID can now use ${result.model_dirs.length} folder${result.model_dirs.length === 1 ? '' : 's'}.`
+        ? `Folder added. TownCompute can now use ${result.model_dirs.length} folder${result.model_dirs.length === 1 ? '' : 's'}.`
         : 'Folder added.'
     })
   }
@@ -233,7 +233,7 @@ export function Machines() {
     })
 
   const join = () =>
-    act('join another circle', async () => {
+    act('join another group', async () => {
       const result = await api.joinCircle(joinCode.trim())
       setJoinResult(
         [result.state ? `State: ${result.state}.` : '', result.message ?? '']
@@ -332,8 +332,8 @@ export function Machines() {
   return (
     <section className="stack">
       <PageHead
-        title="Your machines"
-        intro="See the computers that run AI here, decide what is shared, and keep the AI engine in good shape."
+        title="Your computers"
+        intro="See the computers that run AI here, decide what is shared with your group, and keep the AI engine in good shape."
         actions={
           <button
             type="button"
@@ -410,8 +410,8 @@ export function Machines() {
             <div className="settings-head">
               <h2>Sharing rules</h2>
               <p className="muted">
-                These decide when this computer helps other people and the
-                circle, and when it rests.
+                These decide when this computer helps other people and your
+                group, and when it rests.
               </p>
             </div>
             <label className="switch-row">
@@ -443,8 +443,7 @@ export function Machines() {
               <p className="small muted">Paused: {settings.paused_reason}</p>
             ) : null}
 
-            <label className="field">
-              <span>Pause when this computer is on battery</span>
+            <label className="check-row">
               <input
                 type="checkbox"
                 checked={autoBattery ?? settings.auto_pause_on_battery}
@@ -452,6 +451,7 @@ export function Machines() {
                 onChange={(event) => setAutoBattery(event.target.checked)}
                 data-testid="pause-on-battery"
               />
+              <span>Pause when this computer is on battery</span>
             </label>
             <label className="field">
               <span>Heat limit (°C, blank for none)</span>
@@ -464,9 +464,12 @@ export function Machines() {
                 onChange={(event) => setThermalDraft(event.target.value)}
                 data-testid="thermal-limit"
               />
+              <span className="field-help">
+                This computer stops helping when it gets this hot. Leave it
+                blank for no limit.
+              </span>
             </label>
-            <label className="field">
-              <span>Serve model files to the circle</span>
+            <label className="check-row">
               <input
                 type="checkbox"
                 checked={serveContent ?? settings.serve_model_content}
@@ -474,9 +477,10 @@ export function Machines() {
                 onChange={(event) => setServeContent(event.target.checked)}
                 data-testid="serve-content"
               />
+              <span>Serve model files to your group</span>
             </label>
             <p className="muted small">
-              Outside jobs at once: {settings.max_concurrent_remote_jobs ?? 'not reported'}.
+              Jobs from other computers at once: {settings.max_concurrent_remote_jobs ?? 'not reported'}.
               This is set by the AI engine, not here.
             </p>
             {isAdmin ? (
@@ -517,7 +521,7 @@ export function Machines() {
                 {ok.peer_count === 1
                   ? '1 other computer found.'
                   : `${ok.peer_count} other computers found.`}{' '}
-                Joining a circle happens by invitation.
+                Joining a group happens by invitation.
               </p>
             </div>
             {ok.peers.length === 0 ? (
@@ -529,12 +533,12 @@ export function Machines() {
                     <span className="model-name">
                       <strong>{peerLabel(peer)}</strong>
                       <span className="muted small">
-                        {peer.path ?? 'unknown connection'} ·{' '}
-                        {peer.nickname ? peer.peer_id.slice(0, 10) + '…' : peer.peer_id}
+                        {peer.path ?? 'unknown connection'}
+                        {peer.nickname ? '' : ' · still needs a name'}
                       </span>
                     </span>
                     <Pill tone={peer.authorized ? 'ready' : 'off'}>
-                      {peer.authorized ? 'In your circle' : 'Not in your circle'}
+                      {peer.authorized ? 'In your group' : 'Not in your group'}
                     </Pill>
                     {isAdmin ? (
                       <span className="btn-row">
@@ -604,7 +608,7 @@ export function Machines() {
 
             <div className="invite-box">
               <label className="field">
-                <span>Join another circle</span>
+                <span>Join another group</span>
                 <textarea
                   rows={2}
                   placeholder="Paste the lucid://join/... code here"
@@ -639,7 +643,7 @@ export function Machines() {
               <h2>AI models</h2>
               <p className="muted">
                 Members use the model marked “In use for members”. Models
-                offered to the circle can also run on other computers.
+                offered to your group can also run on other computers.
               </p>
             </div>
 
@@ -658,7 +662,7 @@ export function Machines() {
                       </span>
                     </span>
                     <span className="btn-row">
-                      {model.provided ? <Pill tone="ready">Offered to the circle</Pill> : null}
+                      {model.provided ? <Pill tone="ready">Offered to your group</Pill> : null}
                       {model.in_use_for_members ? (
                         <Pill tone="ready">In use for members</Pill>
                       ) : isAdmin ? (
@@ -678,7 +682,7 @@ export function Machines() {
                           disabled={busy !== null}
                           onClick={() => toggleProvide(model)}
                         >
-                          {model.provided ? 'Stop offering' : 'Offer to the circle'}
+                          {model.provided ? 'Stop offering' : 'Offer to your group'}
                         </button>
                       ) : null}
                     </span>
@@ -803,6 +807,8 @@ export function Machines() {
                 even when it does not fit on one.
               </p>
             </div>
+            <details className="details">
+              <summary>Advanced</summary>
             {!settings.cluster_enabled ? (
               <>
                 <p className="muted">
@@ -816,7 +822,7 @@ export function Machines() {
                     onClick={() =>
                       setConfirm({
                         title: 'Turn on big models across computers?',
-                        body: 'This lets this computer share parts of a large AI model with the computers in your circle. A restart is needed afterwards.',
+                        body: 'This lets this computer share parts of a large AI model with the computers in your group. A restart is needed afterwards.',
                         label: 'Turn it on',
                         run: async () => {
                           await saveSettings(
@@ -865,7 +871,7 @@ export function Machines() {
                           }
                           data-testid="rebalance"
                         >
-                          Rebalance
+                          Repack parts
                         </button>
                       </div>
                     ) : null}
@@ -1012,6 +1018,7 @@ export function Machines() {
                 )}
               </>
             )}
+            </details>
           </div>
 
           {/* 5. AI engine */}
@@ -1022,6 +1029,8 @@ export function Machines() {
                 The program that runs AI models on this computer.
               </p>
             </div>
+            <details className="details">
+              <summary>Advanced</summary>
             <p className="small">
               Engine:{' '}
               <Pill tone={stateTone(ok.runtime.runtime?.status)}>
@@ -1107,6 +1116,7 @@ export function Machines() {
             ) : (
               <p className="muted small">Only an admin can change the AI engine.</p>
             )}
+            </details>
           </div>
         </>
       ) : null}

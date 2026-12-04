@@ -60,6 +60,39 @@ export function quickStartUrl(
   return hidePort ? `${scheme}://${clean}` : `${scheme}://${clean}:${shownPort}`
 }
 
+/** One plain line about a model: speed and answer quality. */
+export function modelBlurb(sizeBytes: number | null): string {
+  if (sizeBytes !== null && sizeBytes < 3 * 1024 ** 3) {
+    return 'Fast, good for short questions.'
+  }
+  if (sizeBytes !== null && sizeBytes < 8 * 1024 ** 3) {
+    return 'Fairly quick, with better answers.'
+  }
+  return 'Slower, better answers.'
+}
+
+/** A rough download time for a model of this size, in plain words. */
+export function downloadEstimate(sizeBytes: number | null): string {
+  if (sizeBytes === null || sizeBytes <= 0) return ''
+  // About 10 MB a second is a normal home connection.
+  const seconds = sizeBytes / (10 * 1024 * 1024)
+  const minutes = Math.max(1, Math.round(seconds / 60))
+  return minutes <= 1 ? 'about a minute' : `about ${minutes} minutes`
+}
+
+/** The smallest model that fits this computer, as the recommended one. */
+export function recommendedModel(
+  models: { id: string; size_bytes: number | null; fits_hardware: boolean }[],
+): string | null {
+  const fits = models.filter(
+    (model) => model.fits_hardware && model.size_bytes !== null,
+  )
+  if (fits.length === 0) return null
+  return fits.reduce((best, model) =>
+    (model.size_bytes ?? Infinity) < (best.size_bytes ?? Infinity) ? model : best,
+  ).id
+}
+
 /** Step 4 can move on only once the model members use is on this computer. */
 export function canLeaveModelStep(memberModel: string | null, downloaded: string[]): boolean {
   if (!memberModel) return false

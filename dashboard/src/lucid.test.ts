@@ -51,7 +51,8 @@ describe('plain wording', () => {
     expect(peerLabel({ peer_id: '12D3KooWTESTPEER', nickname: 'Library desk 2' })).toBe(
       'Library desk 2',
     )
-    expect(peerLabel({ peer_id: '12D3KooWTESTPEER' })).toBe('12D3Ko…PEER')
+    // A computer without a name is never shown by its peer id.
+    expect(peerLabel({ peer_id: '12D3KooWTESTPEER' })).toBe('Unnamed computer')
   })
 
   it('says when a change needs a restart', () => {

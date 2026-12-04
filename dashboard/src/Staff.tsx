@@ -206,7 +206,7 @@ export function Staff() {
             </Empty>
           ) : (
             <div className="table-scroll">
-              <table data-testid="staff-table">
+              <table data-testid="staff-table" className="responsive-table">
                 <thead>
                   <tr>
                     <th>Name</th>
@@ -221,20 +221,20 @@ export function Staff() {
                     const self = member.id === me?.id
                     return (
                       <tr key={member.id}>
-                        <td>
+                        <td data-label="Name">
                           {member.display_name}
                           {self ? (
                             <span className="muted small"> (you)</span>
                           ) : null}
                         </td>
-                        <td>{member.email ?? '—'}</td>
-                        <td>
+                        <td data-label="Email">{member.email ?? '—'}</td>
+                        <td data-label="Role">
                           <Pill tone={member.staff_role === 'admin' ? 'ready' : 'off'}>
                             {roleLabel(member.staff_role)}
                           </Pill>
                         </td>
-                        <td>{when(member.last_sign_in)}</td>
-                        <td className="actions">
+                        <td data-label="Last sign-in">{when(member.last_sign_in)}</td>
+                        <td className="actions" data-label="">
                           <div className="btn-row">
                             <button
                               type="button"

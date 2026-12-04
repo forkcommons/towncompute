@@ -52,14 +52,12 @@ export function Reports() {
       {data && data.reports.length > 0 ? (
         <div className="table-card">
           <div className="table-scroll">
-            <table>
+            <table className="responsive-table">
               <caption className="sr-only">Problem reports, newest first</caption>
               <thead>
                 <tr>
                   <th scope="col">When</th>
                   <th scope="col">Who</th>
-                  <th scope="col">Role</th>
-                  <th scope="col">Page</th>
                   <th scope="col">Problem</th>
                   <th scope="col">Contact</th>
                   <th scope="col">Status</th>
@@ -71,22 +69,28 @@ export function Reports() {
               <tbody>
                 {data.reports.map((report) => (
                   <tr key={report.id}>
-                    <td>{when(report.created_at)}</td>
-                    <td>{who(report)}</td>
-                    <td>{report.role}</td>
-                    <td>
-                      <code>{report.page}</code>
+                    <td data-label="When">{when(report.created_at)}</td>
+                    <td data-label="Who">
+                      {who(report)}
+                      <details className="report-details">
+                        <summary className="small muted">Details</summary>
+                        <span className="small block">
+                          Role: {report.role}. Page: {report.page}.
+                        </span>
+                      </details>
                     </td>
-                    <td className="report-message">{report.message}</td>
-                    <td>{report.contact_ok ? 'Yes' : 'No'}</td>
-                    <td>
+                    <td className="report-message" data-label="Problem">
+                      {report.message}
+                    </td>
+                    <td data-label="Contact">{report.contact_ok ? 'Yes' : 'No'}</td>
+                    <td data-label="Status">
                       {report.status === 'open' ? (
                         <Pill tone="warn">Open</Pill>
                       ) : (
                         <Pill tone="off">Done</Pill>
                       )}
                     </td>
-                    <td className="actions">
+                    <td className="actions" data-label="">
                       {report.status === 'open' ? (
                         <button
                           type="button"

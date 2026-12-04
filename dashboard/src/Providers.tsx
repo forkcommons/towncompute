@@ -172,9 +172,91 @@ function ProviderPanel({
       ? [chosenModel, ...testedModels]
       : testedModels
 
+  // The Co-op preset already fills these in, so they sit under Advanced.
+  const connectionFields = (
+    <>
+      <div className="field">
+        <label htmlFor="provider-base-url">
+          Address<span className="required">*</span>
+        </label>
+        <input
+          id="provider-base-url"
+          type="text"
+          value={draft.base_url}
+          onChange={(event) => patch({ base_url: event.target.value })}
+          placeholder={
+            draft.kind === 'ollama'
+              ? 'http://127.0.0.1:11434'
+              : draft.kind === 'azure_openai'
+                ? 'https://your-resource.openai.azure.com'
+                : 'https://…/v1'
+          }
+          aria-invalid={
+            draft.base_url !== '' && !looksLikeUrl(draft.base_url)
+              ? 'true'
+              : undefined
+          }
+        />
+        {draft.base_url !== '' && !looksLikeUrl(draft.base_url) ? (
+          <span className="field-error">
+            Start the address with http:// or https://.
+          </span>
+        ) : null}
+      </div>
+
+      <div className="field">
+        <label htmlFor="provider-model">
+          {info.modelLabel}
+          <span className="required">*</span>
+        </label>
+        {draft.kind === 'coop' ? (
+          <select
+            id="provider-model"
+            value={draft.model}
+            onChange={(event) => patch({ model: event.target.value })}
+          >
+            {COOP_MODELS.map((model) => (
+              <option key={model} value={model}>
+                {model}
+              </option>
+            ))}
+          </select>
+        ) : modelOptions.length > 0 ? (
+          <select
+            id="provider-model"
+            value={draft.model}
+            onChange={(event) => patch({ model: event.target.value })}
+          >
+            <option value="">Choose a model…</option>
+            {modelOptions.map((model) => (
+              <option key={model} value={model}>
+                {model}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            id="provider-model"
+            type="text"
+            value={draft.model}
+            onChange={(event) => patch({ model: event.target.value })}
+            placeholder={
+              draft.kind === 'azure_openai' ? 'e.g. gpt-4o-mini' : 'e.g. llama3.2'
+            }
+          />
+        )}
+        {draft.kind === 'ollama' && modelOptions.length === 0 ? (
+          <span className="field-help">
+            Save and test to choose from the models the server offers.
+          </span>
+        ) : null}
+      </div>
+    </>
+  )
+
   return (
     <Drawer
-      title={provider ? `Edit ${provider.label}` : 'Add a backup provider'}
+      title={provider ? `Edit ${provider.label}` : 'Add a backup service'}
       onClose={onClose}
       footer={
         <>
@@ -222,84 +304,14 @@ function ProviderPanel({
           />
         </div>
 
-        <div className="field">
-          <label htmlFor="provider-base-url">
-            Address<span className="required">*</span>
-          </label>
-          <input
-            id="provider-base-url"
-            type="text"
-            value={draft.base_url}
-            onChange={(event) => patch({ base_url: event.target.value })}
-            placeholder={
-              draft.kind === 'ollama'
-                ? 'http://127.0.0.1:11434'
-                : draft.kind === 'azure_openai'
-                  ? 'https://your-resource.openai.azure.com'
-                  : 'https://…/v1'
-            }
-            aria-invalid={
-              draft.base_url !== '' && !looksLikeUrl(draft.base_url)
-                ? 'true'
-                : undefined
-            }
-          />
-          {draft.base_url !== '' && !looksLikeUrl(draft.base_url) ? (
-            <span className="field-error">
-              Start the address with http:// or https://.
-            </span>
-          ) : null}
-        </div>
-
-        <div className="field">
-          <label htmlFor="provider-model">
-            {info.modelLabel}
-            <span className="required">*</span>
-          </label>
-          {draft.kind === 'coop' ? (
-            <select
-              id="provider-model"
-              value={draft.model}
-              onChange={(event) => patch({ model: event.target.value })}
-            >
-              {COOP_MODELS.map((model) => (
-                <option key={model} value={model}>
-                  {model}
-                </option>
-              ))}
-            </select>
-          ) : modelOptions.length > 0 ? (
-            <select
-              id="provider-model"
-              value={draft.model}
-              onChange={(event) => patch({ model: event.target.value })}
-            >
-              <option value="">Choose a model…</option>
-              {modelOptions.map((model) => (
-                <option key={model} value={model}>
-                  {model}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <input
-              id="provider-model"
-              type="text"
-              value={draft.model}
-              onChange={(event) => patch({ model: event.target.value })}
-              placeholder={
-                draft.kind === 'azure_openai'
-                  ? 'e.g. gpt-4o-mini'
-                  : 'e.g. llama3.2'
-              }
-            />
-          )}
-          {draft.kind === 'ollama' && modelOptions.length === 0 ? (
-            <span className="field-help">
-              Save and test to choose from the models the server offers.
-            </span>
-          ) : null}
-        </div>
+        {draft.kind === 'coop' ? (
+          <details className="details">
+            <summary>Advanced</summary>
+            {connectionFields}
+          </details>
+        ) : (
+          connectionFields
+        )}
 
         {draft.kind === 'azure_openai' ? (
           <div className="field">
@@ -350,7 +362,8 @@ function ProviderPanel({
                 }
               />
               <span className="field-help">
-                You can paste the key. It is never shown again after saving.
+                The secret code the service gave you. It is never shown again
+                after saving.
               </span>
             </>
           ) : (
@@ -384,7 +397,7 @@ function ProviderPanel({
           />
           <label className="switch-text" htmlFor="provider-enabled">
             <strong>Enabled</strong>
-            <span>Use this provider when LUCID cannot answer.</span>
+            <span>Use this service when the computers here cannot answer.</span>
           </label>
         </div>
 
@@ -470,8 +483,8 @@ export function Providers() {
   return (
     <section className="stack">
       <PageHead
-        title="Backup AI providers"
-        intro="Chats try these in order when LUCID cannot answer. The first ready one wins."
+        title="Backup AI services"
+        intro="Chats try these in order when the computers here cannot answer. The first ready one wins."
         actions={
           <button
             type="button"
@@ -479,7 +492,7 @@ export function Providers() {
             disabled={localOnly}
             onClick={() => setPanel({ open: true, provider: null })}
           >
-            Add provider
+            Add a backup service
           </button>
         }
       />
@@ -500,16 +513,16 @@ export function Providers() {
       {data ? (
         <div className="table-card">
           {data.length === 0 ? (
-            <Empty title="No backup providers yet.">
-              Add one so chats keep working when LUCID is down.
+            <Empty title="No backup services yet.">
+              Add one so chats keep working when the computers here cannot answer.
             </Empty>
           ) : (
             <div className="table-scroll">
-              <table data-testid="providers-table">
+              <table data-testid="providers-table" className="responsive-table">
                 <thead>
                   <tr>
                     <th>Order</th>
-                    <th>Provider</th>
+                    <th>Service</th>
                     <th>Status</th>
                     <th>Key</th>
                     <th>Address</th>
