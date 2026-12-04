@@ -1,0 +1,49 @@
+TownCompute
+===========
+
+Copyright (C) 2026 Fork Commons and contributors
+
+This project is licensed under the GNU Affero General Public License v3.0 or
+later. The full license text is in the LICENSE file. A copy is also published
+at https://www.gnu.org/licenses/agpl-3.0.txt
+
+Third-party parts
+-----------------
+
+TownCompute bundles, depends on, or is installed alongside the parts below.
+Each keeps its own license; the license of TownCompute does not replace them.
+
+| Part | Version | License | How it is used |
+| --- | --- | --- | --- |
+| LUCID (`lucidd`) | 0.2.0 (pinned upstream release) | AGPL-3.0-or-later (LUCID library crates: Apache-2.0) | Bundled binary in the Windows installer. No LUCID source is copied into this repository. Source: https://github.com/msitarzewski/phase |
+| LiteLLM | 1.112.1 | MIT | Dependency / separate install. The proprietary `litellm_enterprise` package is not included or used. |
+| LibreChat | (installed as-is) | MIT | Separate install |
+| PostgreSQL | (bundled) | PostgreSQL License | Bundled in the Windows installer |
+| Python | (bundled via python-build-standalone) | PSF License | Bundled in the Windows installer |
+| Node.js runtime | (bundled for Prisma) | MIT | Bundled in the Windows installer |
+| Prisma engines | (bundled with LiteLLM) | Apache-2.0 | Dependency of LiteLLM |
+| prisma-client-py | (bundled with LiteLLM) | Apache-2.0 | Dependency of LiteLLM |
+| Inference Co-op VS Code plugin | (used as-is) | Apache-2.0 | Not bundled; members use it as-is |
+
+Rust crate dependencies (TownCompute service, `service/Cargo.toml`): 285
+packages, all under permissive licenses. Summary of the `license` fields from
+`cargo metadata`: MIT, Apache-2.0, MIT OR Apache-2.0, Unicode-3.0, ISC, Zlib,
+BSD-2-Clause, BSD-3-Clause, CDLA-Permissive-2.0, Apache-2.0 WITH LLVM-exception,
+Unlicense, and combinations of these. BSL-1.0 where listed is the Boost Software
+License (permissive), not the Business Source License.
+
+npm dependencies (staff dashboard, `dashboard/package.json`): MIT, Apache-2.0,
+ISC, BSD-3-Clause, and MPL-2.0 (axe-core, @axe-core/playwright, lightningcss).
+MPL-2.0 is compatible with AGPL-3.0 under MPL-2.0 section 3.3.
+
+No dependency in either scan carries a license that is incompatible with
+AGPL-3.0 (no proprietary, SSPL, BUSL or "Commons Clause" terms).
+
+Design credit
+-------------
+
+The account, allowance, key-injector and guest designs follow the Inference
+Cooperative's member portal, as described in
+docs/community-ai-plan-v3.md. No co-op code was copied. LUCID is
+Michael Sitarzewski's project. LiteLLM and LibreChat are upstream open-source
+projects used as-is.

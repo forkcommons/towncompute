@@ -24,8 +24,9 @@ No. You start the parts by hand today. Installers for Windows, macOS and Linux
 are not built.
 
 **What license is it under?**
-Not decided yet. No license file is included. Do not assume you may reuse the
-code.
+The GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). You may
+run, study, change and share it. If you change it and let others use it over a
+network, you must offer them your changes.
 
 **Does it work without internet?**
 Local LUCID inference does. Backup providers need their own network access. A

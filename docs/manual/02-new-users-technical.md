@@ -494,6 +494,16 @@ The code default is `127.0.0.1:8080`; the dashboard dev proxy expects 8090. Set
 - **Only staff can sign in.** A non-staff account gets the same 401 as a wrong
   password.
 
+## Licensing
+
+TownCompute is licensed under the **GNU Affero General Public License v3.0 or
+later** (AGPL-3.0-or-later); see `LICENSE`. For an organization running
+TownCompute for its members, that means: you may run, study, change and share
+it freely, and if you modify it and offer the modified version to others over a
+network, you must offer them your modified source. Running an unmodified copy
+for your own members carries no extra obligation. `NOTICE` lists the bundled
+and depended-on third-party parts and their licenses.
+
 ## What is not built yet
 
 - Guest invite redemption. Codes can be created and listed only.

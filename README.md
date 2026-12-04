@@ -158,8 +158,11 @@ deploy/             developer setup scripts and examples
 
 ## License
 
-Not decided yet. No license file is included (plan item O5). Do not assume a
-license for reuse.
+TownCompute is free software under the **GNU Affero General Public License
+v3.0 or later** (AGPL-3.0-or-later). The full text is in [LICENSE](LICENSE).
+If you change TownCompute and let other people use it over a network, the AGPL
+requires you to offer them your changed source. [NOTICE](NOTICE) lists the
+third-party parts it bundles or depends on and their licenses.
 
 ## Acknowledgements
 
