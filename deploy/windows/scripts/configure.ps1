@@ -161,6 +161,22 @@ $envLines = @(
 )
 Set-Content -Path $EnvFile -Value $envLines -Encoding ASCII
 
+# Pin the shipped llama.cpp runtime in LUCID's node config. hub-host.ps1 passes
+# this file with --node-config, so LUCID reports the binary it will run on
+# /api/lucid/runtime (status "ready" plus its SHA-256) instead of
+# "not_installed". The CLI flag alone is not reflected by that endpoint.
+$LlamaServer = Join-Path $InstallDir 'lucid\runtime\llama-server.exe'
+if (Test-Path $LlamaServer) {
+    $llamaSha = (Get-FileHash $LlamaServer -Algorithm SHA256).Hash.ToLower()
+    $tomlPath = $LlamaServer.Replace('\', '\\')
+    $nodeToml = Join-Path $LucidDir 'node.toml'
+    Set-Content -Path $nodeToml -Encoding ASCII -Value @(
+        'schema = 1',
+        ('llama_server_binary = "{0}"' -f $tomlPath),
+        ('llama_server_sha256 = "{0}"' -f $llamaSha)
+    )
+}
+
 # Only SYSTEM, Administrators and the installing user may read the secrets.
 icacls $ConfigDir /inheritance:r | Out-Null
 icacls $ConfigDir /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' `

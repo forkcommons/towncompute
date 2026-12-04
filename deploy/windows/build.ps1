@@ -158,6 +158,8 @@ $LucidOut = Join-Path $Stage 'lucid'
 New-Item -ItemType Directory -Force (Join-Path $LucidOut 'runtime') | Out-Null
 Copy-Item $LuciddExe (Join-Path $LucidOut 'lucidd.exe') -Force
 Copy-Item (Join-Path $RuntimeDir '*') (Join-Path $LucidOut 'runtime') -Recurse -Force
+# Provenance for the installed build (LUCID commit, llama.cpp release).
+Copy-Item (Join-Path $DepsDir 'SOURCE.txt') (Join-Path $LucidOut 'SOURCE.txt') -Force
 
 # --- Service ----------------------------------------------------------------
 $ServiceOut = Join-Path $Stage 'service'

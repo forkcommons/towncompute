@@ -240,6 +240,85 @@ try {
     $envFile = 'C:\ProgramData\TownCompute\config\hub.env'
     Record "hub_env_exists=$(Test-Path $envFile)"
 
+    # --- Pinned third-party build: LUCID and llama.cpp provenance -----------
+    # The installed lucid folder carries SOURCE.txt from the pinned release.
+    $lucidDir = 'C:\Program Files\TownCompute\lucid'
+    $sourcePath = Join-Path $lucidDir 'SOURCE.txt'
+    $sourceText = ''
+    if (Test-Path $sourcePath) { $sourceText = Get-Content -Raw $sourcePath }
+    $sourceCommit = ''
+    $sourceRelease = ''
+    if ($sourceText -match '(?m)^\s*commit:\s*(\S+)') { $sourceCommit = $Matches[1] }
+    if ($sourceText -match '(?m)^\s*release:\s*(\S+)') { $sourceRelease = $Matches[1] }
+    Record "source_file_exists=$(Test-Path $sourcePath)"
+    Record "lucidd_source_commit=$sourceCommit"
+    Record "source_llama_release=$sourceRelease"
+
+    # The installed lucidd.exe must be byte-identical to the archive copy
+    # mapped read-only at C:\tc-deps.
+    $installedLucid = Join-Path $lucidDir 'lucidd.exe'
+    $installedSha = ''
+    if (Test-Path $installedLucid) {
+        $installedSha = (Get-FileHash $installedLucid -Algorithm SHA256).Hash.ToLower()
+    }
+    $archiveLucid = 'C:\tc-deps\lucidd.exe'
+    $archiveSha = ''
+    if (Test-Path $archiveLucid) {
+        $archiveSha = (Get-FileHash $archiveLucid -Algorithm SHA256).Hash.ToLower()
+    }
+    Record "lucidd_sha256=$installedSha"
+    Record "lucidd_sha256_archive=$archiveSha"
+    Record "lucidd_sha256_matches=$([bool]($installedSha -and $installedSha -eq $archiveSha))"
+
+    # LUCID must start and answer its control API; the runtime tag must be the
+    # pinned llama.cpp build (b12651). The control API needs the bearer token
+    # the hub generated for this machine.
+    $lucidToken = ''
+    $tokenFile = 'C:\ProgramData\TownCompute\lucid\identity.key.control-token'
+    if (Test-Path $tokenFile) { $lucidToken = ([string](Get-Content -Raw $tokenFile)).Trim() }
+    Record "lucid_token_present=$([bool]$lucidToken)"
+    function Get-LucidJson([string]$Path, [string]$Tag) {
+        $outFile = "C:\tc-logs\lucid-$Tag.json"
+        Remove-Item $outFile -ErrorAction SilentlyContinue
+        $arguments = @('-s', '--max-time', '20', '-o', $outFile, '-w', '%{http_code}')
+        if ($lucidToken) { $arguments += @('-H', "Authorization: Bearer $lucidToken") }
+        $arguments += "http://127.0.0.1:11435/api/lucid$Path"
+        $code = [string](& curl.exe @arguments 2>$null)
+        $body = $null
+        if (Test-Path $outFile) {
+            try { $body = Get-Content -Raw $outFile | ConvertFrom-Json } catch { }
+        }
+        return @{ Code = $code; Body = $body }
+    }
+    $lucidStatus = Get-LucidJson '/status' 'status'
+    Record "lucid_status_http=$($lucidStatus.Code) state=$(if ($lucidStatus.Body) { $lucidStatus.Body.state } else { '' }) active_path=$(if ($lucidStatus.Body) { $lucidStatus.Body.active_path } else { '' })"
+    $lucidRuntime = Get-LucidJson '/runtime' 'runtime'
+    $runtimeStatus = ''
+    $runtimeTag = ''
+    $runtimePath = ''
+    $runtimeSha = ''
+    if ($lucidRuntime.Body -and $lucidRuntime.Body.runtime) {
+        $runtimeStatus = [string]$lucidRuntime.Body.runtime.status
+        $runtimeTag = [string]$lucidRuntime.Body.runtime.downloadable_tag
+        $runtimePath = [string]$lucidRuntime.Body.runtime.pinned_path
+        $runtimeSha = [string]$lucidRuntime.Body.runtime.pinned_sha256
+    }
+    # Windows has no downloadable pinned asset, so downloadable_tag is null
+    # here; the pinned llama.cpp release comes from the shipped SOURCE.txt and
+    # /runtime proves the binary LUCID will run (status + SHA-256).
+    Record "llama_runtime=$sourceRelease"
+    Record "llama_runtime_source=SOURCE.txt"
+    Record "llama_runtime_http=$($lucidRuntime.Code) llama_runtime_status=$runtimeStatus"
+    Record "llama_runtime_downloadable_tag=$runtimeTag"
+    Record "llama_runtime_pinned_path=$runtimePath"
+    Record "llama_runtime_pinned_sha256=$runtimeSha"
+    $archiveLlamaServer = 'C:\tc-deps\runtime\llama-server.exe'
+    $archiveLlamaSha = ''
+    if (Test-Path $archiveLlamaServer) {
+        $archiveLlamaSha = (Get-FileHash $archiveLlamaServer -Algorithm SHA256).Hash.ToLower()
+    }
+    Record "llama_runtime_sha256_matches_archive=$([bool]($runtimeSha -and $runtimeSha -eq $archiveLlamaSha))"
+
     # --- Dashboard ----------------------------------------------------------
     $page = Invoke-WebRequest -Uri "$Base/" -UseBasicParsing -TimeoutSec 30
     Record "dashboard_status=$($page.StatusCode) bytes=$($page.Content.Length) has_root=$($page.Content -match 'id=.root.')"

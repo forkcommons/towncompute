@@ -1,19 +1,24 @@
 <Configuration>
   <MappedFolders>
     <MappedFolder>
-      <HostFolder>C:\dev\tc-build\win4\out</HostFolder>
+      <HostFolder>C:\dev\tc-build\winpin\out</HostFolder>
       <SandboxFolder>C:\tc-out</SandboxFolder>
       <ReadOnly>true</ReadOnly>
     </MappedFolder>
     <MappedFolder>
-      <HostFolder>C:\dev\towncompute-win4\deploy\windows\sandbox</HostFolder>
+      <HostFolder>C:\dev\towncompute-pindeps\deploy\windows\sandbox</HostFolder>
       <SandboxFolder>C:\tc-test</SandboxFolder>
       <ReadOnly>true</ReadOnly>
     </MappedFolder>
     <MappedFolder>
-      <HostFolder>C:\dev\phase-logs\win4\sandbox</HostFolder>
+      <HostFolder>C:\dev\phase-logs\winpin\sandbox</HostFolder>
       <SandboxFolder>C:\tc-logs</SandboxFolder>
       <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>C:\dev\tc-build\winpin\work\third-party</HostFolder>
+      <SandboxFolder>C:\tc-deps</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
     </MappedFolder>
   </MappedFolders>
   <Networking>Default</Networking>

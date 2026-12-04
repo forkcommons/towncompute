@@ -88,6 +88,7 @@ function Start-Lucid {
         '--identity-path', "`"$IdentityPath`"",
         '--control-token-file', "`"$ControlToken`"",
         '--llama-server-binary', "`"$LlamaServer`"",
+        '--node-config', "`"$(Join-Path $Root 'lucid\node.toml')`"",
         '--model-dir', "`"$ModelsDir`"",
         '--listen-address', '/ip4/127.0.0.1/tcp/4002',
         '--no-default-bootstrap'
