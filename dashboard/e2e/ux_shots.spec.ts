@@ -5,7 +5,14 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test'
+import {
+  expect,
+  test,
+  type Browser,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from '@playwright/test'
 import {
   ADMIN,
   GUESTS,
@@ -70,6 +77,7 @@ async function capture(
   shows: string,
   reach: string,
   odd = '',
+  options: { viewport?: boolean; anchor?: Locator } = {},
 ): Promise<void> {
   counter += 1
   const nn = String(counter).padStart(3, '0')
@@ -80,14 +88,21 @@ async function capture(
   // A fixed dialog is centred in the viewport; a full-page shot moves it to
   // the middle of the long image. Shots with a dialog open stay viewport-sized.
   const dialogOpen = (await page.locator('.modal[role="dialog"], .drawer[role="dialog"]').count()) > 0
+  const viewportOnly = options.viewport === true
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 })
     await page.waitForTimeout(200)
     const file = `${nn}-${area}-${state}-${width}.png`
-    if (dialogOpen) await page.evaluate(() => window.scrollTo(0, 0))
+    if (options.anchor) {
+      // Keep the open popover's row on screen at both widths.
+      await options.anchor.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+      await page.waitForTimeout(200)
+    } else if (dialogOpen) {
+      await page.evaluate(() => window.scrollTo(0, 0))
+    }
     await page.screenshot({
       path: `${OUT}/${file}`,
-      fullPage: !dialogOpen,
+      fullPage: !dialogOpen && !viewportOnly,
       timeout: 60_000,
     })
     indexLines.push(
@@ -485,7 +500,15 @@ test('3: every staff screen and dialog with data', async ({ browser }) => {
 
   const mariaRow = page.getByTestId('people-table').getByRole('row', { name: /Maria Alvarez/ })
   await mariaRow.getByText('Actions', { exact: true }).click()
-  await capture(page, 'people', 'actions-menu', 'Actions menu open on a member: Pause, Remove, Export records, Delete chat history', 'People > a member row > Actions')
+  await capture(
+    page,
+    'people',
+    'actions-menu',
+    'Actions menu open on a member: Pause, Remove, Export records, Delete chat history',
+    'People > a member row > Actions',
+    '',
+    { viewport: true, anchor: mariaRow },
+  )
   await mariaRow.getByRole('button', { name: 'Export records' }).click()
   await expect(page.getByRole('dialog', { name: /Export records for/ })).toBeVisible()
   await capture(page, 'people', 'dialog-export-records', 'Export records dialog asking for a reason', 'People > Actions > Export records')
@@ -849,7 +872,7 @@ test('4: member pages, Spanish, and the error states', async ({ browser }) => {
       contentType: 'application/json',
       body: JSON.stringify({
         error: 'The AI service on this computer is not answering. Please try again.',
-        code: 'ai_unavailable',
+        code: 'ai_error',
       }),
     })
   })
@@ -857,7 +880,7 @@ test('4: member pages, Spanish, and the error states', async ({ browser }) => {
   await spanish.page.locator('#chat-input').fill('¿Cuándo abren?')
   await spanish.page.getByRole('button', { name: 'Enviar' }).click()
   await expect(spanish.page.locator('.chat-error')).toBeVisible()
-  await capture(spanish.page, 'errors', 'ai-unreachable', 'Chat error when the AI service is not answering', 'Make the message request fail with ai_unavailable')
+  await capture(spanish.page, 'errors', 'ai-unreachable', 'Chat error when the AI service is not answering', 'Make the message request fail with ai_error')
   await spanish.page.unroute('**/me/chats/*/messages')
 
   // Out of allowance: enforce a one-cent monthly limit, then ask.

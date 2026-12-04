@@ -49,6 +49,8 @@ const CARGO_TARGET_DIR = fileURLToPath(
 
 export default defineConfig({
   testDir: './e2e',
+  // The UX screenshot tour has its own config, ports and throwaway database.
+  testIgnore: /ux_shots\.spec\.ts/,
   timeout: 60_000,
   retries: 0,
   fullyParallel: false,
@@ -63,7 +65,7 @@ export default defineConfig({
     { name: 'setup', testMatch: /first_run_setup\.spec\.ts/ },
     {
       name: 'chromium',
-      testIgnore: /first_run_setup\.spec\.ts/,
+      testIgnore: /first_run_setup\.spec\.ts|ux_shots\.spec\.ts/,
       dependencies: ['setup'],
       use: { storageState: 'e2e/.auth/admin.json' },
     },
