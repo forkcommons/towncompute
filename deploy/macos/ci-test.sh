@@ -2,7 +2,7 @@
 # Install -> setup -> checks -> restart -> uninstall -> reinstall -> purge, on a
 # throwaway macOS runner. Run as root from the workflow with the .pkg path:
 #
-#   sudo deploy/macos/ci-test.sh /path/to/towncompute_*.pkg
+#   sudo deploy/macos/ci-test.sh /path/to/TownCompute-*.pkg
 #
 # Every fact is written as name=value to macos-result.txt (the workflow uploads
 # it). Exits nonzero if any check failed. The caller must have a running

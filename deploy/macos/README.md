@@ -9,12 +9,25 @@ This package is **unsigned and not notarized**. Gatekeeper will warn until it is
 signed with an Apple Developer ID and notarized; that is a later step. It is a
 test build, not a release.
 
-`build-pkg.sh` makes the package from parts that are already built and must run
-on macOS. `.github/workflows/mac-package.yml` builds those parts on an Apple
-Silicon runner, makes the package, and tests install, setup, restart, uninstall,
+`build-hosted.sh` builds everything from source in one command and must run on
+macOS with rustup, node and pnpm available. `.github/workflows/mac-package.yml`
+runs it on an Apple Silicon runner and tests install, setup, restart, uninstall,
 reinstall and purge on the same runner. Nothing is built on Windows.
 
 ## Build
+
+```sh
+deploy/macos/build-hosted.sh <version> <out_dir>
+```
+
+It builds the service (`cargo`), the dashboard (`pnpm`), `lucidd` from the
+pinned LUCID commit, and fetches the pinned llama.cpp runtime after checking its
+sha256. It writes `BUILD-PROVENANCE.txt` (version, source commit, source ref)
+into the payload, then calls `build-pkg.sh`.
+
+The output is `<out_dir>/TownCompute-<version>-arm64.pkg` and `SHA256SUMS`.
+
+`build-pkg.sh` can still be run alone on parts built elsewhere:
 
 ```sh
 deploy/macos/build-pkg.sh \
@@ -34,10 +47,9 @@ The inputs are:
 | `--lucidd` | The release `lucidd` binary from our fork. |
 | `--llama-runtime` | A directory holding `llama-server` and its dylibs. |
 | `--licenses` | Optional third-party license texts (default `deploy/windows/licenses`). |
+| `--provenance` | Optional file copied into the payload as `BUILD-PROVENANCE.txt`. |
 | `--out` | Output directory (default `build/macos`). |
 | `--version` | Optional; defaults to the version in `service/Cargo.toml`. |
-
-The output is `build/macos/towncompute_<version>_arm64.pkg` and `SHA256SUMS`.
 
 ## What the package installs
 
@@ -100,7 +112,7 @@ sudo /usr/local/towncompute/bin/towncompute-configure
 ## Install
 
 ```sh
-sudo installer -pkg towncompute_0.1.0_arm64.pkg -target /
+sudo installer -pkg TownCompute-0.1.0-arm64.pkg -target /
 ```
 
 The post-install script creates the `_towncompute` user, writes
@@ -157,10 +169,11 @@ user and group.
 pushes to `feat/mac-*` that touch `deploy/macos/**` or the workflow file.
 Docs-only changes do not start it.
 
-The `build` job builds the service, the dashboard, and `lucidd` from
+The `build` job runs `deploy/macos/build-hosted.sh <version> build/macos`, which
+builds the service, the dashboard, and `lucidd` from
 `https://github.com/scottconverse/phase` at commit `b30b2d0`, downloads the
-pinned llama.cpp release asset and verifies its sha256, then runs
-`build-pkg.sh` and uploads the `.pkg`.
+pinned llama.cpp release asset and verifies its sha256, then builds the `.pkg`.
+The job uploads it as `towncompute-pkg`.
 
 The `test` job installs and starts Homebrew `postgresql@17`, installs the
 package, and runs `ci-test.sh`. It writes one fact per line as `name=value` to

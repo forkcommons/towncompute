@@ -7,11 +7,12 @@
 #     --dashboard build/dashboard \
 #     --lucidd   build/lucidd \
 #     --llama-runtime build/llama-runtime \
-#     [--licenses DIR] [--out DIR] [--version X.Y.Z]
+#     [--provenance FILE] [--licenses DIR] [--out DIR] [--version X.Y.Z]
 #
 # No downloads: every input is a path the caller produced. The version defaults
-# to the one in service/Cargo.toml. Writes the .pkg and SHA256SUMS to --out.
-# The package is not signed or notarized.
+# to the one in service/Cargo.toml. Writes TownCompute-<version>-arm64.pkg and
+# SHA256SUMS to --out. --provenance copies FILE into the payload as
+# BUILD-PROVENANCE.txt. The package is not signed or notarized.
 
 set -euo pipefail
 
@@ -23,11 +24,12 @@ dashboard=
 lucidd=
 llama_runtime=
 licenses=
+provenance=
 out=$repo_root/build/macos
 version=
 
 usage() {
-    sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() { echo "build-pkg: $*" >&2; exit 1; }
@@ -39,6 +41,7 @@ while [ $# -gt 0 ]; do
     --lucidd) lucidd=${2:?--lucidd needs a path}; shift 2 ;;
     --llama-runtime) llama_runtime=${2:?--llama-runtime needs a path}; shift 2 ;;
     --licenses) licenses=${2:?--licenses needs a path}; shift 2 ;;
+    --provenance) provenance=${2:?--provenance needs a path}; shift 2 ;;
     --out) out=${2:?--out needs a path}; shift 2 ;;
     --version) version=${2:?--version needs a value}; shift 2 ;;
     -h | --help) usage; exit 0 ;;
@@ -76,6 +79,10 @@ install -m 0755 "$service" "$install_dir/service/towncompute-service"
 install -m 0755 "$lucidd" "$install_dir/lucid/lucidd"
 install -m 0755 "$here/towncompute-configure.sh" "$install_dir/bin/towncompute-configure"
 install -m 0755 "$here/uninstall.sh" "$install_dir/uninstall.sh"
+if [ -n "$provenance" ]; then
+    [ -f "$provenance" ] || die "provenance file not found: $provenance"
+    install -m 0644 "$provenance" "$install_dir/BUILD-PROVENANCE.txt"
+fi
 cp -a "$dashboard/." "$install_dir/dashboard/"
 cp -a "$llama_runtime/." "$install_dir/lucid/runtime/"
 
@@ -107,7 +114,7 @@ pkgbuild \
     --scripts "$here/scripts" \
     "$component"
 
-pkg=$out/towncompute_${version}_arm64.pkg
+pkg=$out/TownCompute-${version}-arm64.pkg
 rm -f "$pkg"
 productbuild --package "$component" "$pkg"
 
