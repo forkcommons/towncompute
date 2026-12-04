@@ -26,6 +26,12 @@ export interface StaffInvite {
   expires_at: string
 }
 
+export interface MemberInvite {
+  token: string
+  email: string
+  expires_at: string
+}
+
 export interface Person {
   id: string
   display_name: string
@@ -165,4 +171,41 @@ export interface RedeemResult {
   ok: boolean
   message: string
   guest_person_id: string
+}
+
+/** `GET /me`: profile plus this period's balance. */
+export interface MeSummary extends Me {
+  account_id: string | null
+  account_kind: string | null
+  period_start: string
+  allowance_cents: number
+  topup_cents: number
+  spend_cents: number
+  balance_cents: number
+  keep_chat_history: boolean
+}
+
+export interface ChatSummary {
+  id: string
+  title: string
+  created_at: string
+  updated_at: string
+}
+
+export interface StoredMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  created_at: string
+  usage_receipt_id: string | null
+  served_by: string | null
+  model: string | null
+  routed_via: string | null
+  receipt_verified: string | null
+  phase_receipt: string | null
+  request_id: string | null
+}
+
+export interface ChatDetail extends ChatSummary {
+  messages: StoredMessage[]
 }

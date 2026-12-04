@@ -16,8 +16,10 @@ interface AuthValue {
   me: Me | null | undefined
   setup: SetupStatus | null
   ready: boolean
-  signIn: (email: string, password: string) => Promise<void>
+  signIn: (email: string, password: string) => Promise<Me>
   signOut: () => Promise<void>
+  /** Re-read the session after a sign-in performed outside this context. */
+  refresh: () => Promise<void>
   completeSetup: (input: {
     org_name: string
     name: string
@@ -25,6 +27,7 @@ interface AuthValue {
     password: string
   }) => Promise<void>
   acceptInvite: (token: string, name: string, password: string) => Promise<void>
+  acceptMemberInvite: (token: string, name: string, password: string) => Promise<void>
   /** Drop the local session after a 401 from any screen. */
   expire: () => void
 }
@@ -40,9 +43,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let live = true
     // The sign-in, setup and invite screens have no session yet; asking for
     // /auth/me there would only log an expected 401.
-    const isAuthScreen = /^\/(signin|accept-invite)/.test(
-      window.location.pathname,
-    )
+    const path = window.location.pathname
+    const isAuthScreen =
+      /^\/(signin|accept-invite|accept-member-invite)(\/|$)/.test(path) ||
+      /^\/guest\//.test(path)
 
     api
       .setupStatus()
@@ -78,6 +82,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = useCallback(async (email: string, password: string) => {
     const user = await api.login(email, password)
     setMe(user)
+    return user
+  }, [])
+
+  const refresh = useCallback(async () => {
+    try {
+      const user = await api.me()
+      setMe(user)
+    } catch {
+      setMe(null)
+    }
   }, [])
 
   const signOut = useCallback(async () => {
@@ -114,6 +128,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   )
 
+  const acceptMemberInvite = useCallback(
+    async (token: string, name: string, password: string) => {
+      await api.acceptMemberInvite({ token, name, password })
+      // The accept route signs the member in; read the session back.
+      await refresh()
+    },
+    [refresh],
+  )
+
   const expire = useCallback(() => setMe(null), [])
 
   const value = useMemo(
@@ -123,11 +146,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ready,
       signIn,
       signOut,
+      refresh,
       completeSetup,
       acceptInvite,
+      acceptMemberInvite,
       expire,
     }),
-    [me, setup, ready, signIn, signOut, completeSetup, acceptInvite, expire],
+    [
+      me,
+      setup,
+      ready,
+      signIn,
+      signOut,
+      refresh,
+      completeSetup,
+      acceptInvite,
+      acceptMemberInvite,
+      expire,
+    ],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

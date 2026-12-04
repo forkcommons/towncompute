@@ -33,10 +33,10 @@ You do not operate these directly, but the dashboard refers to them.
 | Part | What it is, in plain words |
 | --- | --- |
 | LUCID | The local AI software. It answers chats on your own machines and can share work with other trusted machines. |
-| LiteLLM | The gateway. It holds the keys, counts spending and sends each chat to the right place. |
-| The service | The TownCompute backend. It stores people, keys, allowances and records. |
-| The dashboard | The web pages you are reading about. |
-| LibreChat | The chat page members use. |
+| The router | Part of the TownCompute service. It sends each chat to LUCID first and to a backup provider only when LUCID cannot answer. |
+| The service | The TownCompute backend. It stores people, sign-ins, allowances, chats and records. |
+| The dashboard | The staff web pages you are reading about. |
+| The chat page | The members' web page. It is part of the same TownCompute app as the dashboard. |
 | Backup provider | Another AI service the hub may use when LUCID cannot answer. |
 
 ## Before you start
@@ -68,18 +68,49 @@ this, the setup screen cannot be used again; new staff join by invite.
 
 ## Signing in
 
-1. Open the dashboard address.
+Everyone signs in on the same page:
+
+1. Open the web address of your organization's TownCompute hub.
 2. Enter your email and password.
 3. Click **Sign in**.
 
-Staff sign-in is separate from the members' chat page. The sign-in screen says
-"Members use the chat page" for that reason.
+Staff land on the dashboard. Members and guests land on the chat page. There is
+no separate member login.
+
+**If you are a member and have been sent an invite link**, open the link. Choose
+your name and a password (typed twice), then click **Create my account**. You go
+straight to the chat page. The link works once and lasts 7 days.
+
+**If you have a guest code**, click **I have a guest code** on the sign-in page,
+type the code and click **Continue**. Enter your name and email, then you are in
+the chat.
 
 Your session lasts 8 hours. Use **Sign out** in the top-right corner when you
 finish, especially on a shared computer.
 
-If you forget your password, ask another admin to send you a reset link. There is
-no "forgot password" email yet.
+If you forget your password, ask a staff member of your organization to send you
+a reset link. There is no "forgot password" email yet.
+
+## Chatting as a member
+
+The chat page has a **New chat** button and a list of your earlier chats on the
+left. On a phone, the list is behind the **Chats** button.
+
+- Type in the box at the bottom. **Enter** sends, **Shift+Enter** starts a new
+  line.
+- **Stop** stops an answer that is still arriving.
+- **Copy reply** copies an answer. **Regenerate** asks the same question again.
+- Answers can include headings, lists, tables and code blocks. Code blocks have
+  a **Copy** button.
+- Under each answer is a line saying where it came from, such as "Answered on:
+  this organization's computers". Click that line to see the receipt number and
+  the model name.
+- The top bar shows how much credit you have left this month.
+- If your organization keeps chat history, your chats are listed when you come
+  back. If not, they last only while the browser tab is open.
+
+If the page says the AI is busy or not reachable, wait a minute and try again.
+If it says you are out of credit, ask a staff member.
 
 ## The dashboard screens
 
@@ -125,8 +156,18 @@ their chat keys.
 2. Enter the member's name and email.
 3. Click **Add person**.
 
-The member appears in the list with "No key". Members do not sign in to this
-dashboard; they use the chat page.
+The member appears in the list with "No key". Members do not see this dashboard;
+they use the chat page.
+
+**To invite a member to sign in:**
+
+1. Click **Invite a member**.
+2. Enter the member's email (and a name if you like).
+3. Click **Make invite link**, then **Copy**.
+4. Send the link to the member in an email or message.
+
+The link works once and lasts 7 days. The member chooses a name and a password,
+then lands on the chat page.
 
 **To make a member's key:**
 
@@ -155,9 +196,9 @@ who needs to try the chat without becoming a member.
 2. Copy the full code from the window. It is shown once.
 3. Give the code to your guest.
 
-**Important:** today you can create and list guest codes, but the page that
-redeems a code is **not built yet**. Treat guest invites as prepared, not live,
-until that part ships.
+The guest opens the link (or types the code on the sign-in page), enters their
+name and email, and goes straight to the chat page. A guest gets up to 200
+credits for 60 days.
 
 ### Monthly allowance
 

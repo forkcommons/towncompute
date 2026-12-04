@@ -182,6 +182,14 @@ pub async fn setup(
         .bind(&password_hash)
         .execute(&mut *tx)
         .await?;
+    // Staff can chat too, so the first admin gets an account like everyone else.
+    sqlx::query(
+        "INSERT INTO accounts (person_id, kind, status) SELECT $1, 'staff', 'active' \
+         WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE person_id = $1)",
+    )
+    .bind(person_id)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("UPDATE org_settings SET org_name = $1, updated_at = now() WHERE id = true")
         .bind(org_name)
         .execute(&mut *tx)
@@ -349,6 +357,23 @@ pub async fn remove(
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    // Staff who have chatted have an account and its records. Remove those
+    // first so the person row can go.
+    for statement in [
+        "DELETE FROM usage_receipts WHERE account_id IN \
+             (SELECT id FROM accounts WHERE person_id = $1)",
+        "DELETE FROM allowance_log WHERE account_id IN \
+             (SELECT id FROM accounts WHERE person_id = $1)",
+        "DELETE FROM credit_ledger WHERE account_id IN \
+             (SELECT id FROM accounts WHERE person_id = $1)",
+        "DELETE FROM allowance_decisions WHERE account_id IN \
+             (SELECT id FROM accounts WHERE person_id = $1)",
+        "DELETE FROM encrypted_keys WHERE account_id IN \
+             (SELECT id FROM accounts WHERE person_id = $1)",
+        "DELETE FROM accounts WHERE person_id = $1",
+    ] {
+        sqlx::query(statement).bind(id).execute(&mut *tx).await?;
+    }
     sqlx::query("DELETE FROM people WHERE id = $1")
         .bind(id)
         .execute(&mut *tx)
@@ -416,6 +441,14 @@ pub async fn accept_invite(
     )
     .bind(person_id)
     .bind(&password_hash)
+    .execute(&mut *tx)
+    .await?;
+    // Staff can chat too, so every staff member gets an account.
+    sqlx::query(
+        "INSERT INTO accounts (person_id, kind, status) SELECT $1, 'staff', 'active' \
+         WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE person_id = $1)",
+    )
+    .bind(person_id)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;

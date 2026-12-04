@@ -1,9 +1,13 @@
 import type {
   AllowanceRow,
+  ChatDetail,
+  ChatSummary,
   CreatedGuest,
   DailyMetric,
   GuestRow,
   Me,
+  MeSummary,
+  MemberInvite,
   OverflowInput,
   OverflowProvider,
   OrgSettings,
@@ -111,7 +115,32 @@ export const api = {
 
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
 
+  acceptMemberInvite: (input: {
+    token: string
+    name: string
+    password: string
+  }) =>
+    request<Me>('/auth/accept-member-invite', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  meSummary: () => request<MeSummary>('/me'),
+
+  chats: () => request<ChatSummary[]>('/me/chats'),
+
+  createChat: () =>
+    request<ChatSummary>('/me/chats', { method: 'POST' }),
+
+  chat: (id: string) => request<ChatDetail>(`/me/chats/${id}`),
+
   people: () => request<Person[]>('/admin/people'),
+
+  inviteMember: (email: string, displayName?: string) =>
+    request<MemberInvite>('/admin/members/invite', {
+      method: 'POST',
+      body: JSON.stringify({ email, display_name: displayName }),
+    }),
 
   createPerson: (displayName: string, email: string) =>
     request<Person>('/admin/people', {
@@ -193,4 +222,39 @@ export const api = {
     request<OverflowTestResult>(`/admin/overflow/${id}/test`, {
       method: 'POST',
     }),
+
+  /** Streaming answers: the caller reads the SSE body itself. */
+  sendMessage: (
+    chatId: string,
+    body: { content: string; regenerate?: boolean },
+    signal?: AbortSignal,
+  ) =>
+    fetch(`/me/chats/${chatId}/messages`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    }),
+
+  /** The plain chat route, used when the organization keeps no history. */
+  directChat: (body: unknown, signal?: AbortSignal) =>
+    fetch('/v1/chat/completions', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    }),
+}
+
+/** Turn a refused streaming request into a plain-language message. */
+export async function streamError(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: string }
+    if (body.error) return body.error
+  } catch {
+    // fall through
+  }
+  return 'Something went wrong. Please try again.'
 }

@@ -258,10 +258,14 @@ async fn people_and_org_settings() {
         .await
         .unwrap();
     let rows = allowance.as_array().unwrap();
-    // The first admin created at setup has no account row; the resident does.
-    assert_eq!(rows.len(), 1, "the resident account is listed");
-    assert_eq!(rows[0]["email"], "rita@example.test");
-    assert_eq!(rows[0]["mode"], "enforce");
+    // Setup gives the first admin an account too (staff can chat), so both the
+    // admin and the resident are listed.
+    assert_eq!(rows.len(), 2, "admin and resident accounts are listed");
+    let rita_row = rows
+        .iter()
+        .find(|row| row["email"] == "rita@example.test")
+        .expect("resident account is listed");
+    assert_eq!(rita_row["mode"], "enforce");
 
     // Validation of every field.
     let bad_mode = put(

@@ -26,18 +26,18 @@ if (!TEST_DATABASE_URL || !TEST_DATABASE_URL.includes('towncompute_test')) {
 }
 process.env.TC_TEST_DATABASE_URL = TEST_DATABASE_URL
 
-const SERVICE_PORT = process.env.TC_E2E_SERVICE_PORT ?? '8091'
-const DASHBOARD_PORT = process.env.TC_E2E_DASHBOARD_PORT ?? '5174'
+const SERVICE_PORT = process.env.TC_E2E_SERVICE_PORT ?? '8097'
+const DASHBOARD_PORT = process.env.TC_E2E_DASHBOARD_PORT ?? '5177'
 const SERVICE_URL =
   process.env.TC_E2E_SERVICE_URL ?? `http://127.0.0.1:${SERVICE_PORT}`
 const DASHBOARD_URL =
   process.env.TC_E2E_DASHBOARD_URL ?? `http://127.0.0.1:${DASHBOARD_PORT}`
 const DASHBOARD_COMMAND =
   process.env.TC_E2E_DASHBOARD_CMD ??
-  `pnpm exec vite --port ${DASHBOARD_PORT} --strictPort --bypass-lock`
+  `pnpm exec vite preview --port ${DASHBOARD_PORT} --strictPort`
 // The coordinator's service keeps target/debug locked; build ours beside it.
 const CARGO_TARGET_DIR = fileURLToPath(
-  new URL('../service/target/ux', import.meta.url),
+  new URL('../service/target/r2', import.meta.url),
 )
 
 export default defineConfig({

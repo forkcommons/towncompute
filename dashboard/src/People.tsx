@@ -4,15 +4,106 @@ import { api } from './api'
 import { when } from './format'
 import { Drawer, Empty, Modal, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
-import type { Person, ToolKey } from './types'
+import type { MemberInvite, Person, ToolKey } from './types'
 
 /** Plain words for who someone is: staff role first, then person kind. */
 function roleLabel(person: Person): string {
   if (person.role === 'staff') {
     return person.staff_role === 'admin' ? 'Admin' : 'Staff'
   }
-  if (person.role === 'patron') return 'Member'
+  if (person.role === 'member') return 'Member'
   return 'Guest'
+}
+
+function InviteMemberDrawer({
+  onClose,
+  onInvited,
+}: {
+  onClose: () => void
+  onInvited: (invite: MemberInvite) => void
+}) {
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!emailValid || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const invite = await api.inviteMember(
+        email.trim(),
+        name.trim() || undefined,
+      )
+      onInvited(invite)
+      onClose()
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : 'Could not make this invite',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Drawer
+      title="Invite a member"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            form="member-invite-form"
+            className="btn btn-primary"
+            disabled={busy || !emailValid}
+          >
+            {busy ? 'Making…' : 'Make invite link'}
+          </button>
+        </>
+      }
+    >
+      <form
+        id="member-invite-form"
+        className="stack"
+        onSubmit={(event) => void submit(event)}
+      >
+        <p className="muted small">
+          Send this link to the person you are inviting. They choose their name
+          and a password, then go straight to the chat page. The link works once
+          and lasts 7 days.
+        </p>
+        <div className="field">
+          <label htmlFor="member-invite-email">
+            Email<span className="required">*</span>
+          </label>
+          <input
+            id="member-invite-email"
+            type="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            aria-invalid={email !== '' && !emailValid ? 'true' : undefined}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="member-invite-name">Name (optional)</label>
+          <input
+            id="member-invite-name"
+            type="text"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </div>
+        {error ? <p className="form-error">{error}</p> : null}
+      </form>
+    </Drawer>
+  )
 }
 
 function AddPersonDrawer({
@@ -93,8 +184,8 @@ function AddPersonDrawer({
           ) : null}
         </div>
         <p className="muted small">
-          This adds a member. Members do not sign in here; they use the chat
-          page. You can make them a chat key once they are listed.
+          This adds a member to the list. Use “Invite a member” to send them a
+          link so they can set a password and chat.
         </p>
         {error ? <p className="form-error">{error}</p> : null}
       </form>
@@ -108,8 +199,11 @@ export function People() {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  const [inviting, setInviting] = useState(false)
+  const [memberInvite, setMemberInvite] = useState<MemberInvite | null>(null)
   const [toolKey, setToolKey] = useState<ToolKey | null>(null)
   const [copied, setCopied] = useState(false)
+  const [inviteCopied, setInviteCopied] = useState(false)
 
   async function issueKey(person: Person) {
     setBusyId(person.id)
@@ -146,13 +240,22 @@ export function People() {
         title="People & keys"
         intro="Everyone with a chat key. Keys are never shown after they are made."
         actions={
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setAdding(true)}
-          >
-            Add person
-          </button>
+          <>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setAdding(true)}
+            >
+              Add person
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setInviting(true)}
+            >
+              Invite a member
+            </button>
+          </>
         }
       />
       {error ? <p className="error-text">{error}</p> : null}
@@ -235,6 +338,59 @@ export function People() {
 
       {adding ? (
         <AddPersonDrawer onClose={() => setAdding(false)} onAdded={reload} />
+      ) : null}
+
+      {inviting ? (
+        <InviteMemberDrawer
+          onClose={() => setInviting(false)}
+          onInvited={(invite) => {
+            setInviteCopied(false)
+            setMemberInvite(invite)
+          }}
+        />
+      ) : null}
+
+      {memberInvite ? (
+        <Modal
+          title="Member invite link"
+          onClose={() => setMemberInvite(null)}
+          footer={
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setMemberInvite(null)}
+            >
+              Done
+            </button>
+          }
+        >
+          <p className="muted small">
+            Send this link to {memberInvite.email}. It works once, for 7 days.
+          </p>
+          <div className="invite-link" data-testid="member-invite-link">
+            <input
+              type="text"
+              readOnly
+              aria-label="Member invite link"
+              value={`${window.location.origin}/accept-member-invite/${memberInvite.token}`}
+              onFocus={(event) => event.target.select()}
+            />
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                void navigator.clipboard
+                  .writeText(
+                    `${window.location.origin}/accept-member-invite/${memberInvite.token}`,
+                  )
+                  .then(() => setInviteCopied(true))
+                  .catch(() => setInviteCopied(false))
+              }}
+            >
+              {inviteCopied ? 'Copied' : 'Copy'}
+            </button>
+          </div>
+        </Modal>
       ) : null}
 
       {toolKey ? (

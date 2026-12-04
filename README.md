@@ -5,9 +5,10 @@ library, co-op or nonprofit can offer members a private chat page without sendin
 their words to a big AI company. Local machines answer first; paid backup providers
 answer only when they cannot.
 
-The project is early. The service, gateway and staff dashboard work in a developer
-setup. There are no installers yet, and a few parts are still being built. This
-README says plainly what works today and what does not.
+The project is early. The service, its own chat router, the staff dashboard and
+the member chat page work in a developer setup. There are no installers yet, and
+a few parts are still being built. This README says plainly what works today and
+what does not.
 
 ## Who it is for
 
@@ -26,15 +27,17 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Part | State |
 | --- | --- |
 | Staff sign-in, first-run setup, staff invites and roles | Works |
+| Member sign-in: one-time invite link, password, guest code | Works |
 | People and member accounts, one chat key per person | Works |
-| Guest invite codes (create and list) | Works; redeeming a guest code is not built |
+| Guest invites: create, redeem and chat | Works |
 | Monthly allowance: renewal, top-up credit, reminder, grace, cutoff | Works |
 | Report-only and enforce modes | Works |
 | Usage receipts with the four LUCID headers | Works |
-| Backup providers: Inference Co-op, Ollama, OpenAI-compatible, Azure OpenAI | Works in the dashboard and gateway |
+| Backup providers: Inference Co-op, Ollama, OpenAI-compatible, Azure OpenAI | Works in the dashboard and router |
 | Staff dashboard screens | Works |
 | Local LUCID inference and peer routing | Works when LUCID is installed separately |
-| Members' chat page (LibreChat) | Works in the developer setup |
+| Members' chat page (built into the dashboard app) | Works: streaming answers, Markdown, receipts, chat history |
+| Staff chat page from the dashboard | Works |
 | Daily metrics, energy estimates, VS Code plugin | In progress (plan step 10) |
 | Local-only mode: no backup providers, every chat stays on the machine | Works (plan step 11) |
 | Windows, macOS and Linux installers | Not built (plan step 12) |

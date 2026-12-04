@@ -208,6 +208,9 @@ pub struct MeSummary {
     pub topup_cents: i64,
     pub spend_cents: f64,
     pub balance_cents: i64,
+    /// When false, the organization stores no chat history; the chat page
+    /// keeps the conversation in the browser tab only.
+    pub keep_chat_history: bool,
 }
 
 /// `GET /me` (any signed-in person): profile and this period's balance.
@@ -216,6 +219,10 @@ pub async fn me(
     session: Session,
 ) -> Result<Json<MeSummary>, AppError> {
     let settings = crate::allowance::Settings::load(&state.pool).await?;
+    let keep_chat_history: bool =
+        sqlx::query_scalar("SELECT keep_chat_history FROM org_settings WHERE id")
+            .fetch_one(&state.pool)
+            .await?;
     let account: Option<(Uuid, String, DateTime<Utc>)> = sqlx::query_as(
         "SELECT id, kind, created_at FROM accounts WHERE person_id = $1 \
          ORDER BY created_at LIMIT 1",
@@ -238,6 +245,7 @@ pub async fn me(
             topup_cents: 0,
             spend_cents: 0.0,
             balance_cents: 0,
+            keep_chat_history,
         }));
     };
 
@@ -285,6 +293,7 @@ pub async fn me(
         topup_cents,
         spend_cents,
         balance_cents: allowance_cents + topup_cents - spend_cents.round() as i64,
+        keep_chat_history,
     }))
 }
 

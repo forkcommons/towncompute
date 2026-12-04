@@ -229,6 +229,15 @@ pub async fn create_staff(
     .execute(pool)
     .await?;
 
+    // Staff can chat too, so they get an account like members do.
+    sqlx::query(
+        "INSERT INTO accounts (person_id, kind, status) SELECT $1, 'staff', 'active' \
+         WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE person_id = $1)",
+    )
+    .bind(person_id)
+    .execute(pool)
+    .await?;
+
     Ok(person_id)
 }
 

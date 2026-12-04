@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import type { Page } from '@playwright/test'
+import { expect } from '@playwright/test'
+import type { Browser, Page } from '@playwright/test'
 
 /** The first admin created by the setup spec. */
 export const ADMIN = {
@@ -20,7 +21,7 @@ export function resetTestDatabase(): void {
   }
   const dashboardDir = fileURLToPath(new URL('..', import.meta.url))
   const cargoTargetDir = fileURLToPath(
-    new URL('../service/target/ux', import.meta.url),
+    new URL('../service/target/r2', import.meta.url),
   )
   execFileSync(
     'cargo',
@@ -45,6 +46,40 @@ export function resetTestDatabase(): void {
       timeout: 600_000,
     },
   )
+}
+
+/**
+ * Make a brand-new staff member through the real invite flow and return their
+ * signed-in page. Guest invites are limited to one per person per 30 days, so
+ * each spec that needs a guest starts with its own inviter.
+ */
+export async function freshStaff(
+  browser: Browser,
+  adminPage: Page,
+  label: string,
+): Promise<{ page: Page; email: string; password: string }> {
+  const email = `e2e-${label}-${Date.now()}@example.test`
+  const password = `e2e-${label}-password-123`
+  await adminPage.goto('/staff')
+  await adminPage.getByRole('button', { name: 'Invite staff' }).click()
+  await adminPage.locator('#invite-email').fill(email)
+  await adminPage.locator('#invite-role').selectOption('staff')
+  await adminPage.getByRole('button', { name: 'Make invite link' }).click()
+  const link = await adminPage
+    .getByTestId('invite-link')
+    .locator('input')
+    .inputValue()
+  await adminPage.getByRole('button', { name: 'Done' }).click()
+
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  await page.goto(link)
+  await page.locator('#invite-name').fill(`E2E ${label}`)
+  await page.locator('#invite-password').fill(password)
+  await page.locator('#invite-confirm').fill(password)
+  await page.getByRole('button', { name: 'Create my account' }).click()
+  await expect(page).toHaveURL(/\/activity$/)
+  return { page, email, password }
 }
 
 export async function screenshot(

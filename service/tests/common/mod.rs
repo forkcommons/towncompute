@@ -285,6 +285,12 @@ async fn chat_handler(State(state): State<FakeState>, headers: HeaderMap, body: 
             body,
             headers,
         } => {
+            // A unique response id per request, like the JSON reply above, so
+            // receipt rows never collide across streamed answers.
+            let body = body.replace(
+                "chatcmpl-fake",
+                &format!("chatcmpl-{}", uuid::Uuid::new_v4()),
+            );
             let mut response = Response::builder()
                 .status(StatusCode::from_u16(status).unwrap_or(StatusCode::OK))
                 .header(axum::http::header::CONTENT_TYPE, content_type)

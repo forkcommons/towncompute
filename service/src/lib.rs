@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod admin;
 pub mod allowance;
 pub mod auth;
+pub mod chats;
 pub mod crypto;
 pub mod guests;
 pub mod local_only;
@@ -69,6 +70,9 @@ pub fn build_app(state: AppState) -> Router {
         .route("/auth/accept-member-invite", post(members::accept_invite))
         .route("/me", get(members::me))
         .route("/me/usage", get(members::usage))
+        .route("/me/chats", get(chats::list).post(chats::create))
+        .route("/me/chats/{id}", get(chats::get).delete(chats::delete))
+        .route("/me/chats/{id}/messages", post(chats::post_message))
         .route("/admin/staff", get(accounts::list).post(accounts::invite))
         .route("/admin/staff/{id}", axum::routing::delete(accounts::remove))
         .route("/admin/staff/{id}/reset", post(accounts::reset))
@@ -301,6 +305,8 @@ pub enum AppError {
     #[error("forbidden")]
     Forbidden,
     #[error("{0}")]
+    NotFound(String),
+    #[error("{0}")]
     Conflict(String),
     #[error("crypto error: {0}")]
     Crypto(#[from] crypto::CryptoError),
@@ -312,7 +318,7 @@ pub enum AppError {
 
 /// A short random id shown to the caller so a staff member can find the
 /// matching server log line without the raw upstream text reaching the page.
-fn reference_id() -> String {
+pub(crate) fn reference_id() -> String {
     Uuid::new_v4().simple().to_string()[..8].to_string()
 }
 
@@ -324,6 +330,7 @@ impl IntoResponse for AppError {
             }
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
             AppError::Forbidden => StatusCode::FORBIDDEN,
+            AppError::NotFound(_) => StatusCode::NOT_FOUND,
             AppError::Conflict(_) => StatusCode::CONFLICT,
             AppError::Allowance(allowance::AllowanceError::AccountNotFound) => {
                 StatusCode::NOT_FOUND
@@ -388,7 +395,7 @@ fn tool_key_hash(key: &str) -> String {
     out
 }
 
-fn error_response(status: StatusCode, message: &str) -> Response {
+pub(crate) fn error_response(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
@@ -481,55 +488,16 @@ async fn injector_chat(
         return error_response(StatusCode::BAD_REQUEST, "invalid JSON body");
     };
 
-    // Local-only mode: refuse anything that is not a local model before the
-    // allowance check and before anything is forwarded.
     let local_only = local_only::enabled(&state).await;
     let request_model = request
         .get("model")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    if local_only && !local_only::is_lucid_model(&state, &request_model).await {
-        return error_response(
-            StatusCode::FORBIDDEN,
-            "This organization runs in local-only mode.",
-        );
-    }
-
-    // Allowance check before anything is forwarded.
-    let source = allowance::DbSpendSource::new(state.pool.clone());
-    let decision = match allowance::evaluate_account(
-        &state.pool,
-        &source,
-        caller.account_id,
-        chrono::Utc::now().fixed_offset(),
-    )
-    .await
+    if let Err(response) =
+        chat_precheck(&state, caller.account_id, &request_model, local_only).await
     {
-        Ok(decision) => decision,
-        Err(error) => {
-            tracing::error!(%error, "allowance check failed");
-            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "allowance check failed");
-        }
-    };
-    if !decision.allowed {
-        return error_response(StatusCode::PAYMENT_REQUIRED, &decision.reason);
-    }
-
-    // Guests have a hard cap on total spend.
-    if let Ok(Some(spent)) = guest_spend(&state.pool, caller.account_id).await {
-        let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM accounts WHERE id = $1")
-            .bind(caller.account_id)
-            .fetch_optional(&state.pool)
-            .await
-            .ok()
-            .flatten();
-        if kind.as_deref() == Some("guest") && spent >= guests::GUEST_CAP_CENTS as f64 {
-            return error_response(
-                StatusCode::PAYMENT_REQUIRED,
-                "This guest invite has reached its limit.",
-            );
-        }
+        return response;
     }
 
     let routed = match router::chat(&state, request, local_only).await {
@@ -585,6 +553,64 @@ async fn injector_chat(
     builder
         .body(Body::from(routed.body))
         .unwrap_or_else(|_| error_response(StatusCode::BAD_GATEWAY, "bad upstream response"))
+}
+
+/// Local-only, allowance and guest-cap checks that every chat path shares.
+/// Returns a plain-language response to send when the request is refused.
+pub(crate) async fn chat_precheck(
+    state: &AppState,
+    account_id: Uuid,
+    model: &str,
+    local_only: bool,
+) -> Result<(), Response> {
+    if local_only && !local_only::is_lucid_model(state, model).await {
+        return Err(error_response(
+            StatusCode::FORBIDDEN,
+            "This organization runs in local-only mode.",
+        ));
+    }
+
+    let source = allowance::DbSpendSource::new(state.pool.clone());
+    let decision = match allowance::evaluate_account(
+        &state.pool,
+        &source,
+        account_id,
+        chrono::Utc::now().fixed_offset(),
+    )
+    .await
+    {
+        Ok(decision) => decision,
+        Err(error) => {
+            tracing::error!(%error, "allowance check failed");
+            return Err(error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "allowance check failed",
+            ));
+        }
+    };
+    if !decision.allowed {
+        return Err(error_response(
+            StatusCode::PAYMENT_REQUIRED,
+            &decision.reason,
+        ));
+    }
+
+    // Guests have a hard cap on total spend.
+    if let Ok(Some(spent)) = guest_spend(&state.pool, account_id).await {
+        let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+        if kind.as_deref() == Some("guest") && spent >= guests::GUEST_CAP_CENTS as f64 {
+            return Err(error_response(
+                StatusCode::PAYMENT_REQUIRED,
+                "This guest invite has reached its limit.",
+            ));
+        }
+    }
+    Ok(())
 }
 
 async fn guest_spend(pool: &PgPool, account_id: Uuid) -> Result<Option<f64>, sqlx::Error> {

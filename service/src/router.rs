@@ -543,6 +543,195 @@ pub async fn chat(
     Err(RouteFailure::Unreachable)
 }
 
+/// A started streaming answer: the upstream response and the provider facts
+/// known before the first byte. The fallback rule still applies until the
+/// upstream answers; after that the stream is passed through.
+pub struct StreamStart {
+    pub response: reqwest::Response,
+    pub served_by: String,
+    pub provider_kind: String,
+    pub provider_id: Option<Uuid>,
+    pub model: String,
+    pub routed_via: Option<String>,
+    pub trust_label: Option<String>,
+    pub receipt_verified: Option<String>,
+    pub phase_receipt: Option<String>,
+}
+
+/// Start one streaming chat request through the provider chain. Used by the
+/// chat page so the member sees tokens as they arrive. Receipt fields and
+/// token counts are read by the caller from the accumulated stream.
+pub async fn chat_stream(
+    state: &AppState,
+    request: Value,
+    local_only: bool,
+) -> Result<StreamStart, RouteFailure> {
+    let providers = build_providers(state, local_only).await;
+    if providers.is_empty() {
+        return Err(RouteFailure::NoProvider);
+    }
+    let request_model = request
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+
+    for provider in providers {
+        if let (Some(cap), Some(id)) = (provider.monthly_budget_cents, provider.provider_id) {
+            if provider_month_spend(&state.pool, id).await >= cap as f64 {
+                log_event(
+                    &state.pool,
+                    Some(id),
+                    "budget_refused",
+                    &format!("{} reached its monthly budget", provider.label),
+                )
+                .await;
+                continue;
+            }
+        }
+
+        let body = prepare_body(&request, &provider);
+        let mut caller = state
+            .http
+            .post(chat_url(&provider))
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .timeout(Duration::from_secs(120));
+        if let Some(key) = provider.api_key.as_deref() {
+            caller = if provider.kind == "azure_openai" {
+                caller.header("api-key", key)
+            } else {
+                caller.bearer_auth(key)
+            };
+        }
+        if local_only {
+            caller = caller.header(crate::local_only::HEADER, "1");
+        }
+
+        let response = match caller.json(&body).send().await {
+            Ok(response) => response,
+            Err(error) => {
+                let detail = format!("{}: {error}", provider.label);
+                tracing::warn!(%detail, "provider request failed; trying next");
+                log_event(&state.pool, provider.provider_id, "provider_error", &detail).await;
+                continue;
+            }
+        };
+
+        let status = response.status();
+        if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
+            let detail = format!("{} returned {}", provider.label, status.as_u16());
+            tracing::warn!(%detail, "provider failed; trying next");
+            log_event(&state.pool, provider.provider_id, "provider_error", &detail).await;
+            continue;
+        }
+        if !status.is_success() {
+            let text = response.text().await.unwrap_or_default();
+            return Err(RouteFailure::UpstreamError {
+                status: status.as_u16(),
+                body: text,
+            });
+        }
+
+        let headers = response.headers().clone();
+        return Ok(StreamStart {
+            served_by: if provider.is_lucid() {
+                "lucid".to_string()
+            } else {
+                provider.label.clone()
+            },
+            provider_kind: provider.kind.clone(),
+            provider_id: provider.provider_id,
+            model: provider
+                .model
+                .clone()
+                .or(request_model.clone())
+                .unwrap_or_else(|| "unknown".into()),
+            routed_via: header_value(&headers, "x-lucid-routed-via")
+                .or_else(|| local_only.then(|| "local".to_string())),
+            trust_label: header_value(&headers, "x-lucid-trust-label"),
+            receipt_verified: header_value(&headers, "x-lucid-receipt-verified"),
+            phase_receipt: header_value(&headers, "x-phase-receipt"),
+            response,
+        });
+    }
+
+    Err(RouteFailure::Unreachable)
+}
+
+/// The price for one provider kind and model, in credits per 1,000 tokens.
+pub(crate) async fn price_for(pool: &PgPool, kind: &str, model: &str) -> (f64, f64) {
+    price(pool, kind, model).await
+}
+
+/// Facts read from a complete OpenAI SSE body: the joined assistant text, the
+/// request id, the model and token counts.
+pub struct StreamFacts {
+    pub text: String,
+    pub request_id: Option<String>,
+    pub model: Option<String>,
+    pub tokens_in: i64,
+    pub tokens_out: i64,
+}
+
+/// Parse a complete OpenAI SSE body (all `data:` events joined).
+pub fn read_stream_facts(body: &[u8]) -> StreamFacts {
+    let text_all = String::from_utf8_lossy(body);
+    let mut text = String::new();
+    let mut facts = StreamFacts {
+        text: String::new(),
+        request_id: None,
+        model: None,
+        tokens_in: 0,
+        tokens_out: 0,
+    };
+    for line in text_all.lines() {
+        let Some(rest) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        if rest == "[DONE]" {
+            continue;
+        }
+        let Ok(chunk) = serde_json::from_str::<Value>(rest) else {
+            continue;
+        };
+        if let Some(id) = chunk.get("id").and_then(Value::as_str) {
+            if !id.is_empty() {
+                facts.request_id = Some(id.to_string());
+            }
+        }
+        if let Some(model) = chunk.get("model").and_then(Value::as_str) {
+            if !model.is_empty() {
+                facts.model = Some(model.to_string());
+            }
+        }
+        if let Some(choice) = chunk
+            .get("choices")
+            .and_then(Value::as_array)
+            .and_then(|choices| choices.first())
+        {
+            if let Some(piece) = choice
+                .get("delta")
+                .and_then(|delta| delta.get("content"))
+                .and_then(Value::as_str)
+            {
+                text.push_str(piece);
+            }
+        }
+        if let Some(usage) = chunk.get("usage").filter(|usage| !usage.is_null()) {
+            facts.tokens_in = usage
+                .get("prompt_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(facts.tokens_in);
+            facts.tokens_out = usage
+                .get("completion_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(facts.tokens_out);
+        }
+    }
+    facts.text = text;
+    facts
+}
+
 /// Fetch the local engine's model list (for `GET /v1/models`). Falls back to
 /// the configured default model when the engine cannot be reached.
 pub async fn models(state: &AppState) -> Value {

@@ -40,7 +40,7 @@ test('screenshots: every screen at 1440 and 1024 wide', async ({ page, browser }
   const signInPage = await context.newPage()
   await signInPage.goto('/signin')
   await expect(
-    signInPage.getByRole('heading', { name: 'Staff sign-in' }),
+    signInPage.getByRole('heading', { name: 'Sign in' }),
   ).toBeVisible()
   await screenshot(signInPage, 'signin', 1440, 900)
   await screenshot(signInPage, 'signin', 1024, 768)

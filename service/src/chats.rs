@@ -1,0 +1,446 @@
+//! Chat history for the member chat page (redesign step R2).
+//!
+//! A chat belongs to one person and is readable only by that person. Messages
+//! are stored only when the organization keeps chat history. When it does not,
+//! the chat page talks to `/v1/chat/completions` directly and keeps the
+//! conversation in the browser tab.
+//!
+//! Sending a message streams the answer as OpenAI-shaped SSE, passes every
+//! upstream chunk through unchanged, and appends one final event with the
+//! receipt (served by, routing, model, tokens, receipt id). The assistant
+//! message and one `usage_receipts` row are saved when the stream ends.
+
+use std::convert::Infallible;
+
+use axum::body::{Body, Bytes};
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::response::Response;
+use axum::Json;
+use chrono::{DateTime, Utc};
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::auth::Session;
+use crate::{error_response, reference_id, router, AppError, AppState};
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct ChatRow {
+    pub id: Uuid,
+    pub title: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct MessageRow {
+    pub id: Uuid,
+    pub role: String,
+    pub content: String,
+    pub created_at: DateTime<Utc>,
+    pub usage_receipt_id: Option<Uuid>,
+    /// Receipt facts for an answer, so a reloaded chat still shows where the
+    /// answer came from.
+    pub served_by: Option<String>,
+    pub model: Option<String>,
+    pub routed_via: Option<String>,
+    pub receipt_verified: Option<String>,
+    pub phase_receipt: Option<String>,
+    pub request_id: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChatDetail {
+    #[serde(flatten)]
+    pub chat: ChatRow,
+    pub messages: Vec<MessageRow>,
+}
+
+async fn keep_history(state: &AppState) -> Result<bool, AppError> {
+    Ok(
+        sqlx::query_scalar("SELECT keep_chat_history FROM org_settings WHERE id")
+            .fetch_one(&state.pool)
+            .await?,
+    )
+}
+
+async fn retention_days(state: &AppState) -> Result<Option<i32>, AppError> {
+    Ok(
+        sqlx::query_scalar("SELECT chat_retention_days FROM org_settings WHERE id")
+            .fetch_one(&state.pool)
+            .await?,
+    )
+}
+
+async fn account_for(state: &AppState, person_id: Uuid) -> Result<Uuid, AppError> {
+    sqlx::query_scalar("SELECT id FROM accounts WHERE person_id = $1 ORDER BY created_at LIMIT 1")
+        .bind(person_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .ok_or(AppError::Forbidden)
+}
+
+/// Drop chats older than the retention window (soft delete). `None` keeps all.
+async fn apply_retention(state: &AppState, person_id: Uuid) -> Result<(), AppError> {
+    let Some(days) = retention_days(state).await? else {
+        return Ok(());
+    };
+    sqlx::query(
+        "UPDATE chats SET deleted_at = now() WHERE person_id = $1 AND deleted_at IS NULL \
+         AND updated_at <= now() - make_interval(days => $2)",
+    )
+    .bind(person_id)
+    .bind(days)
+    .execute(&state.pool)
+    .await?;
+    Ok(())
+}
+
+/// `GET /me/chats`: this person's chats, newest first.
+pub async fn list(
+    State(state): State<AppState>,
+    session: Session,
+) -> Result<Json<Vec<ChatRow>>, AppError> {
+    apply_retention(&state, session.id).await?;
+    let rows = sqlx::query_as::<_, ChatRow>(
+        "SELECT id, title, created_at, updated_at FROM chats \
+         WHERE person_id = $1 AND deleted_at IS NULL ORDER BY updated_at DESC",
+    )
+    .bind(session.id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(rows))
+}
+
+/// `POST /me/chats`: start an empty chat.
+pub async fn create(
+    State(state): State<AppState>,
+    session: Session,
+) -> Result<(StatusCode, Json<ChatRow>), AppError> {
+    if !keep_history(&state).await? {
+        return Err(AppError::Forbidden);
+    }
+    let row = sqlx::query_as::<_, ChatRow>(
+        "INSERT INTO chats (person_id) VALUES ($1) \
+         RETURNING id, title, created_at, updated_at",
+    )
+    .bind(session.id)
+    .fetch_one(&state.pool)
+    .await?;
+    Ok((StatusCode::CREATED, Json(row)))
+}
+
+async fn load_chat(state: &AppState, person_id: Uuid, chat_id: Uuid) -> Result<ChatRow, AppError> {
+    sqlx::query_as::<_, ChatRow>(
+        "SELECT id, title, created_at, updated_at FROM chats \
+         WHERE id = $1 AND person_id = $2 AND deleted_at IS NULL",
+    )
+    .bind(chat_id)
+    .bind(person_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("chat not found".into()))
+}
+
+/// `GET /me/chats/:id`: one chat and its messages. Another person's chat is a
+/// 404, exactly like a chat that does not exist.
+pub async fn get(
+    State(state): State<AppState>,
+    session: Session,
+    Path(chat_id): Path<Uuid>,
+) -> Result<Json<ChatDetail>, AppError> {
+    apply_retention(&state, session.id).await?;
+    let chat = load_chat(&state, session.id, chat_id).await?;
+    let messages = sqlx::query_as::<_, MessageRow>(
+        "SELECT m.id, m.role, m.content, m.created_at, m.usage_receipt_id, \
+                u.served_by, u.model, u.x_lucid_routed_via AS routed_via, \
+                u.x_lucid_receipt_verified AS receipt_verified, \
+                u.x_phase_receipt AS phase_receipt, u.request_id \
+         FROM chat_messages m LEFT JOIN usage_receipts u ON u.id = m.usage_receipt_id \
+         WHERE m.chat_id = $1 ORDER BY m.created_at, m.id",
+    )
+    .bind(chat_id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(Json(ChatDetail { chat, messages }))
+}
+
+/// `DELETE /me/chats/:id`: soft delete.
+pub async fn delete(
+    State(state): State<AppState>,
+    session: Session,
+    Path(chat_id): Path<Uuid>,
+) -> Result<StatusCode, AppError> {
+    let result = sqlx::query(
+        "UPDATE chats SET deleted_at = now() \
+         WHERE id = $1 AND person_id = $2 AND deleted_at IS NULL",
+    )
+    .bind(chat_id)
+    .bind(session.id)
+    .execute(&state.pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound("chat not found".into()));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MessageRequest {
+    #[serde(default)]
+    pub content: String,
+    /// Re-send the last question and replace the last answer.
+    #[serde(default)]
+    pub regenerate: bool,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+fn title_for(content: &str) -> String {
+    let trimmed = content.trim();
+    let title: String = trimmed.chars().take(40).collect();
+    if title.is_empty() {
+        "New chat".into()
+    } else {
+        title
+    }
+}
+
+fn sse(body: Value) -> Bytes {
+    Bytes::from(format!("data: {body}\n\n"))
+}
+
+/// `POST /me/chats/:id/messages`: store the question, stream the answer and
+/// store the answer with its receipt when the stream ends.
+pub async fn post_message(
+    State(state): State<AppState>,
+    session: Session,
+    Path(chat_id): Path<Uuid>,
+    Json(body): Json<MessageRequest>,
+) -> Result<Response, AppError> {
+    if !keep_history(&state).await? {
+        return Err(AppError::Forbidden);
+    }
+    let chat = load_chat(&state, session.id, chat_id).await?;
+    let account_id = account_for(&state, session.id).await?;
+    let model = body
+        .model
+        .clone()
+        .filter(|model| !model.trim().is_empty())
+        .unwrap_or_else(|| state.default_model.clone());
+
+    if body.regenerate {
+        sqlx::query(
+            "DELETE FROM chat_messages WHERE id = ( \
+                 SELECT id FROM chat_messages WHERE chat_id = $1 AND role = 'assistant' \
+                 ORDER BY created_at DESC, id DESC LIMIT 1)",
+        )
+        .bind(chat_id)
+        .execute(&state.pool)
+        .await?;
+    } else {
+        let content = body.content.trim();
+        if content.is_empty() {
+            return Err(AppError::BadRequest("type a message first".into()));
+        }
+        sqlx::query("INSERT INTO chat_messages (chat_id, role, content) VALUES ($1, 'user', $2)")
+            .bind(chat_id)
+            .bind(content)
+            .execute(&state.pool)
+            .await?;
+        sqlx::query(
+            "UPDATE chats SET title = CASE WHEN title = 'New chat' THEN $2 ELSE title END, \
+                 updated_at = now() WHERE id = $1",
+        )
+        .bind(chat_id)
+        .bind(title_for(content))
+        .execute(&state.pool)
+        .await?;
+    }
+
+    let history: Vec<(String, String)> = sqlx::query_as(
+        "SELECT role, content FROM chat_messages WHERE chat_id = $1 ORDER BY created_at, id",
+    )
+    .bind(chat_id)
+    .fetch_all(&state.pool)
+    .await?;
+    if history.is_empty() {
+        return Err(AppError::BadRequest("type a message first".into()));
+    }
+    let messages: Vec<Value> = history
+        .into_iter()
+        .map(|(role, content)| json!({ "role": role, "content": content }))
+        .collect();
+
+    let local_only = crate::local_only::enabled(&state).await;
+    if let Err(response) = crate::chat_precheck(&state, account_id, &model, local_only).await {
+        return Ok(response);
+    }
+
+    let request = json!({
+        "model": model,
+        "messages": messages,
+        "stream": true,
+        "stream_options": { "include_usage": true },
+    });
+    let started = match router::chat_stream(&state, request, local_only).await {
+        Ok(started) => started,
+        Err(router::RouteFailure::Unreachable) => {
+            tracing::error!("no AI provider answered");
+            return Ok(error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The AI is busy right now. Please try again in a minute.",
+            ));
+        }
+        Err(router::RouteFailure::NoProvider) => {
+            return Ok(error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The AI is not set up yet.",
+            ));
+        }
+        Err(router::RouteFailure::UpstreamError { status, body }) => {
+            let reference = reference_id();
+            tracing::error!(status, %reference, body = %body, "upstream AI error");
+            return Ok(error_response(
+                StatusCode::BAD_GATEWAY,
+                &format!("The AI is not reachable right now. Please try again in a minute. Reference {reference}."),
+            ));
+        }
+    };
+
+    let _ = chat;
+    let pool = state.pool.clone();
+    let served_by = started.served_by.clone();
+    let provider_kind = started.provider_kind.clone();
+    let provider_id = started.provider_id;
+    let model = started.model.clone();
+    let routed_via = started.routed_via.clone();
+    let trust_label = started.trust_label.clone();
+    let receipt_verified = started.receipt_verified.clone();
+    let phase_receipt = started.phase_receipt.clone();
+    let response_served_by = served_by.clone();
+    let mut upstream = started.response.bytes_stream();
+
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(32);
+    tokio::spawn(async move {
+        let mut accumulated: Vec<u8> = Vec::new();
+        while let Some(item) = upstream.next().await {
+            match item {
+                Ok(chunk) => {
+                    accumulated.extend_from_slice(&chunk);
+                    if tx.send(Ok(chunk)).await.is_err() {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "chat stream read failed");
+                    let _ = tx
+                        .send(Ok(sse(json!({
+                            "error": "The answer stopped early. Please try again."
+                        }))))
+                        .await;
+                    break;
+                }
+            }
+        }
+
+        let facts = router::read_stream_facts(&accumulated);
+        let answer_model = facts.model.clone().unwrap_or_else(|| model.clone());
+        let request_id = facts
+            .request_id
+            .clone()
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let (in_price, out_price) = router::price_for(&pool, &provider_kind, &answer_model).await;
+        let cost_cents = (facts.tokens_in as f64 / 1000.0) * in_price
+            + (facts.tokens_out as f64 / 1000.0) * out_price;
+
+        let mut receipt_id: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO usage_receipts \
+             (account_id, provider_id, request_id, model, tokens_in, tokens_out, spend_cents, \
+              x_lucid_routed_via, x_lucid_trust_label, x_lucid_receipt_verified, x_phase_receipt, \
+              served_by) \
+             VALUES ($1, $2, $3, $4, $5::int, $6::int, $7::numeric, $8, $9, $10, $11, $12) \
+             ON CONFLICT (request_id) DO NOTHING RETURNING id",
+        )
+        .bind(account_id)
+        .bind(provider_id)
+        .bind(&request_id)
+        .bind(&answer_model)
+        .bind(facts.tokens_in)
+        .bind(facts.tokens_out)
+        .bind(cost_cents)
+        .bind(&routed_via)
+        .bind(&trust_label)
+        .bind(&receipt_verified)
+        .bind(&phase_receipt)
+        .bind(&served_by)
+        .fetch_optional(&pool)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "failed to save usage receipt");
+            None
+        });
+        if receipt_id.is_none() {
+            receipt_id = sqlx::query_scalar("SELECT id FROM usage_receipts WHERE request_id = $1")
+                .bind(&request_id)
+                .fetch_optional(&pool)
+                .await
+                .ok()
+                .flatten();
+        }
+
+        if !facts.text.is_empty() {
+            if let Err(error) = sqlx::query(
+                "INSERT INTO chat_messages (chat_id, role, content, usage_receipt_id) \
+                 VALUES ($1, 'assistant', $2, $3)",
+            )
+            .bind(chat_id)
+            .bind(&facts.text)
+            .bind(receipt_id)
+            .execute(&pool)
+            .await
+            {
+                tracing::error!(%error, "failed to save chat answer");
+            }
+        }
+        if let Err(error) = sqlx::query("UPDATE chats SET updated_at = now() WHERE id = $1")
+            .bind(chat_id)
+            .execute(&pool)
+            .await
+        {
+            tracing::error!(%error, "failed to touch chat");
+        }
+
+        let final_event = json!({
+            "done": true,
+            "receipt_id": receipt_id,
+            "request_id": request_id,
+            "served_by": served_by,
+            "provider_kind": provider_kind,
+            "routed_via": routed_via,
+            "receipt_verified": receipt_verified,
+            "phase_receipt": phase_receipt,
+            "model": answer_model,
+            "tokens_in": facts.tokens_in,
+            "tokens_out": facts.tokens_out,
+        });
+        let _ = tx.send(Ok(sse(final_event))).await;
+    });
+
+    let stream = tokio_stream::wrappers::ReceiverStream::new(rx);
+    let mut response = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .header("x-accel-buffering", "no")
+        .body(Body::from_stream(stream))
+        .map_err(|_| AppError::BadRequest("could not start the answer".into()))?;
+    response.headers_mut().insert(
+        header::HeaderName::from_static("x-towncompute-served-by"),
+        HeaderValue::from_str(&response_served_by)
+            .unwrap_or_else(|_| HeaderValue::from_static("unknown")),
+    );
+    Ok(response)
+}

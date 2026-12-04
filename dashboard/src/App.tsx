@@ -10,8 +10,10 @@ import { AcceptInvite } from './AcceptInvite'
 import { Activity } from './Activity'
 import { Allowance } from './Allowance'
 import { useAuth } from './auth'
+import { Chat } from './Chat'
 import { GuestRedeem } from './GuestRedeem'
 import { Guests } from './Guests'
+import { MemberAcceptInvite } from './MemberAcceptInvite'
 import { People } from './People'
 import { Providers } from './Providers'
 import { Setup } from './Setup'
@@ -37,6 +39,7 @@ function Layout() {
           Staff dashboard
         </div>
         <nav aria-label="Main">
+          <NavLink to="/chat">Chat</NavLink>
           {NAV.map((item) => (
             <NavLink key={item.to} to={item.to}>
               {item.label}
@@ -46,6 +49,13 @@ function Layout() {
         </nav>
         <div className="sidebar-foot">
           Signed in as {me?.display_name ?? 'staff'}
+          <a
+            className="source-link"
+            href="https://github.com/forkcommons/towncompute"
+            rel="noreferrer noopener"
+          >
+            Source code
+          </a>
         </div>
       </aside>
       <div className="content">
@@ -108,6 +118,17 @@ export default function App() {
     )
   }
 
+  if (location.pathname.startsWith('/accept-member-invite/')) {
+    return (
+      <Routes>
+        <Route
+          path="/accept-member-invite/:token"
+          element={<MemberAcceptInvite />}
+        />
+      </Routes>
+    )
+  }
+
   // A guest opens the invite link before they have any sign-in.
   if (location.pathname.startsWith('/guest/')) {
     return (
@@ -128,8 +149,23 @@ export default function App() {
     return <Navigate to="/signin" replace />
   }
 
+  // Members and guests only ever see the chat page. There is no dashboard
+  // route for them, and an old bookmark cannot open one.
+  if (me.role !== 'staff') {
+    if (location.pathname === '/chat') {
+      return (
+        <Routes>
+          <Route path="/chat" element={<Chat />} />
+        </Routes>
+      )
+    }
+    return <Navigate to="/chat" replace />
+  }
+
   return (
     <Routes>
+      {/* Staff can chat too, from the Chat link in the sidebar. */}
+      <Route path="/chat" element={<Chat />} />
       <Route element={<Layout />}>
         <Route path="/" element={<Navigate to="/activity" replace />} />
         <Route path="/activity" element={<Activity />} />
