@@ -55,11 +55,16 @@ impl IntoResponse for AuthError {
                 Json(serde_json::json!({ "error": "internal error" })),
             )
                 .into_response(),
-            AuthError::Database(_) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": "internal error" })),
-            )
-                .into_response(),
+            AuthError::Database(error) => {
+                // The page says only "internal error"; the real reason goes to
+                // the log so a staff member can find it.
+                tracing::error!(%error, "auth database error");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": "internal error" })),
+                )
+                    .into_response()
+            }
         }
     }
 }
@@ -142,6 +147,65 @@ pub struct Session {
     pub staff_role: Option<String>,
 }
 
+/// `(session id, person id, display name, email, role, staff role, status)`.
+type SessionRow = (
+    Uuid,
+    Uuid,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    String,
+);
+
+const SESSION_QUERY: &str =
+    "SELECT s.id, p.id, p.display_name, p.email, p.role, p.staff_role, p.status \
+         FROM sessions s JOIN people p ON p.id = s.person_id \
+         WHERE s.token_hash = $1 AND s.revoked_at IS NULL \
+           AND s.expires_at > now()";
+
+async fn session_row(pool: &PgPool, hash: &[u8]) -> Result<Option<SessionRow>, sqlx::Error> {
+    sqlx::query_as(SESSION_QUERY)
+        .bind(hash)
+        .fetch_optional(pool)
+        .await
+}
+
+/// True when the error means the connection went away (a database restart, a
+/// dropped network link, the server closing the connection), not that the
+/// query itself is wrong.
+fn connection_lost(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::Io(_) | sqlx::Error::Protocol(_) | sqlx::Error::PoolClosed => true,
+        sqlx::Error::Database(database) => match database.code() {
+            Some(code) => {
+                // 08xxx: connection exception. 57P01-03: the server is shutting
+                // down, crashing or cannot accept connections. 53300: too many
+                // connections.
+                code.starts_with("08")
+                    || matches!(code.as_ref(), "57P01" | "57P02" | "57P03" | "53300")
+            }
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+/// Read the session row for a token hash.
+///
+/// A pooled connection can be lost between checkout and the query, for example
+/// when the database restarts. This is a read, so trying once more on a fresh
+/// connection is safe; without it a signed-in person's page turns into a 500.
+async fn fetch_session(pool: &PgPool, hash: &[u8]) -> Result<Option<SessionRow>, sqlx::Error> {
+    match session_row(pool, hash).await {
+        Err(error) if connection_lost(&error) => {
+            tracing::warn!(%error, "session lookup lost its database connection; trying once more");
+            session_row(pool, hash).await
+        }
+        result => result,
+    }
+}
+
 impl FromRequestParts<AppState> for Session {
     type Rejection = AuthError;
 
@@ -151,24 +215,7 @@ impl FromRequestParts<AppState> for Session {
     ) -> Result<Self, Self::Rejection> {
         let token = cookie_token(parts).ok_or(AuthError::Unauthorized)?;
         let hash = hash_token(&token);
-        type SessionRow = (
-            Uuid,
-            Uuid,
-            String,
-            Option<String>,
-            String,
-            Option<String>,
-            String,
-        );
-        let row: Option<SessionRow> = sqlx::query_as(
-            "SELECT s.id, p.id, p.display_name, p.email, p.role, p.staff_role, p.status \
-                 FROM sessions s JOIN people p ON p.id = s.person_id \
-                 WHERE s.token_hash = $1 AND s.revoked_at IS NULL \
-                   AND s.expires_at > now()",
-        )
-        .bind(&hash)
-        .fetch_optional(&state.pool)
-        .await?;
+        let row = fetch_session(&state.pool, &hash).await?;
 
         let (session_id, id, display_name, email, role, staff_role, status) =
             row.ok_or(AuthError::Unauthorized)?;
@@ -297,4 +344,138 @@ pub async fn revoke_session(pool: &PgPool, session_id: Uuid) -> Result<(), AuthE
         .execute(pool)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    use sqlx::postgres::PgPoolOptions;
+    use sqlx::{Connection, PgConnection};
+
+    fn with_database(url: &str, database: &str) -> String {
+        let base = url.rsplit_once('/').expect("URL has a /database").0;
+        format!("{base}/{database}")
+    }
+
+    /// A pooled connection can be lost between checkout and the query: a
+    /// database restart or a dropped network link does the same thing in the
+    /// field. The lookup is a read that is safe to repeat, so a lost
+    /// connection must not turn a signed-in person's page into a 500.
+    #[tokio::test]
+    #[ignore = "requires Postgres at TEST_DATABASE_URL"]
+    async fn a_lost_connection_is_retried_once() {
+        dotenvy::dotenv().ok();
+        let test_url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL is set");
+        let admin_url = with_database(&test_url, "postgres");
+        let name = format!("towncompute_authtest_{}", std::process::id());
+
+        let mut admin = PgConnection::connect(&admin_url)
+            .await
+            .expect("admin connect");
+        sqlx::query(&format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"))
+            .execute(&mut admin)
+            .await
+            .expect("drop old test database");
+        sqlx::query(&format!("CREATE DATABASE \"{name}\""))
+            .execute(&mut admin)
+            .await
+            .expect("create test database");
+        drop(admin);
+
+        let database_url = with_database(&test_url, &name);
+        let setup = PgPoolOptions::new()
+            .max_connections(2)
+            .connect(&database_url)
+            .await
+            .expect("connect to test database");
+        sqlx::migrate!("./migrations")
+            .run(&setup)
+            .await
+            .expect("migrations run");
+        let person = create_staff(&setup, "admin@example.test", "Test Admin", "password")
+            .await
+            .expect("create admin");
+        let token = create_session(&setup, person)
+            .await
+            .expect("create session");
+        let hash = hash_token(&token);
+        setup.close().await;
+
+        // Once armed, the first time this pool hands out an idle connection,
+        // that connection's backend is terminated just after the pool's own
+        // liveness check and before the query runs.
+        let armed = Arc::new(AtomicBool::new(false));
+        let killed = Arc::new(AtomicBool::new(false));
+        let hook_armed = armed.clone();
+        let hook_killed = killed.clone();
+        let hook_admin_url = admin_url.clone();
+        let pool = PgPoolOptions::new()
+            .max_connections(2)
+            .before_acquire(move |conn: &mut PgConnection, _meta| {
+                let admin_url = hook_admin_url.clone();
+                let armed = hook_armed.clone();
+                let killed = hook_killed.clone();
+                Box::pin(async move {
+                    if armed.load(Ordering::SeqCst) && !killed.swap(true, Ordering::SeqCst) {
+                        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+                            .fetch_one(&mut *conn)
+                            .await?;
+                        let mut admin = PgConnection::connect(&admin_url).await?;
+                        sqlx::query("SELECT pg_terminate_backend($1)")
+                            .bind(pid)
+                            .execute(&mut admin)
+                            .await?;
+                        // Wait until the backend is really gone, so the query
+                        // cannot slip in before the connection dies.
+                        for _ in 0..100 {
+                            let alive: Option<i32> =
+                                sqlx::query_scalar("SELECT 1 FROM pg_stat_activity WHERE pid = $1")
+                                    .bind(pid)
+                                    .fetch_optional(&mut admin)
+                                    .await?;
+                            if alive.is_none() {
+                                break;
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                        }
+                        admin.close().await?;
+                    }
+                    Ok(true)
+                })
+            })
+            .connect(&database_url)
+            .await
+            .expect("connect the pool");
+        // Warm one connection so the lookup reuses it instead of opening one.
+        sqlx::query_scalar::<_, i32>("SELECT 1")
+            .fetch_one(&pool)
+            .await
+            .expect("warm the pool");
+        // The connection goes back to the idle queue on a background task.
+        for _ in 0..200 {
+            if pool.num_idle() > 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(pool.num_idle() > 0, "the warm connection is idle");
+        armed.store(true, Ordering::SeqCst);
+
+        let row = fetch_session(&pool, &hash)
+            .await
+            .expect("a lost connection is retried, not returned as an error");
+        assert!(row.is_some(), "the session was found after the retry");
+        assert!(killed.load(Ordering::SeqCst), "the connection was killed");
+
+        pool.close().await;
+        let mut admin = PgConnection::connect(&admin_url)
+            .await
+            .expect("admin connect");
+        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"))
+            .execute(&mut admin)
+            .await;
+    }
 }
