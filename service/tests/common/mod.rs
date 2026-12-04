@@ -5,6 +5,7 @@
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::State;
@@ -37,9 +38,95 @@ pub fn with_database(url: &str, database: &str) -> String {
     format!("{base}/{database}")
 }
 
+/// A test database to drop when the test process exits, with the admin URL and
+/// pool needed to close its connections first.
+struct TestDbRecord {
+    admin_url: String,
+    name: String,
+    pool: PgPool,
+}
+
+/// Every database this process created. Test binaries share one `TestEnv`
+/// behind a `OnceLock`, so there is no per-test owner left to drop a guard at
+/// the end of a test; the process exit hook below does the cleanup instead.
+static TEST_DBS: Mutex<Vec<TestDbRecord>> = Mutex::new(Vec::new());
+
+extern "C" {
+    fn atexit(callback: extern "C" fn()) -> std::os::raw::c_int;
+}
+
+/// Runs once when the test binary exits. Never panics across the C boundary and
+/// never fails a test: cleanup errors are ignored.
+extern "C" fn cleanup_test_databases() {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let records: Vec<TestDbRecord> = match TEST_DBS.lock() {
+            Ok(mut dbs) => dbs.drain(..).collect(),
+            Err(_) => return,
+        };
+        if records.is_empty() {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return;
+        };
+        runtime.block_on(async {
+            for record in records {
+                // Closing the pool first lets FORCE terminate anything left;
+                // cap the wait so a stuck request cannot hang the exit hook.
+                let _ = tokio::time::timeout(Duration::from_secs(5), record.pool.close()).await;
+                drop_database(&record.admin_url, &record.name).await;
+            }
+        });
+    }));
+}
+
+fn register_cleanup() {
+    static REGISTERED: OnceLock<()> = OnceLock::new();
+    REGISTERED.get_or_init(|| {
+        // SAFETY: `atexit` only stores the function pointer; the callback is
+        // `extern "C"`, never unwinds, and only touches process-wide state.
+        unsafe {
+            atexit(cleanup_test_databases);
+        }
+    });
+}
+
+/// Drop one database: FORCE first, then a plain DROP retried for up to 10s in
+/// case FORCE hits a backend we may not terminate (e.g. autovacuum). Gives up
+/// silently.
+async fn drop_database(admin_url: &str, name: &str) {
+    let quoted = format!("\"{}\"", name.replace('"', "\"\""));
+    let Ok(mut admin) = PgConnection::connect(admin_url).await else {
+        return;
+    };
+    let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {quoted} WITH (FORCE)"))
+        .execute(&mut admin)
+        .await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let exists = sqlx::query_scalar::<_, i32>("SELECT 1 FROM pg_database WHERE datname = $1")
+            .bind(name)
+            .fetch_optional(&mut admin)
+            .await
+            .unwrap_or(None)
+            .is_some();
+        if !exists || Instant::now() >= deadline {
+            return;
+        }
+        let _ = sqlx::query(&format!("DROP DATABASE IF EXISTS {quoted}"))
+            .execute(&mut admin)
+            .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
 /// Create a fresh, uniquely named test database, run migrations, and return a
 /// pool plus its URL. A unique name per call means test binaries and repeated
-/// calls never race on a shared database.
+/// calls never race on a shared database. The database is dropped when the test
+/// process exits, so a run leaves none of its own databases behind.
 pub async fn fresh_database(test_url: &str) -> (PgPool, String) {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let name = format!(
@@ -71,6 +158,14 @@ pub async fn fresh_database(test_url: &str) -> (PgPool, String) {
         .run(&pool)
         .await
         .expect("migrations run");
+    register_cleanup();
+    if let Ok(mut dbs) = TEST_DBS.lock() {
+        dbs.push(TestDbRecord {
+            admin_url,
+            name,
+            pool: pool.clone(),
+        });
+    }
     (pool, url)
 }
 

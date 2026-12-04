@@ -193,6 +193,16 @@ CREATE DATABASE towncompute_dev OWNER towncompute;
 CREATE DATABASE towncompute_test OWNER towncompute;
 ```
 
+The service tests create a database named `towncompute_test_<pid>_<n>` and drop
+it when the test process exits, so a normal run leaves nothing behind. If an
+older run was killed before that cleanup, remove the leftovers with the sweep
+script: `scripts\drop-old-test-dbs.ps1` prints, without dropping anything, every
+matching database whose process id is not running and that has no active
+connections; add `-Apply` to drop those one at a time (two seconds apart). Use
+`-DatabaseUrl` or `-PsqlPath` if they differ from the defaults: the URL comes
+from `TEST_DATABASE_URL` (then `DATABASE_URL`) in `.env`, and `psql` from
+`C:\dev\tc-build\pgtest\pkg\bin\psql.exe`.
+
 ### 2. Router and providers (no extra service)
 
 There is no gateway to install. The service forwards chats itself: LUCID first
