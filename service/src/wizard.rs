@@ -617,24 +617,25 @@ pub async fn test_chat(
         "messages": [{ "role": "user", "content": question }],
         "stream": false,
     });
-    let routed =
-        match crate::router::chat(&state, request, local_only).await {
-            Ok(routed) => routed,
-            Err(crate::router::RouteFailure::NoProvider) => {
-                return Err(AppError::BadRequest(
-                    "No AI model is set up yet. Choose one in step 4.".into(),
-                ))
-            }
-            Err(crate::router::RouteFailure::Unreachable) => return Err(AppError::PlainBadRequest(
+    let routed = match crate::router::chat(&state, request, local_only).await {
+        Ok(routed) => routed,
+        Err(crate::router::RouteFailure::NoProvider) => {
+            return Err(AppError::BadRequest(
+                "No AI model is set up yet. Choose one in step 4.".into(),
+            ))
+        }
+        Err(crate::router::RouteFailure::Unreachable) => {
+            return Err(AppError::PlainBadRequest(
                 "The AI service on this computer is not answering. Open Your machines to check it."
                     .into(),
-            )),
-            Err(crate::router::RouteFailure::UpstreamError { .. }) => {
-                return Err(AppError::BadRequest(
-                    "The AI service answered with an error. Try again in a few minutes.".into(),
-                ))
-            }
-        };
+            ))
+        }
+        Err(crate::router::RouteFailure::UpstreamError { .. }) => {
+            return Err(AppError::BadRequest(
+                "The AI service answered with an error. Try again in a few minutes.".into(),
+            ))
+        }
+    };
 
     let answer = serde_json::from_slice::<Value>(&routed.body)
         .ok()
