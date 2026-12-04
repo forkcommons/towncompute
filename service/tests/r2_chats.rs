@@ -201,6 +201,7 @@ async fn send_message(
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn answer_is_streamed_and_stored_with_a_receipt() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -258,6 +259,7 @@ async fn answer_is_streamed_and_stored_with_a_receipt() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn chats_are_listed_newest_first_with_a_title() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -271,7 +273,10 @@ async fn chats_are_listed_newest_first_with_a_title() {
         first,
         json!({ "content": "First question about water" }),
     )
-    .await;
+    .await
+    .text()
+    .await
+    .expect("first answer stream");
 
     let second = create_chat(env, &cookie).await;
     send_message(
@@ -280,7 +285,10 @@ async fn chats_are_listed_newest_first_with_a_title() {
         second,
         json!({ "content": "Second question" }),
     )
-    .await;
+    .await
+    .text()
+    .await
+    .expect("second answer stream");
 
     let rows: Vec<Value> = client()
         .get(format!("http://{}/me/chats", env.addr))
@@ -298,6 +306,7 @@ async fn chats_are_listed_newest_first_with_a_title() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn deleting_a_chat_hides_it() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -335,6 +344,7 @@ async fn deleting_a_chat_hides_it() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn history_off_stores_nothing() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -372,6 +382,7 @@ async fn history_off_stores_nothing() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn another_member_cannot_read_or_delete_my_chat() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -409,6 +420,7 @@ async fn another_member_cannot_read_or_delete_my_chat() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn a_guest_can_chat_within_limits() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;

@@ -106,7 +106,8 @@ pub async fn list(
     apply_retention(&state, session.id).await?;
     let rows = sqlx::query_as::<_, ChatRow>(
         "SELECT id, title, created_at, updated_at FROM chats \
-         WHERE person_id = $1 AND deleted_at IS NULL ORDER BY updated_at DESC",
+         WHERE person_id = $1 AND deleted_at IS NULL \
+         ORDER BY updated_at DESC, created_at DESC, id DESC",
     )
     .bind(session.id)
     .fetch_all(&state.pool)
