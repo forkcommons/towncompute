@@ -153,7 +153,11 @@ when HTTPS is on), with backoff.
 
 After a silent install, open `http://localhost:8090/setup`; an interactive
 install opens it for you. The wizard's HTTPS step can add TLS later; the service
-reads the saved certificate on its next start.
+reads the saved certificate on its next start. The **TownCompute dashboard**
+Start Menu shortcut and the installer's final link run
+`scripts\open-dashboard.cmd`, which asks `hubctl.ps1` where the service answers:
+`http://localhost:8090/` before HTTPS, then `https://localhost:<saved port>/`,
+with `/setup` appended while setup is not complete.
 
 ### Start, stop and status
 
@@ -166,7 +170,8 @@ powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" start
 `stop` stops the supervisor, LUCID, the service and the Postgres service; data
 stays on disk. `start` wakes the boot task and waits for the service port: the
 wizard's saved port when HTTPS is on, otherwise 8090. The Start Menu
-has the same start and stop shortcuts and a dashboard link.
+has the same start and stop shortcuts and a dashboard link that follows the
+current scheme and port.
 
 ### Uninstall
 

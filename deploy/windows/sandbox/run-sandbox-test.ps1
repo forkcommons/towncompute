@@ -96,12 +96,72 @@ function Invoke-Api([string]$Method, [string]$Url, $Body, $WebSession) {
     }
 }
 
+# Start a process and never wait longer than TimeoutMs. On timeout the whole
+# process tree is killed and "<Tag>_timeout=True" is recorded. Returns the
+# Process object, or $null when it timed out.
+function Run-Bounded([string]$FilePath, [string[]]$Arguments, [int]$TimeoutMs, [string]$Tag) {
+    $p = Start-Process -FilePath $FilePath -ArgumentList $Arguments -PassThru -WindowStyle Hidden -ErrorAction Stop
+    if (-not $p.WaitForExit($TimeoutMs)) {
+        & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null
+        Record "${Tag}_timeout=True"
+        return $null
+    }
+    return $p
+}
+
+# Run the Start-menu launcher with the print-url test mode (never a real
+# browser), bounded so a stuck child can never hold the whole run. The launcher
+# writes the URL it would open into the phase log folder.
+function Get-LauncherUrl([string]$Launcher, [string]$Tag) {
+    $urlFile = "C:\tc-logs\shortcut-url-$Tag.txt"
+    Remove-Item $urlFile -ErrorAction SilentlyContinue
+    if (-not (Test-Path $Launcher)) {
+        Record "shortcut_${Tag}_launcher_missing=True"
+        return ''
+    }
+    $env:TOWNCOMPUTE_OPEN_DASHBOARD_PRINT_URL = $urlFile
+    try {
+        # No output redirection: the URL comes from the file, and a redirected
+        # pipe held open by a child is one more way to block the run.
+        $p = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', ('"{0}"' -f $Launcher)) `
+            -PassThru -WindowStyle Hidden -ErrorAction Stop
+        if (-not $p.WaitForExit(90000)) {
+            & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null
+            Record "shortcut_${Tag}_timeout=True"
+        }
+    }
+    catch {
+        Record "shortcut_${Tag}_error=$($_.Exception.Message)"
+    }
+    finally {
+        Remove-Item Env:TOWNCOMPUTE_OPEN_DASHBOARD_PRINT_URL -ErrorAction SilentlyContinue
+    }
+    if (Test-Path $urlFile) {
+        return [string]((Get-Content $urlFile | Select-Object -Last 1)).Trim()
+    }
+    Record "shortcut_${Tag}_no_url_file=True"
+    return ''
+}
+
 function Install-Hub([string]$Path) {
     $local = 'C:\TownCompute-Setup.exe'
     Copy-Item $Path $local -Force
-    $install = Start-Process -FilePath $local -Wait -PassThru -ArgumentList @(
-        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LOG=C:\install.log'
-    )
+    # Smart App Control can refuse a fresh unsigned file for a few seconds
+    # after the policy is switched off; retry instead of failing the run.
+    $install = $null
+    for ($attempt = 1; $attempt -le 6; $attempt++) {
+        try {
+            $install = Run-Bounded $local @(
+                '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LOG=C:\install.log'
+            ) 900000 "install_attempt$attempt"
+            break
+        }
+        catch {
+            if ($attempt -eq 6 -or $_.Exception.Message -notmatch 'Application Control') { throw }
+            Start-Sleep -Seconds 15
+        }
+    }
+    if (-not $install) { return 'timeout' }
     return $install.ExitCode
 }
 
@@ -130,6 +190,15 @@ function Get-SheetUrl([string]$HostName, $Port, [string]$TlsMode) {
 
 try {
     Record "started=$(Get-Date -Format o)"
+    # Last-resort guard: if this script itself is ever stuck somewhere, the
+    # watchdog writes RESULT=timeout and shuts the sandbox down at 45 minutes.
+    try {
+        Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\tc-test\sandbox-watchdog.ps1', '-Minutes', '45'
+        ) | Out-Null
+        Record 'watchdog=started'
+    }
+    catch { Record "watchdog_error=$($_.Exception.Message)" }
 
     # --- Code Integrity state (diagnostic; the installer is unsigned here) ---
     try {
@@ -139,6 +208,8 @@ try {
         & "$env:SystemRoot\System32\CiTool.exe" -UpdatePolicy 2>&1 | Out-Null
         $ci2 = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction SilentlyContinue
         Record "ci_state_after=$($ci2.VerifiedAndReputablePolicyState)"
+        # Give the policy refresh a moment to take effect before the installer.
+        if ($ci.VerifiedAndReputablePolicyState -ne 0) { Start-Sleep -Seconds 20 }
     }
     catch { Record "ci_error=$($_.Exception.Message)" }
 
@@ -175,16 +246,26 @@ try {
     $setupPage = Invoke-WebRequest -Uri "$Base/setup" -UseBasicParsing -TimeoutSec 30
     Record "setup_page_status=$($setupPage.StatusCode)"
 
+    # --- Start-menu shortcut launcher, before HTTPS ------------------------
+    # The test env var makes the launcher write its URL to a file instead of
+    # opening a browser, so the sandbox can check where the shortcut would go.
+    $shortcutCmd = 'C:\Program Files\TownCompute\scripts\open-dashboard.cmd'
+    Record 'phase=shortcut_before'
+    Record "shortcut_launcher_exists=$(Test-Path $shortcutCmd)"
+    $shortcutUrl = Get-LauncherUrl $shortcutCmd 'before'
+    Record "shortcut_url_before_https=$shortcutUrl"
+    Record "shortcut_status_before_https=$(Get-HttpCode $shortcutUrl -Insecure)"
+
     # --- Wizard step 1 (org + admin) ----------------------------------------
-    $session = $null
-    $setup = Invoke-WebRequest -Uri "$Base/setup" -Method Post -ContentType 'application/json' `
-        -Body (@{
-            org_name = 'Sandbox Library'
-            name     = 'Sandbox Admin'
-            email    = 'admin@sandbox.test'
-            password = 'sandbox-admin-password-1'
-        } | ConvertTo-Json) -SessionVariable session -UseBasicParsing
-    Record "wizard_step1_status=$($setup.StatusCode)"
+    # Bounded like every other API call: a stalled POST must not stop the run.
+    $session = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+    $setup = Invoke-Api 'Post' "$Base/setup" @{
+        org_name = 'Sandbox Library'
+        name     = 'Sandbox Admin'
+        email    = 'admin@sandbox.test'
+        password = 'sandbox-admin-password-1'
+    } $session
+    Record "wizard_step1_status=$($setup.Status)"
 
     # --- Machines reachable (run 3 check) ----------------------------------
     $machines = Invoke-Api 'Get' "$Base/admin/machines" $null $session
@@ -302,10 +383,16 @@ try {
 
     # --- Stop and start: which port answers HTTPS --------------------------
     $hubctl = 'C:\Program Files\TownCompute\scripts\hubctl.ps1'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $hubctl stop | Out-Null
+    # The script path contains spaces; Start-Process joins -ArgumentList with
+    # spaces, so it must be quoted here or -File receives "C:\Program".
+    $hubctlArg = '"{0}"' -f $hubctl
+    $stopProc = Run-Bounded 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $hubctlArg, 'stop') 180000 'hubctl_stop'
+    Record "hubctl_stop_exit=$(if ($stopProc) { $stopProc.ExitCode } else { 'timeout' })"
     Start-Sleep 5
     Record "after_stop_8090=$(Test-Port 8090) after_stop_443=$(Test-Port 443) after_stop_11435=$(Test-Port 11435) after_stop_5545=$(Test-Port 5545)"
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $hubctl start | Out-Null
+    # hubctl start waits up to 600 s itself; cap it just above that.
+    $startProc = Run-Bounded 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $hubctlArg, 'start') 660000 'hubctl_start'
+    Record "hubctl_start_exit=$(if ($startProc) { $startProc.ExitCode } else { 'timeout' })"
     $httpsCode = 'timeout'
     $deadline = (Get-Date).AddSeconds(300)
     while ((Get-Date) -lt $deadline) {
@@ -319,6 +406,11 @@ try {
     Record "after_start_https_8090=$(Get-HttpCode 'https://127.0.0.1:8090/' -Insecure)"
     Record "after_start_http_8090=$(Get-HttpCode 'http://127.0.0.1:8090/')"
     Record "port_443_listening=$(Test-Port 443)"
+
+    # --- Start-menu shortcut launcher, after HTTPS -------------------------
+    $shortcutUrlAfter = Get-LauncherUrl $shortcutCmd 'after'
+    Record "shortcut_url_after_https=$shortcutUrlAfter"
+    Record "shortcut_status_after_https=$(Get-HttpCode $shortcutUrlAfter -Insecure)"
 
     # --- Firewall rule ports and the sheet --------------------------------
     $rule = Get-NetFirewallRule -DisplayName 'TownCompute service' -ErrorAction SilentlyContinue
@@ -337,10 +429,10 @@ try {
     $uninstaller = 'C:\Program Files\TownCompute\unins000.exe'
     $sig = Get-AuthenticodeSignature $uninstaller
     Record "uninstaller_signature=$($sig.Status)"
-    $uninstall = Start-Process -FilePath $uninstaller -Wait -PassThru -ArgumentList @(
+    $uninstall = Run-Bounded $uninstaller @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
-    )
-    Record "uninstall_keep_exit=$($uninstall.ExitCode)"
+    ) 300000 'uninstall_keep'
+    Record "uninstall_keep_exit=$(if ($uninstall) { $uninstall.ExitCode } else { 'timeout' })"
     Record "uninstall_keep_program_files_gone=$(Wait-ProgramFilesGone 60)"
     Record "uninstall_keep_data_kept=$(Test-Path 'C:\ProgramData\TownCompute')"
     Record "uninstall_keep_service=$([bool](Get-Service -Name TownComputePostgres -ErrorAction SilentlyContinue))"
@@ -358,10 +450,10 @@ try {
         Start-Sleep -Seconds 5
     }
     Record "reinstall_hub_up_https_443=$again"
-    $uninstall2 = Start-Process -FilePath 'C:\Program Files\TownCompute\unins000.exe' -Wait -PassThru -ArgumentList @(
+    $uninstall2 = Run-Bounded 'C:\Program Files\TownCompute\unins000.exe' @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/REMOVEDATA=1'
-    )
-    Record "uninstall_remove_exit=$($uninstall2.ExitCode)"
+    ) 300000 'uninstall_remove'
+    Record "uninstall_remove_exit=$(if ($uninstall2) { $uninstall2.ExitCode } else { 'timeout' })"
     Record "uninstall_remove_program_files_gone=$(Wait-ProgramFilesGone 60)"
     Record "uninstall_remove_data_gone=$(-not (Test-Path 'C:\ProgramData\TownCompute'))"
     Record "uninstall_remove_service=$([bool](Get-Service -Name TownComputePostgres -ErrorAction SilentlyContinue))"

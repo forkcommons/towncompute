@@ -625,7 +625,7 @@ pub async fn test_chat(
                     "No AI model is set up yet. Choose one in step 4.".into(),
                 ))
             }
-            Err(crate::router::RouteFailure::Unreachable) => return Err(AppError::BadRequest(
+            Err(crate::router::RouteFailure::Unreachable) => return Err(AppError::PlainBadRequest(
                 "The AI service on this computer is not answering. Open Your machines to check it."
                     .into(),
             )),

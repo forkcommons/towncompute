@@ -421,6 +421,10 @@ pub enum AppError {
     ProviderNotFound,
     #[error("invalid request: {0}")]
     BadRequest(String),
+    /// A bad request whose message is already staff-facing plain words; sent
+    /// without the "invalid request:" prefix.
+    #[error("{0}")]
+    PlainBadRequest(String),
     #[error("forbidden")]
     Forbidden,
     #[error("{0}")]
@@ -462,7 +466,7 @@ impl IntoResponse for AppError {
             AppError::AccountNotFound | AppError::PersonNotFound | AppError::ProviderNotFound => {
                 StatusCode::NOT_FOUND
             }
-            AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            AppError::BadRequest(_) | AppError::PlainBadRequest(_) => StatusCode::BAD_REQUEST,
             AppError::Forbidden => StatusCode::FORBIDDEN,
             AppError::NotFound(_) => StatusCode::NOT_FOUND,
             AppError::Conflict(_) => StatusCode::CONFLICT,

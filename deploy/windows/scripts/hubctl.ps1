@@ -7,7 +7,7 @@
 #        Hub data stays on disk.
 
 param(
-    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status')][string]$Action = 'status',
+    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'url')][string]$Action = 'status',
     [string]$Root = (Join-Path $env:ProgramData 'TownCompute'),
     [int]$TimeoutSeconds = 600
 )
@@ -53,13 +53,19 @@ $PgPort = [int]$envValues['PGPORT']
 $InstallDir = $envValues['TOWNCOMPUTE_INSTALL_DIR']
 
 # With HTTPS on the service listens on the port the setup wizard saved, not
-# the BIND_ADDR port. Ask the database (it must already be running).
-function Get-ServicePort {
+# the BIND_ADDR port. Ask the database (it must already be running). Returns
+# the port and the scheme the dashboard answers on.
+function Get-ServiceEndpoint {
     $bindPort = ([Uri]('http://' + $envValues['BIND_ADDR'])).Port
+    $endpoint = @{ Port = $bindPort; Scheme = 'http' }
     $psql = Join-Path $InstallDir 'postgres\bin\psql.exe'
-    if (-not $envValues['DATABASE_URL'] -or -not (Test-Path $psql)) { return $bindPort }
+    if (-not $envValues['DATABASE_URL'] -or -not (Test-Path $psql)) { return $endpoint }
+    # -w: never prompt for a password (a prompt has no one to answer it in the
+    # shortcut path); a short connect timeout so a starting database returns.
+    $previousConnectTimeout = $env:PGCONNECT_TIMEOUT
+    $env:PGCONNECT_TIMEOUT = '5'
     try {
-        $row = & $psql $envValues['DATABASE_URL'] -t -A -c `
+        $row = & $psql -w $envValues['DATABASE_URL'] -t -A -c `
             "SELECT COALESCE(public_port::text, '') || '|' || COALESCE(tls_mode, 'none') FROM org_settings WHERE id" 2>$null
         if ($LASTEXITCODE -eq 0 -and $row) {
             $parts = ([string]($row | Select-Object -First 1)).Trim() -split '\|'
@@ -67,12 +73,40 @@ function Get-ServicePort {
             if ([int]::TryParse($parts[0].Trim(), [ref]$saved) -and
                 $saved -ge 1 -and $saved -le 65535 -and
                 $parts[1].Trim() -in @('cert', 'self_signed')) {
-                return $saved
+                $endpoint.Port = $saved
+                $endpoint.Scheme = 'https'
             }
         }
     }
     catch { }
-    return $bindPort
+    finally {
+        if ($null -eq $previousConnectTimeout) { Remove-Item Env:PGCONNECT_TIMEOUT -ErrorAction SilentlyContinue }
+        else { $env:PGCONNECT_TIMEOUT = $previousConnectTimeout }
+    }
+    return $endpoint
+}
+
+function Get-ServicePort {
+    return (Get-ServiceEndpoint).Port
+}
+
+# The path the dashboard link should open: the wizard while setup is not
+# complete, the dashboard after it. A self-signed certificate is accepted for
+# this one loopback call; the browser still shows its own warning.
+function Get-DashboardPath([string]$Scheme, [int]$Port) {
+    $previous = [System.Net.ServicePointManager]::ServerCertificateValidationCallback
+    try {
+        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+        $status = Invoke-RestMethod -Uri "${Scheme}://localhost:$Port/setup/status" -TimeoutSec 5 -UseBasicParsing
+        if ($status -and $status.needs_setup) { return '/setup' }
+        return '/'
+    }
+    catch {
+        return '/setup'
+    }
+    finally {
+        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $previous
+    }
 }
 
 switch ($Action) {
@@ -109,6 +143,14 @@ switch ($Action) {
             Start-Sleep -Seconds 3
         }
         Write-Output "hub listening on port $ServicePort"
+    }
+    'url' {
+        $endpoint = Get-ServiceEndpoint
+        $path = if (Test-Listening $endpoint.Port) {
+            Get-DashboardPath $endpoint.Scheme $endpoint.Port
+        }
+        else { '/setup' }
+        Write-Output ("{0}://localhost:{1}{2}" -f $endpoint.Scheme, $endpoint.Port, $path)
     }
     'stop' {
         New-Item -ItemType Directory -Force $RunDir | Out-Null

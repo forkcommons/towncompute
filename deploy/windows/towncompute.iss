@@ -48,11 +48,11 @@ SetupLogging=yes
 Source: "{#StagingDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{group}\TownCompute dashboard"; Filename: "http://localhost:8090/setup"
+Name: "{group}\TownCompute dashboard"; Filename: "{app}\scripts\open-dashboard.cmd"; IconFilename: "{app}\service\towncompute-service.exe"
 Name: "{group}\Start TownCompute hub"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\hubctl.ps1"" start"; Flags: runminimized
 Name: "{group}\Stop TownCompute hub"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\hubctl.ps1"" stop"; Flags: runminimized
 
 [Run]
 Filename: "{app}\scripts\configure-and-log.cmd"; StatusMsg: "Configuring the hub (secrets, database, service)..."; Flags: runhidden waituntilterminated
 Filename: "{app}\scripts\hubctl-and-log.cmd"; StatusMsg: "Starting the hub..."; Flags: runhidden waituntilterminated
-Filename: "http://localhost:8090/setup"; Description: "Open the TownCompute setup wizard"; Flags: shellexec nowait postinstall skipifsilent
+Filename: "{app}\scripts\open-dashboard.cmd"; Description: "Open TownCompute"; Flags: shellexec nowait postinstall skipifsilent

@@ -195,6 +195,7 @@ fn self_signed_generation_expires_within_a_year_and_is_marked_as_a_test() {
 struct TestEnv {
     addr: std::net::SocketAddr,
     data_dir: PathBuf,
+    pool: sqlx::PgPool,
 }
 
 async fn setup_env(label: &str) -> TestEnv {
@@ -211,7 +212,11 @@ async fn setup_env(label: &str) -> TestEnv {
     let mut app_state = state(&pool, &provider.url());
     app_state.data_dir = data_dir.clone();
     let addr = serve(app_state).await;
-    TestEnv { addr, data_dir }
+    TestEnv {
+        addr,
+        data_dir,
+        pool,
+    }
 }
 
 fn client() -> reqwest::Client {
@@ -373,6 +378,32 @@ async fn test_chat_returns_the_answer_and_receipt_fields() {
     assert_eq!(
         body["receipt_line"],
         "Answered on: this organization's computers"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn test_chat_unreachable_ai_is_plain_words_without_the_invalid_request_prefix() {
+    let env = setup_env("unreachable").await;
+    let cookie = admin(&env).await;
+    sqlx::query("UPDATE org_settings SET lucid_base_url = $1 WHERE id")
+        .bind(common::closed_provider_url())
+        .execute(&env.pool)
+        .await
+        .expect("point lucid at a closed port");
+
+    let response = client()
+        .post(format!("http://{}/admin/setup/test-chat", env.addr))
+        .header(reqwest::header::COOKIE, &cookie)
+        .json(&json!({ "question": "Say hello." }))
+        .send()
+        .await
+        .expect("test chat");
+    assert_eq!(response.status(), 400, "an unreachable AI is a bad request");
+    let body: Value = response.json().await.expect("json");
+    assert_eq!(
+        body["error"],
+        "The AI service on this computer is not answering. Open Your machines to check it."
     );
 }
 
