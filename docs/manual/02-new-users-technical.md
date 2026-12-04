@@ -731,7 +731,7 @@ and depended-on third-party parts and their licenses.
 ## What is not built yet
 
 - A signed, notarized and published macOS installer. The Windows installer
-  (`deploy\windowsuild.ps1`), the Linux package (`deploy/linux/build-deb.sh`)
+  (`deploy\windows\build.ps1`), the Linux package (`deploy/linux/build-deb.sh`)
   and an unsigned macOS test `.pkg` (`deploy/macos/build-pkg.sh`) are built but
   not published yet.
 - Automatic HTTPS certificates (ACME).
