@@ -31,6 +31,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
+CONFIG_DIR=/etc/towncompute
+# The package and towncompute-configure write the chosen ports to hub.env.
+# Read them after every install, restart and conversion: the helper conversion
+# can move them, so a fixed port would wait on a program that is not there.
+hub_env_value() { sed -n "s/^$1=//p" "$CONFIG_DIR/hub.env" 2>/dev/null | head -n 1; }
+read_ports() {
+    local lucid dashboard
+    lucid=$(hub_env_value LUCIDD_PORT)
+    dashboard=$(hub_env_value BIND_ADDR)
+    dashboard=${dashboard##*:}
+    # A helper's hub.env has no BIND_ADDR: keep the last known dashboard port
+    # so the check still looks at the port that must now be closed.
+    if [ -n "$lucid" ]; then LUCID_PORT=$lucid; fi
+    if [ -n "$dashboard" ]; then DASHBOARD_PORT=$dashboard; fi
+    BASE=http://127.0.0.1:$DASHBOARD_PORT
+}
+
 : >"$RESULT"
 record() { printf '%s=%s\n' "$1" "$2" >>"$RESULT"; }
 pass() { record "$1" ok; }
@@ -87,12 +104,7 @@ record installed_files "$(dpkg -L towncompute 2>/dev/null | wc -l)"
 
 # --- Chosen ports -----------------------------------------------------------
 # Read the ports the installer picked with 11435 and 8090 already busy.
-LUCID_PORT=$(sed -n 's/^LUCIDD_PORT=//p' /etc/towncompute/hub.env | head -n 1)
-DASHBOARD_PORT=$(sed -n 's/^BIND_ADDR=//p' /etc/towncompute/hub.env | head -n 1)
-DASHBOARD_PORT=${DASHBOARD_PORT##*:}
-[ -n "$LUCID_PORT" ] || LUCID_PORT=11435
-[ -n "$DASHBOARD_PORT" ] || DASHBOARD_PORT=8090
-BASE=http://127.0.0.1:$DASHBOARD_PORT
+read_ports
 record lucid_port "$LUCID_PORT"
 record dashboard_port "$DASHBOARD_PORT"
 check_eq busy_lucid_moved "$LUCID_PORT" 11436
@@ -187,6 +199,7 @@ fi
 restart_rc=0
 systemctl restart towncompute >/tmp/tc-restart.log 2>&1 || restart_rc=$?
 check_eq restart_rc "$restart_rc" 0
+read_ports
 if wait_tcp "$DASHBOARD_PORT"; then pass restart_port_dashboard; else fail restart_port_dashboard "timeout after 300s"; fi
 check_eq after_restart_root "$(code "$BASE/")" 200
 check_eq after_restart_lucid "$(systemctl is-active towncompute-lucid 2>&1)" active
@@ -209,6 +222,7 @@ fi
 reinstall_rc=0
 apt-get install -y "$DEB" >/tmp/tc-apt-reinstall.log 2>&1 || reinstall_rc=$?
 check_eq reinstall_rc "$reinstall_rc" 0
+read_ports
 if wait_tcp "$DASHBOARD_PORT"; then
     pass reinstall_port_dashboard
 else
@@ -255,13 +269,8 @@ helper_install_rc=0
 apt-get install -y "$DEB" >/tmp/tc-apt-helper.log 2>&1 || helper_install_rc=$?
 check_eq helper_install_rc "$helper_install_rc" 0
 # This is a fresh install (the purge removed hub.env) with no busy ports, so
-# the defaults are expected. Read them anyway; the helper conversion keeps them.
-LUCID_PORT=$(sed -n 's/^LUCIDD_PORT=//p' /etc/towncompute/hub.env | head -n 1)
-DASHBOARD_PORT=$(sed -n 's/^BIND_ADDR=//p' /etc/towncompute/hub.env | head -n 1)
-DASHBOARD_PORT=${DASHBOARD_PORT##*:}
-[ -n "$LUCID_PORT" ] || LUCID_PORT=11435
-[ -n "$DASHBOARD_PORT" ] || DASHBOARD_PORT=8090
-BASE=http://127.0.0.1:$DASHBOARD_PORT
+# the defaults are expected.
+read_ports
 if wait_tcp "$DASHBOARD_PORT"; then pass helper_install_hub_up; else fail helper_install_hub_up "timeout after 300s"; fi
 if wait_tcp "$LUCID_PORT"; then pass helper_install_lucid_up; else fail helper_install_lucid_up "timeout after 300s"; fi
 
@@ -270,6 +279,10 @@ helper_configure_rc=0
     helper_configure_rc=$?
 check_eq helper_configure_rc "$helper_configure_rc" 0
 record helper_configure_log "$(tr '\n' ' ' </tmp/tc-helper-configure.log | cut -c1-300)"
+# The conversion picks its own LUCID port (the hub's LUCID is still running on
+# the old one), so read the helper's ports back before waiting on them.
+read_ports
+record helper_lucid_port "$LUCID_PORT"
 
 helper_mode=$(sed -n 's/^TOWNCOMPUTE_MODE=//p' /etc/towncompute/hub.env | head -n 1)
 check_eq helper_mode "$helper_mode" helper
