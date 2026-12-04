@@ -24,7 +24,7 @@ fail() {
     record "$1" "FAIL $2"
     FAIL=1
 }
-check_eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "expected=[$2] actual=[$3]"; fi; }
+check_eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "expected=[$3] actual=[$2]"; fi; }
 
 wait_tcp() {
     local port=$1 i
@@ -38,7 +38,9 @@ wait_tcp() {
     return 1
 }
 
-code() { curl -s -o "$BODY" -w '%{http_code}' "$@"; }
+# Empty the body first: a request that cannot connect must not leave the body
+# of an earlier response behind for the next check to read.
+code() { : >"$BODY"; curl -s -o "$BODY" -w '%{http_code}' "$@"; }
 
 record tested_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 record deb "$(basename "$DEB")"
@@ -124,22 +126,35 @@ else
     fail stopped_on_remove "still active"
 fi
 
-# --- Reinstall reuses the data and secrets ----------------------------------
+# --- Reinstall reuses the data, the secrets and the admin account -----------
 reinstall_rc=0
 apt-get install -y "$DEB" >/tmp/tc-apt-reinstall.log 2>&1 || reinstall_rc=$?
 check_eq reinstall_rc "$reinstall_rc" 0
-if wait_tcp 8090; then pass reinstall_port_8090; else fail reinstall_port_8090 "timeout after 300s"; fi
-check_eq after_reinstall_setup "$(code "$BASE/setup")" 200
+if wait_tcp 8090; then
+    pass reinstall_port_8090
+else
+    record reinstall_unit_state \
+        "$(systemctl is-active towncompute 2>&1)/$(systemctl is-enabled towncompute 2>&1)"
+    journalctl -u towncompute -u towncompute-lucid -n 40 --no-pager >/tmp/tc-reinstall-journal.log 2>&1 || true
+    fail reinstall_port_8090 "timeout after 300s"
+fi
 check_eq after_reinstall_unit "$(systemctl is-active towncompute 2>&1)" active
 key_after=$(sed -n 's/^TOWNCOMPUTE_KEY_ENC_KEY=//p' /etc/towncompute/hub.env)
 check_eq secrets_kept_on_reinstall "$key_before" "$key_after"
+
+# Setup must not be needed again: the JSON status route says so (no cookie
+# needed), and the admin created before the reinstall can still sign in.
 status_code=$(code "$BASE/setup/status")
 check_eq setup_status_code "$status_code" 200
 if grep -q '"needs_setup":false' "$BODY"; then
-    pass admin_kept_on_reinstall
+    pass after_reinstall_setup
 else
-    fail admin_kept_on_reinstall "body=$(tr -d '\n' <"$BODY" | cut -c1-200)"
+    fail after_reinstall_setup "body=$(tr -d '\n' <"$BODY" | cut -c1-200)"
 fi
+login_code=$(code -c "$JAR" -H 'content-type: application/json' \
+    -d '{"email":"admin@example.test","password":"correct-horse-battery-9"}' \
+    "$BASE/auth/login")
+check_eq admin_kept_on_reinstall "$login_code" 200
 
 # --- Purge removes data, the user and the database --------------------------
 purge_rc=0
