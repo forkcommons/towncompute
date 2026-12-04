@@ -15,7 +15,7 @@ Each keeps its own license; the license of TownCompute does not replace them.
 
 | Part | Version | License | How it is used |
 | --- | --- | --- | --- |
-| LUCID (`lucidd`) | 0.2.0 (pinned upstream release) | AGPL-3.0-or-later (LUCID library crates: Apache-2.0) | Bundled binary in the Windows installer. No LUCID source is copied into this repository. Source: https://github.com/msitarzewski/phase |
+| LUCID (`lucidd`) | upstream main 9dcd4fb plus a Fork Commons fix (catalog refresh; offered upstream as msitarzewski/phase#20) | AGPL-3.0-or-later (LUCID library crates: Apache-2.0) | Bundled binary in the Windows installer. No LUCID source is copied into this repository. Source of the exact modified version shipped: https://github.com/scottconverse/phase/tree/fix/registry-catalog-refresh (commit b30b2d0). Upstream: https://github.com/msitarzewski/phase |
 | LiteLLM | 1.112.1 | MIT | Dependency / separate install. The proprietary `litellm_enterprise` package is not included or used. |
 | LibreChat | (installed as-is) | MIT | Separate install |
 | PostgreSQL | (bundled) | PostgreSQL License | Bundled in the Windows installer |
