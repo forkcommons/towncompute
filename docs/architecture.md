@@ -2,13 +2,19 @@
 
 This document describes how the parts fit together, how a request moves through
 them, what data is stored, and what is not built yet. It matches the code in this
-repository on Dec 3 2026.
+repository on Dec 4 2026, after redesign step R1.
+
+> **R1 change:** the external LiteLLM gateway is gone. The service now routes
+> chats itself, prices tokens from its own `prices` table, issues and checks its
+> own `tc_` keys, signs members in with a password, and can serve the dashboard
+> and API over HTTPS. Sections below that describe the old gateway are marked or
+> replaced.
 
 ## 1. Context
 
 TownCompute is the organization-owned layer between members and AI models. It
-adds identity, keys, allowances, records and backup routing on top of a local
-inference network and an off-the-shelf gateway.
+adds identity, keys, allowances, records, its own chat router and backup routing
+on top of a local inference network.
 
 ```mermaid
 flowchart TB
@@ -34,29 +40,24 @@ they are people the organization serves.
 ```mermaid
 flowchart LR
     subgraph Browser
-        Chat["LibreChat<br/>members' chat page"]
-        Dash["Staff dashboard<br/>React + Vite"]
+        Chat["Dashboard and chat page<br/>React + Vite"]
     end
 
     subgraph Server["Organization server"]
         Service["TownCompute service<br/>Rust, axum"]
-        Gateway["LiteLLM 1.112.1<br/>gateway"]
+        Router["Router<br/>in-process"]
         DB[("Postgres<br/>service data")]
-        GWDB[("Postgres<br/>LiteLLM data")]
         Lucid["LUCID<br/>local inference"]
     end
 
     Peers["Trusted peer machines<br/>LUCID circle"]
     Providers["Backup providers"]
 
-    Chat -->|"POST /v1/chat/completions<br/>Bearer app token<br/>X-TownCompute-User"| Service
-    Dash -->|"/auth, /admin, /setup"| Service
-    Service -->|"admin API<br/>master key"| Gateway
-    Service -->|"forward with person's key"| Gateway
+    Chat -->|"session cookie or tc_ key"| Service
+    Service --> Router
+    Router -->|"OpenAI /v1/chat/completions"| Lucid
+    Router -.->|"fallback"| Providers
     Service --> DB
-    Gateway --> GWDB
-    Gateway -->|"OpenAI-compatible /v1"| Lucid
-    Gateway -.->|"fallback"| Providers
     Lucid <-->|"peer routing"| Peers
 ```
 
@@ -64,15 +65,14 @@ flowchart LR
 
 | Component | Language / stack | Responsibility |
 | --- | --- | --- |
-| TownCompute service | Rust, axum, sqlx, Postgres | Staff auth, first-run setup, people and accounts, encrypted keys, allowance engine, key injector, receipts, provider sync |
-| Staff dashboard | React 19, TypeScript, Vite, react-router | Screens for Activity, People & keys, Guest invites, Monthly allowance, Backup AI providers, Staff |
-| LiteLLM | Python, Postgres-backed | Keys, budgets, spend, provider routing and fallbacks |
+| TownCompute service | Rust, axum, sqlx, Postgres, rustls | Staff and member auth, first-run setup, people and accounts, `tc_` keys, allowance engine, chat router, receipts, member `/me` routes, HTTPS and static dashboard |
+| Dashboard / chat page | React 19, TypeScript, Vite, react-router | Staff screens plus the member chat page and sign-in |
+| Router | Rust, in `service/src/router.rs` | Provider order (LUCID first, then enabled backups), field allowlists, fallback on connect error/5xx/timeout, pricing, budget caps |
 | LUCID | Rust (separate project, AGPL) | Local and peer inference, signed receipts |
-| LibreChat | Node.js (separate project) | Members' chat UI |
-| Postgres | Database | Service data and LiteLLM data, in separate databases |
+| Postgres | Database | All service data |
 
-The service talks to the dashboard and to LiteLLM over HTTP. The dashboard never
-talks to Postgres directly.
+One process serves everything. The dashboard talks only to the service; the
+service talks to LUCID and to backup providers directly.
 
 ## 3. Request flows
 
@@ -82,26 +82,21 @@ talks to Postgres directly.
 sequenceDiagram
     autonumber
     participant M as Member
-    participant L as LibreChat
     participant S as TownCompute service
-    participant G as LiteLLM
+    participant R as Router
     participant D as LUCID local
     participant P as Postgres
 
-    M->>L: Type a question
-    L->>S: POST /v1/chat/completions with app token and member email
-    S->>S: Check app token and X-TownCompute-User
-    S->>P: Load the member's active key
-    S->>G: GET /key/info for spend
+    M->>S: POST /v1/chat/completions with the session cookie
+    S->>S: Resolve the person and account from the session
+    S->>P: Sum this period's spend from usage_receipts
     S->>S: Evaluate allowance
-    S->>G: POST /v1/chat/completions with the member's key
-    S->>G: Add fallback list when providers are enabled
-    G->>D: OpenAI-compatible request
-    D-->>G: Answer and LUCID headers
-    G-->>S: Streamed answer, cost and headers
+    S->>R: Chat request (LUCID first)
+    R->>D: OpenAI-compatible request, fields trimmed to the allowlist
+    D-->>R: Answer, token usage and receipt headers
+    R-->>S: Answer, served_by, tokens and priced cost
     S->>P: Insert one usage_receipts row
-    S-->>L: Stream the answer
-    L-->>M: Show the answer
+    S-->>M: Stream the answer
 ```
 
 ### 3.2 A member chats, LUCID cannot answer
@@ -110,23 +105,22 @@ sequenceDiagram
 sequenceDiagram
     autonumber
     participant S as TownCompute service
-    participant G as LiteLLM
+    participant R as Router
     participant D as LUCID
     participant B as Backup provider
 
-    S->>G: Forward request with member key and fallbacks
-    G->>D: Try the local model
-    D--xG: Error, timeout or model unavailable
-    G->>B: Try the first enabled fallback
-    B-->>G: Answer
-    G-->>S: Answer, cost and provider headers
-    S->>S: served_by records the provider label
-    S-->>S: Save receipt and return the answer
+    S->>R: Chat request
+    R->>D: Try the local model
+    D--xR: Connect error, timeout or 5xx
+    R->>B: Try the first enabled provider within its budget
+    B-->>R: Answer
+    R-->>S: Answer, served_by and receipt headers
+    S->>S: Save one receipt with the provider label
 ```
 
-The service writes the fallback list into the request body as
-`fallbacks: [{"*": [names...]}]`, in provider priority order. LiteLLM performs
-the failover; the service does not retry itself.
+The router tries providers in priority order and moves on after a connect
+error, a timeout or a 5xx. A 4xx is returned to the caller. Local-only mode
+never tries a backup provider.
 
 ### 3.3 Staff sign-in
 
@@ -206,6 +200,13 @@ The schema comes from `service/migrations/`. `town_settings` and `town_name`
 were renamed to `org_settings` and `org_name` in migration 0008; the diagram uses
 the current names.
 
+Migration 0011 (R1) adds `prices`, `member_credentials`, `member_invites` and
+`router_events`, adds `usage_receipts.provider_id` and
+`overflow_providers.monthly_budget_cents`, and renames
+`usage_receipts.request_id` and `overflow_providers.model_name`. The
+`encrypted_keys` table is kept but unused: person keys are now `tc_` hashes in
+`tool_api_keys`.
+
 ```mermaid
 erDiagram
     PEOPLE {
@@ -261,7 +262,7 @@ erDiagram
     USAGE_RECEIPTS {
         uuid id PK
         uuid account_id FK
-        text litellm_request_id UK
+        text request_id UK
         text model
         int tokens_in
         int tokens_out
@@ -332,7 +333,7 @@ erDiagram
         bytea key_ciphertext
         bytea key_nonce
         text key_last4
-        text litellm_model_name UK
+        text model_name UK
         uuid updated_by FK
         timestamptz updated_at
     }
@@ -394,54 +395,41 @@ Rules:
 - In enforce mode a cutoff returns HTTP 402 and forwards nothing. In report-only
   mode the request continues and `would_block` is recorded.
 
-## 6. Provider sync to LiteLLM
+## 6. Backup providers and the router
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant A as Admin
-    participant D as Dashboard
-    participant S as TownCompute service
-    participant P as Postgres
-    participant G as LiteLLM
+Staff edit an ordered list at `/admin/overflow` (the step 8 co-op routes remain
+as an adapter over the `kind = 'coop'` row). Saving a provider validates the
+kind, URL, model and key rules, seals the key with AES-256-GCM, and stores the
+row. There is no deployment to register: the router reads the list on each
+request.
 
-    A->>D: Save an enabled provider
-    D->>S: POST or PUT /admin/overflow
-    S->>S: Validate kind, URL, model and key rules
-    S->>S: Encrypt the new key with AES-256-GCM
-    S->>P: Insert or update overflow_providers
-    S->>G: GET /model/info
-    S->>G: Delete an old deployment with the same name
-    S->>G: POST /model/new with overflow name and params
-    S->>P: Load all unrevoked person keys
-    loop Each active key
-        S->>G: GET /key/info
-        S->>G: POST /key/update with the enabled overflow names
-    end
-    S-->>D: Return the saved provider without its key
-```
+Provider request shape by kind:
 
-Provider parameters by kind:
-
-| Kind | LiteLLM model | Extra parameters |
+| Kind | URL | Auth header |
 | --- | --- | --- |
-| `coop` | `openai/<model>` | `api_base`, `api_key` |
-| `ollama` | `ollama_chat/<model>` | `api_base`, optional `api_key` |
-| `openai_compatible` | `openai/<model>` | `api_base`, optional `api_key` |
-| `azure_openai` | `azure/<deployment>` | `api_base`, `api_version`, `api_key` |
+| `lucid` | `<lucid_base_url>/chat/completions` | none |
+| `coop` | `<base_url>/chat/completions` | `Authorization: Bearer <key>` |
+| `ollama` | `<base_url>/chat/completions` | optional bearer key |
+| `openai_compatible` | `<base_url>/chat/completions` | optional bearer key |
+| `azure_openai` | `<base_url>/openai/deployments/<model>/chat/completions?api-version=` | `api-key: <key>` |
 
-Each provider is registered under `overflow-<8 hex>`. The migrated co-op row kept
-`coop-overflow`. The service deletes the deployment when a provider is disabled
-or removed, and prunes its name from every active person key.
+Each provider row has an optional `monthly_budget_cents`. Before the router
+uses a backup provider it sums this month's `usage_receipts` for that provider;
+at or over the cap the provider is skipped and a `router_events` row of kind
+`budget_refused` is written.
+
+Prices live in the `prices` table (`provider_kind`, `model`, credits per 1,000
+input and output tokens) with a kind-wide `*` row and a global `*` row. LUCID's
+default price is zero but token counts are still recorded. A row stores both
+tokens and the priced cost in `spend_cents`.
 
 ### Local-only mode
 
 `org_settings.local_only` (or `TOWNCOMPUTE_LOCAL_ONLY=1`, which pins it on)
-makes the injector add `X-Lucid-Local-Only: 1` to every request as LiteLLM's
-per-request `extra_headers`, add no fallbacks, refuse non-`lucid-*` models with
-HTTP 403, and remove the backup deployments the service owns from the gateway.
-Usage rows then record `served_by = 'lucid'` and `x_lucid_routed_via = 'local'`.
-Nothing the service or LiteLLM sends during a chat leaves the machine.
+makes the router add `X-Lucid-Local-Only: 1` to the local request, try no backup
+provider, and refuse a model that belongs to a backup provider with HTTP 403.
+Usage rows then record `served_by = 'lucid'`. Nothing sent during a chat leaves
+the machine.
 
 ## 7. Deployment view
 
@@ -451,35 +439,29 @@ Nothing the service or LiteLLM sends during a chat leaves the machine.
 flowchart TB
     subgraph Machine["One organization machine"]
         PG[("Postgres 5544")]
-        LL["LiteLLM 4100"]
         LU["LUCID 11435"]
-        SV["Service 8090"]
-        DA["Dashboard dev 5173"]
-        LC["LibreChat 3091"]
-        MG[("MongoDB 27018")]
+        SV["Service + router<br/>HTTPS 8443"]
     end
-    Users["Staff and members<br/>on the local network or localhost"]
+    Users["Staff and members<br/>on the local network"]
     Net["Backup providers<br/>over the internet"]
 
-    Users --> DA
-    Users --> LC
-    DA --> SV
-    LC --> SV
+    Users -->|"HTTPS"| SV
     SV --> PG
-    SV --> LL
-    LL --> LU
-    LL -.-> Net
-    LC --> MG
+    SV -->|"OpenAI /v1"| LU
+    SV -.-> Net
 ```
 
-All ports bind to localhost. This is a developer setup started by hand. There is
-no installer and no service manager.
+The service serves the built dashboard and the API itself. `BIND_ADDR`,
+`TLS_CERT_PATH` and `TLS_KEY_PATH` put it on the network over HTTPS; automatic
+certificates (ACME) are a later TODO. Cookies are `Secure` when TLS is on, and
+cookie-authenticated POSTs with an `Origin` must match the request's `Host`.
+With no TLS paths it listens on plain HTTP, as in the developer setup.
 
 ### Later: a circle of machines
 
 ```mermaid
 flowchart LR
-    Hub["Hub machine<br/>service + LiteLLM + LUCID"]
+    Hub["Hub machine<br/>service + router + LUCID"]
     M1["Member machine 1<br/>LUCID peer"]
     M2["Member machine 2<br/>LUCID peer"]
     M3["Member machine 3<br/>LUCID peer"]
@@ -492,50 +474,50 @@ flowchart LR
 ```
 
 LUCID's trusted circle spreads work across machines the organization controls.
-The gateway only talks to the LUCID on its own machine; LUCID handles peer
-routing. This split is why the gateway does not need to know the circle.
+The router only talks to the LUCID on its own machine; LUCID handles peer
+routing. This split is why the router does not need to know the circle.
 
 ## 8. Security model
 
 | Asset | Protection |
 | --- | --- |
-| Staff passwords | Argon2id PHC hashes |
+| Staff and member passwords | Argon2id PHC hashes |
 | Session tokens | 32 random bytes; only SHA-256 hash stored; `HttpOnly`, `SameSite=Strict`, 8-hour cookie |
-| Person keys and provider keys | AES-256-GCM with a 32-byte key and 12-byte nonce; provider rows keep only the last four characters in clear text |
-| Staff invites and guest codes | 32 random bytes; only SHA-256 hash stored; single use; 7-day default |
-| Injector access | Bearer app token plus a known `X-TownCompute-User` email |
+| Per-person chat keys | `tc_` + 32 random bytes; only the SHA-256 hash stored in `tool_api_keys` |
+| Provider keys | AES-256-GCM with a 32-byte key and 12-byte nonce; provider rows keep only the last four characters in clear text |
+| Staff and member invites, guest codes | 32 random bytes; only SHA-256 hash stored; single use; 7-day default |
+| Chat authentication | Signed-in session cookie (staff, member or guest) or a `tc_` bearer key; the old shared app token and `X-TownCompute-User` header are gone |
 | Key material exposure | No route returns a key; the dashboard shows only existence and last four characters |
-| Network exposure | All parts bind to localhost; LUCID refuses non-local addresses |
-| Non-staff login | Rejected with the same 401 as a wrong password |
+| Network exposure | `BIND_ADDR` + TLS; HTTP remains available for local development |
+| Non-staff access to `/admin` | Member and guest sessions are refused by the staff extractor |
 
 Trust boundaries:
 
-- **Browser to service:** cookie-authenticated staff requests, or app-token plus
-  member-email injector requests.
-- **Service to LiteLLM:** master key for admin calls, the member's key for chat.
-- **LiteLLM to LUCID:** a local API key, over loopback.
-- **LiteLLM to backup providers:** the provider's key, over the network.
+- **Browser to service:** cookie-authenticated requests; CSRF-safe by
+  `SameSite=Strict` cookies plus an `Origin`/`Host` check on state-changing calls.
+- **Service to LUCID:** direct HTTP over loopback (or the configured URL).
+- **Service to backup providers:** the provider's own key, over the network.
 
 A backup provider sees the prompt in plain text. So does a LUCID peer that serves
 a request. For material that must not leave the machine, turn on local-only mode:
-it sends no fallbacks and marks every request so LUCID stays local.
+it tries no fallbacks and marks every request so LUCID stays local.
 
 ## 9. Failure modes
 
 | Failure | Effect | Behaviour |
 | --- | --- | --- |
-| LUCID down or busy | Local model unavailable | LiteLLM tries enabled fallbacks in order |
-| All providers fail | No answer | LiteLLM returns an error; the service returns 502 or the upstream status |
-| LiteLLM down | No chats or admin calls | Injector returns 502; key creation and spend checks fail |
+| LUCID down or busy | Local model unavailable | Router tries enabled providers in order |
+| All providers fail | No answer | HTTP 503, friendly text; detail only in the log |
+| Backup provider over budget | Provider skipped | `router_events` gains `budget_refused`; next provider is tried |
 | Postgres down | Service cannot start or serve | Startup fails; running requests error |
 | Receipt write fails | Usage row missing | Logged; the chat still succeeds |
 | Spend lookup fails | Allowance check has no spend | Treated as 0, so the request is not blocked |
 | Account over limit | Cutoff | HTTP 402 in enforce mode; allowed in report-only |
-| Unknown member email | No key | HTTP 403 `unknown user` |
-| Member has no key | No key | HTTP 403 `user has no key` |
-| App token wrong | Injector refuses | HTTP 401 `bad app token` |
-| LUCID rejects a field | Request fails | Client must stop sending Ollama-only fields |
-| Provider key wrong | Fallback fails | Test connection shows wrong key or the HTTP status |
+| Guest past the cap | Cutoff | HTTP 402 |
+| Bad or unknown `tc_` key | Injector refuses | HTTP 401 |
+| No session and no key | Injector refuses | HTTP 401 `sign in to chat` |
+| Upstream returns 4xx | Request fails | HTTP 502 with a reference; raw text stays in the log |
+| Provider key wrong | That provider fails | Test connection shows the status |
 
 Design choice: failures in bookkeeping (receipts, spend lookup) are fail-open so
 they do not take down chats. Failures in identity and allowance enforcement are
@@ -548,13 +530,13 @@ The design follows the plan in
 
 | Decision | Why |
 | --- | --- |
-| Keep the gateway (LiteLLM) instead of writing one | It already handles keys, budgets, spend and provider adapters. Pinning one version keeps behaviour predictable. |
+| Replace the gateway with a small router | Four provider kinds share one OpenAI-style API, so a small module covers routing, fallback, pricing and budget caps. It removes Python, Prisma and a second key system from the installer. |
 | Write the service in Rust with Postgres | One binary, strong typing, and the same database the rest of the stack uses. |
 | Run LUCID as-is | It already does peer-to-peer inference and signed receipts. Forking it would add maintenance and licensing work. |
 | Store keys encrypted, never return them | A database leak should not expose usable gateway keys. |
 | Port the co-op's allowance model | It is proven in production: join-day renewal, top-up credit, a report-only switch, one reminder, grace, cutoff. |
 | Log every allowance decision | Report-only mode is only useful if you can review what enforcement would have done. |
-| Make fallbacks a request-level list | LiteLLM already supports ordered fallbacks; the service only has to name the enabled providers. |
+| Fall back inside the service, per request | The service already knows the provider order and each provider's budget, so no external routing layer is needed. |
 | Read receipts from response headers | LUCID emits them; saving them with the usage row ties every metered request to evidence. |
 | Bind everything to localhost | The hub is meant to run on organization hardware, not as a public service. |
 | Keep the co-op routes as an adapter | Existing clients keep working while the dashboard moves to the general provider list. |
@@ -578,10 +560,11 @@ The design follows the plan in
   CivicCast Brief, do not work today.
 - `X-Lucid-Receipt-Verified` appears only on peer-routed answers. Local answers
   have no verified receipt.
-- The live allowance check can use LiteLLM's lifetime per-key spend, while the
-  allowance listing uses period-scoped `usage_receipts`. Expect the two numbers
-  to differ until the live check moves to recorded usage.
-- Cost figures come from LiteLLM's configured pricing. They are estimates of what
-  a provider charges, not an invoice.
+- The live allowance check and the listing both read period-scoped
+  `usage_receipts`.
+- Cost figures come from the `prices` table. They are estimates of what a
+  provider charges, not an invoice, and the credit unit is still a decision for
+  the owner.
+- Automatic HTTPS certificates (ACME) and email delivery are not built yet.
 - The current setup is a developer setup. There is no installer, service manager
   or upgrade path for non-technical operators.

@@ -1,11 +1,14 @@
-//! Guest invites (plan step 10).
+//! Guest invites (plan step 10, redesigned in R1).
 //!
 //! A staff member or member invites one guest per rolling 30 days. The invite
 //! is a 32-byte random code; only its SHA-256 hash is stored. Redeeming it
-//! creates a guest person, an account and a LiteLLM key capped at $2.00 for a
-//! 60-day window. Every step is written to `guest_ledger` for abuse checks.
+//! creates a guest person, an account capped at 200 credits for a 60-day
+//! window, and a signed-in session. Every step is written to `guest_ledger` for
+//! abuse checks.
 
 use axum::extract::State;
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -13,13 +16,11 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::accounts::{normalize_email, valid_email};
-use crate::auth::StaffSession;
-use crate::litellm::GenerateKeyRequest;
+use crate::auth::{self, StaffSession};
 use crate::{AppError, AppState};
 
-/// Guest credit cap: $2.00.
+/// Guest credit cap: 200 credits.
 pub const GUEST_CAP_CENTS: i64 = 200;
-pub const GUEST_CAP_DOLLARS: f64 = 2.0;
 /// How long a redeemed guest keeps access.
 pub const GUEST_WINDOW_DAYS: i64 = 60;
 /// How long an unredeemed invite stays valid, and the per-inviter rule window.
@@ -242,11 +243,12 @@ pub struct RedeemResponse {
     pub guest_person_id: Uuid,
 }
 
-/// `POST /guest/redeem` (public): turn an invite code into a capped guest.
+/// `POST /guest/redeem` (public): turn an invite code into a capped guest and
+/// sign them in.
 pub async fn redeem(
     State(state): State<AppState>,
     Json(body): Json<RedeemRequest>,
-) -> Result<Json<RedeemResponse>, AppError> {
+) -> Result<Response, AppError> {
     let code = body.code.trim();
     if code.is_empty() {
         return Err(AppError::BadRequest("invite code is missing".into()));
@@ -309,38 +311,6 @@ pub async fn redeem(
     .fetch_one(&mut *tx)
     .await?;
 
-    let mut models = vec![state.default_model.clone()];
-    for model in crate::overflow::enabled_model_names(&state).await {
-        if !models.contains(&model) {
-            models.push(model);
-        }
-    }
-    let key_alias = state.litellm_name(&format!("tc-guest-{guest_id}"));
-    let request = GenerateKeyRequest {
-        models: models.clone(),
-        max_budget: GUEST_CAP_DOLLARS,
-        budget_duration: None,
-        duration: Some(format!("{GUEST_WINDOW_DAYS}d")),
-        metadata: Some(serde_json::json!({ "guest_id": guest_id })),
-        key_alias: Some(key_alias.clone()),
-    };
-    let info = state.litellm.generate_key(&request).await?;
-    let plaintext = info
-        .plaintext_key()
-        .ok_or(crate::litellm::LitellmError::MissingKey)?;
-    let (ciphertext, nonce) = state.crypto.encrypt(plaintext.as_bytes())?;
-    sqlx::query(
-        "INSERT INTO encrypted_keys (person_id, account_id, litellm_key_alias, ciphertext, nonce) \
-         VALUES ($1, $2, $3, $4, $5)",
-    )
-    .bind(person_id)
-    .bind(account_id)
-    .bind(&key_alias)
-    .bind(&ciphertext)
-    .bind(&nonce)
-    .execute(&mut *tx)
-    .await?;
-
     let window_end = now + Duration::days(GUEST_WINDOW_DAYS);
     sqlx::query(
         "UPDATE guests SET redeemed_at = $2, expires_at = $3, guest_person_id = $4, \
@@ -363,18 +333,25 @@ pub async fn redeem(
     .await?;
     tx.commit().await?;
 
-    Ok(Json(RedeemResponse {
+    let token = auth::create_session(&state.pool, person_id)
+        .await
+        .map_err(|_| AppError::Forbidden)?;
+    let mut response = Json(RedeemResponse {
         ok: true,
         message: "You can now use the chat page.".into(),
         guest_person_id: person_id,
-    }))
+    })
+    .into_response();
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        auth::session_cookie(&token, state.cookie_secure),
+    );
+    Ok(response)
 }
 
 /// Close every guest whose window (or unredeemed invite) has ended.
 ///
-/// Revokes LiteLLM keys and local key rows, marks `expired_at`, and writes a
-/// ledger row. A LiteLLM failure is logged and does not stop the sweep; the
-/// local key is still revoked so no further request can use it.
+/// Revokes sessions and marks `expired_at`, and writes a ledger row.
 pub async fn expire_due(state: &AppState, now: DateTime<Utc>) -> Result<usize, AppError> {
     let guests: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
         "SELECT id, guest_person_id, account_id FROM guests \
@@ -387,26 +364,10 @@ pub async fn expire_due(state: &AppState, now: DateTime<Utc>) -> Result<usize, A
     let mut expired = 0usize;
     for (guest_id, person_id, _account_id) in guests {
         if let Some(person_id) = person_id {
-            let aliases: Vec<String> = sqlx::query_scalar(
-                "SELECT litellm_key_alias FROM encrypted_keys \
-                 WHERE person_id = $1 AND revoked_at IS NULL",
-            )
-            .bind(person_id)
-            .fetch_all(&state.pool)
-            .await?;
-            for alias in &aliases {
-                if let Err(error) = state.litellm.delete_key_alias(alias).await {
-                    tracing::warn!(%error, alias, "could not delete guest LiteLLM key");
-                }
-            }
-            sqlx::query(
-                "UPDATE encrypted_keys SET revoked_at = $2 \
-                 WHERE person_id = $1 AND revoked_at IS NULL",
-            )
-            .bind(person_id)
-            .bind(now)
-            .execute(&state.pool)
-            .await?;
+            sqlx::query("DELETE FROM sessions WHERE person_id = $1")
+                .bind(person_id)
+                .execute(&state.pool)
+                .await?;
         }
 
         sqlx::query("UPDATE guests SET expired_at = $2 WHERE id = $1")

@@ -1,18 +1,16 @@
 //! Local-only mode (plan step 11).
 //!
 //! An organization can run without any backup providers: every request is
-//! marked `X-Lucid-Local-Only: 1` so LUCID refuses rather than routing to a
-//! peer, no fallbacks are added, non-LUCID models are refused, and the
-//! backup deployments the service owns are removed from the gateway.
+//! marked `X-Lucid-Local-Only: 1` so the local engine refuses rather than
+//! routing to a peer, the router never falls back, and models that belong to a
+//! backup provider are refused.
 //!
 //! The setting lives in `org_settings.local_only`. `TOWNCOMPUTE_LOCAL_ONLY=1`
 //! forces it on for the life of the process and makes it read-only in the UI.
 
-use crate::litellm::LitellmError;
 use crate::{overflow, AppState};
 
-/// The header LUCID honors. LiteLLM forwards it as a per-request
-/// `extra_headers` entry through its OpenAI provider.
+/// The header the local engine honors.
 pub const HEADER: &str = "x-lucid-local-only";
 
 /// True when this instance is pinned to local-only by the environment.
@@ -34,23 +32,16 @@ pub async fn enabled(state: &AppState) -> bool {
         .unwrap_or(false)
 }
 
-/// True when `model` is a LUCID model for this instance. Test names carry the
-/// instance prefix, so the prefix is stripped before the `lucid-` check.
-pub fn is_lucid_model(state: &AppState, model: &str) -> bool {
-    let base = model.strip_prefix(&state.litellm_prefix).unwrap_or(model);
-    base.starts_with("lucid-")
-}
-
-/// Remove every backup provider deployment this instance owns from LiteLLM,
-/// and drop backup names from the person keys. Called when local-only mode is
-/// turned on and at startup when it is already on.
-pub async fn enforce(state: &AppState) -> Result<(), LitellmError> {
-    for row in overflow::load_all(&state.pool).await.unwrap_or_default() {
-        state
-            .litellm
-            .delete_model_by_name(&overflow::model_name(state, &row))
-            .await?;
+/// True when `model` may be served locally in local-only mode: the service's
+/// default model, any `lucid`-prefixed name, or any model that is not the
+/// configured model of a backup provider.
+pub async fn is_lucid_model(state: &AppState, model: &str) -> bool {
+    let base = model.strip_prefix("lucid-").unwrap_or(model);
+    if base != model || model == state.default_model {
+        return true;
     }
-    overflow::sync_key_models(state).await;
-    Ok(())
+    let rows = overflow::load_all(&state.pool).await.unwrap_or_default();
+    !rows
+        .iter()
+        .any(|row| row.model == model || row.model_name == model)
 }

@@ -4,16 +4,14 @@
 //! `towncompute_test` once and then drives every account flow against the real
 //! router.
 
+mod common;
+
 use std::net::SocketAddr;
 use std::sync::OnceLock;
 
 use serde_json::{json, Value};
 use sqlx::postgres::PgPoolOptions;
-use sqlx::{Connection, PgConnection, PgPool};
-use tokio::net::TcpListener;
-use towncompute_service::crypto::Crypto;
-use towncompute_service::litellm::LitellmClient;
-use towncompute_service::{build_app, AppState};
+use sqlx::PgPool;
 
 struct TestEnv {
     addr: SocketAddr,
@@ -32,15 +30,6 @@ fn runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
-fn env_var(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("missing env var {name} (load .env first)"))
-}
-
-fn with_database(url: &str, database: &str) -> String {
-    let base = url.rsplit_once('/').expect("URL has a /database").0;
-    format!("{base}/{database}")
-}
-
 async fn test_env() -> &'static TestEnv {
     ENV.get_or_init(|| async {
         runtime()
@@ -53,59 +42,16 @@ async fn test_env() -> &'static TestEnv {
 
 async fn init() -> TestEnv {
     dotenvy::dotenv().ok();
-    let test_url = env_var("TEST_DATABASE_URL");
+    let test_url = common::env_var("TEST_DATABASE_URL");
     assert!(
         test_url.contains("towncompute_test"),
         "TEST_DATABASE_URL must point at towncompute_test"
     );
+    let (pool, db_url) = common::fresh_database(&test_url).await;
+    let app_state = common::state(&pool, "http://127.0.0.1:1/v1");
+    let addr = common::serve(app_state).await;
 
-    let admin_url = with_database(&test_url, "postgres");
-    let mut admin = PgConnection::connect(&admin_url)
-        .await
-        .expect("connect to postgres database");
-    sqlx::query("DROP DATABASE IF EXISTS towncompute_test WITH (FORCE)")
-        .execute(&mut admin)
-        .await
-        .expect("drop towncompute_test");
-    sqlx::query("CREATE DATABASE towncompute_test")
-        .execute(&mut admin)
-        .await
-        .expect("create towncompute_test");
-    drop(admin);
-
-    let pool = PgPoolOptions::new()
-        .max_connections(5)
-        .connect(&test_url)
-        .await
-        .expect("connect to towncompute_test");
-    sqlx::migrate!("./migrations")
-        .run(&pool)
-        .await
-        .expect("migrations run");
-
-    let state = AppState {
-        pool,
-        litellm: LitellmClient::new("http://127.0.0.1:1", "unused"),
-        crypto: Crypto::from_base64(&env_var("TOWNCOMPUTE_KEY_ENC_KEY")).expect("valid enc key"),
-        default_model: "lucid-phi4-mini".into(),
-        cookie_secure: false,
-        http: reqwest::Client::new(),
-        litellm_base_url: "http://127.0.0.1:1".into(),
-        app_token: "test-app-token".into(),
-        local_only_forced: false,
-        litellm_prefix: String::new(),
-    };
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("local addr");
-    let app = build_app(state);
-    runtime().spawn(async move {
-        axum::serve(listener, app).await.expect("serve");
-    });
-
-    TestEnv {
-        addr,
-        db_url: test_url,
-    }
+    TestEnv { addr, db_url }
 }
 
 fn client() -> reqwest::Client {

@@ -1,4 +1,4 @@
-//! AES-256-GCM encryption for LiteLLM keys at rest.
+//! AES-256-GCM encryption for provider keys at rest.
 
 use aes_gcm::aead::{Aead, KeyInit, OsRng};
 use aes_gcm::{AeadCore, Aes256Gcm, Nonce};
@@ -18,7 +18,7 @@ pub enum CryptoError {
     BadNonce(usize),
 }
 
-/// Holds the AES-256-GCM cipher used to seal LiteLLM keys.
+/// Holds the AES-256-GCM cipher used to seal provider keys.
 #[derive(Clone)]
 pub struct Crypto {
     cipher: Aes256Gcm,

@@ -1,6 +1,6 @@
-//! Step 8 co-op settings, kept as a co-op-only adapter over the step 8b
-//! overflow provider list. The dashboard now edits `/admin/overflow`; these
-//! routes still work for existing clients and map onto the `kind = 'coop'` row.
+//! Step 8 co-op settings, kept as a co-op-only adapter over the overflow
+//! provider list. The dashboard now edits `/admin/overflow`; these routes still
+//! work for existing clients and map onto the `kind = 'coop'` row.
 
 use axum::extract::State;
 use axum::Json;
@@ -13,8 +13,8 @@ use crate::auth::StaffSession;
 use crate::overflow::{self, ProviderRow};
 use crate::{AppError, AppState};
 
-/// The LiteLLM deployment name the co-op row kept from step 8.
-pub const COOP_MODEL_NAME: &str = overflow::LEGACY_COOP_MODEL_NAME;
+/// The stable name the co-op row kept from step 8.
+pub const COOP_MODEL_NAME: &str = "coop-overflow";
 /// The stable co-op aliases offered by the dashboard (free text is allowed too).
 pub const COOP_MODELS: [&str; 4] = [
     "deepseek-flash-green",
@@ -30,7 +30,8 @@ pub type CoopSettingsRow = ProviderRow;
 pub async fn load(pool: &PgPool) -> Result<Option<CoopSettingsRow>, sqlx::Error> {
     sqlx::query_as(
         "SELECT id, kind, label, base_url, model, api_version, enabled, priority, \
-                key_ciphertext, key_nonce, key_last4, litellm_model_name, updated_by, updated_at \
+                key_ciphertext, key_nonce, key_last4, model_name, monthly_budget_cents, \
+                updated_by, updated_at \
          FROM overflow_providers WHERE kind = 'coop' ORDER BY priority LIMIT 1",
     )
     .fetch_optional(pool)
@@ -128,6 +129,11 @@ pub async fn put_coop(
     staff: StaffSession,
     Json(body): Json<CoopSettingsUpdate>,
 ) -> Result<Json<CoopSettingsResponse>, AppError> {
+    if crate::local_only::enabled(&state).await {
+        return Err(AppError::BadRequest(
+            "Backup providers are off in local-only mode.".into(),
+        ));
+    }
     let base_url = validated_url(&body.base_url)?;
     let model = body.model.trim().to_string();
     if model.is_empty() {
@@ -172,59 +178,47 @@ pub async fn put_coop(
         ));
     }
 
-    let row = ProviderRow {
-        id: current
-            .as_ref()
-            .map(|row| row.id)
-            .unwrap_or_else(Uuid::new_v4),
-        kind: "coop".into(),
-        label: current
-            .as_ref()
-            .map(|row| row.label.clone())
-            .unwrap_or_else(|| "Inference Co-op".into()),
-        base_url,
-        model,
-        api_version: None,
-        enabled: body.enabled,
-        priority: current.as_ref().map(|row| row.priority).unwrap_or(1),
-        key_ciphertext: ciphertext,
-        key_nonce: nonce,
-        key_last4: last4,
-        litellm_model_name: current
-            .as_ref()
-            .map(|row| row.litellm_model_name.clone())
-            .unwrap_or_else(|| COOP_MODEL_NAME.to_string()),
-        updated_by: Some(staff.id),
-        updated_at: current.and_then(|row| row.updated_at),
-    };
-    overflow::sync_row(&state, &row).await?;
+    let id = current
+        .as_ref()
+        .map(|row| row.id)
+        .unwrap_or_else(Uuid::new_v4);
+    let label = current
+        .as_ref()
+        .map(|row| row.label.clone())
+        .unwrap_or_else(|| "Inference Co-op".into());
+    let priority = current.as_ref().map(|row| row.priority).unwrap_or(1);
+    let model_name = current
+        .as_ref()
+        .map(|row| row.model_name.clone())
+        .unwrap_or_else(|| COOP_MODEL_NAME.to_string());
+    let budget = current.as_ref().and_then(|row| row.monthly_budget_cents);
 
     sqlx::query(
         "INSERT INTO overflow_providers \
          (id, kind, label, base_url, model, api_version, enabled, priority, \
-          key_ciphertext, key_nonce, key_last4, litellm_model_name, updated_by, updated_at) \
-         VALUES ($1, 'coop', $2, $3, $4, NULL, $5, $6, $7, $8, $9, $10, $11, now()) \
+          key_ciphertext, key_nonce, key_last4, model_name, monthly_budget_cents, \
+          updated_by, updated_at) \
+         VALUES ($1, 'coop', $2, $3, $4, NULL, $5, $6, $7, $8, $9, $10, $11, $12, now()) \
          ON CONFLICT (id) DO UPDATE SET \
              base_url = EXCLUDED.base_url, model = EXCLUDED.model, \
              enabled = EXCLUDED.enabled, key_ciphertext = EXCLUDED.key_ciphertext, \
              key_nonce = EXCLUDED.key_nonce, key_last4 = EXCLUDED.key_last4, \
              updated_by = EXCLUDED.updated_by, updated_at = now()",
     )
-    .bind(row.id)
-    .bind(&row.label)
-    .bind(&row.base_url)
-    .bind(&row.model)
-    .bind(row.enabled)
-    .bind(row.priority)
-    .bind(&row.key_ciphertext)
-    .bind(&row.key_nonce)
-    .bind(&row.key_last4)
-    .bind(&row.litellm_model_name)
-    .bind(row.updated_by)
+    .bind(id)
+    .bind(&label)
+    .bind(&base_url)
+    .bind(&model)
+    .bind(body.enabled)
+    .bind(priority)
+    .bind(&ciphertext)
+    .bind(&nonce)
+    .bind(&last4)
+    .bind(&model_name)
+    .bind(budget)
+    .bind(staff.id)
     .execute(&state.pool)
     .await?;
-
-    overflow::sync_key_models(&state).await;
 
     Ok(Json(CoopSettingsResponse::from_row(
         load(&state.pool).await?,

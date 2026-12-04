@@ -1,34 +1,22 @@
-//! Plan step 6: the allowance engine.
+//! Plan step 6: the allowance engine (updated for the R1 router).
 //!
-//! The pure-policy tests use a fixed clock and no database. The database and
-//! injector tests need Postgres at TEST_DATABASE_URL and are ignored by
-//! default; run them with `-- --include-ignored`.
-//!
-//! The `allowance` module keeps every test name visible to the `allowance`
-//! filter used by the step's done-when check.
+//! Spend now comes from the service's own `usage_receipts`, not a gateway.
+
+mod common;
 
 mod allowance {
     use std::net::SocketAddr;
     use std::sync::atomic::{AtomicI64, Ordering};
-    use std::sync::OnceLock;
 
     use chrono::{Datelike, Duration, NaiveDate, Utc};
     use serde_json::json;
-    use sqlx::postgres::PgPoolOptions;
-    use sqlx::{Connection, PgConnection, PgPool};
-    use tokio::net::TcpListener;
+    use sha2::{Digest, Sha256};
+    use sqlx::PgPool;
     use towncompute_service::allowance::{
         evaluate, period_start_for, record_topup, AccountState, AllowanceError, DecisionKind,
         OffsetDateTime, Settings, SpendError, SpendSource,
     };
-    use towncompute_service::crypto::Crypto;
-    use towncompute_service::litellm::LitellmClient;
-    use towncompute_service::{build_app, AppState};
     use uuid::Uuid;
-    use wiremock::matchers::{header, method, path, query_param};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    const APP_TOKEN: &str = "test-app-token";
 
     // ---------------------------------------------------------------- pure ----
 
@@ -69,20 +57,16 @@ mod allowance {
     #[test]
     fn renews_on_join_day() {
         let policy = settings("report_only", 1000);
-
-        // Before the join day the current period is the previous month's.
         let decision = evaluate(state(15), &policy, at(2026, 3, 10));
         assert_eq!(decision.period_start, date(2026, 2, 15));
         assert!(decision.renewed, "a new period starts");
         assert_eq!(decision.allowance_cents, 1000);
         assert!(decision.events.contains(&DecisionKind::Renewed));
 
-        // On the join day the new period starts.
         let decision = evaluate(state(15), &policy, at(2026, 3, 15));
         assert_eq!(decision.period_start, date(2026, 3, 15));
         assert!(decision.renewed);
 
-        // Later in that same period there is no second renewal.
         let same_period = AccountState {
             last_period_start: Some(date(2026, 3, 15)),
             allowance_cents: 1000,
@@ -97,8 +81,6 @@ mod allowance {
     #[test]
     fn renews_on_short_month_last_day() {
         let policy = settings("report_only", 1000);
-
-        // February 2026 has 28 days; a join day of 31 renews on the 28th.
         let decision = evaluate(state(31), &policy, at(2026, 2, 27));
         assert_eq!(decision.period_start, date(2026, 1, 31));
 
@@ -113,7 +95,6 @@ mod allowance {
         let with_topup = AccountState {
             last_period_start: Some(date(2026, 3, 15)),
             allowance_cents: 1000,
-            // Carried over from an earlier period plus this period's top-up.
             topup_cents: 500,
             spend_cents: 200,
             ..state(15)
@@ -127,8 +108,6 @@ mod allowance {
     #[test]
     fn allowance_does_not_carry_over() {
         let policy = settings("report_only", 700);
-        // Last period had 1000 cents of which nothing was spent; the new period
-        // must start at the organization's current 700, not 1700.
         let old_period = AccountState {
             last_period_start: Some(date(2026, 2, 15)),
             allowance_cents: 1000,
@@ -236,8 +215,6 @@ mod allowance {
 
     // ------------------------------------------------------------ database ----
 
-    static SETTINGS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
     struct FakeSpend {
         spend: AtomicI64,
     }
@@ -258,7 +235,6 @@ mod allowance {
         async fn spend_cents(
             &self,
             _account_id: Uuid,
-            _key: Option<&str>,
             _period_start: NaiveDate,
             _now: OffsetDateTime,
         ) -> Result<i64, SpendError> {
@@ -269,41 +245,15 @@ mod allowance {
     struct TestEnv {
         addr: SocketAddr,
         db_url: String,
-        litellm: MockServer,
+        lucid: crate::common::FakeProvider,
     }
 
     static ENV: tokio::sync::OnceCell<TestEnv> = tokio::sync::OnceCell::const_new();
-    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-
-    fn runtime() -> &'static tokio::runtime::Runtime {
-        RUNTIME.get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .expect("test runtime")
-        })
-    }
-
-    async fn test_pool(env: &TestEnv) -> PgPool {
-        PgPoolOptions::new()
-            .max_connections(2)
-            .connect(&env.db_url)
-            .await
-            .expect("connect to towncompute_test")
-    }
-
-    fn env_var(name: &str) -> String {
-        std::env::var(name).unwrap_or_else(|_| panic!("missing env var {name} (load .env first)"))
-    }
-
-    fn with_database(url: &str, database: &str) -> String {
-        let base = url.rsplit_once('/').expect("URL has a /database").0;
-        format!("{base}/{database}")
-    }
+    static SETTINGS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     async fn test_env() -> &'static TestEnv {
         ENV.get_or_init(|| async {
-            runtime()
+            crate::common::runtime()
                 .spawn(init())
                 .await
                 .expect("test environment initialized")
@@ -313,58 +263,28 @@ mod allowance {
 
     async fn init() -> TestEnv {
         dotenvy::dotenv().ok();
-        let test_url = env_var("TEST_DATABASE_URL");
-
-        let admin_url = with_database(&test_url, "postgres");
-        let mut admin = PgConnection::connect(&admin_url)
+        let test_url = crate::common::env_var("TEST_DATABASE_URL");
+        let (pool, db_url) = crate::common::fresh_database(&test_url).await;
+        let lucid = crate::common::fake_provider(crate::common::Reply::chat_reply("hello")).await;
+        sqlx::query("UPDATE org_settings SET lucid_base_url = $1 WHERE id")
+            .bind(lucid.url())
+            .execute(&pool)
             .await
-            .expect("connect to postgres database");
-        sqlx::query("DROP DATABASE IF EXISTS towncompute_test WITH (FORCE)")
-            .execute(&mut admin)
-            .await
-            .expect("drop towncompute_test");
-        sqlx::query("CREATE DATABASE towncompute_test")
-            .execute(&mut admin)
-            .await
-            .expect("create towncompute_test");
-        drop(admin);
-
-        let pool = PgPoolOptions::new()
-            .max_connections(5)
-            .connect(&test_url)
-            .await
-            .expect("connect to towncompute_test");
-        sqlx::migrate!("./migrations")
-            .run(&pool)
-            .await
-            .expect("migrations run");
-
-        let litellm = MockServer::start().await;
-        let state = AppState {
-            pool: pool.clone(),
-            litellm: LitellmClient::new(litellm.uri(), "test-master-key"),
-            crypto: Crypto::from_base64(&env_var("TOWNCOMPUTE_KEY_ENC_KEY"))
-                .expect("valid enc key"),
-            default_model: "lucid-phi4-mini".into(),
-            cookie_secure: false,
-            http: reqwest::Client::new(),
-            litellm_base_url: litellm.uri(),
-            app_token: APP_TOKEN.into(),
-            local_only_forced: false,
-            litellm_prefix: String::new(),
-        };
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("local addr");
-        let app = build_app(state);
-        runtime().spawn(async move {
-            axum::serve(listener, app).await.expect("serve");
-        });
-
+            .expect("point lucid at the fake");
+        let addr = crate::common::serve(crate::common::state(&pool, &lucid.url())).await;
         TestEnv {
             addr,
-            db_url: test_url,
-            litellm,
+            db_url,
+            lucid,
         }
+    }
+
+    async fn test_pool(env: &TestEnv) -> PgPool {
+        sqlx::postgres::PgPoolOptions::new()
+            .max_connections(2)
+            .connect(&env.db_url)
+            .await
+            .expect("connect to towncompute_test")
     }
 
     async fn set_settings(pool: &PgPool, mode: &str, monthly_cents: i64, grace_days: i32) {
@@ -380,16 +300,16 @@ mod allowance {
         .expect("update org_settings");
     }
 
-    async fn seed_patron(pool: &PgPool) -> (Uuid, String) {
-        let email = format!("patron-{}@example.test", Uuid::new_v4());
+    async fn seed_member(pool: &PgPool) -> (Uuid, String) {
+        let email = format!("member-{}@example.test", Uuid::new_v4());
         let id: Uuid = sqlx::query_scalar(
-            "INSERT INTO people (display_name, email, role) VALUES ('Patron', $1, 'patron') \
+            "INSERT INTO people (display_name, email, role) VALUES ('Member', $1, 'member') \
              RETURNING id",
         )
         .bind(&email)
         .fetch_one(pool)
         .await
-        .expect("insert patron");
+        .expect("insert member");
         (id, email)
     }
 
@@ -411,10 +331,10 @@ mod allowance {
         let pool = test_pool(env).await;
         set_settings(&pool, "report_only", 1000, 3).await;
 
-        let (person_id, _email) = seed_patron(&pool).await;
+        let (person_id, _email) = seed_member(&pool).await;
         let account_id: Uuid = sqlx::query_scalar(
             "INSERT INTO accounts (person_id, kind, status, created_at) \
-             VALUES ($1, 'patron', 'active', '2026-01-15T12:00:00Z') RETURNING id",
+             VALUES ($1, 'member', 'active', '2026-01-15T12:00:00Z') RETURNING id",
         )
         .bind(person_id)
         .fetch_one(&pool)
@@ -424,32 +344,28 @@ mod allowance {
         let source = FakeSpend::new(100);
         let now = Utc::now().fixed_offset();
 
-        // Renewal inside the current period.
         let decision =
-            towncompute_service::allowance::evaluate_account(&pool, &source, account_id, None, now)
+            towncompute_service::allowance::evaluate_account(&pool, &source, account_id, now)
                 .await
                 .expect("evaluate renewal");
         assert!(decision.renewed);
         assert!(decision.allowed);
 
-        // Spend past the allowance: grace starts.
         let grace_time = now + Duration::minutes(1);
         source.set(2000);
         let decision = towncompute_service::allowance::evaluate_account(
-            &pool, &source, account_id, None, grace_time,
+            &pool, &source, account_id, grace_time,
         )
         .await
         .expect("evaluate grace");
         assert!(decision.grace_started);
         assert!(decision.events.contains(&DecisionKind::GraceStarted));
 
-        // Grace expires: report-only records would_block but still allows.
         let after_grace = grace_time + Duration::days(4);
         let decision = towncompute_service::allowance::evaluate_account(
             &pool,
             &source,
             account_id,
-            None,
             after_grace,
         )
         .await
@@ -457,13 +373,11 @@ mod allowance {
         assert!(decision.allowed);
         assert!(decision.events.contains(&DecisionKind::WouldBlock));
 
-        // A staff top-up is recorded too.
         record_topup(
             &pool,
             &source,
             account_id,
             500,
-            None,
             after_grace + Duration::minutes(1),
         )
         .await
@@ -494,14 +408,17 @@ mod allowance {
         let env = test_env().await;
         let pool = test_pool(env).await;
         set_settings(&pool, "enforce", 100, 3).await;
+        env.lucid
+            .set_reply(crate::common::Reply::chat_reply("should not happen"));
+        env.lucid.clear();
 
-        let (person_id, email) = seed_patron(&pool).await;
+        let (person_id, _email) = seed_member(&pool).await;
         let now = Utc::now().fixed_offset();
         let join_day = now.day();
         let period_start = period_start_for(join_day, now);
         let account_id: Uuid = sqlx::query_scalar(
             "INSERT INTO accounts (person_id, kind, status, created_at, grace_started_at) \
-             VALUES ($1, 'patron', 'active', $2, $3) RETURNING id",
+             VALUES ($1, 'member', 'active', $2, $3) RETURNING id",
         )
         .bind(person_id)
         .bind(now)
@@ -510,8 +427,6 @@ mod allowance {
         .await
         .expect("insert account");
 
-        // The current period already has its allowance, so this request is not
-        // a renewal (a renewal would clear the expired grace).
         sqlx::query(
             "INSERT INTO allowance_log (account_id, period_start, amount_cents, reason) \
              VALUES ($1, $2, 100, 'monthly')",
@@ -522,45 +437,35 @@ mod allowance {
         .await
         .expect("insert allowance");
 
-        let key = format!("sk-cutoff-{}", Uuid::new_v4());
-        let crypto = Crypto::from_base64(&env_var("TOWNCOMPUTE_KEY_ENC_KEY")).expect("enc key");
-        let (ciphertext, nonce) = crypto.encrypt(key.as_bytes()).expect("encrypt");
         sqlx::query(
-            "INSERT INTO encrypted_keys \
-             (person_id, account_id, litellm_key_alias, ciphertext, nonce) \
-             VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO usage_receipts (account_id, request_id, model, spend_cents, served_by) \
+             VALUES ($1, $2, 'phi4-mini:latest', 500, 'lucid')",
         )
-        .bind(person_id)
         .bind(account_id)
-        .bind(format!("tc-person-{person_id}"))
-        .bind(&ciphertext)
-        .bind(&nonce)
+        .bind(format!("spend-{}", Uuid::new_v4()))
         .execute(&pool)
         .await
-        .expect("insert key");
+        .expect("insert spend");
 
-        // LiteLLM reports far more spend than the allowance.
-        Mock::given(method("GET"))
-            .and(path("/key/info"))
-            .and(header("authorization", "Bearer test-master-key"))
-            .and(query_param("key", key.as_str()))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "key": key,
-                "info": { "spend": 5.0 },
-            })))
-            .mount(&env.litellm)
-            .await;
+        let key = format!("tc_{}", Uuid::new_v4());
+        let hash: String = Sha256::digest(key.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        sqlx::query("INSERT INTO tool_api_keys (person_id, key_hash, last4) VALUES ($1, $2, $3)")
+            .bind(person_id)
+            .bind(hash)
+            .bind(&key[key.len() - 4..])
+            .execute(&pool)
+            .await
+            .expect("insert tool key");
 
         let marker = format!("marker-{}", Uuid::new_v4());
         let response = reqwest::Client::new()
             .post(format!("http://{}/v1/chat/completions", env.addr))
-            .header(
-                reqwest::header::AUTHORIZATION,
-                format!("Bearer {APP_TOKEN}"),
-            )
-            .header("X-TownCompute-User", &email)
+            .bearer_auth(&key)
             .json(&json!({
-                "model": "lucid-phi4-mini",
+                "model": "phi4-mini:latest",
                 "messages": [{ "role": "user", "content": marker }],
             }))
             .send()
@@ -570,18 +475,11 @@ mod allowance {
         let body = response.text().await.expect("cutoff body");
         assert_eq!(status, 402, "cutoff answers 402: {body}");
         assert!(body.contains("allowance"), "reason is explained: {body}");
-
-        let forwarded = env
-            .litellm
-            .received_requests()
-            .await
-            .unwrap_or_default()
-            .iter()
-            .any(|request| {
-                request.url.path() == "/v1/chat/completions"
-                    && String::from_utf8_lossy(&request.body).contains(&marker)
-            });
-        assert!(!forwarded, "a cut-off request is not forwarded");
+        assert_eq!(
+            env.lucid.chat_count(),
+            0,
+            "a cut-off request is not forwarded"
+        );
 
         let kinds = decisions_for(&pool, account_id).await;
         assert!(
@@ -590,7 +488,6 @@ mod allowance {
         );
     }
 
-    // Keep the error type exercised so unused-import lints stay honest.
     #[allow(dead_code)]
     fn _error_is_debug(error: AllowanceError) -> String {
         format!("{error:?}")

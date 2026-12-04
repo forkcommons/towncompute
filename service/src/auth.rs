@@ -1,4 +1,4 @@
-//! Staff password credentials and session cookies.
+//! Password credentials and session cookies for staff, members and guests.
 
 use argon2::password_hash::{
     rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
@@ -122,7 +122,52 @@ pub fn cookie_token(parts: &Parts) -> Option<String> {
     })
 }
 
-/// A signed-in staff member with a live session.
+/// Any signed-in person (staff, member or guest) with a live session.
+#[derive(Debug, Clone, Serialize)]
+pub struct Session {
+    #[serde(skip)]
+    pub session_id: Uuid,
+    pub id: Uuid,
+    pub display_name: String,
+    pub email: Option<String>,
+    pub role: String,
+    pub staff_role: Option<String>,
+}
+
+impl FromRequestParts<AppState> for Session {
+    type Rejection = AuthError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let token = cookie_token(parts).ok_or(AuthError::Unauthorized)?;
+        let hash = hash_token(&token);
+        type SessionRow = (Uuid, Uuid, String, Option<String>, String, Option<String>);
+        let row: Option<SessionRow> = sqlx::query_as(
+            "SELECT s.id, p.id, p.display_name, p.email, p.role, p.staff_role \
+                 FROM sessions s JOIN people p ON p.id = s.person_id \
+                 WHERE s.token_hash = $1 AND s.revoked_at IS NULL \
+                   AND s.expires_at > now()",
+        )
+        .bind(&hash)
+        .fetch_optional(&state.pool)
+        .await?;
+
+        let (session_id, id, display_name, email, role, staff_role) =
+            row.ok_or(AuthError::Unauthorized)?;
+        Ok(Session {
+            session_id,
+            id,
+            display_name,
+            email,
+            role,
+            staff_role,
+        })
+    }
+}
+
+/// A signed-in staff member with a live session. `/admin/*` routes require it.
 #[derive(Debug, Clone, Serialize)]
 pub struct StaffSession {
     #[serde(skip)]
@@ -140,25 +185,16 @@ impl FromRequestParts<AppState> for StaffSession {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let token = cookie_token(parts).ok_or(AuthError::Unauthorized)?;
-        let hash = hash_token(&token);
-        let row: Option<(Uuid, Uuid, String, Option<String>, String)> = sqlx::query_as(
-            "SELECT s.id, p.id, p.display_name, p.email, p.role \
-             FROM sessions s JOIN people p ON p.id = s.person_id \
-             WHERE s.token_hash = $1 AND s.revoked_at IS NULL \
-               AND s.expires_at > now() AND p.role = 'staff'",
-        )
-        .bind(&hash)
-        .fetch_optional(&state.pool)
-        .await?;
-
-        let (session_id, id, display_name, email, role) = row.ok_or(AuthError::Unauthorized)?;
+        let session = Session::from_request_parts(parts, state).await?;
+        if session.role != "staff" {
+            return Err(AuthError::Unauthorized);
+        }
         Ok(StaffSession {
-            session_id,
-            id,
-            display_name,
-            email,
-            role,
+            session_id: session.session_id,
+            id: session.id,
+            display_name: session.display_name,
+            email: session.email,
+            role: session.role,
         })
     }
 }

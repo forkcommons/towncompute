@@ -15,8 +15,6 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::litellm::{LitellmClient, LitellmError};
-
 /// Organization-wide allowance policy (the single `org_settings` row).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Settings {
@@ -256,8 +254,8 @@ pub fn evaluate(state: AccountState, settings: &Settings, now: OffsetDateTime) -
 
 #[derive(Debug, thiserror::Error)]
 pub enum SpendError {
-    #[error("LiteLLM error: {0}")]
-    Litellm(#[from] LitellmError),
+    #[error("spend lookup failed: {0}")]
+    Lookup(String),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -272,48 +270,51 @@ pub enum AllowanceError {
     BadTopup(String),
 }
 
-/// Where the engine gets the period's spend. Step 7 replaces the LiteLLM
-/// implementation with recorded usage rows; tests use a fake.
+/// Where the engine gets the period's spend. The service's own usage rows are
+/// the source; tests may substitute a fake.
 pub trait SpendSource {
     fn spend_cents(
         &self,
         account_id: Uuid,
-        key: Option<&str>,
         period_start: NaiveDate,
         now: OffsetDateTime,
     ) -> impl Future<Output = Result<i64, SpendError>> + Send;
 }
 
-/// Spend read from the person's LiteLLM key.
-///
-/// LiteLLM reports lifetime spend per key, not spend per period, so until step
-/// 7 records usage rows the whole key spend is treated as this period's spend.
-pub struct LitellmSpendSource {
-    client: LitellmClient,
+/// Spend read from the service's own `usage_receipts` rows for the period.
+#[derive(Clone)]
+pub struct DbSpendSource {
+    pool: PgPool,
 }
 
-impl LitellmSpendSource {
-    pub fn new(client: LitellmClient) -> Self {
-        Self { client }
+impl DbSpendSource {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
     }
 }
 
-impl SpendSource for LitellmSpendSource {
+impl SpendSource for DbSpendSource {
     async fn spend_cents(
         &self,
-        _account_id: Uuid,
-        key: Option<&str>,
-        _period_start: NaiveDate,
-        _now: OffsetDateTime,
+        account_id: Uuid,
+        period_start: NaiveDate,
+        now: OffsetDateTime,
     ) -> Result<i64, SpendError> {
-        let Some(key) = key else {
-            return Ok(0);
-        };
-        let info = self.client.key_info(key).await?;
-        Ok(info
-            .spend()
-            .map(|dollars| (dollars * 100.0).round() as i64)
-            .unwrap_or(0))
+        let start = period_start
+            .and_hms_opt(0, 0, 0)
+            .map(|naive| DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))
+            .ok_or_else(|| SpendError::Lookup("bad period start".into()))?;
+        let total: f64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(spend_cents), 0)::float8 FROM usage_receipts \
+             WHERE account_id = $1 AND created_at >= $2 AND created_at <= $3",
+        )
+        .bind(account_id)
+        .bind(start)
+        .bind(now)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|error| SpendError::Lookup(error.to_string()))?;
+        Ok(total.round() as i64)
     }
 }
 
@@ -324,7 +325,6 @@ pub async fn evaluate_account<S: SpendSource>(
     pool: &PgPool,
     source: &S,
     account_id: Uuid,
-    key: Option<&str>,
     now: OffsetDateTime,
 ) -> Result<Decision, AllowanceError> {
     let settings = Settings::load(pool).await?;
@@ -356,7 +356,7 @@ pub async fn evaluate_account<S: SpendSource>(
     .await?;
     // A failed spend lookup must not take the service down; treat it as 0.
     let spend_cents = source
-        .spend_cents(account_id, key, period_start, now)
+        .spend_cents(account_id, period_start, now)
         .await
         .unwrap_or(0);
 
@@ -446,7 +446,6 @@ pub async fn record_topup<S: SpendSource>(
     source: &S,
     account_id: Uuid,
     amount_cents: i64,
-    key: Option<&str>,
     now: OffsetDateTime,
 ) -> Result<Decision, AllowanceError> {
     if amount_cents <= 0 {
@@ -480,5 +479,5 @@ pub async fn record_topup<S: SpendSource>(
     .await?;
     tx.commit().await?;
 
-    evaluate_account(pool, source, account_id, key, now).await
+    evaluate_account(pool, source, account_id, now).await
 }

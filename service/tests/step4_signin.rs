@@ -1,20 +1,13 @@
-//! End-to-end proof for plan step 4: staff sign-in and sign-out.
+//! End-to-end proof for plan step 4: sign-in and sign-out (updated for R1).
 //!
-//! Ignored by default so plain `cargo test` (and CI without Postgres) skips it.
-//! Run with: cargo test --test step4_signin -- --include-ignored
 //! Requires Postgres at TEST_DATABASE_URL (see .env); recreates towncompute_test.
+
+mod common;
 
 use std::net::SocketAddr;
 
-use sqlx::postgres::PgPoolOptions;
-use sqlx::{Connection, PgConnection, PgPool};
-use std::sync::OnceLock;
-
-use tokio::net::TcpListener;
+use sqlx::PgPool;
 use towncompute_service::auth::{create_staff, hash_password};
-use towncompute_service::crypto::Crypto;
-use towncompute_service::litellm::LitellmClient;
-use towncompute_service::{build_app, AppState};
 use uuid::Uuid;
 
 struct TestEnv {
@@ -22,44 +15,11 @@ struct TestEnv {
     db_url: String,
 }
 
-/// Each test gets its own pool on its own runtime: a shared pool would hold
-/// connections tied to a runtime that shuts down when its first test ends.
-async fn test_pool(env: &TestEnv) -> PgPool {
-    PgPoolOptions::new()
-        .max_connections(2)
-        .connect(&env.db_url)
-        .await
-        .expect("connect to towncompute_test")
-}
-
 static ENV: tokio::sync::OnceCell<TestEnv> = tokio::sync::OnceCell::const_new();
-static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
-/// Long-lived runtime for the database pool and the service, shared by all
-/// tests (each `#[tokio::test]` has its own, short-lived runtime).
-fn runtime() -> &'static tokio::runtime::Runtime {
-    RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("test runtime")
-    })
-}
-
-fn env(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("missing env var {name} (load .env first)"))
-}
-
-/// Swap the database name at the end of a Postgres URL.
-fn with_database(url: &str, database: &str) -> String {
-    let base = url.rsplit_once('/').expect("URL has a /database").0;
-    format!("{base}/{database}")
-}
-
-/// One clean database and one service instance for the whole test binary.
 async fn test_env() -> &'static TestEnv {
     ENV.get_or_init(|| async {
-        runtime()
+        common::runtime()
             .spawn(init())
             .await
             .expect("test environment initialized")
@@ -69,58 +29,21 @@ async fn test_env() -> &'static TestEnv {
 
 async fn init() -> TestEnv {
     dotenvy::dotenv().ok();
-    let test_url = env("TEST_DATABASE_URL");
-
-    let admin_url = with_database(&test_url, "postgres");
-    let mut admin = PgConnection::connect(&admin_url)
-        .await
-        .expect("connect to postgres database");
-    sqlx::query("DROP DATABASE IF EXISTS towncompute_test WITH (FORCE)")
-        .execute(&mut admin)
-        .await
-        .expect("drop towncompute_test");
-    sqlx::query("CREATE DATABASE towncompute_test")
-        .execute(&mut admin)
-        .await
-        .expect("create towncompute_test");
-    drop(admin);
-
-    let pool = PgPoolOptions::new()
-        .max_connections(5)
-        .connect(&test_url)
-        .await
-        .expect("connect to towncompute_test");
-    sqlx::migrate!("./migrations")
-        .run(&pool)
-        .await
-        .expect("migrations run");
-
-    let state = AppState {
-        pool: pool.clone(),
-        litellm: LitellmClient::new("http://127.0.0.1:4100", "test-master-key"),
-        crypto: Crypto::from_base64(&env("TOWNCOMPUTE_KEY_ENC_KEY")).expect("valid enc key"),
-        default_model: "lucid-phi4-mini".into(),
-        cookie_secure: false,
-        http: reqwest::Client::new(),
-        litellm_base_url: "http://127.0.0.1:4100".into(),
-        app_token: "test-app-token".into(),
-        local_only_forced: false,
-        litellm_prefix: String::new(),
-    };
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("local addr");
-    let app = build_app(state);
-    runtime().spawn(async move {
-        axum::serve(listener, app).await.expect("serve");
-    });
-
-    TestEnv {
-        addr,
-        db_url: test_url,
-    }
+    let test_url = common::env_var("TEST_DATABASE_URL");
+    let (pool, db_url) = common::fresh_database(&test_url).await;
+    let app_state = common::state(&pool, "http://127.0.0.1:1/v1");
+    let addr = common::serve(app_state).await;
+    TestEnv { addr, db_url }
 }
 
-/// A unique staff account with a known password.
+async fn test_pool(env: &TestEnv) -> PgPool {
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&env.db_url)
+        .await
+        .expect("connect to towncompute_test")
+}
+
 async fn seed_staff(pool: &PgPool) -> (String, String) {
     let email = format!("staff-{}@example.test", Uuid::new_v4());
     let password = "correct horse battery staple".to_string();
@@ -176,10 +99,7 @@ async fn login_ok_sets_cookie_and_me_works() {
     let response = login(env, &email, &password).await;
     assert_eq!(response.status(), 200, "login should succeed");
     let set_cookie = set_cookie(&response);
-    assert!(
-        set_cookie.contains("tc_session="),
-        "Set-Cookie should carry the session: {set_cookie}"
-    );
+    assert!(set_cookie.contains("tc_session="), "{set_cookie}");
     assert!(set_cookie.contains("HttpOnly"), "{set_cookie}");
     assert!(set_cookie.contains("SameSite=Strict"), "{set_cookie}");
     assert!(set_cookie.contains("Path=/"), "{set_cookie}");
@@ -241,17 +161,8 @@ async fn logout_revokes_session() {
     let (email, password) = seed_staff(&pool).await;
 
     let response = login(env, &email, &password).await;
-    let status = response.status();
-    let set_cookie_header = response.headers().get(reqwest::header::SET_COOKIE).cloned();
-    let body = response.text().await.expect("login body");
-    assert_eq!(status, 200, "login failed: {body}");
-    let cookie = cookie_pair(
-        set_cookie_header
-            .as_ref()
-            .expect("Set-Cookie header")
-            .to_str()
-            .expect("Set-Cookie is ASCII"),
-    );
+    assert_eq!(response.status(), 200);
+    let cookie = cookie_pair(&set_cookie(&response));
 
     let response = reqwest::Client::new()
         .post(format!("http://{}/auth/logout", env.addr))
@@ -270,7 +181,7 @@ async fn logout_revokes_session() {
     assert_eq!(
         response.status(),
         401,
-        "the old cookie must stop working after logout"
+        "old cookie stops working after logout"
     );
 }
 
@@ -280,31 +191,19 @@ async fn admin_requires_staff_session() {
     let env = test_env().await;
     let pool = test_pool(env).await;
     let person_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO people (display_name, email, role) \
-         VALUES ('Admin Target', $1, 'staff') RETURNING id",
+        "INSERT INTO people (display_name, email, role, staff_role) \
+         VALUES ('Admin Target', $1, 'staff', 'admin') RETURNING id",
     )
     .bind(format!("admin-target-{}@example.test", Uuid::new_v4()))
     .fetch_one(&pool)
     .await
     .expect("insert person");
-    let account_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounts (person_id, kind, status) \
-         VALUES ($1, 'staff', 'active') RETURNING id",
-    )
-    .bind(person_id)
-    .fetch_one(&pool)
-    .await
-    .expect("insert account");
 
     let response = reqwest::Client::new()
-        .post(format!(
-            "http://{}/admin/accounts/{account_id}/key",
-            env.addr
-        ))
-        .json(&serde_json::json!({ "max_budget": 5.0 }))
+        .post(format!("http://{}/admin/people/{person_id}/key", env.addr))
         .send()
         .await
-        .expect("POST /admin/accounts/:id/key");
+        .expect("POST /admin/people/:id/key");
     assert_eq!(
         response.status(),
         401,
@@ -314,34 +213,34 @@ async fn admin_requires_staff_session() {
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
-async fn patron_cannot_sign_in() {
+async fn member_can_sign_in() {
     let env = test_env().await;
     let pool = test_pool(env).await;
-    let email = format!("patron-{}@example.test", Uuid::new_v4());
-    let password = "patron password";
+    let email = format!("member-{}@example.test", Uuid::new_v4());
+    let password = "member password";
     let person_id: Uuid = sqlx::query_scalar(
         "INSERT INTO people (display_name, email, role) \
-         VALUES ('Patron', $1, 'patron') RETURNING id",
+         VALUES ('Member', $1, 'member') RETURNING id",
     )
     .bind(&email)
     .fetch_one(&pool)
     .await
-    .expect("insert patron");
-    let password_hash = hash_password(password).expect("hash patron password");
-    sqlx::query("INSERT INTO staff_credentials (person_id, password_hash) VALUES ($1, $2)")
+    .expect("insert member");
+    let password_hash = hash_password(password).expect("hash member password");
+    sqlx::query("INSERT INTO member_credentials (person_id, password_hash) VALUES ($1, $2)")
         .bind(person_id)
         .bind(password_hash)
         .execute(&pool)
         .await
-        .expect("insert patron credential");
+        .expect("insert member credential");
 
     let response = login(env, &email, password).await;
-    assert_eq!(response.status(), 401, "patrons cannot sign in");
+    assert_eq!(response.status(), 200, "members can sign in");
     assert!(
         response
             .headers()
             .get(reqwest::header::SET_COOKIE)
-            .is_none(),
-        "no cookie for a patron"
+            .is_some(),
+        "member gets a session cookie"
     );
 }

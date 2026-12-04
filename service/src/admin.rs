@@ -44,7 +44,7 @@ pub async fn list_people(
              SELECT id FROM accounts WHERE person_id = p.id ORDER BY created_at LIMIT 1 \
          ) a ON true \
          LEFT JOIN LATERAL ( \
-             SELECT id, created_at FROM encrypted_keys \
+             SELECT id, created_at FROM tool_api_keys \
              WHERE person_id = p.id AND revoked_at IS NULL \
              ORDER BY created_at DESC LIMIT 1 \
          ) k ON true \
@@ -66,10 +66,10 @@ pub struct CreatePersonRequest {
     pub email: String,
 }
 
-/// `POST /admin/people` (staff session): add a resident and their account.
+/// `POST /admin/people` (staff session): add a member and their account.
 ///
-/// Residents have no dashboard sign-in; the account exists so a chat key can
-/// be made for them from the People & keys page.
+/// A member invited this way can later set a password through a member invite,
+/// or use a tool key made from the People & keys page.
 pub async fn create_person(
     State(state): State<AppState>,
     _staff: StaffSession,
@@ -96,7 +96,7 @@ pub async fn create_person(
         ));
     }
     let person_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO people (display_name, email, role) VALUES ($1, $2, 'patron') \
+        "INSERT INTO people (display_name, email, role) VALUES ($1, $2, 'member') \
          RETURNING id",
     )
     .bind(display_name)
@@ -104,7 +104,7 @@ pub async fn create_person(
     .fetch_one(&mut *tx)
     .await?;
     let account_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounts (person_id, kind, status) VALUES ($1, 'patron', 'active') \
+        "INSERT INTO accounts (person_id, kind, status) VALUES ($1, 'member', 'active') \
          RETURNING id",
     )
     .bind(person_id)
@@ -118,7 +118,7 @@ pub async fn create_person(
             id: person_id,
             display_name: display_name.to_string(),
             email: Some(email),
-            role: "patron".into(),
+            role: "member".into(),
             staff_role: None,
             account_id: Some(account_id),
             has_active_key: false,
@@ -202,7 +202,6 @@ pub async fn put_org_settings(
             "local-only mode is fixed by the server configuration".into(),
         ));
     }
-    let was_local_only = crate::local_only::enabled(&state).await;
     let row: OrgSettingsRow = sqlx::query_as(
         "UPDATE org_settings SET monthly_allowance_cents = $1, mode = $2, \
              reminder_at_pct = $3, grace_days = $4, local_only = $5, updated_at = now() \
@@ -216,18 +215,8 @@ pub async fn put_org_settings(
     .fetch_one(&state.pool)
     .await?;
 
-    if body.local_only && !was_local_only {
-        // Turning local-only on turns every backup provider off: remove the
-        // deployments this instance owns and drop them from person keys.
-        crate::local_only::enforce(&state).await?;
-    } else if was_local_only && !body.local_only {
-        // Back to normal: recreate enabled provider deployments the sync
-        // removed. Best effort; the five-minute self-check retries.
-        if let Err(error) = crate::overflow::ensure_models(&state).await {
-            tracing::warn!(%error, "re-enabling backup providers failed");
-        }
-        crate::overflow::sync_key_models(&state).await;
-    }
+    // Local-only mode only changes routing: no gateway deployments exist to
+    // add or remove.
 
     let mut row = row;
     row.local_only_forced = state.local_only_forced;
@@ -369,7 +358,8 @@ pub struct ToolKeyResponse {
 
 /// `POST /admin/people/:id/tool-key` (staff session): make a `tc_...` API key
 /// for tools such as the VS Code plugin. Only the hash is stored; the key is
-/// shown once. Any previous active tool key for the person is revoked.
+/// shown once. Any previous active tool key for the person is revoked. This is
+/// also the service's own per-person key for the chat path.
 pub async fn create_tool_key(
     State(state): State<AppState>,
     _staff: StaffSession,

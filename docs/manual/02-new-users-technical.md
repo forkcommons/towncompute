@@ -11,15 +11,14 @@ built, it says so. Today's setup is a developer setup; there are no installers.
 
 | Part | Version used | Notes |
 | --- | --- | --- |
-| Rust | stable | Builds the service. |
+| Rust | stable | Builds the service (router, auth, HTTPS). |
 | Node.js | 22 | Builds the dashboard. |
 | pnpm | 10 | Dashboard package manager. |
-| Postgres | 18.6 in the dev setup; 17 in CI | Stores service and LiteLLM data. |
-| LiteLLM | 1.112.1 | Installed as a `uv` tool. |
-| uv | current | Installs LiteLLM and its Prisma toolchain. |
+| Postgres | 18.6 in the dev setup; 17 in CI | Stores all service data. |
 | LUCID | separate project | Installed or built as-is; AGPL-3.0-or-later. |
-| LibreChat | separate project | Members' chat page, installed as-is. |
-| MongoDB | current | LibreChat's database. |
+
+The service now includes its own chat router and member sign-in. LiteLLM,
+LibreChat, MongoDB and `uv` are no longer part of the stack.
 
 You also need a base64-encoded 32-byte encryption key. Generate one without
 printing it into shell history if you can:
@@ -33,15 +32,13 @@ openssl rand -base64 32
 | Service | Address |
 | --- | --- |
 | Postgres | `127.0.0.1:5544` |
-| LiteLLM gateway | `127.0.0.1:4100` |
 | LUCID (Desktop app / lucidd) | `127.0.0.1:11435` |
 | TownCompute service | `127.0.0.1:8090` in the dev setup; code default `127.0.0.1:8080` |
+| TownCompute over HTTPS | whatever `BIND_ADDR` says, e.g. `0.0.0.0:8443` |
 | Dashboard dev server | `127.0.0.1:5173` |
-| LibreChat | `127.0.0.1:3091` |
-| MongoDB for LibreChat | `127.0.0.1:27018` |
 
-Everything binds to localhost by default. Keep it that way unless you put a TLS
-reverse proxy in front.
+Everything binds to localhost by default. To reach members on the network, set
+`BIND_ADDR` and the TLS variables below.
 
 ## Configuration
 
@@ -53,39 +50,23 @@ never paste real values into a document, ticket or chat.
 | Variable | Required | Meaning |
 | --- | --- | --- |
 | `DATABASE_URL` | yes | Postgres connection string for the service. |
-| `LITELLM_BASE_URL` | no | Gateway address; default `http://127.0.0.1:4100`. |
-| `LITELLM_MASTER_KEY` | yes | Gateway admin key, used to create and inspect keys. |
-| `TOWNCOMPUTE_KEY_ENC_KEY` | yes | Base64 32-byte AES key for encrypting stored keys. |
-| `TOWNCOMPUTE_APP_TOKEN` | yes | Shared token the chat page presents to the key injector. |
+| `TOWNCOMPUTE_KEY_ENC_KEY` | yes | Base64 32-byte AES key for encrypting stored provider keys. |
 | `BIND_ADDR` | no | Listen address; default `127.0.0.1:8080`. |
-| `LITELLM_DEFAULT_MODEL` | no | Model name for new keys; default `lucid-phi4-mini`. |
-| `TOWNCOMPUTE_COOKIE_SECURE` | no | Set to `1` to add `Secure` to the session cookie (use behind HTTPS). |
+| `TOWNCOMPUTE_DEFAULT_MODEL` | no | Local model name; default `phi4-mini:latest`. |
+| `TOWNCOMPUTE_LUCID_URL` | no | Local engine base URL; default `http://127.0.0.1:11435/v1`. Also editable per organization in the dashboard. |
+| `TOWNCOMPUTE_COOKIE_SECURE` | no | Set to `1` to force `Secure` cookies; it is automatic when TLS is configured. |
+| `TOWNCOMPUTE_LOCAL_ONLY` | no | Set to `1` to pin local-only mode on. |
+| `TOWNCOMPUTE_DASHBOARD_DIR` | no | Serve the built dashboard from this directory. |
+| `TLS_CERT_PATH`, `TLS_KEY_PATH` | no | Serve HTTPS. Without them the service listens on plain HTTP. |
+| `TOWNCOMPUTE_NEW_STAFF_PASSWORD` | for `create-staff` | Password for the CLI helper; read from the environment. |
+| `TC_E2E_STAFF_PASSWORD` | for tests | Password for the end-to-end test staff account. |
 
 The service applies `service/migrations/` at startup.
 
-### Gateway (LiteLLM)
-
-| Variable | Meaning |
-| --- | --- |
-| `DATABASE_URL` | Postgres database LiteLLM uses for keys and spend. |
-| `LITELLM_MASTER_KEY` | Admin key. Must match the service's value. |
-| `LUCID_API_KEY` | Key LiteLLM sends to LUCID for the local model. |
-| `PG_SUPERUSER_PASSWORD`, `PG_LITELLM_PASSWORD` | Used when the dev setup creates the cluster and role. |
-
-### LibreChat
-
-| Variable | Meaning |
-| --- | --- |
-| `HOST`, `PORT` | Listen address and port. |
-| `MONGO_URI` | MongoDB connection string. |
-| `CREDS_KEY`, `CREDS_IV` | LibreChat's own encryption values. |
-| `JWT_SECRET`, `JWT_REFRESH_SECRET` | LibreChat session signing. |
-| `TOWNCOMPUTE_APP_TOKEN` | Token sent to the TownCompute injector. |
-
-In LibreChat's model configuration, set the base URL to
-`http://127.0.0.1:8090/v1` and the API key to the app token. The chat page also
-sends `X-TownCompute-User: <member email>`; the injector uses that header to pick
-the member's key.
+For a local HTTPS check, `cargo run --example r1_live -- gen-cert` writes a
+self-signed certificate for `localhost`, `halo`, `halo.local` and `127.0.0.1`
+to `C:\dev\phase-logs\r1\certs`. Point `TLS_CERT_PATH` / `TLS_KEY_PATH` at it and
+trust `cert.pem` from the client. Automatic certificates (ACME) are a later TODO.
 
 ### Command-line helpers
 
@@ -95,12 +76,6 @@ the member's key.
 | `TC_E2E_STAFF_PASSWORD` | Password for the end-to-end test staff account. |
 
 ## Setting up each part
-
-The gateway scripts and an example config live in `deploy/dev/`. Copy
-`deploy/dev/litellm.yaml.example` to `<gateway root>\litellm.yaml`. Both scripts
-take `-Root`, which defaults to the beside-the-repo copy the first developer
-setup used. Paths below are the ones that setup used; adjust them for your
-machine.
 
 ### 1. Postgres
 
@@ -122,46 +97,24 @@ shared shell.
 CREATE ROLE towncompute LOGIN PASSWORD '...' CREATEDB;
 CREATE DATABASE towncompute_dev OWNER towncompute;
 CREATE DATABASE towncompute_test OWNER towncompute;
-CREATE ROLE litellm LOGIN PASSWORD '...';
-CREATE DATABASE litellm OWNER litellm;
 ```
 
-### 2. LiteLLM 1.112.1
+### 2. Router and providers (no extra service)
 
-```sh
-uv tool install "litellm[proxy,extra-proxy]==1.112.1"
-```
+There is no gateway to install. The service forwards chats itself: LUCID first
+(`TOWNCOMPUTE_LUCID_URL`, default `http://127.0.0.1:11435/v1`), then the enabled
+providers from **Backup AI providers** in the dashboard, in priority order.
+Provider keys are entered in the dashboard and sealed with `TOWNCOMPUTE_KEY_ENC_KEY`.
+Prices and optional monthly provider budgets are set in the dashboard.
 
-LiteLLM 1.112.1 needs two Prisma steps. The start script does them for you; if
-you run LiteLLM by hand, do them once:
+### 3. Member and staff sign-in
 
-```powershell
-# generate the Prisma client against LiteLLM's schema
-cd $env:APPDATA\uv\tools\litellm\Lib\site-packages\litellm_proxy_extras
-..\..\Scripts\python.exe -m prisma generate --schema schema.prisma
-```
+Staff use the first-run setup page, then invite staff from **Staff**. Staff can
+invite a member from **People & keys**; the invite link is valid for 7 days and
+the member sets a password on it. Guests redeem a guest invite and are signed in
+with a 200-credit, 60-day window.
 
-LiteLLM imports `prisma.builder`, but prisma-client-py 0.13 renamed it to
-`_builder`. Add a one-line shim at
-`%APPDATA%\uv\tools\litellm\Lib\site-packages\prisma\builder.py`:
-
-```python
-from prisma._builder import *
-from prisma._builder import dumps
-```
-
-Run the gateway:
-
-```powershell
-$env:PYTHONIOENCODING = 'utf-8'
-litellm --config <gateway root>\litellm.yaml --host 127.0.0.1 --port 4100
-```
-
-The config defines `lucid-phi4-mini` pointed at `http://127.0.0.1:11435/v1`,
-sets `drop_params: true`, and turns on `store_model_in_db` so the dashboard can
-add and remove overflow deployments.
-
-### 3. LUCID
+### 4. LUCID
 
 Install LUCID Desktop, or build/run `lucidd` from its repo. Use port 11435 to
 avoid Ollama's default 11434. LUCID refuses to listen on anything but localhost.
@@ -170,7 +123,7 @@ The service start script runs it as:
 
 ```powershell
 lucidd.exe --mode worker --worker llama-cpp `
-  --identity-path <gateway root>\lucid\identity.key `
+  --identity-path <hub root>\lucid\identity.key `
   --llama-server-binary C:\dev\lucid-runtime\llama-server.exe `
   --model-dir C:\dev\lucid-models `
   --listen-address /ip4/127.0.0.1/tcp/4002 `
@@ -181,7 +134,7 @@ With `LUCIDD_PORT=11435`, it serves the OpenAI-compatible `/v1` API on 11435.
 LUCID also reads model files from the folders Ollama and LM Studio already use;
 a custom folder must be added to `model_dirs` in `node.toml`.
 
-### 4. TownCompute service
+### 5. TownCompute service
 
 ```sh
 cd service
@@ -193,15 +146,24 @@ points at the same place. Migrations run automatically. To create a staff
 account without the setup screen:
 
 ```sh
-TOWNCOMPUTE_NEW_STAFF_PASSWORD='...' \
-  cargo run --manifest-path service/Cargo.toml -- \
-  create-staff --email you@example.org --name "Your Name"
+TOWNCOMPUTE_NEW_STAFF_PASSWORD='...'   cargo run --manifest-path service/Cargo.toml --   create-staff --email you@example.org --name "Your Name"
 ```
 
 There is also a test-only `reset-test-db` command. It refuses any database whose
 name does not contain `test`.
 
-### 5. Dashboard
+To serve the dashboard and API over HTTPS on the network:
+
+```sh
+BIND_ADDR=0.0.0.0:8443 TLS_CERT_PATH='C:\dev\phase-logs
+1\certs\cert.pem' TLS_KEY_PATH='C:\dev\phase-logs
+1\certs\key.pem' TOWNCOMPUTE_DASHBOARD_DIR='C:\dev	owncompute\dashboard\dist'   cargo run
+```
+
+Cookies are `Secure` automatically when TLS is configured. With no TLS paths the
+service listens on plain HTTP. Automatic certificates (ACME) are not built yet.
+
+### 6. Dashboard
 
 ```sh
 cd dashboard
@@ -209,10 +171,8 @@ pnpm install
 pnpm dev
 ```
 
-Open http://127.0.0.1:5173. Vite proxies `/auth`, `/admin`, `/setup` and `/v1` to
-the service at `TC_SERVICE_URL` (default `http://127.0.0.1:8090`). The proxy
-serves the dashboard page for `GET /setup` and forwards `POST /setup` to the
-service.
+Open http://127.0.0.1:5173. Vite proxies `/auth`, `/admin`, `/setup`, `/me` and
+`/v1` to the service at `TC_SERVICE_URL` (default `http://127.0.0.1:8090`).
 
 For a production build:
 
@@ -220,12 +180,8 @@ For a production build:
 pnpm build
 ```
 
-### 6. LibreChat
-
-Install LibreChat as-is. Point its OpenAI-compatible provider at
-`http://127.0.0.1:8090/v1`, use the app token as the API key, and arrange for the
-member's email to be sent as `X-TownCompute-User`. Run MongoDB for it. The dev
-setup used port 3091 because 3090 was already taken.
+The built files can be served by the service with `TOWNCOMPUTE_DASHBOARD_DIR`
+(above), so a member opens one HTTPS address and gets the sign-in page and chat.
 
 ### 7. Start and stop the stack
 
@@ -235,53 +191,42 @@ setup used port 3091 because 3090 was already taken.
 ```
 
 The start script is idempotent: a port already listening is left alone. It
-records PIDs under `<gateway root>\run`. The stop script also stops LUCID's
-child `llama-server`, which otherwise keeps the port bound.
-
-**Redirect the start script's output to a file; do not pipe it.** LiteLLM prints
-a Unicode banner, and the script sets `PYTHONIOENCODING=utf-8` and `PYTHONUTF8=1`
-so a redirected file does not crash. Piping can lose that setup and block.
+records PIDs under `<hub root>
+un`. The stop script also stops LUCID's child
+`llama-server`, which otherwise keeps the port bound.
 
 ## How a request flows
 
-1. A member sends a chat from LibreChat to the service's `/v1/chat/completions`.
-2. The service checks `Authorization: Bearer <app token>` and reads
-   `X-TownCompute-User`.
-3. It finds that person's active key, decrypts it, and checks the allowance.
-4. If the account is over its limit and enforcement is on, it returns HTTP 402
+1. A member signs in at the dashboard and sends a chat to `/v1/chat/completions`,
+   carrying the session cookie. Tools may use a `tc_` bearer key instead.
+2. The service finds the person's account and sums this period's spend from its
+   own `usage_receipts`.
+3. If the account is over its limit and enforcement is on, it returns HTTP 402
    and forwards nothing.
-5. It adds LiteLLM's fallback list (the enabled backup providers, in order) and
-   forwards the request to LiteLLM with the member's key. In local-only mode it
-   adds no fallbacks and marks the request local-only instead (below).
-6. LiteLLM routes to `lucid-phi4-mini`; if that fails, it tries the fallbacks.
-7. The service reads the response, saves one `usage_receipts` row and streams the
-   answer back. A failed receipt write is logged and never fails the chat.
-
-The injector also handles streaming. If the caller did not ask for usage, the
-service asks LiteLLM for it, reads the token counts, then removes the usage-only
-chunk so the caller sees the stream it expected.
+4. The router sends the request to LUCID first. In local-only mode that is the
+   only provider, and the request carries `X-Lucid-Local-Only: 1`.
+5. On a connect error, a timeout or a 5xx the router tries the next enabled
+   provider, in priority order, unless local-only mode is on or the provider is
+   over its monthly budget.
+6. The service reads the answer and token usage, prices it from `prices`, saves
+   one `usage_receipts` row and streams the answer back. A failed receipt write
+   is logged and never fails the chat.
 
 ## Adding backup providers
 
 The dashboard's **Backup AI providers** screen writes to `overflow_providers`.
-Each enabled provider becomes a LiteLLM deployment named `overflow-<8 hex>`. The
-legacy co-op row kept the name `coop-overflow`.
+The router reads the list on every request; there is no deployment to register.
 
-The LiteLLM model string depends on the type:
-
-| Type | LiteLLM `model` | Other fields |
+| Type | Request URL | Other fields |
 | --- | --- | --- |
-| Inference Co-op | `openai/<model>` | `api_base` = co-op address; API key required |
-| Ollama | `ollama_chat/<model>` | `api_base` = Ollama address; key optional |
-| OpenAI-compatible | `openai/<model>` | `api_base` = server address; key optional |
-| Azure OpenAI | `azure/<deployment>` | `api_base`, `api_version`; API key required |
-
-The service creates or replaces the deployment through LiteLLM's admin API
-(`/model/new`, `/model/delete`) and adds the provider names to every active
-person key. Removing or disabling a provider removes its name from those keys.
+| Inference Co-op | `<base>/chat/completions` | API key required |
+| Ollama | `<base>/chat/completions` | key optional |
+| OpenAI-compatible | `<base>/chat/completions` | key optional |
+| Azure OpenAI | `<base>/openai/deployments/<model>/chat/completions?api-version=` | `api-key` header; key required |
 
 Fallback order is the `priority` column, 1 first. The dashboard's up and down
-arrows rewrite it.
+arrows rewrite it. Each provider may have a monthly budget in credits; at the cap
+it is skipped and a `router_events` row records the refusal.
 
 ## Local-only mode
 
@@ -292,28 +237,13 @@ makes the setting read-only; the API then rejects a request that turns it off.
 
 When it is on:
 
-- The injector adds `"extra_headers": {"x-lucid-local-only": "1"}` to every
-  forwarded chat body. LiteLLM's OpenAI provider merges per-request
-  `extra_headers` into the provider HTTP call (`litellm/main.py`:
-  `headers.update(extra_headers)`), so the header reaches LUCID without editing
-  any deployment. LUCID refuses rather than routing to a peer when no on-device
-  model is ready ("No on-device chat model is ready for a local-only request.").
-- No `fallbacks` are added, even if backup providers are enabled in the table.
-- A request whose model is not a LUCID model (`lucid-*` after the instance
-  prefix) is refused with HTTP 403 "This organization runs in local-only mode."
-- Turning the mode on removes every backup deployment the service owns from
-  LiteLLM and drops those names from person keys. The startup sync and the
-  five-minute self-check also keep them removed.
-- Usage rows record `served_by = 'lucid'` and `x_lucid_routed_via = 'local'`.
+- The router sends only to LUCID, with `X-Lucid-Local-Only: 1`.
+- No backup provider is tried, even if one is enabled in the table.
+- A request whose model belongs to a backup provider is refused with HTTP 403
+  "This organization runs in local-only mode."
+- Usage rows record `served_by = 'lucid'`.
 - The **Backup AI providers** screen shows "Off: local-only mode" and cannot
   add providers; the API refuses provider create/update too.
-
-The live proof (`service/tests/step11.rs`, `live_busy_local_only`) runs six
-parallel requests through the injector against a local LUCID while an enabled
-loopback mock backup is registered. It asserts every answer came from LUCID
-locally, no non-loopback TCP connection came from the service or LiteLLM, and
-the mock got zero requests. Evidence is written to
-`C:\dev\phase-logs\s11usy-proof.txt`.
 
 ## Allowance engine rules
 
@@ -333,16 +263,13 @@ the mock got zero requests. Evidence is written to
 - The allowance screen is read-only: it computes state from `usage_receipts` and
   never renews or persists a decision.
 
-Spend source note: the engine's live check can use LiteLLM's per-key lifetime
-spend, which is not scoped to the period. The allowance listing uses
-`usage_receipts` within the period. Do not treat the two numbers as identical
-until the live check is switched to recorded usage.
+Spend source: both the live check and the allowance listing sum the service's
+own `usage_receipts` within the current period.
 
 ## Receipts and the four headers
 
-LiteLLM passes these LUCID response headers through. The service saves them with
-each usage row. It accepts either the bare name or LiteLLM's `llm_provider-`
-prefix.
+The router reads these LUCID response headers and the service saves them with
+each usage row.
 
 | Header | Saved as | Meaning |
 | --- | --- | --- |
@@ -355,20 +282,15 @@ prefix.
 answer has no receipt to verify, so an empty value there is normal and is not an
 error.
 
-The service also records `served_by`: the backup provider's label when its base
-URL matches, otherwise `overflow` when a fallback was attempted, otherwise
-`lucid`.
+The service also records `served_by`: `lucid` for the local engine, otherwise
+the backup provider's label.
 
 ## Backups
 
-Back up both databases; the service and LiteLLM each have one.
+Back up the service database.
 
 ```sh
-# service database
 pg_dump -h 127.0.0.1 -p 5544 -U towncompute -Fc towncompute_dev > towncompute_dev.dump
-
-# LiteLLM database (keys, budgets, spend)
-pg_dump -h 127.0.0.1 -p 5544 -U litellm -Fc litellm > litellm.dump
 ```
 
 Restore into an empty database:
@@ -377,9 +299,8 @@ Restore into an empty database:
 pg_restore -h 127.0.0.1 -p 5544 -U towncompute -d towncompute_dev towncompute_dev.dump
 ```
 
-Back up `.env` files separately and securely. They contain the master key and the
-encryption key. Without `TOWNCOMPUTE_KEY_ENC_KEY`, stored person keys cannot be
-decrypted.
+Back up `.env` files separately and securely. Without `TOWNCOMPUTE_KEY_ENC_KEY`,
+stored provider keys cannot be decrypted.
 
 Test a restore into a scratch database before you rely on the backup.
 
@@ -387,10 +308,8 @@ Test a restore into a scratch database before you rely on the backup.
 
 | Part | Where |
 | --- | --- |
-| Gateway start script | `C:\dev\phase-logs\s2gw\` (`pg.log`, `lucidd.out`, `lucidd.err`, `litellm.out`, `litellm.err`) |
+| Start script | `C:\dev\phase-logs\s2gw\` (`pg.log`, `lucidd.out`, `lucidd.err`) |
 | TownCompute service | standard output; `RUST_LOG` controls the level (default `info`) |
-| LiteLLM | its own stdout/stderr, redirected by the start script |
-| LibreChat | its own process output |
 
 The service logs a failed receipt write but keeps serving the chat. Check for
 `failed to save usage receipt` when Activity looks incomplete.
@@ -402,9 +321,7 @@ The service logs a failed receipt write but keeps serving the chat. Check for
 3. Update the code and rebuild: `cargo build --release` in `service/`, and
    `pnpm install && pnpm build` in `dashboard/`.
 4. Start the service. It applies any new migrations automatically.
-5. Keep LiteLLM pinned to 1.112.1 unless you have checked the Prisma steps and
-   the response-header behaviour against the new version.
-6. Start the rest of the stack and confirm `/health` returns `{"status":"ok"}`.
+5. Confirming `/health` returns `{"status":"ok"}` on the new build.
 
 Do not edit an applied migration. Add a new one.
 
@@ -413,22 +330,20 @@ Do not edit an applied migration. Add a new one.
 ### LUCID rejects a request with an unknown field
 
 LUCID is not a drop-in replacement for every Ollama client. It rejects the
-Ollama-only fields `think`, `keep_alive` and `num_ctx`. LiteLLM's `drop_params`
-and the model's `additional_drop_params` cover the standard OpenAI fields, but a
-client that sends Ollama-only fields by design still fails.
+Ollama-only fields `think`, `keep_alive` and `num_ctx`. The router forwards only
+the fields on each provider kind's allowlist, so a client that sends Ollama-only
+fields by design still fails against LUCID.
 
 Concrete case: CivicCast Brief sends `keep_alive` and `think` and is **not
 usable** against LUCID today. Its long JSON answer also exceeds LUCID's
 8,192-token context. Do not promise this integration until LUCID accepts those
 fields or the client stops sending them.
 
-### The gateway start script hangs or crashes on startup
+### The service cannot reach LUCID
 
-Redirect its output to a file. Do not pipe it. The script sets UTF-8 so LiteLLM's
-banner does not crash a redirected stream.
-
-If LiteLLM fails on import, redo the Prisma generate step and confirm the
-`prisma/builder.py` shim exists.
+Chats return HTTP 503. Check the LUCID process and `TOWNCOMPUTE_LUCID_URL` (or
+the `lucid_base_url` organization setting). The detail is in the service log;
+the caller only sees a friendly message.
 
 ### Vite refuses to start a second dev server
 
@@ -452,11 +367,11 @@ The account is over its allowance and grace period in enforce mode. Add credit o
 the Monthly allowance screen, or switch the organization to report-only while
 you investigate.
 
-### A member gets "user has no key"
+### A member cannot chat
 
-The person has no active key, or the `X-TownCompute-User` email does not match a
-person. Check People & keys, and check the chat page is sending the member's
-email.
+The member is not signed in, or the account has no `tc_` key for a tool. Check
+that the session cookie is present and that People & keys shows the person and
+their account.
 
 ### Chats work locally but no receipts show a verified value
 
@@ -479,20 +394,23 @@ The code default is `127.0.0.1:8080`; the dashboard dev proxy expects 8090. Set
   password.
 - **Session tokens** are 32 random bytes. Only their SHA-256 hash is stored. The
   cookie is `tc_session`, `HttpOnly`, `SameSite=Strict`, `Path=/`, valid for 8
-  hours. Set `TOWNCOMPUTE_COOKIE_SECURE=1` behind HTTPS.
-- **Person keys and provider keys** are encrypted with AES-256-GCM and a 12-byte
-  nonce. The key is a base64 32-byte value in `TOWNCOMPUTE_KEY_ENC_KEY`. Provider
-  rows keep only the last four characters in clear text.
+  hours. It is `Secure` automatically when TLS is configured.
+- **Per-person chat keys** are `tc_` + 32 random bytes; only the SHA-256 hash is
+  stored. **Provider keys** are encrypted with AES-256-GCM and a 12-byte nonce
+  using `TOWNCOMPUTE_KEY_ENC_KEY`; provider rows keep only the last four
+  characters in clear text.
 - **Invite and guest tokens** are 32 random bytes; only their SHA-256 hash is
   stored. Staff invites last 7 days and work once.
 - **No route returns key material.** The dashboard shows whether a key exists and
   its last four characters, never the key.
-- **The injector requires** a Bearer app token and a known `X-TownCompute-User`
-  email. Missing or unknown users are refused.
-- **Everything binds to localhost.** LUCID refuses non-local addresses. Do not
-  expose the service, gateway, database or dashboard directly to a network.
-- **Only staff can sign in.** A non-staff account gets the same 401 as a wrong
-  password.
+- **The chat path accepts** a signed-in session cookie (staff, member or guest)
+  or a `tc_` bearer key. The old shared app token and `X-TownCompute-User` header
+  are gone. Missing or unknown callers get 401.
+- **Staff, members and guests can sign in.** `/admin` routes require a staff
+  session; member and guest sessions get 401 there.
+- **Network exposure** is controlled by `BIND_ADDR` plus TLS. Cookies are
+  `Secure` when TLS is on, and cookie-authenticated POSTs with an `Origin` must
+  match the request's `Host`.
 
 ## Licensing
 

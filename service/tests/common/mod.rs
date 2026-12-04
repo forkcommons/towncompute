@@ -1,0 +1,356 @@
+//! Shared test helpers: a clean Postgres database, a service instance and a
+//! fake OpenAI-compatible provider used in place of a real gateway.
+#![allow(dead_code)]
+
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::{HeaderMap, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use sqlx::postgres::PgPoolOptions;
+use sqlx::{Connection, PgConnection, PgPool};
+use towncompute_service::crypto::Crypto;
+use towncompute_service::{build_app, AppState};
+
+/// Long-lived runtime shared by all tests in one binary.
+pub fn runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime")
+    })
+}
+
+pub fn env_var(name: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| panic!("missing env var {name} (load .env first)"))
+}
+
+pub fn with_database(url: &str, database: &str) -> String {
+    let base = url.rsplit_once('/').expect("URL has a /database").0;
+    format!("{base}/{database}")
+}
+
+/// Create a fresh, uniquely named test database, run migrations, and return a
+/// pool plus its URL. A unique name per call means test binaries and repeated
+/// calls never race on a shared database.
+pub async fn fresh_database(test_url: &str) -> (PgPool, String) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let name = format!(
+        "towncompute_test_{}_{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    );
+    let admin_url = with_database(test_url, "postgres");
+    let mut admin = PgConnection::connect(&admin_url)
+        .await
+        .expect("connect to postgres database");
+    sqlx::query(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
+        .execute(&mut admin)
+        .await
+        .expect("drop test database");
+    sqlx::query(&format!("CREATE DATABASE {name}"))
+        .execute(&mut admin)
+        .await
+        .expect("create test database");
+    drop(admin);
+
+    let url = with_database(test_url, &name);
+    let pool = PgPoolOptions::new()
+        .max_connections(5)
+        .connect(&url)
+        .await
+        .expect("connect to test database");
+    sqlx::migrate!("./migrations")
+        .run(&pool)
+        .await
+        .expect("migrations run");
+    (pool, url)
+}
+
+pub fn crypto() -> Crypto {
+    Crypto::from_base64(&env_var("TOWNCOMPUTE_KEY_ENC_KEY")).expect("valid enc key")
+}
+
+/// An `AppState` pointed at `lucid_url` for the local provider.
+pub fn state(pool: &PgPool, lucid_url: &str) -> AppState {
+    AppState {
+        pool: pool.clone(),
+        crypto: crypto(),
+        default_model: "phi4-mini:latest".into(),
+        cookie_secure: false,
+        http: reqwest::Client::new(),
+        lucid_base_url: lucid_url.to_string(),
+        local_only_forced: false,
+        dashboard_dir: None,
+    }
+}
+
+/// Serve the app on an ephemeral loopback port. Call from a long-lived runtime.
+pub async fn serve(state: AppState) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("local addr");
+    tokio::spawn(async move {
+        axum::serve(listener, build_app(state))
+            .await
+            .expect("serve");
+    });
+    addr
+}
+
+#[derive(Clone)]
+pub enum Reply {
+    /// JSON body with optional extra response headers.
+    Json {
+        status: u16,
+        body: Value,
+        headers: Vec<(String, String)>,
+    },
+    /// Raw body (e.g. an SSE stream) with a content type.
+    Raw {
+        status: u16,
+        content_type: String,
+        body: String,
+        headers: Vec<(String, String)>,
+    },
+    /// Only a status code.
+    Status(u16),
+}
+
+impl Reply {
+    pub fn chat_reply(text: &str) -> Self {
+        Reply::Json {
+            status: 200,
+            body: json!({
+                "id": "chatcmpl-fake",
+                "object": "chat.completion",
+                "model": "phi4-mini:latest",
+                "choices": [{
+                    "index": 0,
+                    "message": { "role": "assistant", "content": text },
+                    "finish_reason": "stop"
+                }],
+                "usage": { "prompt_tokens": 10, "completion_tokens": 5 }
+            }),
+            headers: vec![
+                ("x-lucid-routed-via".into(), "local".into()),
+                ("x-lucid-trust-label".into(), "verified-local".into()),
+                ("x-lucid-receipt-verified".into(), "true".into()),
+                ("x-phase-receipt".into(), "receipt-abc".into()),
+            ],
+        }
+    }
+
+    pub fn chat_stream(chunks: &[&str]) -> Self {
+        let mut body = String::new();
+        for chunk in chunks {
+            body.push_str("data: ");
+            body.push_str(
+                &json!({
+                    "id": "chatcmpl-fake",
+                    "model": "phi4-mini:latest",
+                    "choices": [{ "index": 0, "delta": { "content": chunk } }]
+                })
+                .to_string(),
+            );
+            body.push_str("\n\n");
+        }
+        body.push_str(&format!(
+            "data: {}\n\n",
+            json!({
+                "id": "chatcmpl-fake",
+                "model": "phi4-mini:latest",
+                "choices": [],
+                "usage": { "prompt_tokens": 7, "completion_tokens": 3 }
+            })
+        ));
+        body.push_str("data: [DONE]\n\n");
+        Reply::Raw {
+            status: 200,
+            content_type: "text/event-stream".into(),
+            body,
+            headers: vec![("x-lucid-routed-via".into(), "local".into())],
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Recorded {
+    pub path: String,
+    pub headers: HeaderMap,
+    pub body: Value,
+}
+
+#[derive(Clone)]
+struct FakeState {
+    reply: Arc<Mutex<Reply>>,
+    requests: Arc<Mutex<Vec<Recorded>>>,
+    hits: Arc<AtomicUsize>,
+}
+
+/// A small OpenAI-compatible server. Every chat request is recorded; the reply
+/// can be changed between requests with [`FakeProvider::set_reply`].
+#[derive(Clone)]
+pub struct FakeProvider {
+    pub addr: SocketAddr,
+    state: FakeState,
+}
+
+impl FakeProvider {
+    pub fn url(&self) -> String {
+        format!("http://{}/v1", self.addr)
+    }
+
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    pub fn set_reply(&self, reply: Reply) {
+        *self.state.reply.lock().unwrap() = reply;
+    }
+
+    pub fn requests(&self) -> Vec<Recorded> {
+        self.state.requests.lock().unwrap().clone()
+    }
+
+    pub fn last(&self) -> Option<Recorded> {
+        self.state.requests.lock().unwrap().last().cloned()
+    }
+
+    pub fn chat_count(&self) -> usize {
+        self.state
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|record| record.path.ends_with("/chat/completions"))
+            .count()
+    }
+
+    pub fn hit_count(&self) -> usize {
+        self.state.hits.load(Ordering::SeqCst)
+    }
+
+    pub fn clear(&self) {
+        self.state.requests.lock().unwrap().clear();
+    }
+}
+
+async fn chat_handler(State(state): State<FakeState>, headers: HeaderMap, body: Bytes) -> Response {
+    state.hits.fetch_add(1, Ordering::SeqCst);
+    let path = "/chat/completions".to_string();
+    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    state.requests.lock().unwrap().push(Recorded {
+        path,
+        headers,
+        body,
+    });
+    let reply = state.reply.lock().unwrap().clone();
+    match reply {
+        Reply::Json {
+            status,
+            mut body,
+            headers,
+        } => {
+            // A unique response id per request, so receipt rows never collide.
+            if body.get("id").is_some() {
+                body["id"] = Value::String(format!("chatcmpl-{}", uuid::Uuid::new_v4()));
+            }
+            let mut response = (
+                StatusCode::from_u16(status).unwrap_or(StatusCode::OK),
+                Json(body),
+            )
+                .into_response();
+            for (name, value) in headers {
+                if let (Ok(name), Ok(value)) = (
+                    name.parse::<axum::http::HeaderName>(),
+                    value.parse::<axum::http::HeaderValue>(),
+                ) {
+                    response.headers_mut().insert(name, value);
+                }
+            }
+            response
+        }
+        Reply::Raw {
+            status,
+            content_type,
+            body,
+            headers,
+        } => {
+            let mut response = Response::builder()
+                .status(StatusCode::from_u16(status).unwrap_or(StatusCode::OK))
+                .header(axum::http::header::CONTENT_TYPE, content_type)
+                .body(axum::body::Body::from(body))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+            for (name, value) in headers {
+                if let (Ok(name), Ok(value)) = (
+                    name.parse::<axum::http::HeaderName>(),
+                    value.parse::<axum::http::HeaderValue>(),
+                ) {
+                    response.headers_mut().insert(name, value);
+                }
+            }
+            response
+        }
+        Reply::Status(status) => StatusCode::from_u16(status)
+            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+            .into_response(),
+    }
+}
+
+async fn models_handler() -> Json<Value> {
+    Json(json!({
+        "object": "list",
+        "data": [{ "id": "phi4-mini:latest", "object": "model", "owned_by": "fake" }]
+    }))
+}
+
+/// Any GET returns a model list; any other method is treated as a chat call.
+async fn dispatch(
+    State(state): State<FakeState>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if method == Method::GET {
+        models_handler().await.into_response()
+    } else {
+        chat_handler(State(state), headers, body).await
+    }
+}
+
+/// Start a fake provider on an ephemeral port. Call from a long-lived runtime.
+pub async fn fake_provider(reply: Reply) -> FakeProvider {
+    let state = FakeState {
+        reply: Arc::new(Mutex::new(reply)),
+        requests: Arc::new(Mutex::new(Vec::new())),
+        hits: Arc::new(AtomicUsize::new(0)),
+    };
+    let app = Router::new().fallback(dispatch).with_state(state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind fake provider");
+    let addr = listener.local_addr().expect("fake addr");
+    tokio::spawn(async move {
+        axum::serve(listener, app)
+            .await
+            .expect("fake provider serve");
+    });
+    FakeProvider { addr, state }
+}
+
+/// A base URL on a closed port, to force a connect error.
+pub fn closed_provider_url() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind closed");
+    let port = listener.local_addr().expect("closed addr").port();
+    drop(listener);
+    format!("http://127.0.0.1:{port}/v1")
+}

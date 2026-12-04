@@ -1,3 +1,6 @@
+use std::net::SocketAddr;
+
+use axum_server::tls_rustls::RustlsConfig;
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 use towncompute_service::{build_app, Config};
@@ -32,39 +35,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let state = towncompute_service::AppState {
         pool,
-        litellm: towncompute_service::litellm::LitellmClient::new(
-            &config.litellm_base_url,
-            &config.litellm_master_key,
-        ),
         crypto,
         default_model: config.default_model.clone(),
         cookie_secure: config.cookie_secure,
-        http: reqwest::Client::new(),
-        litellm_base_url: config.litellm_base_url.clone(),
-        app_token: config.app_token.clone(),
-        litellm_prefix: config.litellm_prefix.clone(),
+        http: reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(120))
+            .build()?,
+        lucid_base_url: config.lucid_base_url.clone(),
         local_only_forced: config.local_only_forced,
+        dashboard_dir: config.dashboard_dir.clone(),
     };
-
-    // Local-only mode removes the backup deployments this instance owns.
-    if towncompute_service::local_only::enabled(&state).await {
-        if let Err(error) = towncompute_service::local_only::enforce(&state).await {
-            tracing::warn!(%error, "local-only startup sync failed");
-        }
-    }
-
-    // Self-check: re-create enabled provider deployments that went missing, at
-    // startup and every five minutes. The gateway may start after the service,
-    // so a failure is logged and retried rather than fatal.
-    let sync_state = state.clone();
-    tokio::spawn(async move {
-        loop {
-            if let Err(error) = towncompute_service::overflow::ensure_models(&sync_state).await {
-                tracing::warn!(%error, "gateway model self-check failed");
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
-        }
-    });
 
     // Daily metrics and guest expiry at 00:05 local, checked every five minutes.
     let scheduler_state = state.clone();
@@ -72,9 +52,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         towncompute_service::metrics::run_scheduler(scheduler_state).await;
     });
 
-    let listener = TcpListener::bind(&config.bind_addr).await?;
-    tracing::info!(addr = %config.bind_addr, "towncompute-service listening");
-    axum::serve(listener, build_app(state)).await?;
+    let app = build_app(state);
+    let addr: SocketAddr = config.bind_addr.parse()?;
+    match (config.tls_cert_path.clone(), config.tls_key_path.clone()) {
+        (Some(cert), Some(key)) => {
+            towncompute_service::install_crypto_provider();
+            let tls = RustlsConfig::from_pem_file(cert, key).await?;
+            tracing::info!(%addr, "towncompute-service listening with TLS");
+            axum_server::bind_rustls(addr, tls)
+                .serve(app.into_make_service())
+                .await?;
+        }
+        _ => {
+            let listener = TcpListener::bind(addr).await?;
+            tracing::info!(%addr, "towncompute-service listening");
+            axum::serve(listener, app).await?;
+        }
+    }
     Ok(())
 }
 
@@ -101,9 +95,10 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
     sqlx::query(
-        "TRUNCATE staff_invites, sessions, staff_credentials, encrypted_keys, accounts, \
-         guest_ledger, guests, tool_api_keys, usage_receipts, allowance_log, credit_ledger, \
-         allowance_decisions, overflow_providers, daily_metrics, people \
+        "TRUNCATE staff_invites, member_invites, member_credentials, sessions, \
+         staff_credentials, encrypted_keys, accounts, guest_ledger, guests, tool_api_keys, \
+         usage_receipts, allowance_log, credit_ledger, allowance_decisions, \
+         overflow_providers, router_events, daily_metrics, people \
          RESTART IDENTITY CASCADE",
     )
     .execute(&pool)

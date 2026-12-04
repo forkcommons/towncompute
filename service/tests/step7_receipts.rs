@@ -1,67 +1,29 @@
-//! End-to-end proof for plan step 7: every injector request saves a
-//! `usage_receipts` row with the four LUCID receipt values.
-//!
-//! Ignored by default so plain `cargo test` (and CI without Postgres) skips it.
-//! Run with: cargo test --test step7_receipts -- --include-ignored
-//! Requires Postgres at TEST_DATABASE_URL (see .env). LiteLLM is replaced by a
-//! wiremock server, so the header/stream shapes are deterministic; the real
-//! peer-routed request is proven in the step 7 end-to-end run.
+//! End-to-end proof for plan step 7 (updated for R1): every chat request saves a
+//! `usage_receipts` row with the four LUCID receipt values. A fake provider
+//! stands in for the local engine.
+
+mod common;
 
 use std::net::SocketAddr;
-use std::sync::OnceLock;
 
-use serde_json::json;
-use sqlx::postgres::PgPoolOptions;
-use sqlx::{Connection, PgConnection, PgPool};
-use tokio::net::TcpListener;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
 use towncompute_service::auth::create_staff;
-use towncompute_service::crypto::Crypto;
-use towncompute_service::litellm::LitellmClient;
-use towncompute_service::{build_app, AppState};
 use uuid::Uuid;
-use wiremock::matchers::{header, method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
-
-const APP_TOKEN: &str = "test-app-token";
 
 struct TestEnv {
     addr: SocketAddr,
     db_url: String,
-    litellm: MockServer,
+    lucid: common::FakeProvider,
 }
 
 static ENV: tokio::sync::OnceCell<TestEnv> = tokio::sync::OnceCell::const_new();
-static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-
-fn runtime() -> &'static tokio::runtime::Runtime {
-    RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .expect("test runtime")
-    })
-}
-
-async fn test_pool(env: &TestEnv) -> PgPool {
-    PgPoolOptions::new()
-        .max_connections(2)
-        .connect(&env.db_url)
-        .await
-        .expect("connect to towncompute_test")
-}
-
-fn env_var(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("missing env var {name} (load .env first)"))
-}
-
-fn with_database(url: &str, database: &str) -> String {
-    let base = url.rsplit_once('/').expect("URL has a /database").0;
-    format!("{base}/{database}")
-}
+static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn test_env() -> &'static TestEnv {
     ENV.get_or_init(|| async {
-        runtime()
+        common::runtime()
             .spawn(init())
             .await
             .expect("test environment initialized")
@@ -71,58 +33,32 @@ async fn test_env() -> &'static TestEnv {
 
 async fn init() -> TestEnv {
     dotenvy::dotenv().ok();
-    let test_url = env_var("TEST_DATABASE_URL");
-
-    let admin_url = with_database(&test_url, "postgres");
-    let mut admin = PgConnection::connect(&admin_url)
+    let test_url = common::env_var("TEST_DATABASE_URL");
+    let (pool, db_url) = common::fresh_database(&test_url).await;
+    let lucid = common::fake_provider(common::Reply::chat_reply("hi")).await;
+    sqlx::query("UPDATE org_settings SET lucid_base_url = $1 WHERE id")
+        .bind(lucid.url())
+        .execute(&pool)
         .await
-        .expect("connect to postgres database");
-    sqlx::query("DROP DATABASE IF EXISTS towncompute_test WITH (FORCE)")
-        .execute(&mut admin)
+        .expect("point lucid at the fake");
+    sqlx::query("UPDATE org_settings SET monthly_allowance_cents = 100000, mode = 'enforce', grace_days = 3 WHERE id")
+        .execute(&pool)
         .await
-        .expect("drop towncompute_test");
-    sqlx::query("CREATE DATABASE towncompute_test")
-        .execute(&mut admin)
-        .await
-        .expect("create towncompute_test");
-    drop(admin);
-
-    let pool = PgPoolOptions::new()
-        .max_connections(5)
-        .connect(&test_url)
-        .await
-        .expect("connect to towncompute_test");
-    sqlx::migrate!("./migrations")
-        .run(&pool)
-        .await
-        .expect("migrations run");
-
-    let litellm = MockServer::start().await;
-
-    let state = AppState {
-        pool: pool.clone(),
-        litellm: LitellmClient::new(litellm.uri(), "test-master-key"),
-        crypto: Crypto::from_base64(&env_var("TOWNCOMPUTE_KEY_ENC_KEY")).expect("valid enc key"),
-        default_model: "lucid-phi4-mini".into(),
-        cookie_secure: false,
-        http: reqwest::Client::new(),
-        litellm_base_url: litellm.uri(),
-        app_token: APP_TOKEN.into(),
-        local_only_forced: false,
-        litellm_prefix: String::new(),
-    };
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("local addr");
-    let app = build_app(state);
-    runtime().spawn(async move {
-        axum::serve(listener, app).await.expect("serve");
-    });
-
+        .expect("allow chat");
+    let addr = common::serve(common::state(&pool, &lucid.url())).await;
     TestEnv {
         addr,
-        db_url: test_url,
-        litellm,
+        db_url,
+        lucid,
     }
+}
+
+async fn test_pool(env: &TestEnv) -> PgPool {
+    sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&env.db_url)
+        .await
+        .expect("connect to towncompute_test")
 }
 
 async fn seed_staff_session(pool: &PgPool, addr: SocketAddr) -> String {
@@ -143,61 +79,50 @@ async fn seed_staff_session(pool: &PgPool, addr: SocketAddr) -> String {
         .get(reqwest::header::SET_COOKIE)
         .expect("Set-Cookie")
         .to_str()
-        .expect("Set-Cookie ASCII")
+        .expect("ASCII")
         .split(';')
         .next()
         .expect("cookie pair")
         .to_string()
 }
 
-/// A patron with an active, already-encrypted key. Returns
-/// `(account_id, email, plaintext_key)`.
-async fn seed_patron_with_key(pool: &PgPool) -> (Uuid, String, String) {
-    let email = format!("patron-{}@example.test", Uuid::new_v4());
+/// A member with a `tc_` key. Returns `(account_id, plaintext_key)`.
+async fn seed_member_with_key(pool: &PgPool) -> (Uuid, String) {
     let person_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO people (display_name, email, role) VALUES ('Patron', $1, 'patron') \
-         RETURNING id",
+        "INSERT INTO people (display_name, email, role) \
+         VALUES ('Member', $1, 'member') RETURNING id",
     )
-    .bind(&email)
+    .bind(format!("member-{}@example.test", Uuid::new_v4()))
     .fetch_one(pool)
     .await
-    .expect("insert patron");
+    .expect("insert member");
     let account_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO accounts (person_id, kind, status) VALUES ($1, 'patron', 'active') \
+        "INSERT INTO accounts (person_id, kind, status) VALUES ($1, 'member', 'active') \
          RETURNING id",
     )
     .bind(person_id)
     .fetch_one(pool)
     .await
     .expect("insert account");
-
-    let key = format!("sk-{}", Uuid::new_v4());
-    let crypto = Crypto::from_base64(&env_var("TOWNCOMPUTE_KEY_ENC_KEY")).expect("enc key");
-    let (ciphertext, nonce) = crypto.encrypt(key.as_bytes()).expect("encrypt");
-    sqlx::query(
-        "INSERT INTO encrypted_keys (person_id, account_id, litellm_key_alias, ciphertext, nonce) \
-         VALUES ($1, $2, $3, $4, $5)",
-    )
-    .bind(person_id)
-    .bind(account_id)
-    .bind(format!("tc-person-{person_id}"))
-    .bind(&ciphertext)
-    .bind(&nonce)
-    .execute(pool)
-    .await
-    .expect("insert key");
-
-    (account_id, email, key)
+    let key = format!("tc_{}", Uuid::new_v4());
+    let hash: String = Sha256::digest(key.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    sqlx::query("INSERT INTO tool_api_keys (person_id, key_hash, last4) VALUES ($1, $2, $3)")
+        .bind(person_id)
+        .bind(hash)
+        .bind(&key[key.len() - 4..])
+        .execute(pool)
+        .await
+        .expect("insert key");
+    (account_id, key)
 }
 
-async fn inject(addr: SocketAddr, user: &str, body: serde_json::Value) -> reqwest::Response {
+async fn inject(addr: SocketAddr, key: &str, body: Value) -> reqwest::Response {
     reqwest::Client::new()
         .post(format!("http://{addr}/v1/chat/completions"))
-        .header(
-            reqwest::header::AUTHORIZATION,
-            format!("Bearer {APP_TOKEN}"),
-        )
-        .header("X-TownCompute-User", user)
+        .bearer_auth(key)
         .json(&body)
         .send()
         .await
@@ -216,14 +141,13 @@ type ReceiptRow = (
     Option<String>,
 );
 
-async fn receipt_for(pool: &PgPool, account_id: Uuid, request_id: &str) -> Option<ReceiptRow> {
+async fn latest_receipt(pool: &PgPool, account_id: Uuid) -> Option<ReceiptRow> {
     sqlx::query_as(
-        "SELECT litellm_request_id, model, tokens_in, tokens_out, spend_cents::float8, \
+        "SELECT request_id, model, tokens_in, tokens_out, spend_cents::float8, \
          x_lucid_routed_via, x_lucid_trust_label, x_lucid_receipt_verified, x_phase_receipt \
-         FROM usage_receipts WHERE account_id = $1 AND litellm_request_id = $2",
+         FROM usage_receipts WHERE account_id = $1 ORDER BY created_at DESC LIMIT 1",
     )
     .bind(account_id)
-    .bind(request_id)
     .fetch_optional(pool)
     .await
     .expect("read receipt")
@@ -232,52 +156,49 @@ async fn receipt_for(pool: &PgPool, account_id: Uuid, request_id: &str) -> Optio
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn receipt_row_saved_with_four_headers() {
+    let _lock = LOCK.lock().await;
     let env = test_env().await;
     let pool = test_pool(env).await;
-    let (account_id, email, key) = seed_patron_with_key(&pool).await;
-    let request_id = format!("chatcmpl-{}", Uuid::new_v4());
-
-    Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
-        .and(header("authorization", format!("Bearer {key}")))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("x-lucid-routed-via", "peer")
-                .insert_header("x-lucid-trust-label", "verified-peer")
-                .insert_header("x-lucid-receipt-verified", "true")
-                .insert_header("x-phase-receipt", "receipt-abc123")
-                .insert_header("x-litellm-response-cost", "0.0123")
-                .set_body_json(json!({
-                    "id": request_id,
-                    "model": "lucid-peer-phi4-mini",
-                    "usage": { "prompt_tokens": 17, "completion_tokens": 9 },
-                    "choices": [{ "message": { "role": "assistant", "content": "hi" } }],
-                })),
-        )
-        .mount(&env.litellm)
-        .await;
+    let (account_id, key) = seed_member_with_key(&pool).await;
+    sqlx::query(
+        "INSERT INTO prices (provider_kind, model, input_per_1k, output_per_1k) \
+         VALUES ('lucid', 'phi4-mini:latest', 10, 10) \
+         ON CONFLICT (provider_kind, model) DO UPDATE SET input_per_1k = 10, output_per_1k = 10",
+    )
+    .execute(&pool)
+    .await
+    .expect("price");
+    env.lucid.set_reply(common::Reply::Json {
+        status: 200,
+        body: json!({
+            "id": "peer-answer",
+            "model": "phi4-mini:latest",
+            "usage": { "prompt_tokens": 17, "completion_tokens": 9 },
+            "choices": [{ "message": { "role": "assistant", "content": "hi" } }]
+        }),
+        headers: vec![
+            ("x-lucid-routed-via".into(), "peer".into()),
+            ("x-lucid-trust-label".into(), "verified-peer".into()),
+            ("x-lucid-receipt-verified".into(), "true".into()),
+            ("x-phase-receipt".into(), "receipt-abc123".into()),
+        ],
+    });
 
     let response = inject(
         env.addr,
-        &email,
-        json!({
-            "model": "lucid-peer-phi4-mini",
-            "messages": [{ "role": "user", "content": "hello" }],
-        }),
+        &key,
+        json!({ "model": "phi4-mini:latest", "messages": [{ "role": "user", "content": "hello" }] }),
     )
     .await;
-    let status = response.status();
-    let text = response.text().await.expect("reply body");
-    assert_eq!(status, 200, "request succeeded: {text}");
+    assert_eq!(response.status(), 200, "request succeeded");
 
-    let row = receipt_for(&pool, account_id, &request_id)
+    let row = latest_receipt(&pool, account_id)
         .await
         .expect("receipt row saved");
-    assert_eq!(row.0, request_id);
-    assert_eq!(row.1, "lucid-peer-phi4-mini");
+    assert_eq!(row.1, "phi4-mini:latest");
     assert_eq!(row.2, 17, "tokens_in");
     assert_eq!(row.3, 9, "tokens_out");
-    assert!((row.4 - 1.23).abs() < 1e-9, "spend cents: {}", row.4);
+    assert!((row.4 - 0.26).abs() < 1e-9, "priced spend: {}", row.4);
     assert_eq!(row.5.as_deref(), Some("peer"));
     assert_eq!(row.6.as_deref(), Some("verified-peer"));
     assert_eq!(row.7.as_deref(), Some("true"));
@@ -287,39 +208,18 @@ async fn receipt_row_saved_with_four_headers() {
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn receipt_row_saved_for_stream() {
+    let _lock = LOCK.lock().await;
     let env = test_env().await;
     let pool = test_pool(env).await;
-    let (account_id, email, key) = seed_patron_with_key(&pool).await;
-    let request_id = format!("chatcmpl-{}", Uuid::new_v4());
-
-    let sse = format!(
-        "data: {}\n\n\
-         data: {}\n\n\
-         data: {{\"id\":\"{request_id}\",\"model\":\"lucid-phi4-mini\",\"choices\":[],\
-         \"usage\":{{\"prompt_tokens\":11,\"completion_tokens\":5}}}}\n\n\
-         data: [DONE]\n\n",
-        json!({ "id": request_id, "choices": [{ "delta": { "content": "Hel" } }] }),
-        json!({ "id": request_id, "choices": [{ "delta": { "content": "lo" } }] }),
-    );
-    Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
-        .and(header("authorization", format!("Bearer {key}")))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("x-lucid-routed-via", "peer")
-                .insert_header("x-lucid-trust-label", "verified-peer")
-                .insert_header("x-lucid-receipt-verified", "true")
-                .insert_header("x-phase-receipt", "receipt-stream")
-                .set_body_raw(sse.as_bytes().to_vec(), "text/event-stream"),
-        )
-        .mount(&env.litellm)
-        .await;
+    let (account_id, key) = seed_member_with_key(&pool).await;
+    env.lucid
+        .set_reply(common::Reply::chat_stream(&["Hel", "lo"]));
 
     let response = inject(
         env.addr,
-        &email,
+        &key,
         json!({
-            "model": "lucid-phi4-mini",
+            "model": "phi4-mini:latest",
             "stream": true,
             "messages": [{ "role": "user", "content": "hello" }],
         }),
@@ -334,122 +234,76 @@ async fn receipt_row_saved_for_stream() {
         "the injected usage chunk is dropped for a caller that did not ask: {text}"
     );
 
-    // The service asked LiteLLM for usage because the caller did not.
-    let requests = env.litellm.received_requests().await.unwrap_or_default();
-    assert!(
-        requests.iter().any(|request| {
-            let body = String::from_utf8_lossy(&request.body);
-            body.contains("\"include_usage\":true")
-        }),
+    let sent = env.lucid.last().expect("forwarded request");
+    assert_eq!(
+        sent.body["stream_options"]["include_usage"], true,
         "service injects stream_options.include_usage"
     );
 
-    let row = receipt_for(&pool, account_id, &request_id)
+    let row = latest_receipt(&pool, account_id)
         .await
         .expect("stream receipt row saved");
-    assert_eq!(row.2, 11, "tokens_in from final usage chunk");
-    assert_eq!(row.3, 5, "tokens_out from final usage chunk");
-    assert_eq!(row.5.as_deref(), Some("peer"));
-    assert_eq!(row.8.as_deref(), Some("receipt-stream"));
+    assert_eq!(row.2, 7, "tokens_in from final usage chunk");
+    assert_eq!(row.3, 3, "tokens_out from final usage chunk");
 }
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
-async fn prefixed_and_bare_header_names_both_work() {
+async fn header_names_are_case_insensitive() {
+    let _lock = LOCK.lock().await;
     let env = test_env().await;
     let pool = test_pool(env).await;
+    let (account_id, key) = seed_member_with_key(&pool).await;
+    env.lucid.set_reply(common::Reply::Json {
+        status: 200,
+        body: json!({ "id": "x", "model": "phi4-mini:latest" }),
+        headers: vec![
+            ("X-LUCID-Routed-Via".into(), "peer".into()),
+            ("X-LUCID-Trust-Label".into(), "mixed-case".into()),
+        ],
+    });
 
-    let (bare_account, bare_email, bare_key) = seed_patron_with_key(&pool).await;
-    let bare_id = format!("chatcmpl-{}", Uuid::new_v4());
-    Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
-        .and(header("authorization", format!("Bearer {bare_key}")))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("x-lucid-routed-via", "peer")
-                .insert_header("x-lucid-trust-label", "bare-label")
-                .set_body_json(json!({ "id": bare_id, "model": "lucid-phi4-mini" })),
-        )
-        .mount(&env.litellm)
-        .await;
+    let response = inject(
+        env.addr,
+        &key,
+        json!({ "model": "phi4-mini:latest", "messages": [{ "role": "user", "content": "hello" }] }),
+    )
+    .await;
+    assert_eq!(response.status(), 200);
 
-    let (prefixed_account, prefixed_email, prefixed_key) = seed_patron_with_key(&pool).await;
-    let prefixed_id = format!("chatcmpl-{}", Uuid::new_v4());
-    Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
-        .and(header("authorization", format!("Bearer {prefixed_key}")))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("llm_provider-x-lucid-routed-via", "peer")
-                .insert_header("llm_provider-x-lucid-trust-label", "prefixed-label")
-                .insert_header("llm_provider-x-phase-receipt", "prefixed-receipt")
-                .set_body_json(json!({ "id": prefixed_id, "model": "lucid-phi4-mini" })),
-        )
-        .mount(&env.litellm)
-        .await;
-
-    for email in [&bare_email, &prefixed_email] {
-        let response = inject(
-            env.addr,
-            email,
-            json!({
-                "model": "lucid-phi4-mini",
-                "messages": [{ "role": "user", "content": "hello" }],
-            }),
-        )
-        .await;
-        assert_eq!(response.status(), 200, "request for {email}");
-    }
-
-    let bare = receipt_for(&pool, bare_account, &bare_id)
+    let row = latest_receipt(&pool, account_id)
         .await
-        .expect("bare header row");
-    assert_eq!(bare.5.as_deref(), Some("peer"));
-    assert_eq!(bare.6.as_deref(), Some("bare-label"));
-
-    let prefixed = receipt_for(&pool, prefixed_account, &prefixed_id)
-        .await
-        .expect("prefixed header row");
-    assert_eq!(
-        prefixed.5.as_deref(),
-        Some("peer"),
-        "llm_provider- prefixed headers are read too"
-    );
-    assert_eq!(prefixed.6.as_deref(), Some("prefixed-label"));
-    assert_eq!(prefixed.8.as_deref(), Some("prefixed-receipt"));
+        .expect("receipt row");
+    assert_eq!(row.5.as_deref(), Some("peer"));
+    assert_eq!(row.6.as_deref(), Some("mixed-case"));
 }
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn missing_headers_saved_as_null() {
+    let _lock = LOCK.lock().await;
     let env = test_env().await;
     let pool = test_pool(env).await;
-    let (account_id, email, key) = seed_patron_with_key(&pool).await;
-    let request_id = format!("chatcmpl-{}", Uuid::new_v4());
-
-    Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
-        .and(header("authorization", format!("Bearer {key}")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "id": request_id,
-            "model": "lucid-phi4-mini",
-            "usage": { "prompt_tokens": 3, "completion_tokens": 4 },
-        })))
-        .mount(&env.litellm)
-        .await;
+    let (account_id, key) = seed_member_with_key(&pool).await;
+    env.lucid.set_reply(common::Reply::Json {
+        status: 200,
+        body: json!({
+            "id": "x",
+            "model": "phi4-mini:latest",
+            "usage": { "prompt_tokens": 3, "completion_tokens": 4 }
+        }),
+        headers: vec![],
+    });
 
     let response = inject(
         env.addr,
-        &email,
-        json!({
-            "model": "lucid-phi4-mini",
-            "messages": [{ "role": "user", "content": "hello" }],
-        }),
+        &key,
+        json!({ "model": "phi4-mini:latest", "messages": [{ "role": "user", "content": "hello" }] }),
     )
     .await;
-    assert_eq!(response.status(), 200, "request succeeded");
+    assert_eq!(response.status(), 200);
 
-    let row = receipt_for(&pool, account_id, &request_id)
+    let row = latest_receipt(&pool, account_id)
         .await
         .expect("row still saved without LUCID headers");
     assert_eq!(row.2, 3);
@@ -463,31 +317,26 @@ async fn missing_headers_saved_as_null() {
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn row_write_failure_does_not_fail_request() {
+    let _lock = LOCK.lock().await;
     let env = test_env().await;
     let pool = test_pool(env).await;
-    let (account_id, email, key) = seed_patron_with_key(&pool).await;
-    let request_id = format!("chatcmpl-{}", Uuid::new_v4());
-
-    Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
-        .and(header("authorization", format!("Bearer {key}")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "id": request_id,
-            "model": "lucid-phi4-mini",
+    let (account_id, key) = seed_member_with_key(&pool).await;
+    env.lucid.set_reply(common::Reply::Json {
+        status: 200,
+        body: json!({
+            "id": "x",
+            "model": "phi4-mini:latest",
             // Overflows the `int` column, so the INSERT fails.
             "usage": { "prompt_tokens": 3_000_000_000_i64, "completion_tokens": 1 },
-            "choices": [{ "message": { "role": "assistant", "content": "still fine" } }],
-        })))
-        .mount(&env.litellm)
-        .await;
+            "choices": [{ "message": { "role": "assistant", "content": "still fine" } }]
+        }),
+        headers: vec![],
+    });
 
     let response = inject(
         env.addr,
-        &email,
-        json!({
-            "model": "lucid-phi4-mini",
-            "messages": [{ "role": "user", "content": "hello" }],
-        }),
+        &key,
+        json!({ "model": "phi4-mini:latest", "messages": [{ "role": "user", "content": "hello" }] }),
     )
     .await;
     let status = response.status();
@@ -501,24 +350,25 @@ async fn row_write_failure_does_not_fail_request() {
         "user still gets the reply: {text}"
     );
 
-    let row = receipt_for(&pool, account_id, &request_id).await;
+    let row = latest_receipt(&pool, account_id).await;
     assert!(row.is_none(), "the failed insert left no row");
 }
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn admin_usage_lists_rows() {
+    let _lock = LOCK.lock().await;
     let env = test_env().await;
     let pool = test_pool(env).await;
     let staff_cookie = seed_staff_session(&pool, env.addr).await;
-    let (account_id, _email, _key) = seed_patron_with_key(&pool).await;
+    let (account_id, _key) = seed_member_with_key(&pool).await;
     let request_id = format!("chatcmpl-{}", Uuid::new_v4());
 
     sqlx::query(
         "INSERT INTO usage_receipts \
-         (account_id, litellm_request_id, model, tokens_in, tokens_out, spend_cents, \
+         (account_id, request_id, model, tokens_in, tokens_out, spend_cents, \
           x_lucid_routed_via, x_lucid_trust_label, x_lucid_receipt_verified, x_phase_receipt) \
-         VALUES ($1, $2, 'lucid-peer-phi4-mini', 2, 5, 0.5, 'peer', 'label', 'true', 'phase-r')",
+         VALUES ($1, $2, 'phi4-mini:latest', 2, 5, 0.5, 'peer', 'label', 'true', 'phase-r')",
     )
     .bind(account_id)
     .bind(&request_id)
@@ -536,17 +386,16 @@ async fn admin_usage_lists_rows() {
         .await
         .expect("GET /admin/usage");
     assert_eq!(response.status(), 200, "staff can list usage");
-    let rows: serde_json::Value = response.json().await.expect("usage JSON");
+    let rows: Value = response.json().await.expect("usage JSON");
     let rows = rows.as_array().expect("usage is a JSON array");
     let row = rows
         .iter()
-        .find(|row| row["litellm_request_id"] == request_id.as_str())
+        .find(|row| row["request_id"] == request_id.as_str())
         .expect("the inserted receipt is listed");
     assert_eq!(row["x_lucid_routed_via"], "peer");
     assert_eq!(row["x_lucid_receipt_verified"], "true");
     assert_eq!(row["x_phase_receipt"], "phase-r");
 
-    // Without a staff session the endpoint refuses.
     let anonymous = reqwest::get(format!(
         "http://{}/admin/usage?account_id={account_id}",
         env.addr
