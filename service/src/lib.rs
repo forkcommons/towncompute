@@ -60,6 +60,9 @@ pub struct AppState {
     pub database_url: Option<String>,
     /// `TOWNCOMPUTE_DATA_DIR`: generated files, including a test certificate.
     pub data_dir: PathBuf,
+    /// The HTTPS choice the service started with. System status compares this
+    /// with the saved settings so a wizard change that needs a restart shows.
+    pub tls: TlsChoice,
 }
 
 /// Select a process-wide TLS crypto provider. Call once before serving TLS.

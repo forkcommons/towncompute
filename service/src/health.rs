@@ -50,6 +50,13 @@ impl PartState {
     }
 }
 
+/// A place to go to fix a part, shown as a link on System status.
+#[derive(Debug, Clone, Serialize)]
+pub struct HealthLink {
+    pub label: String,
+    pub href: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct HealthPart {
     pub key: String,
@@ -58,6 +65,8 @@ pub struct HealthPart {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<HealthLink>,
 }
 
 impl HealthPart {
@@ -74,7 +83,16 @@ impl HealthPart {
             state,
             message: message.into(),
             detail,
+            link: None,
         }
+    }
+
+    fn with_link(mut self, label: &str, href: &str) -> Self {
+        self.link = Some(HealthLink {
+            label: label.to_string(),
+            href: href.to_string(),
+        });
+        self
     }
 }
 
@@ -113,7 +131,7 @@ pub async fn collect(state: &AppState) -> HealthReport {
         email_part(state).await,
         disk_part(state).await,
         backups_part(state).await,
-        https_part().await,
+        https_part(state).await,
         providers_part(state).await,
     ];
     HealthReport {
@@ -301,25 +319,15 @@ fn disk_space(path: &Path) -> Option<(u64, u64)> {
         })
 }
 
-async fn data_directory(state: &AppState) -> PathBuf {
-    let from_db: Option<String> = sqlx::query_scalar("SHOW data_directory")
-        .fetch_optional(&state.pool)
-        .await
-        .ok()
-        .flatten();
-    from_db
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
 async fn disk_part(state: &AppState) -> HealthPart {
     let backup_folder = crate::backups::settings(&state.pool)
         .await
         .ok()
         .and_then(|settings| settings.folder)
         .map(PathBuf::from);
-    let data_dir = data_directory(state).await;
+    // The folder the service writes to, not the one the dashboard was served
+    // from. Make it absolute so the drive is found and shown in full.
+    let data_dir = std::path::absolute(&state.data_dir).unwrap_or_else(|_| state.data_dir.clone());
 
     let mut checked: Vec<(String, u64, u64)> = Vec::new();
     if let Some((free, total)) = disk_space(&data_dir) {
@@ -474,19 +482,68 @@ async fn backups_part(state: &AppState) -> HealthPart {
     }
 }
 
-async fn https_part() -> HealthPart {
-    let cert_path = std::env::var("TLS_CERT_PATH")
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    let Some(cert_path) = cert_path else {
+/// The organization name the wizard writes into a test certificate. A
+/// certificate with this name was made by us and is not for real use.
+pub const TEST_CERT_ORG: &str = "TownCompute test certificate";
+
+/// True when `pem` is one of the test certificates the setup wizard makes.
+pub fn is_test_certificate(pem: &str) -> bool {
+    let mut reader = pem.as_bytes();
+    let Ok(certs) = rustls_pemfile::certs(&mut reader).collect::<Result<Vec<_>, _>>() else {
+        return false;
+    };
+    let Some(first) = certs.first() else {
+        return false;
+    };
+    let Ok((_, cert)) = x509_parser::parse_x509_certificate(first.as_ref()) else {
+        return false;
+    };
+    let marked = cert.subject().iter_organization().any(|org| {
+        org.as_str()
+            .map(|value| value == TEST_CERT_ORG)
+            .unwrap_or(false)
+    });
+    marked
+}
+
+/// Environment certificate paths, as the service read them at start.
+fn env_tls_paths() -> (Option<PathBuf>, Option<PathBuf>) {
+    let path = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    (path("TLS_CERT_PATH"), path("TLS_KEY_PATH"))
+}
+
+/// The HTTPS part from the choice the service is running with and the choice
+/// saved in settings. Separate from the database so the tests can set every
+/// state.
+pub async fn https_part_for(
+    running: &crate::TlsChoice,
+    saved: &crate::TlsChoice,
+    env_wins: bool,
+) -> HealthPart {
+    if !env_wins && running != saved {
         return HealthPart::new(
             "https",
             "HTTPS",
             PartState::Warning,
-            "Only reachable without encryption.",
-            Some("Set TLS_CERT_PATH and TLS_KEY_PATH so people sign in over HTTPS.".into()),
+            "New HTTPS settings are saved. Restart TownCompute to use them.",
+            None,
         );
+    }
+    let Some((cert_path, _key_path)) = running.files() else {
+        return HealthPart::new(
+            "https",
+            "HTTPS",
+            PartState::Warning,
+            "Members on other computers cannot connect safely. Open the setup wizard, step HTTPS, to turn it on.",
+            None,
+        )
+        .with_link("Go to the setup wizard", "/setup");
     };
     let pem = match tokio::fs::read_to_string(&cert_path).await {
         Ok(pem) => pem,
@@ -496,10 +553,22 @@ async fn https_part() -> HealthPart {
                 "HTTPS",
                 PartState::Warning,
                 "The HTTPS certificate could not be read.",
-                Some(format!("Look for the certificate at {cert_path}.")),
+                Some(format!(
+                    "Look for the certificate at {}.",
+                    cert_path.display()
+                )),
             );
         }
     };
+    if is_test_certificate(&pem) {
+        return HealthPart::new(
+            "https",
+            "HTTPS",
+            PartState::Warning,
+            "HTTPS uses a test certificate. Browsers show a warning. Fine for testing; get a real certificate before members use it.",
+            None,
+        );
+    }
     let expires = match cert_expiry(&pem) {
         Ok(expires) => expires,
         Err(error) => {
@@ -539,11 +608,35 @@ async fn https_part() -> HealthPart {
         "HTTPS",
         PartState::Ok,
         format!(
-            "The HTTPS certificate is good until {}.",
+            "Members connect over HTTPS. Certificate valid until {}.",
             expires.format("%Y-%m-%d")
         ),
         None,
     )
+}
+
+/// Read the saved HTTPS choice the same way the service did at start, then
+/// compare it with the choice the service is actually using.
+async fn https_part(state: &AppState) -> HealthPart {
+    type TlsRow = (Option<String>, Option<String>, Option<String>);
+    let saved: Option<TlsRow> =
+        sqlx::query_as("SELECT tls_mode, tls_cert_path, tls_key_path FROM org_settings WHERE id")
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    let (mode, cert_path, key_path) = saved.unwrap_or((None, None, None));
+    let saved_choice = crate::choose_tls(
+        None,
+        None,
+        mode.as_deref(),
+        cert_path.as_deref(),
+        key_path.as_deref(),
+        &state.data_dir,
+    );
+    let (env_cert, env_key) = env_tls_paths();
+    let env_wins = env_cert.is_some() && env_key.is_some();
+    https_part_for(&state.tls, &saved_choice, env_wins).await
 }
 
 async fn providers_part(state: &AppState) -> HealthPart {

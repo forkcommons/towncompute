@@ -66,6 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         lucid_admin: towncompute_service::lucid_admin::LucidAdmin::from_env(),
         database_url: Some(config.database_url.clone()),
         data_dir: config.data_dir.clone(),
+        tls: tls.clone(),
     };
 
     // Daily metrics and guest expiry at 00:05 local, checked every five minutes.
