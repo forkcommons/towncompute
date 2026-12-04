@@ -69,6 +69,45 @@ pub struct AppState {
     pub tls: TlsChoice,
 }
 
+/// The LUCID URL the service shipped with before installers picked a free port.
+pub const LEGACY_LUCID_BASE_URL: &str = "http://127.0.0.1:11435/v1";
+
+/// Follow the port the installer picked.
+///
+/// When `TOWNCOMPUTE_LUCID_URL` names an engine URL and the saved
+/// `org_settings.lucid_base_url` is still empty or the old default, save the
+/// environment value so the router and the control API talk to the engine the
+/// installer actually started. A value a staff member chose is left alone.
+/// Returns whether the column changed.
+pub async fn adopt_installer_lucid_url(pool: &PgPool, env_url: &str) -> Result<bool, sqlx::Error> {
+    let env_url = env_url.trim();
+    if env_url.is_empty() {
+        return Ok(false);
+    }
+    let saved = sqlx::query_scalar::<_, String>("SELECT lucid_base_url FROM org_settings WHERE id")
+        .fetch_optional(pool)
+        .await?;
+    let Some(saved) = saved else {
+        return Ok(false);
+    };
+    let saved = saved.trim();
+    if !saved.is_empty() && saved != LEGACY_LUCID_BASE_URL {
+        return Ok(false);
+    }
+    if saved == env_url {
+        return Ok(false);
+    }
+    sqlx::query("UPDATE org_settings SET lucid_base_url = $1, updated_at = now() WHERE id")
+        .bind(env_url)
+        .execute(pool)
+        .await?;
+    tracing::info!(
+        lucid_base_url = env_url,
+        "adopted the installer's LUCID URL from TOWNCOMPUTE_LUCID_URL"
+    );
+    Ok(true)
+}
+
 /// Select a process-wide TLS crypto provider. Call once before serving TLS.
 /// More than one provider can be compiled in, which rustls refuses to guess.
 pub fn install_crypto_provider() {
@@ -1052,7 +1091,7 @@ impl Config {
                 .unwrap_or_else(|_| "phi4-mini:latest".into()),
             cookie_secure,
             lucid_base_url: std::env::var("TOWNCOMPUTE_LUCID_URL")
-                .unwrap_or_else(|_| "http://127.0.0.1:11435/v1".into()),
+                .unwrap_or_else(|_| LEGACY_LUCID_BASE_URL.into()),
             local_only_forced: std::env::var("TOWNCOMPUTE_LOCAL_ONLY")
                 .map(|value| value == "1")
                 .unwrap_or(false),

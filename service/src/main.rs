@@ -36,6 +36,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::migrate!("./migrations").run(&pool).await?;
     tracing::info!("migrations applied");
 
+    // The installer starts LUCID on a free port and passes it here. Follow it
+    // unless a staff member saved a different engine URL on purpose.
+    if let Ok(lucid_url) = std::env::var("TOWNCOMPUTE_LUCID_URL") {
+        towncompute_service::adopt_installer_lucid_url(&pool, &lucid_url).await?;
+    }
+
     // HTTPS: env names win; otherwise the wizard's saved choice is used.
     type TlsRow = (Option<String>, Option<String>, Option<String>);
     let saved_tls: Option<TlsRow> =
