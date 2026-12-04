@@ -562,9 +562,6 @@ and depended-on third-party parts and their licenses.
 - macOS and Linux installers (the Windows installer is built by
   `deploy\windows\build.ps1`).
 - Automatic HTTPS certificates (ACME).
-- A privacy notice shown at first sign-in.
-- Member pages in Spanish.
-- A pending-invite list.
 - A "Report a problem" button.
 - Two-factor sign-in and a staff lockout or audit log.
 - Library-card sign-in for the chat page.

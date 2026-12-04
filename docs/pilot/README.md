@@ -43,9 +43,6 @@ choose these answers for you.
 
 Do not promise these during a pilot:
 
-- A privacy notice shown at first sign-in.
-- Member pages in Spanish.
-- A list of pending invites.
 - A "Report a problem" button.
 - macOS and Linux installers.
 - Automatic HTTPS certificates (ACME).
