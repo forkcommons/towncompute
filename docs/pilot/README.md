@@ -27,8 +27,8 @@ Use the documents in this order.
 - Read the [technical manual](../manual/02-new-users-technical.md) if you will
   install it yourself.
 - The Windows installer is built but not yet signed or published. Your
-  technical contact gives you the file and its checksum. macOS and Linux
-  installers are not built.
+  technical contact gives you the file and its checksum. A Linux package is
+  built and tested but not published; a macOS installer is not built.
 - Some features are not in the product yet. They are listed at the end of this
   page.
 
@@ -43,7 +43,7 @@ choose these answers for you.
 
 Do not promise these during a pilot:
 
-- macOS and Linux installers.
+- A macOS installer, and a published Linux package.
 - Automatic HTTPS certificates (ACME).
 - Two-factor sign-in.
 - A staff lockout or audit log.

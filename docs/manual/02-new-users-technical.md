@@ -659,8 +659,8 @@ and depended-on third-party parts and their licenses.
 
 ## What is not built yet
 
-- macOS and Linux installers (the Windows installer is built by
-  `deploy\windows\build.ps1`).
+- A macOS installer (the Windows installer is built by `deploy\windows\build.ps1`,
+  the Linux package by `deploy/linux/build-deb.sh`).
 - Automatic HTTPS certificates (ACME).
 - Two-factor sign-in and a staff lockout or audit log.
 - Library-card sign-in for the chat page.

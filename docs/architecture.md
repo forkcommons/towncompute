@@ -547,7 +547,7 @@ The design follows the plan in
 | --- | --- |
 | Guest invite redemption | Only creation and listing exist. No redeem endpoint or page. |
 | Daily metrics and energy estimates | `daily_metrics` table exists; no writer in this branch. The step-10 work is not merged here. |
-| Installers for Windows, macOS and Linux | Plan step 12. Not built. |
+| Installers | Windows: built, tested in Windows Sandbox, not signed or published. Linux (.deb): built and tested in CI, not published. macOS: not built. |
 | Member sign-in for the chat page | Library-card and member accounts on the chat page are planned, not built. |
 | A member-facing dashboard | Members use the chat page only. |
 | Scheduled jobs | Membership sweep, service sync and daily snapshot are not in this branch. |

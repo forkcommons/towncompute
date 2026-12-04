@@ -7,8 +7,9 @@ answer only when they cannot.
 
 The project is early. The service, its own chat router, the staff dashboard, the
 member chat page and the setup wizard work in a developer setup. A Windows
-installer is built but is not signed or published yet; macOS and Linux installers
-are not built. A few parts are still being built. This README says plainly what
+installer is built but is not signed or published yet; a Linux package
+(.deb for Ubuntu/Debian) is built and tested in CI but not published; a macOS
+installer is not built. A few parts are still being built. This README says plainly what
 works today and what does not.
 
 ## Who it is for
@@ -45,7 +46,8 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Nightly backups, "Back up now" and "Check this backup" | Works |
 | Email alerts when a part of the hub breaks or is fixed | Works when email is set up |
 | Windows installer | Built; not signed or published yet |
-| macOS and Linux installers | Not built |
+| Linux package (.deb, Ubuntu/Debian) | Built and tested in CI; not published yet |
+| macOS installer | Not built |
 | Privacy notice at first sign-in (staff edit the text), Spanish member pages, pending-invite list on People | Works |
 | "Report a problem" for members and staff, with a Problem reports page | Works |
 | Automatic HTTPS certificates (ACME), two-factor sign-in, staff audit log, library-card sign-in, updates from the dashboard | Not built |

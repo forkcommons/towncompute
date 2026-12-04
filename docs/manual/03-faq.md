@@ -18,13 +18,15 @@ product uses the word "organization" and calls non-staff people "members".
 **Is it finished?**
 No. The service, staff dashboard, member chat page, setup wizard, nightly backups
 and Windows installer work. The installer is built but not signed or published.
-macOS and Linux installers are not built. The [pilot kit](../pilot/README.md)
+A Linux package is built and tested in CI but not published; a macOS installer
+is not built. The [pilot kit](../pilot/README.md)
 lists what is still coming.
 
 **Is there an installer?**
 Yes, for Windows. `TownCompute-Setup.exe` installs PostgreSQL, the service, the
 dashboard and LUCID. It is built from this repository but is not signed or
-published yet. macOS and Linux installers are not built.
+published yet. A Linux package (.deb for Ubuntu/Debian) is built and tested in
+CI but not published. A macOS installer is not built.
 
 **What license is it under?**
 The GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). You may
