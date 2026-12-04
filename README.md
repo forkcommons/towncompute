@@ -9,7 +9,8 @@ The project is early. The service, its own chat router, the staff dashboard, the
 member chat page and the seven-step setup wizard work today. A Windows installer
 is built and Sandbox-tested but is unsigned and **not published**; a Linux
 package (.deb for Ubuntu/Debian) is built and tested in CI but **not published**;
-a macOS installer is in progress and not built. This README says plainly what
+a macOS package (.pkg, Apple Silicon) is signed, notarized by Apple and tested in CI
+but **not published**. This README says plainly what
 works today and what does not.
 
 | Member chat | Staff dashboard | System status |
@@ -54,13 +55,13 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Daily totals and energy estimates on Activity | Works (energy is estimated) |
 | Windows installer | Built and Sandbox-tested; unsigned and not published |
 | Linux package (.deb, Ubuntu/Debian) | Built and tested in CI; not published |
+| macOS package (.pkg, Apple Silicon) | Built, signed and notarized (Apple: Accepted); tested in CI; not published |
 | Developer setup in `deploy/dev` | Works |
 
 ## Not built yet
 
 | Part | State |
 | --- | --- |
-| macOS installer | In progress; not built, not signed, not published |
 | Automatic HTTPS certificates (ACME) | Not built; use your own certificate or the test certificate |
 | Records screens: retention setting UI, export, delete on request | Works: Settings > Records, People actions, read-only records log |
 | Staff two-factor sign-in, lockout and audit log | Not built |
