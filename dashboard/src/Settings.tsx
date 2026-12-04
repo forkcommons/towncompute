@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import type { FormEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from './api'
 import { bytes, when } from './format'
 import { PageHead, Pill } from './ui'
@@ -505,6 +506,18 @@ export function Settings() {
         title="Settings"
         intro="Organization-wide settings that staff look after."
       />
+      <section className="card stack" aria-labelledby="setup-link-heading">
+        <h2 id="setup-link-heading">Setup</h2>
+        <p className="muted small">
+          Change the address, HTTPS, the AI model or the test chat by opening the
+          setup wizard again.
+        </p>
+        <div className="btn-row">
+          <Link className="btn btn-secondary" to="/setup">
+            Open the setup wizard again
+          </Link>
+        </div>
+      </section>
       {error ? <p className="error-text">{error}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
       {data ? <EmailSection initial={data} /> : null}

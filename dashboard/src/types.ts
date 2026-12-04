@@ -333,3 +333,52 @@ export interface BackupCheckResult {
   chats: number
   usage: number
 }
+
+/** `GET /admin/setup`: saved wizard progress and this computer's suggestions. */
+export interface SetupWizardState {
+  setup_step: number
+  setup_completed_at: string | null
+  org_name: string
+  public_host: string | null
+  public_port: number | null
+  tls_mode: 'cert' | 'self_signed' | 'none' | null
+  tls_cert_path: string | null
+  tls_key_path: string | null
+  support_contact: string | null
+  member_model: string | null
+  step: number
+  completed: boolean
+  default_model: string
+  data_dir: string
+  suggestions: { hostnames: string[]; addresses: string[] }
+}
+
+export interface CertificateInfo {
+  subject: string
+  issuer: string
+  expires_at: string
+  covers_host: boolean
+  host: string
+  cert_path: string
+  key_path: string
+}
+
+export interface TlsSaved {
+  tls_mode: 'cert' | 'self_signed' | 'none'
+  tls_cert_path: string | null
+  tls_key_path: string | null
+  restart_required: boolean
+  message: string
+  certificate?: CertificateInfo
+}
+
+export interface TestChatResult {
+  answer: string
+  model: string
+  served_by: string
+  routed_via: string | null
+  trust_label: string | null
+  receipt_verified: string | null
+  phase_receipt: string | null
+  receipt_line: string
+}

@@ -25,6 +25,15 @@ export function SignIn() {
     setError(null)
     try {
       const user = await signIn(email, password)
+      // An admin who has not finished the setup wizard carries on where they
+      // stopped. Members and plain staff go straight to their pages.
+      if (user.role === 'staff' && user.staff_role === 'admin') {
+        const wizard = await api.setupWizard().catch(() => null)
+        if (wizard && !wizard.completed) {
+          navigate('/setup', { replace: true })
+          return
+        }
+      }
       navigate(user.role === 'staff' ? '/activity' : '/chat', { replace: true })
     } catch (cause) {
       // A paused account gets the plain message the service sends.

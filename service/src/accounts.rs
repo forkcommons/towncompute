@@ -97,11 +97,14 @@ async fn staff_count(pool: &PgPool) -> Result<i64, AppError> {
 }
 
 pub async fn require_admin(pool: &PgPool, staff: &StaffSession) -> Result<(), AppError> {
-    let role: Option<String> = sqlx::query_scalar("SELECT staff_role FROM people WHERE id = $1")
-        .bind(staff.id)
-        .fetch_optional(pool)
-        .await?;
-    if role.as_deref() == Some("admin") {
+    // A person with no staff role (a member or guest) has a NULL here; keep the
+    // inner Option so that row decodes instead of failing.
+    let role: Option<Option<String>> =
+        sqlx::query_scalar("SELECT staff_role FROM people WHERE id = $1")
+            .bind(staff.id)
+            .fetch_optional(pool)
+            .await?;
+    if role.flatten().as_deref() == Some("admin") {
         Ok(())
     } else {
         Err(AppError::Forbidden)
@@ -190,10 +193,14 @@ pub async fn setup(
     .bind(person_id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE org_settings SET org_name = $1, updated_at = now() WHERE id = true")
-        .bind(org_name)
-        .execute(&mut *tx)
-        .await?;
+    // The first admin continues with the remaining wizard steps (2 to 7).
+    sqlx::query(
+        "UPDATE org_settings SET org_name = $1, setup_step = 2, \
+             setup_completed_at = NULL, updated_at = now() WHERE id = true",
+    )
+    .bind(org_name)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
 
     let token = auth::create_session(&state.pool, person_id)

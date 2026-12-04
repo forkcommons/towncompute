@@ -1,0 +1,849 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { api } from './api'
+import { bytes } from './format'
+import { useAuth } from './auth'
+import {
+  canLeaveModelStep,
+  cleanHost,
+  defaultPort,
+  hostError,
+  quickStartUrl,
+  STEP_COUNT,
+  WIZARD_STEPS,
+} from './setupSteps'
+import type { TlsMode } from './setupSteps'
+import type {
+  AiModel,
+  CertificateInfo,
+  DownloadProgress,
+  ModelsResponse,
+  SetupWizardState,
+  TestChatResult,
+} from './types'
+
+function message(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause)
+}
+
+/** One-line status the steps share. */
+function Status({ error, note }: { error: string | null; note: string | null }) {
+  return (
+    <>
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {note ? (
+        <p className="muted small" role="status">
+          {note}
+        </p>
+      ) : null}
+    </>
+  )
+}
+
+export function SetupWizard() {
+  const navigate = useNavigate()
+  const [state, setState] = useState<SetupWizardState | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [step, setStep] = useState(1)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+
+  // Step 2: the address.
+  const [host, setHost] = useState('')
+  const [port, setPort] = useState('8090')
+
+  // Step 3: HTTPS.
+  const [tlsChoice, setTlsChoice] = useState<TlsMode>('none')
+  const [certPath, setCertPath] = useState('')
+  const [keyPath, setKeyPath] = useState('')
+  const [certInfo, setCertInfo] = useState<CertificateInfo | null>(null)
+  const [generated, setGenerated] = useState(false)
+  const [tlsMessage, setTlsMessage] = useState<string | null>(null)
+
+  // Step 4: the AI model.
+  const [models, setModels] = useState<ModelsResponse | null>(null)
+  const [modelsError, setModelsError] = useState<string | null>(null)
+  const [progress, setProgress] = useState<DownloadProgress | null>(null)
+  const [modelBusy, setModelBusy] = useState<string | null>(null)
+  const [memberModel, setMemberModel] = useState<string | null>(null)
+  const [polling, setPolling] = useState(false)
+
+  // Step 5: the test chat.
+  const [question, setQuestion] = useState(
+    'Say hello and tell me in one sentence what you can help with.',
+  )
+  const [testResult, setTestResult] = useState<TestChatResult | null>(null)
+  const [testError, setTestError] = useState<string | null>(null)
+  const [testBusy, setTestBusy] = useState(false)
+
+  // Step 7: the quick-start sheet.
+  const [contact, setContact] = useState('')
+
+  useEffect(() => {
+    let live = true
+    api
+      .setupWizard()
+      .then((value) => {
+        if (!live) return
+        setState(value)
+        setStep(value.step)
+        setHost(value.public_host ?? '')
+        setPort(String(value.public_port ?? defaultPort(value.tls_mode)))
+        setTlsChoice(value.tls_mode ?? 'none')
+        setCertPath(value.tls_cert_path ?? '')
+        setKeyPath(value.tls_key_path ?? '')
+        setGenerated(value.tls_mode === 'self_signed')
+        setMemberModel(value.member_model)
+        setContact(value.support_contact ?? '')
+      })
+      .catch((cause: unknown) => {
+        if (live) setLoadError(message(cause))
+      })
+    return () => {
+      live = false
+    }
+  }, [])
+
+  const loadModels = useCallback(async () => {
+    try {
+      const value = await api.models()
+      setModels(value)
+      setMemberModel(value.member_model)
+      setModelsError(null)
+    } catch (cause) {
+      setModelsError(message(cause))
+    }
+  }, [])
+
+  useEffect(() => {
+    // Reading the model list is an external fetch that lands in state.
+    // oxlint-disable-next-line react/set-state-in-effect
+    if (step === 4) void loadModels()
+  }, [step, loadModels])
+
+  useEffect(() => {
+    if (!polling) return
+    const timer = setInterval(() => {
+      void api
+        .downloadProgress()
+        .then((value) => {
+          setProgress(value)
+          if (value.state === 'done' || value.state === 'failed') {
+            setPolling(false)
+            void loadModels()
+          }
+        })
+        .catch(() => setPolling(false))
+    }, 2000)
+    return () => clearInterval(timer)
+  }, [polling, loadModels])
+
+  const saveStep = useCallback(
+    async (next: number) => {
+      const saved = await api.saveSetup({ step: next })
+      setState(saved)
+      setStep(next)
+      setError(null)
+      setNote(null)
+    },
+    [],
+  )
+
+  const back = async () => {
+    if (step <= 1) return
+    setBusy(true)
+    try {
+      await saveStep(step - 1)
+    } catch (cause) {
+      setError(message(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const skip = async () => {
+    if (step >= STEP_COUNT) return
+    setBusy(true)
+    try {
+      await saveStep(step + 1)
+    } catch (cause) {
+      setError(message(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const continueStep = async () => {
+    setBusy(true)
+    setError(null)
+    setNote(null)
+    try {
+      if (step === 2) {
+        const problem = hostError(host)
+        if (problem) {
+          setError(problem)
+          return
+        }
+        const portNumber = Number.parseInt(port, 10)
+        if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) {
+          setError('Enter a port between 1 and 65535.')
+          return
+        }
+        const saved = await api.saveSetup({
+          step: 3,
+          public_host: cleanHost(host),
+          public_port: portNumber,
+        })
+        setState(saved)
+        setHost(saved.public_host ?? cleanHost(host))
+        setStep(3)
+        return
+      }
+      if (step === 3) {
+        if (tlsChoice === 'cert') {
+          const saved = await api.saveTls({
+            mode: 'cert',
+            cert_path: certPath.trim(),
+            key_path: keyPath.trim(),
+          })
+          setCertInfo(saved.certificate ?? null)
+          setTlsMessage(saved.message)
+        } else if (tlsChoice === 'none') {
+          const saved = await api.saveTls({ mode: 'none' })
+          setTlsMessage(saved.message)
+        } else if (!generated) {
+          setError('Make the test certificate first, or skip this step.')
+          return
+        }
+        await saveStep(4)
+        return
+      }
+      if (step === 4) {
+        if (!canLeaveModelStep(memberModel, downloadedNames)) {
+          setError('Choose a model that is already on this computer.')
+          return
+        }
+        await saveStep(5)
+        return
+      }
+      if (step < STEP_COUNT) {
+        await saveStep(step + 1)
+      }
+    } catch (cause) {
+      setError(message(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const makeTestCertificate = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      const saved = await api.saveTls({ mode: 'self_signed' })
+      setCertInfo(saved.certificate ?? null)
+      setTlsMessage(saved.message)
+      setGenerated(true)
+      setTlsChoice('self_signed')
+    } catch (cause) {
+      setError(message(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const checkCertificate = async () => {
+    setBusy(true)
+    setError(null)
+    setCertInfo(null)
+    try {
+      const info = await api.checkCertificate(certPath.trim(), keyPath.trim())
+      setCertInfo(info)
+    } catch (cause) {
+      setError(message(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const chooseModel = async (model: AiModel) => {
+    setModelBusy(model.id)
+    setError(null)
+    try {
+      const saved = await api.setMemberModel(model.id)
+      setMemberModel(saved.member_model)
+      await loadModels()
+    } catch (cause) {
+      setError(message(cause))
+    } finally {
+      setModelBusy(null)
+    }
+  }
+
+  const downloadModel = async (model: string) => {
+    setModelBusy(model)
+    setError(null)
+    try {
+      await api.downloadModel(model)
+      setProgress({ state: 'downloading', model })
+      setPolling(true)
+    } catch (cause) {
+      setError(message(cause))
+      setModelBusy(null)
+    }
+  }
+
+  const sendTest = async () => {
+    setTestBusy(true)
+    setTestError(null)
+    setTestResult(null)
+    try {
+      setTestResult(await api.testChat(question))
+    } catch (cause) {
+      setTestError(message(cause))
+    } finally {
+      setTestBusy(false)
+    }
+  }
+
+  const finish = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await api.saveSetup({ completed: true, contact: contact.trim() })
+      navigate('/activity', { replace: true })
+    } catch (cause) {
+      setError(message(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (loadError) {
+    return (
+      <main className="auth-screen">
+        <div className="auth-card">
+          <h1>Setup</h1>
+          <p className="form-error" role="alert">
+            {loadError}
+          </p>
+          <Link to="/activity">Back to the dashboard</Link>
+        </div>
+      </main>
+    )
+  }
+  if (!state) {
+    return (
+      <main className="auth-screen">
+        <p className="loading">Loading setup…</p>
+      </main>
+    )
+  }
+
+  const downloaded = models?.models.filter((model) => model.downloaded) ?? []
+  const downloadable = models?.models.filter((model) => model.fits_hardware && !model.downloaded) ?? []
+  const downloadedNames = downloaded.flatMap((model) => [model.name, model.id])
+  const address = quickStartUrl(host, Number.parseInt(port, 10), tlsChoice)
+  const lastStep = step === STEP_COUNT
+
+  return (
+    <main className="wizard-screen">
+      <div className="wizard">
+        <nav className="wizard-steps" aria-label="Setup steps">
+          <p className="wizard-brand">Set up TownCompute</p>
+          <ol>
+            {WIZARD_STEPS.map((entry, index) => (
+              <li
+                key={entry.title}
+                className={
+                  index + 1 === step
+                    ? 'wizard-step current'
+                    : index + 1 < step
+                      ? 'wizard-step done'
+                      : 'wizard-step'
+                }
+                aria-current={index + 1 === step ? 'step' : undefined}
+              >
+                <span className="wizard-step-number">{index + 1}</span>
+                <span>
+                  {entry.title}
+                  <small>{entry.detail}</small>
+                </span>
+              </li>
+            ))}
+          </ol>
+          <Link className="wizard-exit" to="/activity">
+            Save and come back later
+          </Link>
+        </nav>
+
+        <section className="wizard-main" aria-labelledby="wizard-heading">
+          <p className="wizard-progress">
+            Step {step} of {STEP_COUNT}: {WIZARD_STEPS[step - 1].title}
+          </p>
+          <h1 id="wizard-heading">{WIZARD_STEPS[step - 1].title}</h1>
+
+          {step === 1 ? (
+            <div className="stack">
+              <p>
+                <strong>{state.org_name}</strong> is created, and the first admin
+                account is ready. The next steps set the address, HTTPS, the AI
+                model and a test chat. You can stop after any step and come back.
+              </p>
+              <p className="muted small">
+                Step 1 is complete. Nothing to change here.
+              </p>
+            </div>
+          ) : null}
+
+          {step === 2 ? (
+            <div className="stack">
+              <p>
+                This is the address members type in a web browser, like{' '}
+                <code>ai.example.org</code> or the name of this computer.
+              </p>
+              <div className="field">
+                <label htmlFor="wizard-host">Address</label>
+                <input
+                  id="wizard-host"
+                  type="text"
+                  autoComplete="off"
+                  value={host}
+                  onChange={(event) => setHost(event.target.value)}
+                  aria-invalid={host !== '' && hostError(host) ? 'true' : undefined}
+                />
+                {host !== '' && hostError(host) ? (
+                  <span className="field-error">{hostError(host)}</span>
+                ) : null}
+                <span className="field-help">
+                  Do not include https:// or a port.
+                </span>
+              </div>
+              {state.suggestions.hostnames.length + state.suggestions.addresses.length > 0 ? (
+                <div className="field">
+                  <span className="field-label">Suggestions from this computer</span>
+                  <div className="btn-row">
+                    {[...state.suggestions.hostnames, ...state.suggestions.addresses].map(
+                      (suggestion) => (
+                        <button
+                          key={suggestion}
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => setHost(suggestion)}
+                        >
+                          {suggestion}
+                        </button>
+                      ),
+                    )}
+                  </div>
+                </div>
+              ) : null}
+              <div className="field">
+                <label htmlFor="wizard-port">Port</label>
+                <input
+                  id="wizard-port"
+                  type="number"
+                  inputMode="numeric"
+                  min="1"
+                  max="65535"
+                  value={port}
+                  onChange={(event) => setPort(event.target.value)}
+                />
+                <span className="field-help">
+                  {defaultPort(tlsChoice) === 443
+                    ? '443 is the usual port for HTTPS.'
+                    : '8090 is the port TownCompute uses without HTTPS.'}
+                </span>
+              </div>
+            </div>
+          ) : null}
+
+          {step === 3 ? (
+            <div className="stack">
+              <p>
+                HTTPS keeps what members type private on the way to this computer.
+              </p>
+              <fieldset className="field">
+                <legend>How should members reach TownCompute?</legend>
+                <label className="choice">
+                  <input
+                    type="radio"
+                    name="tls-choice"
+                    value="cert"
+                    checked={tlsChoice === 'cert'}
+                    onChange={() => setTlsChoice('cert')}
+                  />
+                  I have a certificate
+                </label>
+                <label className="choice">
+                  <input
+                    type="radio"
+                    name="tls-choice"
+                    value="self_signed"
+                    checked={tlsChoice === 'self_signed'}
+                    onChange={() => setTlsChoice('self_signed')}
+                  />
+                  Make a test certificate
+                </label>
+                <label className="choice">
+                  <input
+                    type="radio"
+                    name="tls-choice"
+                    value="none"
+                    checked={tlsChoice === 'none'}
+                    onChange={() => setTlsChoice('none')}
+                  />
+                  Not now
+                </label>
+              </fieldset>
+
+              {tlsChoice === 'cert' ? (
+                <div className="stack">
+                  <div className="field">
+                    <label htmlFor="wizard-cert">Certificate file (.pem)</label>
+                    <input
+                      id="wizard-cert"
+                      type="text"
+                      autoComplete="off"
+                      value={certPath}
+                      onChange={(event) => setCertPath(event.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="wizard-key">Private key file (.pem)</label>
+                    <input
+                      id="wizard-key"
+                      type="text"
+                      autoComplete="off"
+                      value={keyPath}
+                      onChange={(event) => setKeyPath(event.target.value)}
+                    />
+                  </div>
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={busy || !certPath.trim() || !keyPath.trim()}
+                      onClick={() => void checkCertificate()}
+                    >
+                      Check certificate
+                    </button>
+                  </div>
+                  {certInfo ? (
+                    <p className="muted small" role="status">
+                      Issued by {certInfo.issuer}. Expires {certInfo.expires_at}.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {tlsChoice === 'self_signed' ? (
+                <div className="notice notice-warn" role="note">
+                  <strong>Browsers will show a warning. Use this only for testing.</strong>
+                  <p>
+                    TownCompute makes a certificate for this address and keeps it
+                    in {state.data_dir}.
+                  </p>
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={busy}
+                      onClick={() => void makeTestCertificate()}
+                    >
+                      {generated ? 'Make a new test certificate' : 'Make a test certificate'}
+                    </button>
+                  </div>
+                  {generated && certInfo ? (
+                    <p className="muted small" role="status">
+                      A test certificate now covers {certInfo.host}. Expires{' '}
+                      {certInfo.expires_at}.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {tlsChoice === 'none' ? (
+                <div className="notice" role="note">
+                  <strong>Only this computer can use TownCompute.</strong>
+                  <p>Members on other computers cannot connect without HTTPS.</p>
+                </div>
+              ) : null}
+
+              {tlsMessage ? <p className="muted small">{tlsMessage}</p> : null}
+            </div>
+          ) : null}
+
+          {step === 4 ? (
+            <div className="stack">
+              <p>Pick the AI model that answers members on this computer.</p>
+              {modelsError ? <p className="error-text">{modelsError}</p> : null}
+              {models && !models.reachable ? (
+                <div className="notice notice-danger" role="alert">
+                  <strong>The AI service on this computer is not answering.</strong>
+                  <p>
+                    You can skip this step for now. <Link to="/machines">Open Your
+                    machines</Link> to check it.
+                  </p>
+                </div>
+              ) : null}
+              {downloaded.length > 0 ? (
+                <div className="field">
+                  <span className="field-label">On this computer</span>
+                  <ul className="model-list">
+                    {downloaded.map((model) => (
+                      <li key={model.id} className="model-row">
+                        <label className="choice">
+                          <input
+                            type="radio"
+                            name="member-model"
+                            value={model.id}
+                            checked={
+                              memberModel !== null &&
+                              memberModel.replace(/:latest$/, '') ===
+                                model.name.replace(/:latest$/, '')
+                            }
+                            onChange={() => void chooseModel(model)}
+                            disabled={modelBusy !== null}
+                          />
+                          {model.name} <span className="muted small">{bytes(model.size_bytes)}</span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : models && models.reachable ? (
+                <p className="muted">
+                  No model is on this computer yet. Download one below.
+                </p>
+              ) : null}
+
+              {downloadable.length > 0 ? (
+                <div className="field">
+                  <span className="field-label">Models that fit this computer</span>
+                  <ul className="model-list">
+                    {downloadable.map((model) => (
+                      <li key={model.id} className="model-row">
+                        <span>
+                          {model.name}{' '}
+                          <span className="muted small">{bytes(model.size_bytes)}</span>
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={modelBusy !== null || polling}
+                          onClick={() => void downloadModel(model.id)}
+                        >
+                          Download
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {progress ? (
+                <p className="muted small" role="status">
+                  {progress.state === 'downloading'
+                    ? `Getting ${progress.model ?? 'the model'}…`
+                    : progress.state === 'done'
+                      ? 'The model is ready.'
+                      : progress.state === 'failed'
+                        ? `The download failed: ${progress.message ?? 'unknown error'}`
+                        : ''}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {step === 5 ? (
+            <div className="stack">
+              <p>
+                Send one question through TownCompute and see the answer. This
+                uses the real AI service on this computer.
+              </p>
+              <div className="field">
+                <label htmlFor="wizard-question">Test question</label>
+                <textarea
+                  id="wizard-question"
+                  rows={3}
+                  value={question}
+                  onChange={(event) => setQuestion(event.target.value)}
+                />
+              </div>
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={testBusy || question.trim() === ''}
+                  onClick={() => void sendTest()}
+                >
+                  {testBusy ? 'Sending…' : 'Send a test question'}
+                </button>
+              </div>
+              {testResult ? (
+                <div className="card stack" role="status">
+                  <p>{testResult.answer}</p>
+                  <p className="muted small">{testResult.receipt_line}</p>
+                </div>
+              ) : null}
+              {testError ? (
+                <div className="notice notice-danger" role="alert">
+                  <strong>{testError}</strong>
+                  <p>
+                    <Link to="/machines">Open Your machines</Link> to check the AI
+                    service.
+                  </p>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {step === 6 ? (
+            <div className="stack">
+              <p>
+                Members need an invite to sign in. If you set up email, TownCompute
+                can send the invite for you. Both are optional.
+              </p>
+              <div className="btn-row">
+                <Link className="btn btn-secondary" to="/people">
+                  Add a member
+                </Link>
+                <Link className="btn btn-secondary" to="/settings">
+                  Set up email
+                </Link>
+              </div>
+              <p className="muted small">
+                You can do either of these later from the dashboard.
+              </p>
+            </div>
+          ) : null}
+
+          {step === 7 ? (
+            <div className="stack">
+              <p className="quickstart-intro">Print this sheet and give it to members.</p>
+              <div className="quickstart" id="quickstart">
+                <h2>Using AI at {state.org_name}</h2>
+                <dl>
+                  <div>
+                    <dt>Address</dt>
+                    <dd>{address || 'No address saved yet'}</dd>
+                  </div>
+                </dl>
+                <h3>How to sign in</h3>
+                <ol>
+                  <li>Open the address above in a web browser.</li>
+                  <li>Sign in with the email and password you were given.</li>
+                  <li>Type your question in the box and press Send.</li>
+                </ol>
+                <h3>How to get help</h3>
+                <p>{contact.trim() || 'Ask a staff member of your organization.'}</p>
+              </div>
+              <div className="field quickstart-controls">
+                <label htmlFor="wizard-contact">Who can members ask for help?</label>
+                <input
+                  id="wizard-contact"
+                  type="text"
+                  autoComplete="off"
+                  value={contact}
+                  onChange={(event) => setContact(event.target.value)}
+                  placeholder="e.g. the front desk, 555-0100"
+                />
+                <span className="field-help">
+                  This line appears on the printed quick-start sheet.
+                </span>
+              </div>
+              <div className="btn-row quickstart-controls">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => window.print()}
+                >
+                  Print this sheet
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          <Status error={error} note={note} />
+
+          <div className="wizard-actions btn-row">
+            {step > 1 ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy}
+                onClick={() => void back()}
+              >
+                Back
+              </button>
+            ) : null}
+            {step > 1 && !lastStep ? (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy}
+                onClick={() => void skip()}
+              >
+                Skip for now
+              </button>
+            ) : null}
+            {lastStep ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => void finish()}
+              >
+                {busy ? 'Finishing…' : 'Finish setup'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => void continueStep()}
+              >
+                {busy ? 'Saving…' : 'Continue'}
+              </button>
+            )}
+          </div>
+        </section>
+      </div>
+    </main>
+  )
+}
+
+/** The staff dashboard prompt until the wizard is finished. */
+export function SetupBanner() {
+  const { me } = useAuth()
+  const [state, setState] = useState<SetupWizardState | null>(null)
+
+  useEffect(() => {
+    if (me?.role !== 'staff' || me.staff_role !== 'admin') return
+    let live = true
+    api
+      .setupWizard()
+      .then((value) => {
+        if (live) setState(value)
+      })
+      .catch(() => {
+        // A banner is a nudge, not a screen; a failed read stays quiet.
+      })
+    return () => {
+      live = false
+    }
+  }, [me])
+
+  if (!state || state.completed) return null
+  return (
+    <div className="setup-banner" role="status">
+      <Link to="/setup">Finish setup (step {state.step} of {STEP_COUNT})</Link>
+    </div>
+  )
+}

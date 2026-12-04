@@ -22,6 +22,7 @@ import { Providers } from './Providers'
 import { ResetPassword } from './ResetPassword'
 import { Settings } from './Settings'
 import { Setup } from './Setup'
+import { SetupBanner, SetupWizard } from './SetupWizard'
 import { SignIn } from './SignIn'
 import { Staff } from './Staff'
 import { Status } from './Status'
@@ -103,6 +104,7 @@ function Layout() {
           </span>
         </header>
         <main className="page">
+          <SetupBanner />
           <Outlet />
         </main>
       </div>
@@ -157,8 +159,18 @@ export default function App() {
     return <Navigate to="/setup" replace />
   }
 
+  // After the first admin exists, /setup is the wizard. It stays open so staff
+  // can reopen it from Settings; members never see it.
   if (location.pathname === '/setup') {
-    return <Navigate to={me ? '/activity' : '/signin'} replace />
+    if (!me) return <Navigate to="/signin" replace />
+    if (me.role !== 'staff' || me.staff_role !== 'admin') {
+      return <Navigate to="/activity" replace />
+    }
+    return (
+      <Routes>
+        <Route path="/setup" element={<SetupWizard />} />
+      </Routes>
+    )
   }
 
   if (location.pathname.startsWith('/accept-invite/')) {
