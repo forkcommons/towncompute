@@ -52,11 +52,35 @@ $LucidPort = if ($envValues.ContainsKey('LUCIDD_PORT')) { [int]$envValues['LUCID
 $PgPort = [int]$envValues['PGPORT']
 $InstallDir = $envValues['TOWNCOMPUTE_INSTALL_DIR']
 
+# With HTTPS on the service listens on the port the setup wizard saved, not
+# the BIND_ADDR port. Ask the database (it must already be running).
+function Get-ServicePort {
+    $bindPort = ([Uri]('http://' + $envValues['BIND_ADDR'])).Port
+    $psql = Join-Path $InstallDir 'postgres\bin\psql.exe'
+    if (-not $envValues['DATABASE_URL'] -or -not (Test-Path $psql)) { return $bindPort }
+    try {
+        $row = & $psql $envValues['DATABASE_URL'] -t -A -c `
+            "SELECT COALESCE(public_port::text, '') || '|' || COALESCE(tls_mode, 'none') FROM org_settings WHERE id" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $row) {
+            $parts = ([string]($row | Select-Object -First 1)).Trim() -split '\|'
+            $saved = 0
+            if ([int]::TryParse($parts[0].Trim(), [ref]$saved) -and
+                $saved -ge 1 -and $saved -le 65535 -and
+                $parts[1].Trim() -in @('cert', 'self_signed')) {
+                return $saved
+            }
+        }
+    }
+    catch { }
+    return $bindPort
+}
+
 switch ($Action) {
     'status' {
         $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
         $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-        Write-Output ("dashboard: " + $(if (Test-Listening $ServicePort) { 'listening' } else { 'down' }) + " on http://127.0.0.1:$ServicePort/")
+        if (Test-Listening $PgPort) { $ServicePort = Get-ServicePort }
+        Write-Output ("dashboard: " + $(if (Test-Listening $ServicePort) { 'listening' } else { 'down' }) + " on port $ServicePort")
         Write-Output ("lucid:     " + $(if (Test-Listening $LucidPort) { 'listening' } else { 'down' }) + " on 127.0.0.1:$LucidPort")
         Write-Output ("postgres:  " + $(if (Test-Listening $PgPort) { 'listening' } else { 'down' }) + " on 127.0.0.1:$PgPort")
         Write-Output ("task:      " + $(if ($task) { $task.State } else { 'missing' }))
@@ -64,21 +88,27 @@ switch ($Action) {
     }
     'start' {
         Remove-Item -Path $StopFlag -Force -ErrorAction SilentlyContinue
-        if (Test-Listening $ServicePort) {
-            Write-Output "hub already listening on http://127.0.0.1:$ServicePort/"
-            return
-        }
         $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
         if (-not $task) { throw "scheduled task $TaskName is missing; reinstall or run configure.ps1" }
-        Start-ScheduledTask -TaskName $TaskName
+        # The service port can only be read once Postgres answers; start the
+        # task first, then wait for Postgres, then for the service.
+        if (-not (Test-Listening $PgPort)) { Start-ScheduledTask -TaskName $TaskName }
         $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-        while (-not (Test-Listening $ServicePort)) {
+        while (-not (Test-Listening $PgPort)) {
             if ((Get-Date) -gt $deadline) {
-                throw "hub did not open http://127.0.0.1:$ServicePort/ within $TimeoutSeconds s; see $Root\logs"
+                throw "Postgres did not open 127.0.0.1:$PgPort within $TimeoutSeconds s; see $Root\logs"
             }
             Start-Sleep -Seconds 3
         }
-        Write-Output "hub listening on http://127.0.0.1:$ServicePort/"
+        $ServicePort = Get-ServicePort
+        if (-not (Test-Listening $ServicePort)) { Start-ScheduledTask -TaskName $TaskName }
+        while (-not (Test-Listening $ServicePort)) {
+            if ((Get-Date) -gt $deadline) {
+                throw "hub did not open port $ServicePort within $TimeoutSeconds s; see $Root\logs"
+            }
+            Start-Sleep -Seconds 3
+        }
+        Write-Output "hub listening on port $ServicePort"
     }
     'stop' {
         New-Item -ItemType Directory -Force $RunDir | Out-Null

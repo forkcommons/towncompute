@@ -4,9 +4,12 @@
 #   C:\tc-logs  read-write results and logs
 #
 # Installs the hub silently, checks the Postgres service, the boot task, ports
-# 8090/11435, the dashboard, wizard step 1, machines reachability and the plain
-# AI error, stops and starts the hub, then uninstalls twice (keep data, remove
-# data). Every fact goes to C:\tc-logs\sandbox-result.txt as name=value lines.
+# 8090/11435, the dashboard, wizard steps 1-7, machines reachability and the
+# plain AI error, the member invite/notice/report routes, then stops and starts
+# the hub and checks that the HTTPS port the wizard saved is the one that
+# answers, that the firewall rule covers it and that the quick-start sheet
+# prints it. Finally uninstalls twice (keep data, remove data). Every fact goes
+# to C:\tc-logs\sandbox-result.txt as name=value lines.
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
@@ -22,6 +25,21 @@ function Record([string]$line) {
 
 function Test-Port([int]$Port) {
     return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+}
+
+function Test-HttpsPort([int]$Port) {
+    $code = Get-HttpCode "https://127.0.0.1:$Port/" -Insecure
+    return ($code -and $code -ne '000')
+}
+
+# HTTP status through curl: works for plain HTTP and for a self-signed HTTPS
+# certificate (with -Insecure), and never throws on 4xx/5xx.
+function Get-HttpCode([string]$Url, [switch]$Insecure) {
+    $arguments = @('-s', '-o', 'NUL', '-w', '%{http_code}', '--max-time', '15')
+    if ($Insecure) { $arguments += '-k' }
+    $arguments += $Url
+    $code = & curl.exe @arguments 2>$null
+    return [string]$code
 }
 
 function Wait-Http([string]$Url, [int]$Seconds) {
@@ -49,6 +67,35 @@ function Wait-ProgramFilesGone([int]$Seconds) {
     return -not (Test-Path 'C:\Program Files\TownCompute')
 }
 
+# One API call that returns the status and the body instead of throwing.
+function Invoke-Api([string]$Method, [string]$Url, $Body, $WebSession) {
+    try {
+        $params = @{ Uri = $Url; Method = $Method; UseBasicParsing = $true; TimeoutSec = 180 }
+        if ($null -ne $Body) {
+            $params.ContentType = 'application/json'
+            $params.Body = if ($Body -is [string]) { $Body } else { $Body | ConvertTo-Json -Depth 6 }
+        }
+        if ($WebSession) { $params.WebSession = $WebSession }
+        $r = Invoke-WebRequest @params
+        return @{ Status = [int]$r.StatusCode; Content = $r.Content }
+    }
+    catch {
+        $response = $_.Exception.Response
+        $text = ''
+        if ($_.ErrorDetails -and $_.ErrorDetails.Message) { $text = $_.ErrorDetails.Message }
+        elseif ($response) {
+            try {
+                $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
+                $text = $reader.ReadToEnd()
+            }
+            catch { $text = $_.Exception.Message }
+        }
+        else { $text = $_.Exception.Message }
+        $status = if ($response) { [int]$response.StatusCode } else { 'none' }
+        return @{ Status = $status; Content = $text }
+    }
+}
+
 function Install-Hub([string]$Path) {
     $local = 'C:\TownCompute-Setup.exe'
     Copy-Item $Path $local -Force
@@ -69,6 +116,16 @@ function Record-Logs([string]$Tag) {
         New-Item -ItemType Directory -Force "C:\tc-logs\hub-logs-$Tag" | Out-Null
         Copy-Item (Join-Path $hubLogs '*') "C:\tc-logs\hub-logs-$Tag" -Recurse -Force -ErrorAction SilentlyContinue
     }
+}
+
+# The same rule the dashboard's quickStartUrl uses.
+function Get-SheetUrl([string]$HostName, $Port, [string]$TlsMode) {
+    $https = $TlsMode -eq 'cert' -or $TlsMode -eq 'self_signed'
+    $scheme = if ($https) { 'https' } else { 'http' }
+    $shown = if ($null -ne $Port) { [int]$Port } elseif ($https) { 443 } else { 8090 }
+    $hide = ($https -and $shown -eq 443) -or ((-not $https) -and $shown -eq 80)
+    if ($hide) { return "${scheme}://$HostName" }
+    return "${scheme}://${HostName}:$shown"
 }
 
 try {
@@ -118,7 +175,7 @@ try {
     $setupPage = Invoke-WebRequest -Uri "$Base/setup" -UseBasicParsing -TimeoutSec 30
     Record "setup_page_status=$($setupPage.StatusCode)"
 
-    # --- Wizard step 1 (org + admin) ---------------------------------------
+    # --- Wizard step 1 (org + admin) ----------------------------------------
     $session = $null
     $setup = Invoke-WebRequest -Uri "$Base/setup" -Method Post -ContentType 'application/json' `
         -Body (@{
@@ -129,55 +186,152 @@ try {
         } | ConvertTo-Json) -SessionVariable session -UseBasicParsing
     Record "wizard_step1_status=$($setup.StatusCode)"
 
-    # --- Machines reachable -------------------------------------------------
-    $machines = Invoke-RestMethod -Uri "$Base/admin/machines" -WebSession $session -TimeoutSec 60
-    Record "machines_reachable=$($machines.reachable)"
-    if ($machines.message) { Record "machines_message=$($machines.message)" }
+    # --- Machines reachable (run 3 check) ----------------------------------
+    $machines = Invoke-Api 'Get' "$Base/admin/machines" $null $session
+    $machinesBody = $null
+    try { $machinesBody = $machines.Content | ConvertFrom-Json } catch { }
+    Record "machines_status=$($machines.Status)"
+    Record "machines_reachable=$(if ($machinesBody) { $machinesBody.reachable } else { '' })"
+    if ($machinesBody -and $machinesBody.message) { Record "machines_message=$($machinesBody.message)" }
+
+    # --- Wizard step 2: the address members type ---------------------------
+    # 443 is the port the wizard shows once HTTPS is on and the one HTTPS
+    # should use; the service must listen there after the restart.
+    $computerName = $env:COMPUTERNAME
+    $step2 = Invoke-Api 'Put' "$Base/admin/setup" `
+        @{ step = 3; public_host = $computerName; public_port = 443 } $session
+    $step2Body = $null
+    try { $step2Body = $step2.Content | ConvertFrom-Json } catch { }
+    Record "wizard_step2_status=$($step2.Status)"
+    Record "wizard_step2_public_host=$(if ($step2Body) { $step2Body.public_host } else { '' }) public_port=$(if ($step2Body) { $step2Body.public_port } else { '' }) step=$(if ($step2Body) { $step2Body.step } else { '' })"
+
+    # --- Wizard step 3: make a test certificate ----------------------------
+    $step3 = Invoke-Api 'Put' "$Base/admin/setup/tls" @{ mode = 'self_signed' } $session
+    $step3Body = $null
+    try { $step3Body = $step3.Content | ConvertFrom-Json } catch { }
+    Record "wizard_step3_status=$($step3.Status) tls_mode=$(if ($step3Body) { $step3Body.tls_mode } else { '' }) restart_required=$(if ($step3Body) { $step3Body.restart_required } else { '' })"
+    Record "wizard_step3_message=$(if ($step3Body) { $step3Body.message } else { $step3.Content })"
+    Record "wizard_step3_cert_path=$(if ($step3Body -and $step3Body.certificate) { $step3Body.certificate.cert_path } else { '' })"
+    $step3Step = Invoke-Api 'Put' "$Base/admin/setup" @{ step = 4 } $session
+    Record "wizard_step3_saved_step=$($step3Step.Status)"
+
+    # --- Wizard step 4: AI model (none expected) ---------------------------
+    $step4 = Invoke-Api 'Get' "$Base/admin/models" $null $session
+    $step4Body = $null
+    try { $step4Body = $step4.Content | ConvertFrom-Json } catch { }
+    $modelCount = if ($step4Body -and $step4Body.models) { @($step4Body.models).Count } else { 0 }
+    Record "wizard_step4_status=$($step4.Status) reachable=$(if ($step4Body) { $step4Body.reachable } else { '' }) models=$modelCount member_model=$(if ($step4Body) { $step4Body.member_model } else { '' })"
+    $step4Text = [string]$step4.Content
+    if ($step4Text.Length -gt 200) { $step4Text = $step4Text.Substring(0, 200) }
+    Record "wizard_step4_body_first200=$($step4Text -replace "`r?`n", ' ')"
+    $step4Step = Invoke-Api 'Put' "$Base/admin/setup" @{ step = 5 } $session
+    Record "wizard_step4_saved_step=$($step4Step.Status)"
+
+    # --- Wizard step 5: test chat (no model: plain error) ------------------
+    $step5 = Invoke-Api 'Post' "$Base/admin/setup/test-chat" @{ question = 'Hello from the setup wizard.' } $session
+    $step5Text = [string]$step5.Content
+    if ($step5Text.Length -gt 200) { $step5Text = $step5Text.Substring(0, 200) }
+    Record "wizard_step5_status=$($step5.Status) body_first200=$($step5Text -replace "`r?`n", ' ')"
+    Record "wizard_step5_is_plain_error=$(($step5.Status -ne 500) -and ($step5.Status -ne 'none') -and ($step5Text -notmatch 'null'))"
+
+    # --- Wizard step 6: skip members and email -----------------------------
+    $step6 = Invoke-Api 'Put' "$Base/admin/setup" @{ step = 7 } $session
+    Record "wizard_step6_skip_status=$($step6.Status)"
+
+    # --- Wizard step 7: quick-start sheet data -----------------------------
+    $step7 = Invoke-Api 'Get' "$Base/admin/setup" $null $session
+    $step7Body = $null
+    try { $step7Body = $step7.Content | ConvertFrom-Json } catch { }
+    Record "wizard_step7_status=$($step7.Status) step=$(if ($step7Body) { $step7Body.step } else { '' }) tls_mode=$(if ($step7Body) { $step7Body.tls_mode } else { '' })"
+    Record "wizard_step7_host=$(if ($step7Body) { $step7Body.public_host } else { '' }) port=$(if ($step7Body) { $step7Body.public_port } else { '' })"
+    $sheet = ''
+    $sheetHost = ''
+    $sheetPort = 0
+    if ($step7Body) {
+        $sheet = Get-SheetUrl $step7Body.public_host $step7Body.public_port $step7Body.tls_mode
+        $sheetUri = [Uri]$sheet
+        $sheetHost = $sheetUri.Host
+        $sheetPort = if ($sheetUri.IsDefaultPort) { if ($sheetUri.Scheme -eq 'https') { 443 } else { 80 } } else { $sheetUri.Port }
+    }
+    Record "sheet_url=$sheet"
+    Record "sheet_host=$sheetHost sheet_port=$sheetPort"
+    $finish = Invoke-Api 'Put' "$Base/admin/setup" @{ completed = $true; contact = 'Sandbox Admin <admin@sandbox.test>' } $session
+    Record "wizard_finish_status=$($finish.Status)"
+
+    # --- Member invite -> accept -> notice -> report (migrations 0017/0018) --
+    $invite = Invoke-Api 'Post' "$Base/admin/members/invite" `
+        @{ email = 'member@sandbox.test'; display_name = 'Sandbox Member' } $session
+    $inviteBody = $null
+    try { $inviteBody = $invite.Content | ConvertFrom-Json } catch { }
+    Record "invite_status=$($invite.Status) token_present=$([bool]($inviteBody -and $inviteBody.token))"
+    # One accept call carries the session the notice and report calls need.
+    $memberSession = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+    $acceptStatus = 'no-token'
+    if ($inviteBody -and $inviteBody.token) {
+        $accept = Invoke-Api 'Post' "$Base/auth/accept-member-invite" `
+            @{ token = $inviteBody.token; name = 'Sandbox Member'; password = 'sandbox-member-password-1' } $memberSession
+        $acceptStatus = $accept.Status
+    }
+    Record "member_accept_status=$acceptStatus"
+    $notice = Invoke-Api 'Get' "$Base/me/notice" $null $memberSession
+    $noticeBody = $null
+    try { $noticeBody = $notice.Content | ConvertFrom-Json } catch { }
+    Record "notice_status=$($notice.Status) version=$(if ($noticeBody) { $noticeBody.version } else { '' })"
+    $noticeAccept = 'none'
+    if ($noticeBody -and $null -ne $noticeBody.version) {
+        $noticeAccept = (Invoke-Api 'Post' "$Base/me/accept-notice" @{ version = $noticeBody.version } $memberSession).Status
+    }
+    Record "notice_accept_status=$noticeAccept"
+    $feedback = Invoke-Api 'Post' "$Base/feedback" `
+        @{ page = '/setup'; message = 'Sandbox test report from the Windows installer run.' } $memberSession
+    Record "feedback_status=$($feedback.Status)"
 
     # --- Chat with no model: plain error, never a 500 ----------------------
     $chatBody = @{
         model    = 'phi4-mini:latest'
         messages = @(@{ role = 'user'; content = 'Hello from the Windows hub sandbox test.' })
     } | ConvertTo-Json -Depth 5
-    $chatStatus = 'none'; $chatText = ''
-    try {
-        $chat = Invoke-WebRequest -Uri "$Base/v1/chat/completions" -Method Post -WebSession $session `
-            -ContentType 'application/json' -Body $chatBody -UseBasicParsing -TimeoutSec 180
-        $chatStatus = $chat.StatusCode; $chatText = $chat.Content
-    }
-    catch {
-        $response = $_.Exception.Response
-        if ($response) {
-            $chatStatus = [int]$response.StatusCode
-            # Windows PowerShell keeps the error body in ErrorDetails.
-            if ($_.ErrorDetails -and $_.ErrorDetails.Message) {
-                $chatText = $_.ErrorDetails.Message
-            }
-            else {
-                try {
-                    $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
-                    $chatText = $reader.ReadToEnd()
-                }
-                catch { $chatText = $_.Exception.Message }
-            }
-        }
-        else { $chatText = $_.Exception.Message }
-    }
-    $chatFirst = [string]$chatText
+    $chat = Invoke-Api 'Post' "$Base/v1/chat/completions" $chatBody $session
+    $chatText = [string]$chat.Content
+    $chatFirst = $chatText
     if ($chatFirst.Length -gt 160) { $chatFirst = $chatFirst.Substring(0, 160) }
-    Record "chat_status=$chatStatus"
+    Record "chat_status=$($chat.Status)"
     Record "chat_body_first160=$($chatFirst -replace "`r?`n", ' ')"
-    Record "chat_is_plain_error=$(($chatStatus -ne 500) -and ($chatText -notmatch 'null'))"
+    Record "chat_is_plain_error=$(($chat.Status -ne 500) -and ($chatText -notmatch 'null'))"
     Record-Logs 'running'
 
-    # --- Stop and start -----------------------------------------------------
+    # --- Stop and start: which port answers HTTPS --------------------------
     $hubctl = 'C:\Program Files\TownCompute\scripts\hubctl.ps1'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $hubctl stop | Out-Null
     Start-Sleep 5
-    Record "after_stop_8090=$(Test-Port 8090) after_stop_11435=$(Test-Port 11435) after_stop_5545=$(Test-Port 5545)"
+    Record "after_stop_8090=$(Test-Port 8090) after_stop_443=$(Test-Port 443) after_stop_11435=$(Test-Port 11435) after_stop_5545=$(Test-Port 5545)"
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $hubctl start | Out-Null
-    $back = Wait-Http "$Base/setup/status" 300
-    Record "after_start_8090=$(Test-Port 8090) after_start_11435=$(Test-Port 11435) after_start_http=$(if ($back) { $back.StatusCode } else { 'timeout' })"
+    $httpsCode = 'timeout'
+    $deadline = (Get-Date).AddSeconds(300)
+    while ((Get-Date) -lt $deadline) {
+        $code = Get-HttpCode 'https://127.0.0.1:443/setup/status' -Insecure
+        if ($code -and $code -ne '000') { $httpsCode = $code; break }
+        Start-Sleep -Seconds 5
+    }
+    Record "after_start_8090=$(Test-Port 8090) after_start_443=$(Test-Port 443) after_start_11435=$(Test-Port 11435)"
+    Record "after_start_https_443=$httpsCode"
+    Record "after_start_https_443_dashboard=$(Get-HttpCode 'https://127.0.0.1:443/' -Insecure)"
+    Record "after_start_https_8090=$(Get-HttpCode 'https://127.0.0.1:8090/' -Insecure)"
+    Record "after_start_http_8090=$(Get-HttpCode 'http://127.0.0.1:8090/')"
+    Record "port_443_listening=$(Test-Port 443)"
+
+    # --- Firewall rule ports and the sheet --------------------------------
+    $rule = Get-NetFirewallRule -DisplayName 'TownCompute service' -ErrorAction SilentlyContinue
+    $ports = @()
+    if ($rule) { $ports = @(($rule | Get-NetFirewallPortFilter).LocalPort) }
+    Record "firewall_ports=$($ports -join ',')"
+    Record "firewall_has_443=$($ports -contains '443') firewall_has_8090=$($ports -contains '8090')"
+    $httpsServing = ($httpsCode -and $httpsCode -ne '000' -and $httpsCode -ne 'timeout')
+    $sheetPortText = [string]$sheetPort
+    Record "https_port_matches_sheet=$($httpsServing -and ($sheetPort -eq 443))"
+    Record "firewall_matches_https_port=$($ports -contains $sheetPortText)"
+    Record "sheet_host_matches_public_host=$([bool]($sheetHost -and $step7Body -and ($sheetHost -eq $step7Body.public_host)))"
+    Record "RESULT_so_far=checked_through_https_port"
 
     # --- Uninstall, keep data ----------------------------------------------
     $uninstaller = 'C:\Program Files\TownCompute\unins000.exe'
@@ -193,10 +347,17 @@ try {
     Record "uninstall_keep_task=$([bool](Get-ScheduledTask -TaskName TownComputeHub -ErrorAction SilentlyContinue))"
 
     # --- Reinstall, then uninstall and remove data -------------------------
+    # The saved HTTPS settings survive, so the hub now listens on 443.
     Record "reinstall_exit=$(Install-Hub $installer.FullName)"
     Record-Logs 'install2'
-    $again = Wait-Http "$Base/setup/status" 600
-    Record "reinstall_hub_up=$(if ($again) { $again.StatusCode } else { 'timeout' })"
+    $again = 'timeout'
+    $deadline = (Get-Date).AddSeconds(600)
+    while ((Get-Date) -lt $deadline) {
+        $code = Get-HttpCode 'https://127.0.0.1:443/setup/status' -Insecure
+        if ($code -and $code -ne '000') { $again = $code; break }
+        Start-Sleep -Seconds 5
+    }
+    Record "reinstall_hub_up_https_443=$again"
     $uninstall2 = Start-Process -FilePath 'C:\Program Files\TownCompute\unins000.exe' -Wait -PassThru -ArgumentList @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/REMOVEDATA=1'
     )

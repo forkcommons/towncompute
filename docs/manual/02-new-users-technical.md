@@ -40,7 +40,7 @@ openssl rand -base64 32
 | Postgres | `127.0.0.1:5544` |
 | LUCID (Desktop app / lucidd) | `127.0.0.1:11435` |
 | TownCompute service | `127.0.0.1:8090` in the dev setup; code default `127.0.0.1:8080` |
-| TownCompute over HTTPS | whatever `BIND_ADDR` says, e.g. `0.0.0.0:8443` |
+| TownCompute over HTTPS | the port saved in the setup wizard, by default 443; the service listens on `BIND_ADDR`'s address and port otherwise |
 | Dashboard dev server | `127.0.0.1:5173` |
 
 In the dev setup everything binds to localhost by default. The Windows installer
@@ -146,9 +146,10 @@ them:
 
 The installer registers PostgreSQL as the Windows service `TownComputePostgres`
 (127.0.0.1:5545), adds the boot task `TownComputeHub` that runs the supervisor
-`hub-host.ps1` as SYSTEM, and adds one inbound firewall rule for TCP 8090,
-Private and Domain profiles only. The supervisor starts and restarts LUCID
-(127.0.0.1:11435) and the service (`0.0.0.0:8090`), with backoff.
+`hub-host.ps1` as SYSTEM, and adds one inbound firewall rule for TCP 8090 and
+443, Private and Domain profiles only. The supervisor starts and restarts LUCID
+(127.0.0.1:11435) and the service (`0.0.0.0:8090`, or the wizard's saved port
+when HTTPS is on), with backoff.
 
 After a silent install, open `http://localhost:8090/setup`; an interactive
 install opens it for you. The wizard's HTTPS step can add TLS later; the service
@@ -163,7 +164,8 @@ powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" start
 ```
 
 `stop` stops the supervisor, LUCID, the service and the Postgres service; data
-stays on disk. `start` wakes the boot task and waits for port 8090. The Start Menu
+stays on disk. `start` wakes the boot task and waits for the service port: the
+wizard's saved port when HTTPS is on, otherwise 8090. The Start Menu
 has the same start and stop shortcuts and a dashboard link.
 
 ### Uninstall

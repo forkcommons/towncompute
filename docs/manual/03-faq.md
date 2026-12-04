@@ -143,8 +143,8 @@ prints a Unicode banner and needs UTF-8, and piping can lose that setup.
 Vite 8 allows one per folder. Start the second with `--bypass-lock`.
 
 **Is it safe to expose the dashboard to the internet?**
-Not without care. The Windows installer listens on port 8090 and adds a firewall
-rule for private and domain networks only. To reach members beyond your network,
+Not without care. The Windows installer listens on port 8090 (443 once HTTPS is
+on) and adds a firewall rule for private and domain networks only. To reach members beyond your network,
 turn on HTTPS in the setup wizard (a real certificate, not the test one) or set
 the TLS paths, and do not forward the port to the internet until you have done
 that. Two-factor sign-in and a staff audit log are not built yet.

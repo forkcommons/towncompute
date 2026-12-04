@@ -1019,6 +1019,29 @@ impl TlsChoice {
     }
 }
 
+/// Where the service listens. `BIND_ADDR` gives the address and the port; when
+/// HTTPS is on, the port saved in the setup wizard (`public_port`) wins,
+/// because that is the port the quick-start sheet prints and the firewall rule
+/// names. With HTTPS off the saved port may be a router's forwarded port, so
+/// the local bind port stays as configured.
+pub fn listen_addr(
+    bind_addr: &str,
+    tls: &TlsChoice,
+    public_port: Option<i32>,
+) -> Result<std::net::SocketAddr, String> {
+    let mut addr: std::net::SocketAddr = bind_addr
+        .parse()
+        .map_err(|_| format!("invalid BIND_ADDR {bind_addr}"))?;
+    if tls.files().is_some() {
+        if let Some(port) = public_port.and_then(|port| u16::try_from(port).ok()) {
+            if port != 0 {
+                addr.set_port(port);
+            }
+        }
+    }
+    Ok(addr)
+}
+
 /// The environment wins over the wizard settings; the wizard settings are used
 /// when the environment names no certificate. No hot reload: a restart reads
 /// this again.
@@ -1048,5 +1071,36 @@ pub fn choose_tls(
             TlsChoice::SelfSigned { cert, key }
         }
         _ => TlsChoice::None,
+    }
+}
+
+#[cfg(test)]
+mod listen_addr_tests {
+    use super::{listen_addr, TlsChoice};
+    use std::path::PathBuf;
+
+    fn https() -> TlsChoice {
+        TlsChoice::SelfSigned {
+            cert: PathBuf::from("cert.pem"),
+            key: PathBuf::from("key.pem"),
+        }
+    }
+
+    #[test]
+    fn https_listens_on_the_saved_public_port() {
+        let addr = listen_addr("0.0.0.0:8090", &https(), Some(443)).unwrap();
+        assert_eq!(addr.to_string(), "0.0.0.0:443");
+    }
+
+    #[test]
+    fn https_without_a_saved_port_keeps_the_bind_port() {
+        let addr = listen_addr("0.0.0.0:8090", &https(), None).unwrap();
+        assert_eq!(addr.to_string(), "0.0.0.0:8090");
+    }
+
+    #[test]
+    fn plain_http_keeps_the_bind_port() {
+        let addr = listen_addr("0.0.0.0:8090", &TlsChoice::None, Some(443)).unwrap();
+        assert_eq!(addr.to_string(), "0.0.0.0:8090");
     }
 }

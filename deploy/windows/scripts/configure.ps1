@@ -168,10 +168,12 @@ icacls $ConfigDir /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' `
 if ($LASTEXITCODE -ne 0) { throw 'could not restrict access to the config directory' }
 
 # --- Firewall ---------------------------------------------------------------
-# One inbound rule for the service port, Private and Domain profiles only.
+# One inbound rule, Private and Domain profiles only. It covers the plain HTTP
+# port and 443, which is the default port once the setup wizard turns HTTPS on;
+# the service then listens on the wizard's saved public port.
 & netsh advfirewall firewall delete rule name="$FirewallRule" | Out-Null
 & netsh advfirewall firewall add rule name="$FirewallRule" dir=in action=allow `
-    protocol=TCP localport=$ServicePort profile=private,domain | Out-Null
+    protocol=TCP localport="$ServicePort,443" profile=private,domain | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'could not add the firewall rule' }
 
 # --- Boot-time task ---------------------------------------------------------

@@ -121,10 +121,24 @@ if (-not $SkipService) {
 # --- Dashboard --------------------------------------------------------------
 if (-not $SkipDashboard) {
     Write-Host 'building the dashboard'
-    & pnpm --dir (Join-Path $RepoRoot 'dashboard') install --frozen-lockfile
-    if ($LASTEXITCODE -ne 0) { throw 'pnpm install failed' }
-    & pnpm --dir (Join-Path $RepoRoot 'dashboard') build
-    if ($LASTEXITCODE -ne 0) { throw 'pnpm build failed' }
+    # pnpm writes Vite's chunk-size warning to stderr. With
+    # $ErrorActionPreference = 'Stop' Windows PowerShell treats any native
+    # stderr as a terminating NativeCommandError even though pnpm exits 0, so
+    # run the two pnpm commands with the preference lowered and check the exit
+    # code ourselves.
+    $strict = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & pnpm --dir (Join-Path $RepoRoot 'dashboard') install --frozen-lockfile
+        $installCode = $LASTEXITCODE
+        if ($installCode -eq 0) {
+            & pnpm --dir (Join-Path $RepoRoot 'dashboard') build
+            $buildCode = $LASTEXITCODE
+        } else { $buildCode = -1 }
+    }
+    finally { $ErrorActionPreference = $strict }
+    if ($installCode -ne 0) { throw 'pnpm install failed' }
+    if ($buildCode -ne 0) { throw 'pnpm build failed' }
     $dist = Join-Path $RepoRoot 'dashboard\dist'
     $target = Join-Path $Stage 'dashboard'
     if (Test-Path $target) { Remove-Item $target -Recurse -Force }

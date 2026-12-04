@@ -1,17 +1,17 @@
 <Configuration>
   <MappedFolders>
     <MappedFolder>
-      <HostFolder>C:\dev\tc-build\win3\out</HostFolder>
+      <HostFolder>C:\dev\tc-build\win4\out</HostFolder>
       <SandboxFolder>C:\tc-out</SandboxFolder>
       <ReadOnly>true</ReadOnly>
     </MappedFolder>
     <MappedFolder>
-      <HostFolder>C:\dev\towncompute-win3\deploy\windows\sandbox</HostFolder>
+      <HostFolder>C:\dev\towncompute-win4\deploy\windows\sandbox</HostFolder>
       <SandboxFolder>C:\tc-test</SandboxFolder>
       <ReadOnly>true</ReadOnly>
     </MappedFolder>
     <MappedFolder>
-      <HostFolder>C:\dev\phase-logs\win3\sandbox</HostFolder>
+      <HostFolder>C:\dev\phase-logs\win4\sandbox</HostFolder>
       <SandboxFolder>C:\tc-logs</SandboxFolder>
       <ReadOnly>false</ReadOnly>
     </MappedFolder>

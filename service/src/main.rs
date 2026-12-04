@@ -43,6 +43,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .fetch_optional(&pool)
             .await?;
     let (mode, cert_path, key_path) = saved_tls.unwrap_or((None, None, None));
+    // The port the quick-start sheet prints. With HTTPS on it is also the port
+    // the service listens on (see `listen_addr`).
+    let public_port: Option<i32> =
+        sqlx::query_scalar("SELECT public_port FROM org_settings WHERE id")
+            .fetch_optional(&pool)
+            .await?
+            .flatten();
     let tls = towncompute_service::choose_tls(
         config.tls_cert_path.clone(),
         config.tls_key_path.clone(),
@@ -93,7 +100,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let app = build_app(state);
-    let addr: SocketAddr = config.bind_addr.parse()?;
+    let addr: SocketAddr = towncompute_service::listen_addr(&config.bind_addr, &tls, public_port)?;
     match tls.files() {
         Some((cert, key)) => {
             towncompute_service::install_crypto_provider();

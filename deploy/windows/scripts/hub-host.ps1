@@ -26,6 +26,29 @@ Get-Content -Path $EnvFile | ForEach-Object {
 $InstallDir = $env:TOWNCOMPUTE_INSTALL_DIR
 $PgPort = [int]$env:PGPORT
 $ServicePort = ([Uri]('http://' + $env:BIND_ADDR)).Port
+
+# With HTTPS on the service listens on the port the setup wizard saved, not
+# the BIND_ADDR port. Read it from the settings once Postgres is up.
+function Get-ServicePort {
+    $bindPort = ([Uri]('http://' + $env:BIND_ADDR)).Port
+    $psql = Join-Path $InstallDir 'postgres\bin\psql.exe'
+    if (-not $env:DATABASE_URL -or -not (Test-Path $psql)) { return $bindPort }
+    try {
+        $row = & $psql $env:DATABASE_URL -t -A -c `
+            "SELECT COALESCE(public_port::text, '') || '|' || COALESCE(tls_mode, 'none') FROM org_settings WHERE id" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $row) {
+            $parts = ([string]($row | Select-Object -First 1)).Trim() -split '\|'
+            $saved = 0
+            if ([int]::TryParse($parts[0].Trim(), [ref]$saved) -and
+                $saved -ge 1 -and $saved -le 65535 -and
+                $parts[1].Trim() -in @('cert', 'self_signed')) {
+                return $saved
+            }
+        }
+    }
+    catch { }
+    return $bindPort
+}
 $LucidPort = if ($env:LUCIDD_PORT) { [int]$env:LUCIDD_PORT } else { 11435 }
 
 $env:LUCIDD_HOST = '127.0.0.1'
@@ -87,6 +110,7 @@ function Start-ServiceProcess {
 $postgres = Get-Service -Name 'TownComputePostgres' -ErrorAction SilentlyContinue
 if ($postgres -and $postgres.Status -ne 'Running') { Start-Service -Name 'TownComputePostgres' }
 if (-not (Wait-Port $PgPort 120)) { throw "Postgres did not open 127.0.0.1:$PgPort" }
+$ServicePort = Get-ServicePort
 
 if (-not (Test-Listening $LucidPort)) { $lucid = Start-Lucid }
 else { $lucid = $null }
