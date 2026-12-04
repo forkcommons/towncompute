@@ -49,7 +49,7 @@ async function acceptMember(browser: Browser, link: string): Promise<Page> {
   const page = await context.newPage()
   await page.goto(link)
   await expect(
-    page.getByRole('heading', { name: 'Join this organization' }),
+    page.getByRole('heading', { name: /^Join / }),
   ).toBeVisible()
   expect(
     await seriousViolations(page),
@@ -121,7 +121,7 @@ test('member_cannot_open_dashboard', async ({ page, browser }) => {
   await memberPage.getByRole('button', { name: 'Sign out' }).click()
   await expect(memberPage).toHaveURL(/\/signin$/)
   await expect(
-    memberPage.getByRole('heading', { name: 'Sign in' }),
+    memberPage.getByRole('heading', { level: 1 }),
   ).toBeVisible()
   expect(
     await seriousViolations(memberPage),
@@ -167,7 +167,7 @@ test('guest_code_to_chat', async ({ page, browser }) => {
   await guestPage.goto(`/guest/${code}`)
   await guestPage.locator('#guest-name').fill('Guest Reader')
   await guestPage.locator('#guest-email').fill(`guest-${Date.now()}@example.test`)
-  await guestPage.getByRole('button', { name: 'Redeem invite' }).click()
+  await guestPage.getByRole('button', { name: 'Start chatting' }).click()
   await acceptNotice(guestPage)
   await expect(
     guestPage.getByRole('heading', { name: 'Ask anything' }),

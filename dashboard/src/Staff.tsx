@@ -7,8 +7,8 @@ import { Drawer, Empty, Modal, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
 import type { StaffInvite, StaffMember } from './types'
 
-function inviteLink(token: string): string {
-  return `${window.location.origin}/accept-invite/${token}`
+function inviteLink(base: string, token: string): string {
+  return `${base}/accept-invite/${token}`
 }
 
 function roleLabel(role: StaffMember['staff_role']): string {
@@ -131,6 +131,9 @@ export function Staff() {
   const { data, error, loading, reload } = useApiData(load)
   const emailStatus = useApiData(useCallback(() => api.emailStatus(), []))
   const emailConfigured = emailStatus.data?.configured ?? false
+  const shareBase = useApiData(useCallback(() => api.shareBase(), []))
+  const base = shareBase.data?.base ?? window.location.origin
+  const noAddress = shareBase.data ? !shareBase.data.has_address : false
   const { me } = useAuth()
   const [inviting, setInviting] = useState(false)
   const [invite, setInvite] = useState<{ invite: StaffInvite; reset: boolean } | null>(
@@ -169,7 +172,7 @@ export function Staff() {
   async function copyLink() {
     if (!invite) return
     try {
-      await navigator.clipboard.writeText(inviteLink(invite.invite.token))
+      await navigator.clipboard.writeText(inviteLink(base, invite.invite.token))
       setCopied(true)
     } catch {
       setCopied(false)
@@ -292,11 +295,16 @@ export function Staff() {
               : `Share this one-time link with ${invite.invite.email}.`}{' '}
             It expires {when(invite.invite.expires_at)} and works once.
           </p>
+          {noAddress ? (
+            <p className="notice notice-warn" role="alert">
+              Set the address first, or this link only works on this computer.
+            </p>
+          ) : null}
           <div className="invite-link" data-testid="invite-link">
             <input
               type="text"
               readOnly
-              value={inviteLink(invite.invite.token)}
+              value={inviteLink(base, invite.invite.token)}
               aria-label="Invite link"
               onFocus={(event) => event.target.select()}
             />

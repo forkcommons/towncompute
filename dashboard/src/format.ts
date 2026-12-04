@@ -2,6 +2,16 @@ export function money(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`
 }
 
+/** Credits and dollars measure the same thing: one credit is one cent.
+ * Residents see credits only; staff see dollars with credits in brackets. */
+export function credits(cents: number): string {
+  return `${Math.round(cents)} credits`
+}
+
+export function moneyWithCredits(cents: number): string {
+  return `${money(cents)} (${credits(cents)})`
+}
+
 export function when(iso: string | null): string {
   if (!iso) return '—'
   return new Date(iso).toLocaleString()

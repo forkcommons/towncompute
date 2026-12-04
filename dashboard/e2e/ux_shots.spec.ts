@@ -19,7 +19,7 @@ import {
   startFakeSmtp,
 } from './ux_fixtures'
 
-const OUT = 'C:/dev/phase-logs/uxpass/before'
+const OUT = process.env.TC_UX_OUT ?? 'C:/dev/phase-logs/uxpass/before'
 const BACKUP_DIR = 'C:/dev/phase-logs/uxpass/backups'
 const ORIGIN = 'http://127.0.0.1:5175'
 const DB_URL = process.env.TC_TEST_DATABASE_URL ?? ''
@@ -77,11 +77,19 @@ async function capture(
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.waitForTimeout(250)
   await axe(page, `${area}/${state}`)
+  // A fixed dialog is centred in the viewport; a full-page shot moves it to
+  // the middle of the long image. Shots with a dialog open stay viewport-sized.
+  const dialogOpen = (await page.locator('.modal[role="dialog"], .drawer[role="dialog"]').count()) > 0
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 })
     await page.waitForTimeout(200)
     const file = `${nn}-${area}-${state}-${width}.png`
-    await page.screenshot({ path: `${OUT}/${file}`, fullPage: true, timeout: 60_000 })
+    if (dialogOpen) await page.evaluate(() => window.scrollTo(0, 0))
+    await page.screenshot({
+      path: `${OUT}/${file}`,
+      fullPage: !dialogOpen,
+      timeout: 60_000,
+    })
     indexLines.push(
       `- \`${file}\` — ${shows}. Reach: ${reach}.${
         odd ? ` Odd: ${odd}.` : ''
@@ -323,7 +331,9 @@ test('1: first run, setup wizard and the empty organization', async ({ page, bro
   const signInContext = await browser.newContext({ baseURL: ORIGIN })
   const signInPage = await signInContext.newPage()
   await signInPage.goto('/signin')
-  await expect(signInPage.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+  await expect(
+    signInPage.getByRole('heading', { name: ADMIN.org }),
+  ).toBeVisible()
   await capture(
     signInPage,
     'auth',
@@ -688,19 +698,19 @@ test('4: member pages, Spanish, and the error states', async ({ browser }) => {
   await capture(wrongPage, 'errors', 'wrong-password', 'Sign-in error after a wrong password', 'Sign in with a wrong password')
   await wrong.close()
 
-  // An expired (cancelled) staff invite link.
+  // An expired (cancelled) staff invite link is refused before any form.
   const admin = await apiSession(browser, ADMIN.email)
   const expiredContext = await browser.newContext({ baseURL: ORIGIN })
   const expiredPage = await expiredContext.newPage()
-  // An invite link that no longer exists (cancelled or expired) fails on submit.
   await expiredPage.goto('/accept-invite/this-invite-no-longer-exists')
-  await expect(expiredPage.getByRole('heading', { name: /Join your organization/ })).toBeVisible()
-  await expiredPage.locator('#invite-name').fill('Expired Invite')
-  await expiredPage.locator('#invite-password').fill(PASSWORD)
-  await expiredPage.locator('#invite-confirm').fill(PASSWORD)
-  await expiredPage.getByRole('button', { name: 'Create my account' }).click()
-  await expect(expiredPage.locator('.form-error')).toBeVisible()
-  await capture(expiredPage, 'auth', 'expired-invite', 'Expired staff invite link after submitting the form', 'Open a cancelled invite link and submit')
+  await expect(expiredPage.locator('.form-error')).toBeVisible({ timeout: 20_000 })
+  await capture(
+    expiredPage,
+    'auth',
+    'expired-invite',
+    'Expired staff invite link: one plain sentence, no form',
+    'Open a cancelled invite link',
+  )
   await expiredContext.close()
 
   // Fresh staff and member invite pages, and the guest code page.
@@ -731,17 +741,20 @@ test('4: member pages, Spanish, and the error states', async ({ browser }) => {
   const invitePage = await browser.newContext({ baseURL: ORIGIN })
   const memberInvitePage = await invitePage.newPage()
   await memberInvitePage.goto(`/accept-member-invite/${memberInvite.token}`)
-  await expect(memberInvitePage.getByRole('heading', { name: /Join (this|your) organization/ })).toBeVisible()
+  await expect(memberInvitePage.locator('#member-invite-name')).toBeVisible({ timeout: 20_000 })
+  await expect(memberInvitePage.getByRole('heading', { name: new RegExp(ADMIN.org) })).toBeVisible()
   await capture(memberInvitePage, 'auth', 'accept-member-invite', 'Member invite page for choosing a name and password', 'Open a member invite link')
   await memberInvitePage.goto(`/accept-invite/${staffInvite.token}`)
-  await expect(memberInvitePage.getByRole('heading', { name: /Join (this|your) organization/ })).toBeVisible()
+  await expect(memberInvitePage.locator('#invite-name')).toBeVisible({ timeout: 20_000 })
+  await expect(memberInvitePage.getByRole('heading', { name: new RegExp(ADMIN.org) })).toBeVisible()
   await capture(memberInvitePage, 'auth', 'accept-staff-invite', 'Staff invite page for choosing a name and password', 'Open a staff invite link')
   await memberInvitePage.goto(`/guest/${guest.code}`)
-  await expect(memberInvitePage.getByRole('heading', { name: /Join this organization as a guest/ })).toBeVisible()
+  await expect(memberInvitePage.getByRole('heading', { name: `Join ${ADMIN.org} as a guest` })).toBeVisible()
   await capture(memberInvitePage, 'auth', 'guest-code', 'Guest code page asking for a name and email', 'Open a guest invite link')
+  // An unknown reset token is refused before any form.
   await memberInvitePage.goto('/reset-password/example-reset-token')
-  await expect(memberInvitePage.getByRole('heading', { name: /Choose a new password|Set a new password|Reset/ })).toBeVisible()
-  await capture(memberInvitePage, 'auth', 'reset-password', 'Reset password page opened from an emailed link', 'Open /reset-password/<token>')
+  await expect(memberInvitePage.locator('.form-error')).toBeVisible({ timeout: 20_000 })
+  await capture(memberInvitePage, 'auth', 'reset-password', 'Expired reset link: one plain sentence, no form', 'Open /reset-password/<unknown token>')
   await invitePage.close()
 
   // A fresh member lands on the welcome notice before chatting.

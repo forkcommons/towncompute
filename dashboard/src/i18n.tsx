@@ -13,8 +13,7 @@ export const en = {
   'common.loading': 'Loading…',
 
   'signin.title': 'Sign in',
-  'signin.intro':
-    'Staff see the dashboard. Members and guests go straight to the chat.',
+  'signin.intro': 'Sign in to ask questions.',
   'signin.email': 'Email',
   'signin.password': 'Password',
   'signin.submit': 'Sign in',
@@ -35,9 +34,15 @@ export const en = {
   'signin.foot':
     'No email set up? Ask a staff member of your organization to reset your password.',
 
-  'invite.title': 'Join this organization',
+  'invite.title': 'Join {org}',
   'invite.intro':
     'Choose your name and a password, then start chatting. This invite link works once.',
+  'invite.staffTitle': 'Join {org} staff',
+  'invite.staffIntro':
+    'Choose your name and a password. This invite link works once.',
+  'invite.expired':
+    'This invite link has expired or was already used. Ask {org} staff for a new link.',
+  'link.checking': 'Checking this link…',
   'invite.name': 'Your name',
   'invite.password': 'Password',
   'invite.passwordAgain': 'Password again',
@@ -48,18 +53,20 @@ export const en = {
   'invite.errPassword': 'Use at least 8 characters.',
   'invite.errConfirm': 'The passwords do not match.',
 
-  'guest.title': 'Join this organization as a guest',
+  'guest.title': 'Join {org} as a guest',
   'guest.intro':
     'Enter your name and email, then start chatting. Your invite works once and gives you up to 200 credits for 60 days.',
   'guest.name': 'Your name',
   'guest.email': 'Email',
-  'guest.redeem': 'Redeem invite',
+  'guest.redeem': 'Start chatting',
   'guest.redeeming': 'Redeeming…',
   'guest.error': 'Could not redeem this invite',
 
   'reset.title': 'Choose a new password',
   'reset.intro':
     'This link works once and for one hour. Signing in with the new password signs out every older session.',
+  'reset.expired':
+    'This reset link has expired or was already used. Ask {org} staff for a new link.',
   'reset.newPassword': 'New password',
   'reset.newPasswordAgain': 'New password again',
   'reset.save': 'Save my new password',
@@ -92,6 +99,7 @@ export const en = {
   'chat.answer': 'Answer',
   'chat.inputLabel': 'Message',
   'chat.inputPlaceholder': 'Type a message. Enter sends, Shift+Enter adds a line.',
+  'chat.inputPlaceholderTouch': 'Type your question',
   'chat.inputHelp': 'Press Enter to send, or Shift and Enter for a new line.',
   'chat.send': 'Send',
   'chat.stop': 'Stop',
@@ -99,6 +107,7 @@ export const en = {
   'chat.license': 'TownCompute is free software under AGPL-3.0-or-later.',
   'chat.privacy': 'Privacy and terms',
   'chat.balance': '{amount} credits left this month',
+  'chat.balanceStaff': '{dollars} ({credits} credits) left this month',
   'chat.opening': 'Opening chat…',
   'chat.loadError': 'Your chats could not be loaded.',
   'chat.openError': 'That chat could not be opened.',
@@ -109,6 +118,7 @@ export const en = {
   'chat.answeredLocal': "Answered on: this organization's computers",
   'chat.answeredPeer': 'Answered by: a computer in your circle (receipt verified)',
   'chat.answeredBackup': 'Answered by: backup provider {name}',
+  'chat.stoppedEarly': 'The answer stopped early. Please try again.',
   'chat.genericError':
     'The AI is not reachable right now. Please try again in a minute.',
 
@@ -137,7 +147,11 @@ export const en = {
 
   'error.notice_required': 'Please read and accept the notice first.',
   'error.account_paused': 'Your account is paused. Please contact your organization.',
-  'error.allowance_exceeded': 'This account has reached its limit.',
+  'error.allowance_exceeded':
+    "You have used this month's AI allowance. Ask {org} staff for more.",
+  'error.allowance_exceeded_reset':
+    "You have used this month's AI allowance. It resets on {date}. Ask {org} staff for more.",
+  'org.this': 'this organization',
   'error.guest_limit': 'This guest invite has reached its limit.',
   'error.ai_busy': 'The AI is busy right now. Please try again in a minute.',
   'error.ai_not_configured': 'The AI is not set up yet.',
@@ -154,8 +168,7 @@ export const es: Record<MessageKey, string> = {
   'common.loading': 'Cargando…',
 
   'signin.title': 'Iniciar sesión',
-  'signin.intro':
-    'El personal ve el panel. Los miembros e invitados van directamente al chat.',
+  'signin.intro': 'Inicia sesión para hacer preguntas.',
   'signin.email': 'Correo electrónico',
   'signin.password': 'Contraseña',
   'signin.submit': 'Iniciar sesión',
@@ -177,9 +190,15 @@ export const es: Record<MessageKey, string> = {
   'signin.foot':
     '¿No hay correo configurado? Pide a una persona del personal de tu organización que restablezca tu contraseña.',
 
-  'invite.title': 'Únete a esta organización',
+  'invite.title': 'Únete a {org}',
   'invite.intro':
     'Elige tu nombre y una contraseña, y empieza a chatear. Este enlace de invitación funciona una sola vez.',
+  'invite.staffTitle': 'Únete al personal de {org}',
+  'invite.staffIntro':
+    'Elige tu nombre y una contraseña. Este enlace de invitación funciona una sola vez.',
+  'invite.expired':
+    'Este enlace de invitación ha caducado o ya se usó. Pide al personal de {org} un enlace nuevo.',
+  'link.checking': 'Comprobando este enlace…',
   'invite.name': 'Tu nombre',
   'invite.password': 'Contraseña',
   'invite.passwordAgain': 'Contraseña de nuevo',
@@ -190,18 +209,20 @@ export const es: Record<MessageKey, string> = {
   'invite.errPassword': 'Usa al menos 8 caracteres.',
   'invite.errConfirm': 'Las contraseñas no coinciden.',
 
-  'guest.title': 'Únete a esta organización como invitado',
+  'guest.title': 'Únete a {org} como invitado',
   'guest.intro':
     'Escribe tu nombre y correo, y empieza a chatear. Tu invitación funciona una vez y te da hasta 200 créditos por 60 días.',
   'guest.name': 'Tu nombre',
   'guest.email': 'Correo electrónico',
-  'guest.redeem': 'Canjear invitación',
+  'guest.redeem': 'Empezar a chatear',
   'guest.redeeming': 'Canjeando…',
   'guest.error': 'No se pudo canjear esta invitación',
 
   'reset.title': 'Elige una contraseña nueva',
   'reset.intro':
     'Este enlace funciona una vez y durante una hora. Al iniciar sesión con la contraseña nueva se cierran todas las sesiones anteriores.',
+  'reset.expired':
+    'Este enlace ha caducado o ya se usó. Pide al personal de {org} un enlace nuevo.',
   'reset.newPassword': 'Contraseña nueva',
   'reset.newPasswordAgain': 'Contraseña nueva de nuevo',
   'reset.save': 'Guardar mi contraseña nueva',
@@ -235,6 +256,7 @@ export const es: Record<MessageKey, string> = {
   'chat.inputLabel': 'Mensaje',
   'chat.inputPlaceholder':
     'Escribe un mensaje. Enter envía, Mayús+Enter añade una línea.',
+  'chat.inputPlaceholderTouch': 'Escribe tu pregunta',
   'chat.inputHelp':
     'Pulsa Enter para enviar, o Mayús y Enter para una línea nueva.',
   'chat.send': 'Enviar',
@@ -243,6 +265,7 @@ export const es: Record<MessageKey, string> = {
   'chat.license': 'TownCompute es software libre bajo AGPL-3.0-or-later.',
   'chat.privacy': 'Privacidad y condiciones',
   'chat.balance': 'Quedan {amount} créditos este mes',
+  'chat.balanceStaff': 'Quedan {dollars} ({credits} créditos) este mes',
   'chat.opening': 'Abriendo el chat…',
   'chat.loadError': 'No se pudieron cargar tus chats.',
   'chat.openError': 'No se pudo abrir ese chat.',
@@ -254,6 +277,7 @@ export const es: Record<MessageKey, string> = {
   'chat.answeredPeer':
     'Respondido por: una computadora de tu círculo (recibo verificado)',
   'chat.answeredBackup': 'Respondido por: proveedor de respaldo {name}',
+  'chat.stoppedEarly': 'La respuesta se cortó. Inténtalo de nuevo.',
   'chat.genericError':
     'La IA no está disponible ahora. Inténtalo de nuevo en un minuto.',
 
@@ -283,7 +307,11 @@ export const es: Record<MessageKey, string> = {
   'error.notice_required': 'Primero lee y acepta el aviso.',
   'error.account_paused':
     'Tu cuenta está en pausa. Ponte en contacto con tu organización.',
-  'error.allowance_exceeded': 'Esta cuenta ha alcanzado su límite.',
+  'error.allowance_exceeded':
+    'Has usado el límite de IA de este mes. Pide más al personal de {org}.',
+  'error.allowance_exceeded_reset':
+    'Has usado el límite de IA de este mes. Se renueva el {date}. Pide más al personal de {org}.',
+  'org.this': 'esta organización',
   'error.guest_limit': 'Esta invitación de invitado ha alcanzado su límite.',
   'error.ai_busy': 'La IA está ocupada ahora. Inténtalo de nuevo en un minuto.',
   'error.ai_not_configured': 'La IA aún no está configurada.',
@@ -362,8 +390,11 @@ export function serviceError(
   t: I18nValue['t'],
   code: string | null | undefined,
   fallback?: string,
+  vars?: Record<string, string | number>,
 ): string {
-  if (code && code in en) return t(`error.${code}` as MessageKey)
+  // Keys are stored as `error.<code>`; the plain code is never a key.
+  const key = code ? (`error.${code}` as MessageKey) : null
+  if (key && key in en) return t(key, vars)
   return fallback || t('error.generic')
 }
 

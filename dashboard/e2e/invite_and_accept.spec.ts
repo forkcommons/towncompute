@@ -50,7 +50,7 @@ test('invite_and_accept: an admin invites staff, they accept once, then are list
 
   await inviteePage.goto(inviteUrl)
   await expect(
-    inviteePage.getByRole('heading', { name: /Join your organization/ }),
+    inviteePage.getByRole('heading', { name: /Join .* staff/ }),
   ).toBeVisible()
   await inviteePage.locator('#invite-name').fill(INVITEE.name)
   await inviteePage.locator('#invite-password').fill(INVITEE.password)

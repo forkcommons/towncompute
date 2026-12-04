@@ -479,6 +479,9 @@ export function People() {
   const emailConfigured = emailStatus.data?.configured ?? false
   const invitesLoad = useCallback(() => api.pendingInvites(), [])
   const invites = useApiData(invitesLoad)
+  const shareBase = useApiData(useCallback(() => api.shareBase(), []))
+  const base = shareBase.data?.base ?? window.location.origin
+  const noAddress = shareBase.data ? !shareBase.data.has_address : false
   const [resent, setResent] = useState<ResentInvite | null>(null)
   const [canceling, setCanceling] = useState<PendingInvite | null>(null)
   const [cancelBusy, setCancelBusy] = useState(false)
@@ -597,10 +600,10 @@ export function People() {
   }
 
   const inviteLink = memberInvite
-    ? `${window.location.origin}/accept-member-invite/${memberInvite.token}`
+    ? `${base}/accept-member-invite/${memberInvite.token}`
     : ''
   const resentLink = resent
-    ? `${window.location.origin}/accept-member-invite/${resent.token}`
+    ? `${base}/accept-member-invite/${resent.token}`
     : ''
 
   return (
@@ -642,26 +645,29 @@ export function People() {
             ) : null}
           </div>
           <div className="table-scroll">
-            <table data-testid="waiting-table">
+            <table data-testid="waiting-table" className="responsive-table">
               <thead>
                 <tr>
                   <th>Name</th>
                   <th>Email</th>
                   <th>Sent</th>
                   <th>Expires</th>
-                  <th>Emailed</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
                 {invites.data.map((invite) => (
                   <tr key={invite.id}>
-                    <td>{invite.display_name ?? '—'}</td>
-                    <td>{invite.email}</td>
-                    <td>{when(invite.sent_at)}</td>
-                    <td>{when(invite.expires_at)}</td>
-                    <td>{invite.emailed ? 'Yes' : 'No'}</td>
-                    <td className="actions">
+                    <td data-label="Name">
+                      {invite.display_name ?? '—'}
+                      <span className="muted small block">
+                        {invite.emailed ? 'Emailed' : 'Link copied, not emailed'}
+                      </span>
+                    </td>
+                    <td data-label="Email">{invite.email}</td>
+                    <td data-label="Sent">{when(invite.sent_at)}</td>
+                    <td data-label="Expires">{when(invite.expires_at)}</td>
+                    <td className="actions" data-label="">
                       <span className="row-actions">
                         {emailConfigured ? (
                           <button
@@ -723,7 +729,7 @@ export function People() {
               role="region"
               aria-label="People table"
             >
-              <table data-testid="people-table">
+              <table data-testid="people-table" className="responsive-table">
                 <thead>
                   <tr>
                     <th>Name</th>
@@ -736,16 +742,16 @@ export function People() {
                 <tbody>
                   {data.map((person) => (
                     <tr key={person.id}>
-                      <td>
+                      <td data-label="Name">
                         {person.display_name}
                         <span className="muted small"> · {roleLabel(person)}</span>
                       </td>
-                      <td>{person.email ?? '—'}</td>
-                      <td>
+                      <td data-label="Email">{person.email ?? '—'}</td>
+                      <td data-label="Status">
                         <StatusChip status={person.status} />
                       </td>
-                      <td>{when(person.last_used)}</td>
-                      <td className="actions">
+                      <td data-label="Last used">{when(person.last_used)}</td>
+                      <td className="actions" data-label="">
                         {person.role === 'member' || admin ? (
                           <details className="row-menu">
                             <summary className="btn btn-secondary btn-sm">
@@ -879,6 +885,11 @@ export function People() {
             It works once, for 7 days.
             {resent.email_sent ? ' The invite email was also sent.' : ''}
           </p>
+          {noAddress ? (
+            <p className="notice notice-warn" role="alert">
+              Set the address first, or this link only works on this computer.
+            </p>
+          ) : null}
           <div className="invite-link" data-testid="resent-invite-link">
             <input
               type="text"
@@ -948,6 +959,11 @@ export function People() {
           <p className="muted small">
             Send this link to {memberInvite.email}. It works once, for 7 days.
           </p>
+          {noAddress ? (
+            <p className="notice notice-warn" role="alert">
+              Set the address first, or this link only works on this computer.
+            </p>
+          ) : null}
           <div className="invite-link" data-testid="member-invite-link">
             <input
               type="text"

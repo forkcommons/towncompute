@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   NavLink,
   Navigate,
@@ -51,13 +51,23 @@ function HealthBar() {
     const timer = setInterval(reload, 30_000)
     return () => clearInterval(timer)
   }, [reload])
-  if (!data || data.overall === 'ok') return null
+  if (!data) return null
+  // Only real breakage raises this bar. Optional setup items (a test
+  // certificate, no backup provider, email not set up yet) live in the calm
+  // "Finish setting up" link instead, so the bar stays meaningful.
+  const broken = data.parts.some((part) => part.state === 'problem')
+  const diskLow = data.parts.some(
+    (part) => part.key === 'disk' && part.state === 'warning',
+  )
+  if (!broken && !diskLow) return null
   return (
-    <NavLink to="/status" className={`health-bar health-bar-${data.overall}`}>
-
-      {data.overall === 'problem'
+    <NavLink
+      to="/status"
+      className={`health-bar health-bar-${broken ? 'problem' : 'warning'}`}
+    >
+      {broken
         ? 'There is a problem. Open System status.'
-        : 'Something needs attention. Open System status.'}
+        : 'Disk space is getting low. Open System status.'}
     </NavLink>
   )
 }
@@ -87,12 +97,27 @@ function ReportsNavLink() {
 function Layout() {
   const { me, setup, signOut } = useAuth()
   const admin = me?.staff_role === 'admin'
+  const location = useLocation()
+  const [menuOpen, setMenuOpen] = useState(false)
+
+  // A phone menu closes as soon as the person reaches another page.
+  useEffect(() => {
+    setMenuOpen(false)
+  }, [location.pathname])
+
   return (
-    <div className="app">
-      <aside className="sidebar">
+    <div className={menuOpen ? 'app menu-open' : 'app'}>
+      <aside id="staff-sidebar" className="sidebar">
         <div className="brand">
           <small>TownCompute</small>
           Staff dashboard
+          <button
+            type="button"
+            className="btn-link sidebar-close"
+            onClick={() => setMenuOpen(false)}
+          >
+            Close
+          </button>
         </div>
         <nav aria-label="Main">
           <NavLink to="/chat">Chat</NavLink>
@@ -123,6 +148,15 @@ function Layout() {
       <div className="content">
         <HealthBar />
         <header className="topbar">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm menu-toggle"
+            aria-expanded={menuOpen}
+            aria-controls="staff-sidebar"
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            Menu
+          </button>
           <span className="org">{setup?.org_name ?? 'TownCompute'}</span>
           <span className="who">
             {me?.display_name}

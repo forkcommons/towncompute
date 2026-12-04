@@ -58,7 +58,8 @@ export function SetupWizard() {
   const [port, setPort] = useState('8090')
 
   // Step 3: HTTPS.
-  const [tlsChoice, setTlsChoice] = useState<TlsMode>('none')
+  // No choice is selected until the person picks one (finding 4).
+  const [tlsChoice, setTlsChoice] = useState<TlsMode | null>(null)
   const [certPath, setCertPath] = useState('')
   const [keyPath, setKeyPath] = useState('')
   const [certInfo, setCertInfo] = useState<CertificateInfo | null>(null)
@@ -94,7 +95,6 @@ export function SetupWizard() {
         setStep(value.step)
         setHost(value.public_host ?? '')
         setPort(String(value.public_port ?? defaultPort(value.tls_mode)))
-        setTlsChoice(value.tls_mode ?? 'none')
         setCertPath(value.tls_cert_path ?? '')
         setKeyPath(value.tls_key_path ?? '')
         setGenerated(value.tls_mode === 'self_signed')
@@ -205,6 +205,10 @@ export function SetupWizard() {
         return
       }
       if (step === 3) {
+        if (tlsChoice === null) {
+          setError('Choose how members should reach TownCompute.')
+          return
+        }
         if (tlsChoice === 'cert') {
           const saved = await api.saveTls({
             mode: 'cert',
@@ -470,35 +474,53 @@ export function SetupWizard() {
               </p>
               <fieldset className="field">
                 <legend>How should members reach TownCompute?</legend>
-                <label className="choice">
-                  <input
-                    type="radio"
-                    name="tls-choice"
-                    value="cert"
-                    checked={tlsChoice === 'cert'}
-                    onChange={() => setTlsChoice('cert')}
-                  />
-                  I have a certificate
+                <p className="muted small">
+                  A certificate is a file that lets browsers trust this computer.
+                </p>
+                <label className="choice choice-block">
+                  <span className="choice-line">
+                    <input
+                      type="radio"
+                      name="tls-choice"
+                      value="self_signed"
+                      checked={tlsChoice === 'self_signed'}
+                      onChange={() => setTlsChoice('self_signed')}
+                    />
+                    Make a test certificate <strong>Recommended</strong>
+                  </span>
+                  <span className="choice-note">
+                    Works now; browsers show a warning the first time.
+                  </span>
                 </label>
-                <label className="choice">
-                  <input
-                    type="radio"
-                    name="tls-choice"
-                    value="self_signed"
-                    checked={tlsChoice === 'self_signed'}
-                    onChange={() => setTlsChoice('self_signed')}
-                  />
-                  Make a test certificate
+                <label className="choice choice-block">
+                  <span className="choice-line">
+                    <input
+                      type="radio"
+                      name="tls-choice"
+                      value="cert"
+                      checked={tlsChoice === 'cert'}
+                      onChange={() => setTlsChoice('cert')}
+                    />
+                    I already have a certificate
+                  </span>
+                  <span className="choice-note">
+                    For an organization with its own certificate files.
+                  </span>
                 </label>
-                <label className="choice">
-                  <input
-                    type="radio"
-                    name="tls-choice"
-                    value="none"
-                    checked={tlsChoice === 'none'}
-                    onChange={() => setTlsChoice('none')}
-                  />
-                  Not now
+                <label className="choice choice-block">
+                  <span className="choice-line">
+                    <input
+                      type="radio"
+                      name="tls-choice"
+                      value="none"
+                      checked={tlsChoice === 'none'}
+                      onChange={() => setTlsChoice('none')}
+                    />
+                    Not now
+                  </span>
+                  <span className="choice-note">
+                    Only this computer can open the chat until you turn this on.
+                  </span>
                 </label>
               </fieldset>
 
@@ -569,9 +591,9 @@ export function SetupWizard() {
               ) : null}
 
               {tlsChoice === 'none' ? (
-                <div className="notice" role="note">
-                  <strong>Only this computer can use TownCompute.</strong>
-                  <p>Members on other computers cannot connect without HTTPS.</p>
+                <div className="notice notice-warn" role="alert">
+                  <strong>Only this computer can open the chat.</strong>
+                  <p>Members on other computers cannot connect until you turn HTTPS on.</p>
                 </div>
               ) : null}
 
@@ -725,6 +747,32 @@ export function SetupWizard() {
           ) : null}
 
           {step === 7 ? (
+            !address ? (
+              <div className="notice notice-warn" role="alert">
+                <strong>No address is saved yet.</strong>
+                <p>
+                  The quick-start sheet needs the name or number members type to
+                  reach this computer.
+                </p>
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy}
+                    onClick={() => {
+                      setBusy(true)
+                      api
+                        .saveSetup({ step: 2 })
+                        .then(() => setStep(2))
+                        .catch((cause: unknown) => setError(message(cause)))
+                        .finally(() => setBusy(false))
+                    }}
+                  >
+                    Go back to the Address step
+                  </button>
+                </div>
+              </div>
+            ) : (
             <div className="stack">
               <p className="quickstart-intro">Print this sheet and give it to members.</p>
               <div className="quickstart" id="quickstart">
@@ -768,6 +816,7 @@ export function SetupWizard() {
                 </button>
               </div>
             </div>
+            )
           ) : null}
 
           <Status error={error} note={note} />
@@ -819,10 +868,20 @@ export function SetupWizard() {
   )
 }
 
-/** The staff dashboard prompt until the wizard is finished. */
+const SETUP_DISMISS_KEY = 'tc_setup_checklist_dismissed'
+
+/** A calm, dismissible nudge until the wizard is finished. It is not the
+ * yellow health bar; that one is kept for real breakage only. */
 export function SetupBanner() {
   const { me } = useAuth()
   const [state, setState] = useState<SetupWizardState | null>(null)
+  const [dismissed, setDismissed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(SETUP_DISMISS_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
 
   useEffect(() => {
     if (me?.role !== 'staff' || me.staff_role !== 'admin') return
@@ -840,10 +899,29 @@ export function SetupBanner() {
     }
   }, [me])
 
-  if (!state || state.completed) return null
+  function dismiss() {
+    setDismissed(true)
+    try {
+      window.localStorage.setItem(SETUP_DISMISS_KEY, '1')
+    } catch {
+      // The choice still applies to this page.
+    }
+  }
+
+  if (!state || state.completed || dismissed) return null
+  const left = Math.max(1, STEP_COUNT - state.step + 1)
   return (
-    <div className="setup-banner" role="status">
-      <Link to="/setup">Finish setup (step {state.step} of {STEP_COUNT})</Link>
+    <div className="setup-checklist" role="status">
+      <Link to="/setup">
+        Finish setting up: {left} {left === 1 ? 'step' : 'steps'} left
+      </Link>
+      <button
+        type="button"
+        className="btn-link setup-checklist-dismiss"
+        onClick={dismiss}
+      >
+        Dismiss
+      </button>
     </div>
   )
 }

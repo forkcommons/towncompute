@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from './api'
+import { useAuth } from './auth'
 import { LanguageSwitch, useT } from './i18n'
 import { PasswordStrength } from './ui'
 
@@ -11,11 +12,34 @@ export function ResetPassword() {
   const { token } = useParams<{ token: string }>()
   const navigate = useNavigate()
   const { t } = useT()
+  const { setup } = useAuth()
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [link, setLink] = useState<'checking' | 'valid' | 'invalid'>('checking')
+
+  const org = setup?.org_name?.trim() || t('org.this')
+
+  useEffect(() => {
+    let live = true
+    if (!token) {
+      setLink('invalid')
+      return
+    }
+    api
+      .checkToken(token, 'reset')
+      .then((result) => {
+        if (live) setLink(result.valid ? 'valid' : 'invalid')
+      })
+      .catch(() => {
+        if (live) setLink('invalid')
+      })
+    return () => {
+      live = false
+    }
+  }, [token])
 
   const errors = {
     password: password.length >= 8 ? '' : t('invite.errPassword'),
@@ -39,6 +63,31 @@ export function ResetPassword() {
     } finally {
       setBusy(false)
     }
+  }
+
+  if (link === 'checking') {
+    return (
+      <main className="auth-screen">
+        <div className="auth-card lang-card">
+          <LanguageSwitch />
+          <p className="loading">{t('link.checking')}</p>
+        </div>
+      </main>
+    )
+  }
+
+  if (link === 'invalid') {
+    return (
+      <main className="auth-screen">
+        <div className="auth-card lang-card">
+          <LanguageSwitch />
+          <h1>{t('reset.title')}</h1>
+          <p className="form-error" role="alert">
+            {t('reset.expired', { org })}
+          </p>
+        </div>
+      </main>
+    )
   }
 
   return (

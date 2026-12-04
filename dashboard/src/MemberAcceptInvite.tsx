@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { api } from './api'
 import { useAuth } from './auth'
 import { LanguageSwitch, useT } from './i18n'
 import { PasswordStrength } from './ui'
@@ -9,7 +10,7 @@ import { PasswordStrength } from './ui'
  * lands on the chat page. */
 export function MemberAcceptInvite() {
   const { token } = useParams<{ token: string }>()
-  const { acceptMemberInvite } = useAuth()
+  const { acceptMemberInvite, setup } = useAuth()
   const { t } = useT()
   const navigate = useNavigate()
   const [name, setName] = useState('')
@@ -18,6 +19,28 @@ export function MemberAcceptInvite() {
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [link, setLink] = useState<'checking' | 'valid' | 'invalid'>('checking')
+
+  const org = setup?.org_name?.trim() || t('org.this')
+
+  useEffect(() => {
+    let live = true
+    if (!token) {
+      setLink('invalid')
+      return
+    }
+    api
+      .checkToken(token, 'member')
+      .then((result) => {
+        if (live) setLink(result.valid ? 'valid' : 'invalid')
+      })
+      .catch(() => {
+        if (live) setLink('invalid')
+      })
+    return () => {
+      live = false
+    }
+  }, [token])
 
   const errors = {
     name: name.trim() ? '' : t('invite.errName'),
@@ -42,6 +65,31 @@ export function MemberAcceptInvite() {
     }
   }
 
+  if (link === 'checking') {
+    return (
+      <main className="auth-screen">
+        <div className="auth-card lang-card">
+          <LanguageSwitch />
+          <p className="loading">{t('link.checking')}</p>
+        </div>
+      </main>
+    )
+  }
+
+  if (link === 'invalid') {
+    return (
+      <main className="auth-screen">
+        <div className="auth-card lang-card">
+          <LanguageSwitch />
+          <h1>{t('invite.title', { org })}</h1>
+          <p className="form-error" role="alert">
+            {t('invite.expired', { org })}
+          </p>
+        </div>
+      </main>
+    )
+  }
+
   return (
     <main className="auth-screen">
       <form
@@ -50,7 +98,7 @@ export function MemberAcceptInvite() {
       >
         <LanguageSwitch />
         <div>
-          <h1>{t('invite.title')}</h1>
+          <h1>{t('invite.title', { org })}</h1>
           <p className="intro">{t('invite.intro')}</p>
         </div>
 

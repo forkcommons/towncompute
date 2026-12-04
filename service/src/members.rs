@@ -493,6 +493,47 @@ pub async fn reset_password(
 }
 
 #[derive(Debug, Deserialize)]
+pub struct CheckTokenRequest {
+    pub token: String,
+    /// `staff`, `member` or `reset`.
+    pub kind: String,
+}
+
+/// `POST /auth/check-token`: is this one-time link still usable? The invite
+/// pages ask before showing a form, so an expired link is one plain sentence.
+pub async fn check_token(
+    State(state): State<AppState>,
+    Json(body): Json<CheckTokenRequest>,
+) -> Json<serde_json::Value> {
+    let token = body.token.trim();
+    if token.is_empty() {
+        return Json(serde_json::json!({ "valid": false }));
+    }
+    let hash = Sha256::digest(token.as_bytes()).to_vec();
+    let query = match body.kind.as_str() {
+        "staff" => {
+            "SELECT EXISTS (SELECT 1 FROM staff_invites \
+             WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now())"
+        }
+        "reset" => {
+            "SELECT EXISTS (SELECT 1 FROM password_resets \
+             WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now())"
+        }
+        _ => {
+            "SELECT EXISTS (SELECT 1 FROM member_invites \
+             WHERE token_hash = $1 AND used_at IS NULL AND cancelled_at IS NULL \
+               AND expires_at > now())"
+        }
+    };
+    let valid: bool = sqlx::query_scalar(query)
+        .bind(&hash)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or(false);
+    Json(serde_json::json!({ "valid": valid }))
+}
+
+#[derive(Debug, Deserialize)]
 pub struct AcceptInviteRequest {
     pub token: String,
     pub name: String,

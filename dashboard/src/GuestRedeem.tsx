@@ -9,9 +9,10 @@ import { LanguageSwitch, useT } from './i18n'
  * in on the chat page. */
 export function GuestRedeem() {
   const { code = '' } = useParams()
-  const { refresh } = useAuth()
+  const { refresh, setup } = useAuth()
   const { t } = useT()
   const navigate = useNavigate()
+  const org = setup?.org_name?.trim() || t('org.this')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [busy, setBusy] = useState(false)
@@ -45,7 +46,7 @@ export function GuestRedeem() {
   return (
     <main className="page guest-page">
       <div className="card guest-card">
-        <h1>{t('guest.title')}</h1>
+        <h1>{t('guest.title', { org })}</h1>
         <form className="stack" onSubmit={(event) => void submit(event)}>
           <LanguageSwitch />
           <p className="intro">{t('guest.intro')}</p>

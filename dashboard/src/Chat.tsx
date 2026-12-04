@@ -4,9 +4,9 @@ import { useNavigate } from 'react-router-dom'
 import { api, streamError } from './api'
 import { useAuth } from './auth'
 import { ChatMarkdown } from './ChatMarkdown'
-import { showsBalance } from './format'
+import { money, showsBalance } from './format'
 import { ReportProblem } from './ReportProblem'
-import { LanguageSwitch, serviceError, useT } from './i18n'
+import { LanguageSwitch, serviceError, useT, type Lang } from './i18n'
 import {
   readChatStream,
   receiptFromHeaders,
@@ -26,6 +26,52 @@ let localCounter = 0
 function localId(prefix: string): string {
   localCounter += 1
   return `${prefix}-${localCounter}`
+}
+
+/** "Dec 4" in the reader's language, from an ISO date. */
+function shortDate(iso: string | null, lang: Lang): string {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Intl.DateTimeFormat(lang === 'es' ? 'es' : 'en', {
+    month: 'short',
+    day: 'numeric',
+  }).format(date)
+}
+
+/** Turn a refused chat request into plain words in the page language. */
+function chatErrorText(
+  t: ReturnType<typeof useT>['t'],
+  lang: Lang,
+  refused: { message: string; code: string | null; resetsAt: string | null },
+  orgName: string,
+): string {
+  const org = orgName.trim() || t('org.this')
+  if (refused.code === 'allowance_exceeded') {
+    const date = shortDate(refused.resetsAt, lang)
+    return date
+      ? t('error.allowance_exceeded_reset', { date, org })
+      : t('error.allowance_exceeded', { org })
+  }
+  return serviceError(t, refused.code, refused.message)
+}
+
+/** True on a touch screen or a narrow window, where the Enter hint is wrong. */
+function useTouchKeyboard(): boolean {
+  const [touch, setTouch] = useState<boolean>(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse), (max-width: 820px)').matches,
+  )
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const query = window.matchMedia('(pointer: coarse), (max-width: 820px)')
+    const update = () => setTouch(query.matches)
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
+  return touch
 }
 
 function storedToUi(message: StoredMessage): UIMessage {
@@ -80,7 +126,8 @@ function Receipt({ receipt }: { receipt: ChatReceipt }) {
 
 export function Chat() {
   const { me, setup, signOut } = useAuth()
-  const { t } = useT()
+  const { lang, t } = useT()
+  const touch = useTouchKeyboard()
   const navigate = useNavigate()
   const [summary, setSummary] = useState<MeSummary | null>(null)
   const [chats, setChats] = useState<ChatSummary[]>([])
@@ -243,7 +290,7 @@ export function Chat() {
         )
         {
           const refused = await streamError(response)
-          setError(serviceError(t, refused.code, refused.message))
+          setError(chatErrorText(t, lang, refused, setup?.org_name ?? ''))
         }
         return
       }
@@ -270,7 +317,7 @@ export function Chat() {
               ),
             )
           } else if (event.type === 'error') {
-            setError(event.message)
+            setError(t('chat.stoppedEarly'))
           }
         },
         controller.signal,
@@ -335,8 +382,14 @@ export function Chat() {
     .find((message) => message.role === 'assistant')
   // A balance only means something when the organization enforces a cutoff
   // and there is an allowance or top-up behind it. Otherwise show nothing.
+  // Residents see credits only; staff see dollars with the credits beside them.
   const balance = showsBalance(summary)
-    ? t('chat.balance', { amount: (summary!.balance_cents / 100).toFixed(2) })
+    ? me?.role === 'staff'
+      ? t('chat.balanceStaff', {
+          dollars: money(summary!.balance_cents),
+          credits: summary!.balance_cents,
+        })
+      : t('chat.balance', { amount: summary!.balance_cents })
     : null
 
   return (
@@ -371,7 +424,7 @@ export function Chat() {
                 aria-current={chat.id === activeId ? 'page' : undefined}
                 onClick={() => void openChat(chat.id)}
               >
-                {chat.title}
+                {chat.title === 'New chat' ? t('chat.newChat') : chat.title}
               </button>
             ))
           )}
@@ -479,7 +532,9 @@ export function Chat() {
             id="chat-input"
             ref={draftRef}
             rows={2}
-            placeholder={t('chat.inputPlaceholder')}
+            placeholder={
+              touch ? t('chat.inputPlaceholderTouch') : t('chat.inputPlaceholder')
+            }
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}

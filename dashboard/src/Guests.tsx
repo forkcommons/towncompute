@@ -1,13 +1,9 @@
 import { useCallback, useState } from 'react'
 import { api } from './api'
-import { money, when } from './format'
+import { moneyWithCredits, when } from './format'
 import { Empty, Modal, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
 import type { CreatedGuest, GuestRow } from './types'
-
-function guestLink(code: string): string {
-  return `${window.location.origin}/guest/${code}`
-}
 
 function statusPill(guest: GuestRow) {
   if (guest.status === 'expired') {
@@ -21,16 +17,24 @@ function statusPill(guest: GuestRow) {
 
 function used(guest: GuestRow): string {
   if (guest.status !== 'active' && guest.spend_cents === 0) return '—'
-  return `${money(guest.spend_cents)} of ${money(guest.cap_cents)}`
+  return `${moneyWithCredits(guest.spend_cents)} of ${moneyWithCredits(
+    guest.cap_cents,
+  )}`
 }
 
 export function Guests() {
   const load = useCallback(() => api.guests(), [])
   const { data, error, loading, reload } = useApiData(load)
+  const shareBase = useApiData(useCallback(() => api.shareBase(), []))
   const [created, setCreated] = useState<CreatedGuest | null>(null)
   const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+
+  // Links go to the saved address, not to this browser's local address.
+  const base = shareBase.data?.base ?? window.location.origin
+  const noAddress = shareBase.data ? !shareBase.data.has_address : false
+  const guestLink = (code: string) => `${base}/guest/${code}`
 
   async function createInvite() {
     setBusy(true)
@@ -72,12 +76,17 @@ export function Guests() {
         }
       />
       <p className="muted small" data-testid="guest-rule">
-        One invite per person every 30 days. Each guest gets up to $2.00 of
-        credit for 60 days.
+        One invite per person every 30 days. Each guest gets up to{' '}
+        {moneyWithCredits(200)} of credit for 60 days.
       </p>
       {error ? <p className="error-text">{error}</p> : null}
       {actionError ? <p className="error-text">{actionError}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
+      {noAddress ? (
+        <p className="notice notice-warn" role="alert">
+          Set the address first, or this link only works on this computer.
+        </p>
+      ) : null}
 
       {data ? (
         <div className="table-card">
@@ -87,24 +96,34 @@ export function Guests() {
             </Empty>
           ) : (
             <div className="table-scroll">
-              <table data-testid="guests-table">
+              <table data-testid="guests-table" className="responsive-table">
                 <thead>
                   <tr>
-                    <th>Code starts with</th>
-                    <th>Invited by</th>
                     <th>Guest</th>
-                    <th>Status</th>
+                    <th>Invited by</th>
+                    <th>Ends</th>
                     <th>Used</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.map((guest) => (
                     <tr key={guest.id}>
-                      <td className="mono">{guest.code_prefix}…</td>
-                      <td>{guest.invited_by_name}</td>
-                      <td>{guest.guest_name ?? '—'}</td>
-                      <td>{statusPill(guest)}</td>
-                      <td>{used(guest)}</td>
+                      <td data-label="Guest">
+                        {guest.guest_name ?? '—'}
+                        <details className="guest-code-details">
+                          <summary className="small muted">Invite details</summary>
+                          <span className="mono small">
+                            Code starts with {guest.code_prefix}…
+                          </span>
+                        </details>
+                      </td>
+                      <td data-label="Invited by">{guest.invited_by_name}</td>
+                      <td data-label="Ends">
+                        {guest.status === 'waiting'
+                          ? when(guest.expires_at)
+                          : statusPill(guest)}
+                      </td>
+                      <td data-label="Used">{used(guest)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -132,6 +151,11 @@ export function Guests() {
             Share this link with your guest. It works once and is not shown
             again.
           </p>
+          {noAddress ? (
+            <p className="notice notice-warn" role="alert">
+              Set the address first, or this link only works on this computer.
+            </p>
+          ) : null}
           <div className="invite-link" data-testid="new-invite-code">
             <input
               type="text"

@@ -442,6 +442,11 @@ export interface LucidInvitation {
 /** System status (R3b): one plain state per part of the service. */
 export type HealthState = 'ok' | 'warning' | 'problem'
 
+export interface ShareBase {
+  base: string | null
+  has_address: boolean
+}
+
 export interface HealthPart {
   key: string
   name: string

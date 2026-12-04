@@ -39,6 +39,7 @@ import type {
   RecordsSettings,
   SetupStatus,
   SetupWizardState,
+  ShareBase,
   StaffInvite,
   StaffMember,
   TestChatResult,
@@ -235,6 +236,9 @@ export const api = {
     request<ChatSummary>('/me/chats', { method: 'POST' }),
 
   chat: (id: string) => request<ChatDetail>(`/me/chats/${id}`),
+
+  /** The saved public address, for building links staff send out. */
+  shareBase: () => request<ShareBase>('/admin/share-base'),
 
   health: () => request<HealthReport>('/admin/health'),
 
@@ -466,6 +470,13 @@ export const api = {
       body: JSON.stringify({ token, password }),
     }),
 
+  /** Is this one-time invite or reset link still usable? */
+  checkToken: (token: string, kind: 'staff' | 'member' | 'reset') =>
+    request<{ valid: boolean }>('/auth/check-token', {
+      method: 'POST',
+      body: JSON.stringify({ token, kind }),
+    }),
+
   createPerson: (displayName: string, email: string) =>
     request<Person>('/admin/people', {
       method: 'POST',
@@ -641,14 +652,30 @@ export const api = {
 }
 
 /** Turn a refused streaming request into its message and stable code. */
-export async function streamError(
-  response: Response,
-): Promise<{ message: string; code: string | null }> {
+export async function streamError(response: Response): Promise<{
+  message: string
+  code: string | null
+  resetsAt: string | null
+}> {
   try {
-    const body = (await response.json()) as { error?: string; code?: string }
-    if (body.error) return { message: body.error, code: body.code ?? null }
+    const body = (await response.json()) as {
+      error?: string
+      code?: string
+      resets_at?: string | null
+    }
+    if (body.error) {
+      return {
+        message: body.error,
+        code: body.code ?? null,
+        resetsAt: body.resets_at ?? null,
+      }
+    }
   } catch {
     // fall through
   }
-  return { message: 'Something went wrong. Please try again.', code: null }
+  return {
+    message: 'Something went wrong. Please try again.',
+    code: null,
+    resetsAt: null,
+  }
 }

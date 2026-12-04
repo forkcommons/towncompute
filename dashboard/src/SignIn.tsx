@@ -9,8 +9,9 @@ import { LanguageSwitch, serviceError, useT } from './i18n'
  * guests land on the chat page (or the welcome page until they accept the
  * notice). */
 export function SignIn() {
-  const { signIn } = useAuth()
+  const { signIn, setup } = useAuth()
   const { t } = useT()
+  const orgTitle = setup?.org_name?.trim() || t('signin.title')
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -80,7 +81,7 @@ export function SignIn() {
         </div>
         <form className="stack" onSubmit={(event) => void submit(event)}>
           <div>
-            <h1>{t('signin.title')}</h1>
+            <h1>{orgTitle}</h1>
             <p className="intro">{t('signin.intro')}</p>
           </div>
 

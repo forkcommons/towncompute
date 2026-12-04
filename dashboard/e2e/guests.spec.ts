@@ -38,14 +38,14 @@ test('guest_invite_redeems_end_to_end', async ({ page, browser }) => {
   const guestPage = await guestContext.newPage()
   await guestPage.goto(`/guest/${code}`)
   await expect(
-    guestPage.getByRole('heading', { name: 'Join this organization as a guest' }),
+    guestPage.getByRole('heading', { name: /Join .* as a guest/ }),
   ).toBeVisible()
 
   const guestName = 'Guest Tester'
   const guestEmail = `guest-${Date.now()}@example.test`
   await guestPage.locator('#guest-name').fill(guestName)
   await guestPage.locator('#guest-email').fill(guestEmail)
-  await guestPage.getByRole('button', { name: 'Redeem invite' }).click()
+  await guestPage.getByRole('button', { name: 'Start chatting' }).click()
   // Redeeming signs the guest in; they accept the notice, then chat.
   await acceptNotice(guestPage)
   await expect(guestPage.getByRole('heading', { name: 'Ask anything' })).toBeVisible()

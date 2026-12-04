@@ -131,6 +131,50 @@ pub async fn get_setup(
     }))
 }
 
+/// The address staff share in invite links. Any staff member may read it.
+#[derive(Debug, Serialize)]
+pub struct ShareBase {
+    pub base: Option<String>,
+    pub has_address: bool,
+}
+
+/// `GET /admin/share-base`: the saved public address as a URL, or none yet.
+pub async fn share_base(
+    State(state): State<AppState>,
+    session: Session,
+) -> Result<Json<ShareBase>, AppError> {
+    if session.role != "staff" {
+        return Err(AppError::Forbidden);
+    }
+    let row = load_row(&state).await?;
+    let host = row
+        .public_host
+        .as_deref()
+        .map(str::trim)
+        .filter(|host| !host.is_empty());
+    let Some(host) = host else {
+        return Ok(Json(ShareBase {
+            base: None,
+            has_address: false,
+        }));
+    };
+    let https = row.tls_mode.as_deref() != Some("none");
+    let port = row
+        .public_port
+        .unwrap_or(if https { 443 } else { 8090 });
+    let scheme = if https { "https" } else { "http" };
+    let hide_port = (https && port == 443) || (!https && port == 80);
+    let base = if hide_port {
+        format!("{scheme}://{host}")
+    } else {
+        format!("{scheme}://{host}:{port}")
+    };
+    Ok(Json(ShareBase {
+        base: Some(base),
+        has_address: true,
+    }))
+}
+
 fn staff(session: &Session) -> crate::auth::StaffSession {
     crate::auth::StaffSession {
         session_id: session.session_id,

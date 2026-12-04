@@ -1,12 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { api } from './api'
 import { useAuth } from './auth'
+import { LanguageSwitch, useT } from './i18n'
 import { PasswordStrength } from './ui'
 
+/** A staff invite link. The page checks the link before showing any form. */
 export function AcceptInvite() {
   const { token } = useParams<{ token: string }>()
-  const { acceptInvite } = useAuth()
+  const { acceptInvite, setup } = useAuth()
+  const { t } = useT()
   const navigate = useNavigate()
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
@@ -14,11 +18,33 @@ export function AcceptInvite() {
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [link, setLink] = useState<'checking' | 'valid' | 'invalid'>('checking')
+
+  const org = setup?.org_name?.trim() || t('org.this')
+
+  useEffect(() => {
+    let live = true
+    if (!token) {
+      setLink('invalid')
+      return
+    }
+    api
+      .checkToken(token, 'staff')
+      .then((result) => {
+        if (live) setLink(result.valid ? 'valid' : 'invalid')
+      })
+      .catch(() => {
+        if (live) setLink('invalid')
+      })
+    return () => {
+      live = false
+    }
+  }, [token])
 
   const errors = {
-    name: name.trim() ? '' : 'Enter your name.',
-    password: password.length >= 8 ? '' : 'Use at least 8 characters.',
-    confirm: confirm === password ? '' : 'The passwords do not match.',
+    name: name.trim() ? '' : t('invite.errName'),
+    password: password.length >= 8 ? '' : t('invite.errPassword'),
+    confirm: confirm === password ? '' : t('invite.errConfirm'),
   }
   const valid = Object.values(errors).every((value) => value === '')
 
@@ -33,26 +59,53 @@ export function AcceptInvite() {
       navigate('/activity', { replace: true })
     } catch (cause) {
       setError(
-        cause instanceof Error ? cause.message : 'Could not accept this invite',
+        cause instanceof Error ? cause.message : t('invite.error'),
       )
     } finally {
       setBusy(false)
     }
   }
 
+  if (link === 'checking') {
+    return (
+      <main className="auth-screen">
+        <div className="auth-card lang-card">
+          <LanguageSwitch />
+          <p className="loading">{t('link.checking')}</p>
+        </div>
+      </main>
+    )
+  }
+
+  if (link === 'invalid') {
+    return (
+      <main className="auth-screen">
+        <div className="auth-card lang-card">
+          <LanguageSwitch />
+          <h1>{t('invite.staffTitle', { org })}</h1>
+          <p className="form-error" role="alert">
+            {t('invite.expired', { org })}
+          </p>
+        </div>
+      </main>
+    )
+  }
+
   return (
     <main className="auth-screen">
-      <form className="auth-card" onSubmit={(event) => void submit(event)}>
+      <form
+        className="auth-card auth-card-lang"
+        onSubmit={(event) => void submit(event)}
+      >
+        <LanguageSwitch />
         <div>
-          <h1>Join your organization&apos;s staff</h1>
-          <p className="intro">
-            Choose your name and a password. This invite link works once.
-          </p>
+          <h1>{t('invite.staffTitle', { org })}</h1>
+          <p className="intro">{t('invite.staffIntro')}</p>
         </div>
 
         <div className="field">
           <label htmlFor="invite-name">
-            Your name<span className="required">*</span>
+            {t('invite.name')}<span className="required">*</span>
           </label>
           <input
             id="invite-name"
@@ -69,7 +122,7 @@ export function AcceptInvite() {
 
         <div className="field">
           <label htmlFor="invite-password">
-            Password<span className="required">*</span>
+            {t('invite.password')}<span className="required">*</span>
           </label>
           <input
             id="invite-password"
@@ -87,7 +140,7 @@ export function AcceptInvite() {
 
         <div className="field">
           <label htmlFor="invite-confirm">
-            Password again<span className="required">*</span>
+            {t('invite.passwordAgain')}<span className="required">*</span>
           </label>
           <input
             id="invite-confirm"
@@ -105,7 +158,7 @@ export function AcceptInvite() {
         {error ? <p className="form-error">{error}</p> : null}
 
         <button type="submit" className="btn btn-primary" disabled={busy}>
-          {busy ? 'Joining…' : 'Create my account'}
+          {busy ? t('invite.joining') : t('invite.create')}
         </button>
       </form>
     </main>

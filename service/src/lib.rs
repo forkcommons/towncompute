@@ -92,6 +92,7 @@ pub fn build_app(state: AppState) -> Router {
         .route("/auth/accept-member-invite", post(members::accept_invite))
         .route("/auth/forgot-password", post(members::forgot_password))
         .route("/auth/reset-password", post(members::reset_password))
+        .route("/auth/check-token", post(members::check_token))
         .route("/me", get(members::me))
         .route("/me/usage", get(members::usage))
         .route("/me/notice", get(notice::get_me_notice))
@@ -220,6 +221,7 @@ pub fn build_app(state: AppState) -> Router {
             "/admin/setup",
             get(wizard::get_setup).put(wizard::put_setup),
         )
+        .route("/admin/share-base", get(wizard::share_base))
         .route("/admin/setup/check-cert", post(wizard::check_cert))
         .route("/admin/setup/tls", axum::routing::put(wizard::put_tls))
         .route("/admin/setup/test-chat", post(wizard::test_chat))
@@ -584,6 +586,22 @@ pub(crate) fn error_response_code(status: StatusCode, message: &str, code: &str)
     (status, Json(json!({ "error": message, "code": code }))).into_response()
 }
 
+/// The same, plus facts the page needs (for example when an allowance resets).
+pub(crate) fn error_response_code_extra(
+    status: StatusCode,
+    message: &str,
+    code: &str,
+    extra: Value,
+) -> Response {
+    let mut body = json!({ "error": message, "code": code });
+    if let (Some(object), Value::Object(extra)) = (body.as_object_mut(), extra) {
+        for (key, value) in extra {
+            object.insert(key, value);
+        }
+    }
+    (status, Json(body)).into_response()
+}
+
 /// A resolved chat caller: the account that pays, and who is asking.
 struct Caller {
     account_id: Uuid,
@@ -837,10 +855,16 @@ pub(crate) async fn chat_precheck(
         }
     };
     if !decision.allowed {
-        return Err(error_response_code(
+        // The page says when the allowance comes back: the next period start.
+        let resets_at = decision
+            .period_start
+            .checked_add_months(chrono::Months::new(1))
+            .map(|date| date.to_string());
+        return Err(error_response_code_extra(
             StatusCode::PAYMENT_REQUIRED,
             &decision.reason,
             "allowance_exceeded",
+            json!({ "resets_at": resets_at }),
         ));
     }
 
