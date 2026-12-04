@@ -292,6 +292,7 @@ export interface HealthPart {
   state: HealthState
   message: string
   detail?: string
+  link?: { label: string; href: string }
 }
 
 export interface HealthReport {

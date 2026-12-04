@@ -490,9 +490,19 @@ async fn health_reports_every_part_in_plain_words() {
     assert!(part(&report, "https")["message"]
         .as_str()
         .unwrap_or_default()
-        .contains("without encryption"));
+        .contains("cannot connect safely"));
     assert_eq!(part(&report, "providers")["state"], "warning");
-    assert_eq!(part(&report, "disk")["state"], "ok");
+    // Free space depends on the machine running the tests, so accept either
+    // healthy state; the point here is the plain wording.
+    assert!(matches!(
+        part(&report, "disk")["state"].as_str(),
+        Some("ok" | "warning")
+    ));
+    assert!(part(&report, "disk")["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_lowercase()
+        .contains("free space"));
 
     // The stub saw a GET on the control API with the real token.
     assert!(env
@@ -566,6 +576,7 @@ fn report_with(key: &str, name: &str, state: PartState, message: &str) -> Health
             state,
             message: message.to_string(),
             detail: None,
+            link: None,
         }],
     }
 }
@@ -862,4 +873,101 @@ async fn backup_failure_is_recorded_and_says_why() {
         .as_str()
         .unwrap_or_default()
         .contains("backup folder could not be made"));
+}
+
+// ---------------------------------------------------------------------------
+// HTTPS status follows the wizard's choice
+// ---------------------------------------------------------------------------
+
+/// Write a PEM pair under a fresh temp folder and return the two paths.
+fn write_cert_pair(params: rcgen::CertificateParams, label: &str) -> (PathBuf, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("r3b-{label}-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("make cert folder");
+    let key = rcgen::KeyPair::generate().expect("key");
+    let cert = params.self_signed(&key).expect("certificate");
+    let cert_path = dir.join("cert.pem");
+    let key_path = dir.join("key.pem");
+    std::fs::write(&cert_path, cert.pem()).expect("write cert");
+    std::fs::write(&key_path, key.serialize_pem()).expect("write key");
+    (cert_path, key_path)
+}
+
+#[tokio::test]
+async fn https_status_says_none_and_links_to_the_wizard() {
+    let part = health::https_part_for(
+        &towncompute_service::TlsChoice::None,
+        &towncompute_service::TlsChoice::None,
+        false,
+    )
+    .await;
+    assert_eq!(part.state, PartState::Warning);
+    assert!(
+        part.message.contains("cannot connect safely"),
+        "{}",
+        part.message
+    );
+    let link = part.link.expect("a link to the wizard");
+    assert_eq!(link.href, "/setup");
+}
+
+#[tokio::test]
+async fn https_status_names_a_test_certificate() {
+    let dir = std::env::temp_dir().join(format!("r3b-test-cert-{}", Uuid::new_v4()));
+    let info = towncompute_service::wizard::generate_self_signed("localhost", &dir)
+        .expect("test certificate");
+    let running = towncompute_service::TlsChoice::Custom {
+        cert: PathBuf::from(info.cert_path),
+        key: PathBuf::from(info.key_path),
+    };
+    let part = health::https_part_for(&running, &running, false).await;
+    assert_eq!(part.state, PartState::Warning);
+    assert!(
+        part.message.contains("test certificate"),
+        "{}",
+        part.message
+    );
+    assert!(health::is_test_certificate(
+        &std::fs::read_to_string(running.files().unwrap().0).unwrap()
+    ));
+}
+
+#[tokio::test]
+async fn https_status_accepts_a_real_certificate() {
+    let mut params = rcgen::CertificateParams::new(vec!["localhost".to_string()]).expect("params");
+    params.not_after = rcgen::date_time_ymd(2030, 6, 1);
+    let (cert, key) = write_cert_pair(params, "real-cert");
+    let running = towncompute_service::TlsChoice::Custom { cert, key };
+    let part = health::https_part_for(&running, &running, false).await;
+    assert_eq!(part.state, PartState::Ok);
+    assert!(
+        part.message
+            .contains("Members connect over HTTPS. Certificate valid until"),
+        "{}",
+        part.message
+    );
+    assert!(part.message.contains("2030-06-01"), "{}", part.message);
+}
+
+#[tokio::test]
+async fn https_status_warns_when_a_restart_is_needed() {
+    let running = towncompute_service::TlsChoice::None;
+    let saved = towncompute_service::TlsChoice::SelfSigned {
+        cert: PathBuf::from("cert.pem"),
+        key: PathBuf::from("key.pem"),
+    };
+    let part = health::https_part_for(&running, &saved, false).await;
+    assert_eq!(part.state, PartState::Warning);
+    assert!(
+        part.message.contains("New HTTPS settings are saved"),
+        "{}",
+        part.message
+    );
+
+    // The environment wins, so a saved change is not a pending restart.
+    let mut params = rcgen::CertificateParams::new(vec!["localhost".to_string()]).expect("params");
+    params.not_after = rcgen::date_time_ymd(2030, 6, 1);
+    let (cert, key) = write_cert_pair(params, "env-cert");
+    let running = towncompute_service::TlsChoice::Custom { cert, key };
+    let part = health::https_part_for(&running, &towncompute_service::TlsChoice::None, true).await;
+    assert_eq!(part.state, PartState::Ok);
 }

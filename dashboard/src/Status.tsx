@@ -1,4 +1,5 @@
 import { useCallback, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from './api'
 import { overallHeadline, stateLabel, stateTone } from './health'
 import { when } from './format'
@@ -79,6 +80,7 @@ export function Status() {
                   </Pill>
                 </div>
                 <p>{part.message}</p>
+                {part.link ? <Link to={part.link.href}>{part.link.label}</Link> : null}
                 {part.detail ? <Detail text={part.detail} /> : null}
               </li>
             ))}

@@ -415,7 +415,10 @@ and what to do if something is wrong:
 - **Backups**: whether a recent backup finished. A backup older than a day and
   a half, or no backup yet, is a warning; a failed backup or missing PostgreSQL
   tools is a problem.
-- **HTTPS**: whether the site is encrypted, and how long the certificate lasts.
+- **HTTPS**: whether members connect over HTTPS, whether the certificate is
+  only a test one, and how long it lasts. If the setup wizard saved a new HTTPS
+  choice, it says a restart is needed. If HTTPS is off, a link opens the setup
+  wizard.
 - **Backup AI providers**: how many are saved and on. These are not checked live.
 
 The page refreshes by itself every 30 seconds. It also lists the last ten

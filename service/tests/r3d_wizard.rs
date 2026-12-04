@@ -172,6 +172,24 @@ fn self_signed_generation_writes_files_that_load() {
     assert!(checked.covers_host);
 }
 
+#[test]
+fn self_signed_generation_expires_within_a_year_and_is_marked_as_a_test() {
+    let dir = temp_dir("one-year");
+    let info = towncompute_service::wizard::generate_self_signed("127.0.0.1", &dir)
+        .expect("generate self signed");
+    let cert_pem = std::fs::read_to_string(&info.cert_path).expect("cert");
+    let expires = towncompute_service::health::cert_expiry(&cert_pem).expect("expiry");
+    let days = (expires - chrono::Utc::now()).num_days();
+    assert!(
+        (360..=366).contains(&days),
+        "a one-year test certificate, got {days} days"
+    );
+    assert!(
+        towncompute_service::health::is_test_certificate(&cert_pem),
+        "the test certificate is marked by its organization name"
+    );
+}
+
 // --------------------------------------------------------------- database tests
 
 struct TestEnv {
