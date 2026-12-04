@@ -12,6 +12,8 @@ on:
       - 'feat/linux-*'
     paths:
       - 'deploy/linux/**'
+      - 'deploy/third-party.lock'
+      - 'deploy/third-party-fetch.sh'
       - '.github/workflows/linux-package.yml'
 
 permissions:
@@ -19,14 +21,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # llama.cpp release asset: pinned tag, asset, and its sha256 (from the
-  # GitHub release asset digest).
-  LLAMA_TAG: b12977
-  LLAMA_ASSET: llama-b12977-bin-ubuntu-x64.tar.gz
-  LLAMA_SHA256: 59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b
-  # LUCID: our fork, branch fix/registry-catalog-refresh, commit b30b2d0.
-  LUCID_REPO: https://github.com/scottconverse/phase.git
-  LUCID_COMMIT: b30b2d0
 
 jobs:
   build:
@@ -54,38 +48,22 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Fetch LUCID at the pinned commit
-        run: |
-          git clone --filter=blob:none --no-checkout "$LUCID_REPO" phase
-          git -C phase checkout --detach "$LUCID_COMMIT"
-          test "$(git -C phase rev-parse HEAD)" = "$(git -C phase rev-parse "$LUCID_COMMIT^{commit}")"
-          git -C phase log -1 --format='%H %s'
-
-      - name: Build lucidd
-        run: cargo build --release -p lucidd --manifest-path phase/Cargo.toml --target-dir target/lucidd
-
-      - name: Fetch llama.cpp (pinned, checksum verified)
+      - name: Fetch the pinned LUCID and llama.cpp build
         run: |
           set -euo pipefail
-          mkdir -p /tmp/llama-download /tmp/llama-extract /tmp/llama-runtime
-          url="https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG/$LLAMA_ASSET"
-          curl -fsSL --retry 3 -o "/tmp/llama-download/$LLAMA_ASSET" "$url"
-          printf '%s  %s\n' "$LLAMA_SHA256" "/tmp/llama-download/$LLAMA_ASSET" | sha256sum -c -
-          tar -xzf "/tmp/llama-download/$LLAMA_ASSET" -C /tmp/llama-extract
-          server=$(find /tmp/llama-extract -maxdepth 3 -type f -name llama-server | head -n 1)
-          test -n "$server"
-          cp -a "$(dirname "$server")/." /tmp/llama-runtime/
-          test -x /tmp/llama-runtime/llama-server
-          /tmp/llama-runtime/llama-server --version 2>&1 | head -n 3 || true
-          ls -l /tmp/llama-runtime
+          deploy/third-party-fetch.sh linux-x64 /tmp/deps
+          test -x /tmp/deps/unpacked/lucidd
+          test -x /tmp/deps/unpacked/runtime/llama-server
+          /tmp/deps/unpacked/runtime/llama-server --version 2>&1 | head -n 3 || true
+          cat /tmp/deps/unpacked/SOURCE.txt
 
       - name: Build the .deb
         run: |
           deploy/linux/build-deb.sh \
             --service target/service/release/towncompute-service \
             --dashboard dashboard/dist \
-            --lucidd target/lucidd/release/lucidd \
-            --llama-runtime /tmp/llama-runtime \
+            --lucidd /tmp/deps/unpacked/lucidd \
+            --llama-runtime /tmp/deps/unpacked/runtime \
             --licenses deploy/windows/licenses \
             --out build/linux
 

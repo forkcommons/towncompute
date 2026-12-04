@@ -16,6 +16,8 @@ on:
       - 'feat/mac-*'
     paths:
       - 'deploy/macos/**'
+      - 'deploy/third-party.lock'
+      - 'deploy/third-party-fetch.sh'
       - '.github/workflows/mac-package.yml'
 
 permissions:

@@ -1,0 +1,32 @@
+# Pinned third-party release every TownCompute installer downloads.
+#
+# Source repository: https://github.com/forkcommons/towncompute-third-party
+# Each archive holds the same pinned LUCID (`lucidd`) and the llama.cpp runtime
+# LUCID expects for that system, plus SOURCE.txt and LICENSES/.
+#
+# The coordinator fills `sha256` and `size_bytes` from the release's
+# SHA256SUMS after the deps-* release exists. Until then the value is
+# PENDING_RELEASE and the installers refuse to use the archive.
+
+repo = "https://github.com/forkcommons/towncompute-third-party"
+tag = "deps-b30b2d0-llama-b12651"
+lucid_commit = "b30b2d0"
+llama_build = "b12651"
+
+[[archive]]
+system = "windows-x64"
+file = "towncompute-deps-deps-b30b2d0-llama-b12651-windows-x64.zip"
+sha256 = "PENDING_RELEASE"
+size_bytes = 0
+
+[[archive]]
+system = "linux-x64"
+file = "towncompute-deps-deps-b30b2d0-llama-b12651-linux-x64.tar.gz"
+sha256 = "PENDING_RELEASE"
+size_bytes = 0
+
+[[archive]]
+system = "macos-arm64"
+file = "towncompute-deps-deps-b30b2d0-llama-b12651-macos-arm64.tar.gz"
+sha256 = "PENDING_RELEASE"
+size_bytes = 0

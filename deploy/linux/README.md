@@ -129,10 +129,11 @@ data and configuration directories, and deletes the system user and group.
 pushes to `feat/linux-*` that touch `deploy/linux/**` or the workflow file.
 Docs-only changes do not start it.
 
-The `build` job builds the service, the dashboard, and `lucidd` from
-`https://github.com/scottconverse/phase` at commit `b30b2d0` (branch
-`fix/registry-catalog-refresh`), downloads the pinned llama.cpp release asset
-and verifies its sha256, then runs `build-deb.sh` and uploads the `.deb`.
+The `build` job builds the service and the dashboard, runs
+`deploy/third-party-fetch.sh linux-x64` to download the pinned LUCID and
+llama.cpp archive from `https://github.com/forkcommons/towncompute-third-party`
+and verify its SHA-256 (tag, file name and checksum are in
+`deploy/third-party.lock`), then runs `build-deb.sh` and uploads the `.deb`.
 
 The `test` job installs PostgreSQL from the distribution, installs the package,
 and runs `ci-test.sh`. It writes one fact per line as `name=value` to
@@ -155,14 +156,16 @@ and runs `ci-test.sh`. It writes one fact per line as `name=value` to
 
 | Part | Pin |
 | --- | --- |
-| llama.cpp | release `b12977`, asset `llama-b12977-bin-ubuntu-x64.tar.gz` |
-| llama.cpp sha256 | `59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b` |
+| third-party release | `deps-b30b2d0-llama-b12651` from `https://github.com/forkcommons/towncompute-third-party` |
 | LUCID | `https://github.com/scottconverse/phase` commit `b30b2d0` |
+| llama.cpp | release `b12651`, asset `llama-b12651-bin-ubuntu-x64.tar.gz` (CPU) |
+| checksums | the archive sha256 and size are in `deploy/third-party.lock` |
 | PostgreSQL | the distribution's package (16 on Ubuntu 24.04, 15 on Debian 12) |
 
-The llama.cpp CPU build is used for the test. Choosing a Vulkan or CUDA build
-for machines with a GPU is a later item; it changes only `LLAMA_ASSET` and
-`LLAMA_SHA256` in the workflow.
+The `linux-x64` archive ships the CPU llama.cpp build, the flavor LUCID selects
+by default when no GPU backend is detected. The third-party repository also
+pins Linux Vulkan and CUDA flavors; shipping one of those is a change to its
+`pins.toml` and `deploy/third-party.lock`, not to this workflow.
 
 ## Notes
 

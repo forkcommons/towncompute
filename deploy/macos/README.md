@@ -170,10 +170,11 @@ pushes to `feat/mac-*` that touch `deploy/macos/**` or the workflow file.
 Docs-only changes do not start it.
 
 The `build` job runs `deploy/macos/build-hosted.sh <version> build/macos`, which
-builds the service, the dashboard, and `lucidd` from
-`https://github.com/scottconverse/phase` at commit `b30b2d0`, downloads the
-pinned llama.cpp release asset and verifies its sha256, then builds the `.pkg`.
-The job uploads it as `towncompute-pkg`.
+builds the service and the dashboard, downloads the pinned LUCID and llama.cpp
+archive from `https://github.com/forkcommons/towncompute-third-party` and
+verifies its SHA-256 (tag, file name and checksum are in
+`deploy/third-party.lock`), then builds the `.pkg`. The job uploads it as
+`towncompute-pkg`.
 
 The `test` job installs and starts Homebrew `postgresql@17`, installs the
 package, and runs `ci-test.sh`. It writes one fact per line as `name=value` to
@@ -197,9 +198,10 @@ package, and runs `ci-test.sh`. It writes one fact per line as `name=value` to
 
 | Part | Pin |
 | --- | --- |
-| llama.cpp | release `b12977`, asset `llama-b12977-bin-macos-arm64.tar.gz` |
-| llama.cpp sha256 | `3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9` |
+| third-party release | `deps-b30b2d0-llama-b12651` from `https://github.com/forkcommons/towncompute-third-party` |
 | LUCID | `https://github.com/scottconverse/phase` commit `b30b2d0` |
+| llama.cpp | release `b12651`, asset `llama-b12651-bin-macos-arm64.tar.gz` (Metal) |
+| checksums | the archive sha256 and size are in `deploy/third-party.lock` |
 | PostgreSQL | Homebrew `postgresql@17` (installed by the workflow for the test) |
 
 ## Notes

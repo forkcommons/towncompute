@@ -7,7 +7,9 @@
 # binaries, compiles the C# launcher/uninstaller, compiles a no-loader Inno
 # Setup installer and wraps it in the single-file launcher. Writes SHA256SUMS.
 #
-# No downloads: every input is already on this machine. Nothing is signed here;
+# The only download is the pinned third-party release (LUCID + llama.cpp) named
+# in deploy\third-party.lock. It is cached in C:\dev\tc-build\cache and its
+# SHA-256 is checked before use. PostgreSQL is local. Nothing is signed here;
 # the coordinator signs the final installer.
 #
 # Flags:
@@ -38,18 +40,78 @@ New-Item -ItemType Directory -Force $OutDir, $Work, $TargetDir | Out-Null
 if ($Fresh -and (Test-Path $Stage)) { Remove-Item -Path $Stage -Recurse -Force }
 New-Item -ItemType Directory -Force $Stage | Out-Null
 
-# --- Inputs (all local; no downloads) --------------------------------------
+# --- Inputs -----------------------------------------------------------------
 $PostgresZip = Join-Path $CacheDir 'postgresql-17.6-1-windows-x64-binaries.zip'
 $PostgresSha = 'd378882abd001a186735acd6f6ba716bca6ccd192e800412d4fd15ed25376b3e'
-$LuciddExe = 'C:\dev\phase-proof-wt\target\release\lucidd.exe'
-$RuntimeDir = 'C:\dev\lucid-runtime'
 
-foreach ($required in @($PostgresZip, $LuciddExe)) {
-    if (-not (Test-Path $required)) { throw "missing required input $required" }
-}
-if (-not (Test-Path $RuntimeDir)) { throw "missing llama.cpp runtime folder $RuntimeDir" }
+if (-not (Test-Path $PostgresZip)) { throw "missing required input $PostgresZip" }
 $actual = (Get-FileHash $PostgresZip -Algorithm SHA256).Hash.ToLower()
 if ($actual -ne $PostgresSha) { throw "SHA256 mismatch for PostgreSQL zip: $actual" }
+
+# --- Pinned third-party release (LUCID + llama.cpp) ------------------------
+# One release for every installer. Values come from deploy\third-party.lock.
+$LockPath = Join-Path $RepoRoot 'deploy\third-party.lock'
+if (-not (Test-Path $LockPath)) { throw "missing $LockPath" }
+$LockText = Get-Content -Raw -LiteralPath $LockPath
+
+function Get-LockScalar([string]$Key) {
+    $pattern = '(?m)^\s*' + [regex]::Escape($Key) + '\s*=\s*"([^"]+)"'
+    $m = [regex]::Match($LockText, $pattern)
+    if (-not $m.Success) { throw "deploy\third-party.lock has no $Key" }
+    return $m.Groups[1].Value
+}
+
+function Get-LockArchive([string]$System) {
+    $blocks = [regex]::Matches($LockText, '(?ms)^\[\[archive\]\]\s*(.*?)(?=^\[\[|\z)')
+    foreach ($block in $blocks) {
+        $body = $block.Groups[1].Value
+        $sys = [regex]::Match($body, '(?m)^\s*system\s*=\s*"([^"]+)"')
+        if (-not $sys.Success -or $sys.Groups[1].Value -ne $System) { continue }
+        $file = [regex]::Match($body, '(?m)^\s*file\s*=\s*"([^"]+)"')
+        $sha = [regex]::Match($body, '(?m)^\s*sha256\s*=\s*"([^"]+)"')
+        if (-not $file.Success -or -not $sha.Success) {
+            throw "deploy\third-party.lock archive for $System is incomplete"
+        }
+        return [pscustomobject]@{ File = $file.Groups[1].Value; Sha256 = $sha.Groups[1].Value }
+    }
+    throw "deploy\third-party.lock has no archive for $System"
+}
+
+$DepsRepo = Get-LockScalar 'repo'
+$DepsTag = Get-LockScalar 'tag'
+$Deps = Get-LockArchive 'windows-x64'
+if ($Deps.Sha256 -notmatch '^[0-9a-fA-F]{64}$') {
+    throw ("deploy\third-party.lock sha256 for " + $Deps.File + " is '" + $Deps.Sha256 +
+        "'; fill it from the release SHA256SUMS after the deps-* release exists")
+}
+
+$DepsZip = Join-Path $CacheDir $Deps.File
+$WantSha = $Deps.Sha256.ToLower()
+if (Test-Path $DepsZip) {
+    $CachedSha = (Get-FileHash $DepsZip -Algorithm SHA256).Hash.ToLower()
+    if ($CachedSha -ne $WantSha) {
+        throw "cached $DepsZip has sha256 $CachedSha, expected $WantSha; remove it to download the pinned release"
+    }
+} else {
+    $DepsUrl = "$DepsRepo/releases/download/$DepsTag/$($Deps.File)"
+    Write-Host "downloading $DepsUrl"
+    New-Item -ItemType Directory -Force $CacheDir | Out-Null
+    Invoke-WebRequest -Uri $DepsUrl -OutFile $DepsZip -UseBasicParsing
+    $GotSha = (Get-FileHash $DepsZip -Algorithm SHA256).Hash.ToLower()
+    if ($GotSha -ne $WantSha) {
+        Remove-Item $DepsZip -Force
+        throw "SHA256 mismatch for $($Deps.File): got $GotSha, expected $WantSha"
+    }
+}
+
+$DepsDir = Join-Path $Work 'third-party'
+if (Test-Path $DepsDir) { Remove-Item $DepsDir -Recurse -Force }
+New-Item -ItemType Directory -Force $DepsDir | Out-Null
+Expand-Archive -LiteralPath $DepsZip -DestinationPath $DepsDir -Force
+$LuciddExe = Join-Path $DepsDir 'lucidd.exe'
+$RuntimeDir = Join-Path $DepsDir 'runtime'
+if (-not (Test-Path $LuciddExe)) { throw "lucidd.exe not found in $($Deps.File)" }
+if (-not (Test-Path $RuntimeDir)) { throw "runtime folder not found in $($Deps.File)" }
 
 function Invoke-Tar([string]$Archive, [string]$Destination) {
     New-Item -ItemType Directory -Force $Destination | Out-Null
@@ -157,6 +219,7 @@ New-Item -ItemType Directory -Force $LicOut | Out-Null
 Copy-Item (Join-Path $RepoRoot 'LICENSE') $LicOut -Force
 Copy-Item (Join-Path $RepoRoot 'NOTICE') $LicOut -Force
 Copy-Item (Join-Path $RuntimeDir 'LICENSE-LLVM-OpenMP') (Join-Path $LicOut 'LICENSE-LLVM-OpenMP.txt') -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $DepsDir 'LICENSES\*') $LicOut -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $PSScriptRoot 'licenses\*') $LicOut -Force
 
 # --- C# launcher and uninstaller -------------------------------------------
