@@ -1,0 +1,213 @@
+# TownCompute on macOS (unsigned .pkg)
+
+A `.pkg` for Apple Silicon Macs that installs the whole hub: the TownCompute
+service (dashboard and chat page), LUCID (`lucidd` plus the llama.cpp
+`llama-server` with Metal), two launchd daemons, and the configuration that uses
+a Homebrew PostgreSQL server. No PostgreSQL binaries are bundled.
+
+This package is **unsigned and not notarized**. Gatekeeper will warn until it is
+signed with an Apple Developer ID and notarized; that is a later step. It is a
+test build, not a release.
+
+`build-hosted.sh` builds everything from source in one command and must run on
+macOS with rustup, node and pnpm available. `.github/workflows/mac-package.yml`
+runs it on an Apple Silicon runner and tests install, setup, restart, uninstall,
+reinstall and purge on the same runner. Nothing is built on Windows.
+
+## Build
+
+```sh
+deploy/macos/build-hosted.sh <version> <out_dir>
+```
+
+It builds the service (`cargo`), the dashboard (`pnpm`), `lucidd` from the
+pinned LUCID commit, and fetches the pinned llama.cpp runtime after checking its
+sha256. It writes `BUILD-PROVENANCE.txt` (version, source commit, source ref)
+into the payload, then calls `build-pkg.sh`.
+
+The output is `<out_dir>/TownCompute-<version>-arm64.pkg` and `SHA256SUMS`.
+
+`build-pkg.sh` can still be run alone on parts built elsewhere:
+
+```sh
+deploy/macos/build-pkg.sh \
+  --service       build/towncompute-service \
+  --dashboard     build/dashboard \
+  --lucidd        build/lucidd \
+  --llama-runtime build/llama-runtime \
+  --out           build/macos
+```
+
+The inputs are:
+
+| Argument | What it is |
+| --- | --- |
+| `--service` | The release `towncompute-service` binary. |
+| `--dashboard` | The built dashboard directory (must contain `index.html`). |
+| `--lucidd` | The release `lucidd` binary from our fork. |
+| `--llama-runtime` | A directory holding `llama-server` and its dylibs. |
+| `--licenses` | Optional third-party license texts (default `deploy/windows/licenses`). |
+| `--provenance` | Optional file copied into the payload as `BUILD-PROVENANCE.txt`. |
+| `--out` | Output directory (default `build/macos`). |
+| `--version` | Optional; defaults to the version in `service/Cargo.toml`. |
+
+## What the package installs
+
+Program files live under `/usr/local/towncompute`, the conventional place for
+locally installed Unix software on macOS. `/Applications` is for GUI apps and
+would put a service with no window in the wrong place.
+
+| Path | Contents |
+| --- | --- |
+| `/usr/local/towncompute/service/towncompute-service` | The Rust service. |
+| `/usr/local/towncompute/dashboard/` | The built dashboard (the service serves it). |
+| `/usr/local/towncompute/lucid/lucidd` | LUCID. |
+| `/usr/local/towncompute/lucid/runtime/` | `llama-server` and its dylibs. |
+| `/usr/local/towncompute/bin/towncompute-configure` | Creates the user, database, role and `hub.env`. |
+| `/usr/local/towncompute/uninstall.sh` | Uninstall, keeping or removing data. |
+| `/usr/local/towncompute/licenses/` | `LICENSE`, `NOTICE` and third-party license texts. |
+| `/Library/LaunchDaemons/org.towncompute.service.plist` | The hub service job. |
+| `/Library/LaunchDaemons/org.towncompute.lucid.plist` | The LUCID job. |
+
+Runtime state lives outside the program files so an uninstall can keep it:
+
+| Path | Contents |
+| --- | --- |
+| `/Library/Application Support/TownCompute/` | Data, LUCID identity, models and backups. |
+| `/Library/Application Support/TownCompute/data/` | `TOWNCOMPUTE_DATA_DIR`: generated files, including a test certificate. |
+| `/Library/Application Support/TownCompute/lucid/` | LUCID identity key and its `.control-token` file. |
+| `/Library/Application Support/TownCompute/models/` | Models downloaded by the wizard. |
+| `/Library/Application Support/TownCompute/backups/` | Default place for database backups. |
+| `/usr/local/etc/towncompute/hub.env` | Secrets and settings; mode 640, owner root:_towncompute. |
+| `/Library/Logs/TownCompute/` | `service.log` and `lucid.log` (`log show` also works). |
+
+Both daemons run as the hidden user `_towncompute`, created on first configure.
+
+## Homebrew PostgreSQL 17
+
+TownCompute does not bundle PostgreSQL. Install and start it first:
+
+```sh
+brew install postgresql@17
+brew services start postgresql@17
+```
+
+The post-install script finds the Homebrew `psql` and `pg_isready` in
+`/opt/homebrew/opt/postgresql@17/bin` (and the `/usr/local` prefix for an Intel
+Mac). It signs in as the cluster owner (the Homebrew user, `postgres`, the
+console user, or `root`, whichever works), then creates the `towncompute` role
+and database and writes `hub.env` with a generated password and encryption key.
+
+If PostgreSQL is missing or stopped, the package still installs its files,
+prints what to install, and skips starting the daemons. After installing
+PostgreSQL, run:
+
+```sh
+sudo /usr/local/towncompute/bin/towncompute-configure
+```
+
+`TOWNCOMPUTE_PG_BIN_DIR` in `hub.env` lets the dashboard's backup feature find
+`pg_dump` and `pg_restore`.
+
+## Install
+
+```sh
+sudo installer -pkg TownCompute-0.1.0-arm64.pkg -target /
+```
+
+The post-install script creates the `_towncompute` user, writes
+`/usr/local/etc/towncompute/hub.env` (generating the encryption key and database
+password once and keeping them on later installs), loads both launchd jobs and
+prints the address to open:
+
+```
+TownCompute configured. Open http://<this computer>:8090/setup
+```
+
+The database password and encryption key are generated on the machine and never
+printed. Because the package is unsigned, macOS may refuse it until you allow it
+in **System Settings > Privacy & Security**, or run `xattr -d com.apple.quarantine`
+on the downloaded file.
+
+Re-run configuration at any time (it keeps existing secrets and data):
+
+```sh
+sudo /usr/local/towncompute/bin/towncompute-configure
+```
+
+## Start, stop and status
+
+```sh
+sudo launchctl print system/org.towncompute.service
+sudo launchctl print system/org.towncompute.lucid
+sudo launchctl kickstart -k system/org.towncompute.service
+sudo launchctl bootout system/org.towncompute.service
+sudo launchctl bootstrap system /Library/LaunchDaemons/org.towncompute.service.plist
+```
+
+Both jobs restart on a failed exit with a five-second throttle. LUCID listens on
+127.0.0.1:11435; the service listens on `0.0.0.0:8090`. The service retries if
+PostgreSQL or LUCID is not ready yet; launchd has no cross-job ordering.
+
+## Uninstall
+
+```sh
+sudo /usr/local/towncompute/uninstall.sh           # keeps data and configuration
+sudo /usr/local/towncompute/uninstall.sh --purge   # removes everything
+```
+
+A plain uninstall unloads both jobs and deletes the program files and launchd
+plists. It keeps `/Library/Application Support/TownCompute`, `hub.env`, the
+`towncompute` PostgreSQL role and database, and the `_towncompute` user, so a
+reinstall resumes with the same organization and secrets. `--purge` also drops
+the database and role, deletes the data, configuration and logs, and removes the
+user and group.
+
+## The GitHub Actions workflow
+
+`.github/workflows/mac-package.yml` runs by hand (`workflow_dispatch`) and on
+pushes to `feat/mac-*` that touch `deploy/macos/**` or the workflow file.
+Docs-only changes do not start it.
+
+The `build` job runs `deploy/macos/build-hosted.sh <version> build/macos`, which
+builds the service, the dashboard, and `lucidd` from
+`https://github.com/scottconverse/phase` at commit `b30b2d0`, downloads the
+pinned llama.cpp release asset and verifies its sha256, then builds the `.pkg`.
+The job uploads it as `towncompute-pkg`.
+
+The `test` job installs and starts Homebrew `postgresql@17`, installs the
+package, and runs `ci-test.sh`. It writes one fact per line as `name=value` to
+`macos-result.txt` and uploads it as an artifact. `ci-test.sh` checks:
+
+- both launchd jobs are `running` and ports 8090 and 11435 open within five
+  minutes;
+- `GET /`, `GET /setup` and `GET /health` return 200;
+- `POST /setup` (organization plus first admin) returns 200;
+- `GET /admin/machines` returns 200 with `"reachable":true`;
+- `POST /v1/chat/completions` with no model downloaded returns a plain 502/503
+  service error, never a 500;
+- `launchctl kickstart -k` restarts the service and the dashboard answers again;
+- a plain uninstall keeps the data and `hub.env`, unloads the job and removes
+  the program files;
+- a reinstall starts again, keeps the same encryption key, and reports the
+  organization is already set up;
+- `--purge` removes the data, configuration, user, database and role.
+
+### Pinned versions and checksums
+
+| Part | Pin |
+| --- | --- |
+| llama.cpp | release `b12977`, asset `llama-b12977-bin-macos-arm64.tar.gz` |
+| llama.cpp sha256 | `3eca6041c3a4e1a42c56136c34b88c55f5dc52028b8947f3e688548de1d7b1c9` |
+| LUCID | `https://github.com/scottconverse/phase` commit `b30b2d0` |
+| PostgreSQL | Homebrew `postgresql@17` (installed by the workflow for the test) |
+
+## Notes
+
+- The package is unsigned. Signing and notarizing with an Apple Developer ID is
+  a later step (decision O6); until then it is a test build.
+- `pkgbuild` uses the identifier `org.towncompute.hub`. The installed receipt is
+  read with `pkgutil --pkg-info org.towncompute.hub`.
+- The package installs no AI model. The setup wizard downloads one through
+  LUCID, as on Windows and Linux.
+- The maintainer address is a placeholder and is not exposed by the `.pkg`.

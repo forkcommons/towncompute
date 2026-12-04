@@ -7,9 +7,11 @@ variables, Postgres and HTTP.
 It describes the code in this repository on Dec 4 2026. Where a part is not
 built, it says so. A Windows installer is built by `deploy\windows\build.ps1`
 (see [Windows installer](#windows-installer)) and a Linux `.deb` is built by
-`deploy/linux/build-deb.sh` (see [Linux package](#linux-package-deb)); neither is
-signed or published yet, and a macOS installer is not built. Everything below also works as a developer setup without
-an installer.
+`deploy/linux/build-deb.sh` (see [Linux package](#linux-package-deb)) and an
+unsigned macOS test `.pkg` by `deploy/macos/build-pkg.sh` (see
+[macOS package](#macos-package-pkg---unsigned-test-build)). None of them is
+published yet. Everything below also works as a developer setup without an
+installer.
 
 ## Prerequisites
 
@@ -273,6 +275,62 @@ A remove keeps `/var/lib/towncompute`, `/etc/towncompute/hub.env`, the
 `towncompute` database and role, so a reinstall resumes with the same
 organization and secrets. A purge drops the database and role, deletes the data
 and configuration directories, and removes the system user and group.
+
+## macOS package (.pkg) - unsigned test build
+
+`deploy/macos/build-pkg.sh` builds one `.pkg` for Apple Silicon Macs from parts
+that are already built. It installs the same four things as the Linux package,
+run by launchd instead of systemd, and uses a Homebrew PostgreSQL server instead
+of bundling one.
+
+**This package is unsigned and not notarized.** It is a test build. Gatekeeper
+warns until it is signed with an Apple Developer ID and notarized, which is a
+later step. Nothing here is a release.
+
+```sh
+deploy/macos/build-pkg.sh \
+  --service build/towncompute-service \
+  --dashboard build/dashboard \
+  --lucidd build/lucidd \
+  --llama-runtime build/llama-runtime \
+  --out build/macos
+```
+
+The output is `build/macos/towncompute_<version>_arm64.pkg`. Program files go
+under `/usr/local/towncompute` (not `/Applications`, which is for GUI apps),
+data in `/Library/Application Support/TownCompute`, configuration and secrets in
+`/usr/local/etc/towncompute/hub.env`, and the launchd jobs in
+`/Library/LaunchDaemons/org.towncompute.service.plist` and
+`org.towncompute.lucid.plist`.
+
+Install Homebrew PostgreSQL 17 first; the package does not bundle PostgreSQL:
+
+```sh
+brew install postgresql@17
+brew services start postgresql@17
+sudo installer -pkg towncompute_0.1.0_arm64.pkg -target /
+```
+
+The post-install script creates the hidden user `_towncompute`, writes
+`hub.env` with a generated password and encryption key (kept on upgrades), loads
+both launchd jobs and prints the setup address. If PostgreSQL is missing it
+installs its files, prints what to install, and skips starting the jobs; run
+`sudo /usr/local/towncompute/bin/towncompute-configure` afterwards. Logs are in
+`/Library/Logs/TownCompute/`.
+
+```sh
+sudo launchctl print system/org.towncompute.service
+sudo launchctl kickstart -k system/org.towncompute.service
+sudo /usr/local/towncompute/uninstall.sh           # keeps data and configuration
+sudo /usr/local/towncompute/uninstall.sh --purge   # removes everything
+```
+
+Unlike the Linux package, macOS has no package-manager remove, so the
+uninstaller script does it. A plain uninstall keeps the data, `hub.env`, the
+database and the `_towncompute` user; `--purge` removes them too.
+`.github/workflows/mac-package.yml` builds the package on an Apple Silicon
+runner and runs `deploy/macos/ci-test.sh`, which checks install, setup, restart,
+uninstall, reinstall and purge the same way `deploy/linux/ci-test.sh` does.
 
 A fresh install opens the seven-step setup wizard. The HTTPS step accepts your
 certificate or makes a test one; **System status** checks each part afterward.
@@ -672,8 +730,10 @@ and depended-on third-party parts and their licenses.
 
 ## What is not built yet
 
-- A macOS installer. The Windows installer (`deploy\windows\build.ps1`) and the
-  Linux package (`deploy/linux/build-deb.sh`) are built but not published yet.
+- A signed, notarized and published macOS installer. The Windows installer
+  (`deploy\windows\build.ps1`), the Linux package (`deploy/linux/build-deb.sh`)
+  and an unsigned macOS test `.pkg` (`deploy/macos/build-pkg.sh`) are built but
+  not published yet.
 - Automatic HTTPS certificates (ACME).
 - Two-factor sign-in and a staff lockout or audit log.
 - Library-card sign-in for the chat page.

@@ -1,0 +1,35 @@
+#!/bin/sh
+# TownCompute post-install. Runs as root from the .pkg installer.
+#
+# Creates the service user, writes the hub configuration (secrets generated
+# once, kept on upgrade) and loads both launchd daemons. A missing or stopped
+# PostgreSQL prints what to install and leaves the files in place; everything
+# else is fatal on purpose: the hub cannot run without its database and
+# secrets. Run /usr/local/towncompute/bin/towncompute-configure again after
+# installing PostgreSQL.
+
+set -u
+
+chown root:wheel /Library/LaunchDaemons/org.towncompute.service.plist \
+    /Library/LaunchDaemons/org.towncompute.lucid.plist 2>/dev/null || true
+chmod 644 /Library/LaunchDaemons/org.towncompute.service.plist \
+    /Library/LaunchDaemons/org.towncompute.lucid.plist 2>/dev/null || true
+
+if ! /usr/local/towncompute/bin/towncompute-configure; then
+    echo "TownCompute: installation files are in place but configuration did not complete." >&2
+    echo "TownCompute: install PostgreSQL, then run:" >&2
+    echo "    sudo /usr/local/towncompute/bin/towncompute-configure" >&2
+    exit 0
+fi
+
+# Reload on an upgrade: bootout ignores an unloaded job.
+launchctl bootout system/org.towncompute.service 2>/dev/null || true
+launchctl bootout system/org.towncompute.lucid 2>/dev/null || true
+
+launchctl enable system/org.towncompute.lucid 2>/dev/null || true
+launchctl enable system/org.towncompute.service 2>/dev/null || true
+
+launchctl bootstrap system /Library/LaunchDaemons/org.towncompute.lucid.plist || exit 1
+launchctl bootstrap system /Library/LaunchDaemons/org.towncompute.service.plist || exit 1
+
+exit 0
