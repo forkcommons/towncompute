@@ -38,10 +38,11 @@
       <a href="#who">Who it's for</a>
       <a href="#how">How it works</a>
       <a href="#features">Features</a>
+      <a href="#readiness">Readiness</a>
       <a href="#screenshots">Screenshots</a>
       <a href="#faq">FAQ</a>
     </nav>
-    <a class="btn btn-primary btn-sm header-cta" href="https://forkcommons.org">Get in touch</a>
+    <a class="btn btn-primary btn-sm header-cta" href="https://github.com/forkcommons/towncompute/issues">Get involved</a>
   </div>
 </header>
 
@@ -50,11 +51,11 @@
     <div class="wrap hero-grid">
       <div class="hero-copy">
         <p class="eyebrow"><span class="dot" aria-hidden="true"></span>A Fork Commons project</p>
-        <h1>Community AI your organization runs itself.</h1>
+        <h1>AI that runs on your organization's own computers.</h1>
         <p class="lede">TownCompute gives your members a familiar chat page — and keeps the AI on hardware you own. Fair monthly allowances, a private account for each person, and a receipt on every answer.</p>
         <div class="cta-row">
-          <a class="btn btn-primary" href="https://forkcommons.org">Get in touch</a>
-          <a class="btn btn-ghost" href="../docs/manual/README.md">Read the docs</a>
+          <a class="btn btn-primary" href="https://github.com/forkcommons/towncompute/issues">Get involved</a>
+          <a class="btn btn-ghost" href="https://github.com/forkcommons/towncompute/tree/main/docs/manual">Read the docs</a>
         </div>
         <ul class="hero-points" role="list">
           <li>Requests stay on your machines by default</li>
@@ -64,7 +65,7 @@
       </div>
       <figure class="device">
         <div class="device-bar" aria-hidden="true"><span></span><span></span><span></span></div>
-        <img src="assets/shot-activity.webp" width="1440" height="900" alt="Staff dashboard Activity page: 14 days of daily totals with requests, tokens, spend, estimated energy, and the share answered by LUCID, peers and backup providers" fetchpriority="high">
+        <img src="img/chat.png" width="1440" height="900" alt="Member chat page: a question and an answer with a Copy button and the line &quot;Answered on: this organization's computers&quot;" fetchpriority="high">
       </figure>
     </div>
   </section>
@@ -112,25 +113,21 @@
     <div class="wrap">
       <header class="section-head">
         <h2>How it works</h2>
-        <p class="section-sub">Four steps from sign-in to a checked answer. No vendor cloud in the middle unless you ask for one.</p>
+        <p class="section-sub">Three steps from sign-in to a checked answer. No vendor cloud in the middle unless you ask for one.</p>
       </header>
       <div class="how-grid">
         <ol class="steps" role="list">
           <li>
             <span class="step-n" aria-hidden="true">1</span>
-            <div><h3>A member opens the chat page</h3><p>It looks like the chat app they already know. They sign in with their own account or a guest pass.</p></div>
+            <div><h3>A member opens the chat page</h3><p>It looks like the chat app they already know. They sign in with their own account or a guest pass; staff sign in on the same page and land on the dashboard.</p></div>
           </li>
           <li>
             <span class="step-n" aria-hidden="true">2</span>
-            <div><h3>The hub checks their allowance</h3><p>Your rules decide what each person may spend this month. Usage is recorded, and chat history stays on your computer so members can return to it.</p></div>
+            <div><h3>The hub checks the allowance, and your machines answer</h3><p>Your rules decide what each person may spend this month. LUCID runs inference on your own hardware and records where the answer ran; routed answers also carry a signed receipt.</p></div>
           </li>
           <li>
             <span class="step-n" aria-hidden="true">3</span>
-            <div><h3>Your machines answer</h3><p>LUCID runs inference on your own hardware and records where the answer ran. Routed answers also carry a signed receipt.</p></div>
-          </li>
-          <li>
-            <span class="step-n" aria-hidden="true">4</span>
-            <div><h3>Backups only if needed</h3><p>If your machines are busy or down, staff-configured providers can step in, in the order you set.</p></div>
+            <div><h3>Backups only if needed</h3><p>If your machines are busy or down, staff-configured providers can step in, in the order you set. Local-only mode turns that off completely.</p></div>
           </li>
         </ol>
         <figure class="diagram">
@@ -215,6 +212,43 @@
     </div>
   </section>
 
+  <section class="section" id="readiness">
+    <div class="wrap">
+      <header class="section-head">
+        <h2>What works today, and what is coming</h2>
+        <p class="section-sub">This project is early. Here is the honest list, so nobody is promised a feature that is not there yet.</p>
+      </header>
+      <div class="readiness">
+        <div class="readiness-col">
+          <h3>Working today</h3>
+          <ul class="checklist" role="list">
+            <li>One sign-in for staff, members and guests</li>
+            <li>Member chat with streamed answers, history and English/Spanish</li>
+            <li>Invite links, guest codes and a privacy notice at first sign-in</li>
+            <li>People, allowances, guest invites and problem reports</li>
+            <li>Backup providers in a priority order, plus local-only mode</li>
+            <li>Your machines: models, GPU, memory and disk</li>
+            <li>System status with email alerts and nightly backups</li>
+            <li>Seven-step setup wizard with your certificate or a test one</li>
+          </ul>
+        </div>
+        <div class="readiness-col">
+          <h3>Not built yet</h3>
+          <ul class="next-list" role="list">
+            <li>A macOS installer (Windows and Linux installers are built but not published yet)</li>
+            <li>Automatic HTTPS certificates</li>
+            <li>Records screens for retention, export and deletion</li>
+            <li>Staff two-factor sign-in, lockout and audit log</li>
+            <li>Joining other machines from the dashboard</li>
+            <li>Updates from the dashboard</li>
+            <li>A support bundle</li>
+            <li>Library-card sign-in</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="section alt" id="trust">
     <div class="wrap trust-grid">
       <div>
@@ -241,44 +275,44 @@
   <section class="section" id="screenshots">
     <div class="wrap">
       <header class="section-head">
-        <h2>A look at the staff dashboard</h2>
-        <p class="section-sub">Screenshots from an earlier build, shown with sample data. Labels have changed since; the manuals describe the current screens.</p>
+        <h2>A look at the product</h2>
+        <p class="section-sub">Screenshots from a real TownCompute install, shown with sample data for an organization called Riverton.</p>
       </header>
       <ul class="gallery" role="list">
         <li>
           <figure>
-            <img src="assets/shot-activity.webp" width="1440" height="900" loading="lazy" alt="Activity page: daily totals for the last 14 days with requests, tokens, spend, estimated energy, and the share answered by LUCID, peers and backup providers">
-            <figcaption>Activity: what each day cost, who answered, and how much energy it took.</figcaption>
+            <img src="img/chat.png" width="1440" height="900" loading="lazy" alt="Member chat page: a question and an answer with a Copy button and the line &quot;Answered on: this organization's computers&quot;">
+            <figcaption>The member chat page: a familiar chat, with a receipt line under each answer.</figcaption>
           </figure>
         </li>
         <li>
           <figure>
-            <img src="assets/shot-people.webp" width="1440" height="900" loading="lazy" alt="People and keys page listing members, staff and a guest, with each person's role, chat-key status, key date and tool key">
+            <img src="img/people.png" width="1440" height="900" loading="lazy" alt="People screen listing staff, guests and members with their email, status and last-used time, under a &quot;Finish setup&quot; banner">
             <figcaption>People: who can chat, their role and their status.</figcaption>
           </figure>
         </li>
         <li>
           <figure>
-            <img src="assets/shot-allowance.webp" width="1440" height="900" loading="lazy" alt="Monthly allowance page: settings for a $20 per-person limit, reminder point and grace period, above a table of accounts with allowance, spend, balance and status">
-            <figcaption>Monthly allowance: one rule for everyone, a fair start for each person.</figcaption>
+            <img src="img/status.png" width="1440" height="1037" loading="lazy" alt="System status screen with one card each for database, AI, email, disk space, backups, HTTPS and backup providers, and a recent alerts list">
+            <figcaption>System status: is everything working, in plain words, with alerts by email.</figcaption>
           </figure>
         </li>
         <li>
           <figure>
-            <img src="assets/shot-providers.webp" width="1440" height="900" loading="lazy" alt="Backup AI providers page with the edit panel open for a local LM Studio provider, showing type, name, address, model and the enabled switch">
-            <figcaption>Backup AI providers, tried in the order you set.</figcaption>
+            <img src="img/wizard.png" width="1440" height="900" loading="lazy" alt="Setup wizard step 1 of 7, with the seven steps listed: organization and admin, address, HTTPS, AI model, test chat, members and email, done">
+            <figcaption>The setup wizard: seven steps from first admin to a test chat.</figcaption>
           </figure>
         </li>
         <li>
           <figure>
-            <img src="assets/shot-guests.webp" width="1440" height="900" loading="lazy" alt="Guest invites page with a waiting invite and a redeemed guest pass showing its status and spend">
-            <figcaption>Guest passes for visitors who want to try the chat.</figcaption>
+            <img src="img/notice.png" width="1440" height="900" loading="lazy" alt="Privacy notice page shown before a member's first chat, with English and Español switches and an I agree button">
+            <figcaption>The privacy notice at first sign-in, written by staff in English and Spanish.</figcaption>
           </figure>
         </li>
         <li>
           <figure>
-            <img src="assets/shot-staff.webp" width="1440" height="900" loading="lazy" alt="Staff page listing the admin and two staff members with their email, role and last sign-in">
-            <figcaption>Staff: who can sign in to the dashboard, and when they last did.</figcaption>
+            <img src="img/settings.png" width="1440" height="900" loading="lazy" alt="Settings screen with the setup card and the Email section, including mail server, port, security, user name and from address fields">
+            <figcaption>Settings: open the wizard again and set up email for invites and alerts.</figcaption>
           </figure>
         </li>
       </ul>
@@ -294,7 +328,7 @@
       <div class="faq">
         <details>
           <summary>Is it ready?</summary>
-          <p>It is in pilot testing. A Windows installer is built but not signed or published yet; a Linux package is built and tested but not published; a macOS installer is coming. We will not call it finished before it is.</p>
+          <p>It is early, and we will not call it finished before it is. The chat page, staff dashboard, setup wizard and backups work today. A Windows installer is built and Sandbox-tested but unsigned and not published; a Linux package is built and tested in CI but not published; a macOS installer is not built. The <a href="#readiness">readiness list</a> names what is still missing.</p>
         </details>
         <details>
           <summary>Where does the AI actually run?</summary>
@@ -318,7 +352,7 @@
         </details>
         <details>
           <summary>What does it cost?</summary>
-          <p>You pay for the machines and any backup provider you choose, plus a fair per-person allowance you set. We are not publishing prices while the project is in pilot. Ask us.</p>
+          <p>You pay for the machines and any backup provider you choose, plus a fair per-person allowance you set. We are not publishing prices while the project is in pilot. Ask in a <a href="https://github.com/forkcommons/towncompute/issues">GitHub issue</a>.</p>
         </details>
         <details>
           <summary>What license is it under?</summary>
@@ -326,9 +360,32 @@
         </details>
         <details>
           <summary>How do we try it?</summary>
-          <p>Get in touch through Fork Commons. We are working with a small number of organizations during the pilot.</p>
+          <p>Open an <a href="https://github.com/forkcommons/towncompute/issues">issue on GitHub</a> and tell us about your organization. Installers are not published yet, so today a technical helper runs the <a href="https://github.com/forkcommons/towncompute#try-it">developer setup</a>.</p>
         </details>
       </div>
+    </div>
+  </section>
+
+  <section class="section" id="involved">
+    <div class="wrap">
+      <header class="section-head">
+        <h2>Get involved</h2>
+        <p class="section-sub">The project is small and early. These are the useful ways in.</p>
+      </header>
+      <ul class="cards three" role="list">
+        <li class="card">
+          <h3>Start a pilot</h3>
+          <p>Open an <a href="https://github.com/forkcommons/towncompute/issues">issue on GitHub</a> and tell us about your organization, your machines and who would use it. We will answer with what a pilot looks like.</p>
+        </li>
+        <li class="card">
+          <h3>Read before you decide</h3>
+          <p>The <a href="https://github.com/forkcommons/towncompute/tree/main/docs/manual">manual</a> covers the dashboard in plain words and the install in technical detail. The <a href="https://github.com/forkcommons/towncompute/blob/main/docs/pilot/README.md">pilot kit</a> has the planning papers.</p>
+        </li>
+        <li class="card">
+          <h3>Try the developer setup</h3>
+          <p>Installers are not published yet. A technical helper can run the <a href="https://github.com/forkcommons/towncompute#try-it">developer setup</a> from the repository today.</p>
+        </li>
+      </ul>
     </div>
   </section>
 
@@ -336,9 +393,9 @@
     <div class="wrap cta-band-inner">
       <div>
         <h2>Run AI your members can trust.</h2>
-        <p>Tell us about your organization and we will show you what a pilot looks like.</p>
+        <p>Tell us about your organization and we will show you what a pilot looks like. Installers are not published yet; a technical helper can run the developer setup today.</p>
       </div>
-      <a class="btn btn-light" href="https://forkcommons.org">Get in touch</a>
+      <a class="btn btn-light" href="https://github.com/forkcommons/towncompute/issues">Get involved</a>
     </div>
   </section>
 </main>
@@ -369,8 +426,8 @@
     <nav aria-label="More">
       <h2 class="footer-h">More</h2>
       <ul role="list">
-        <li><a href="../docs/manual/README.md">Documentation</a></li>
-        <li><a href="https://forkcommons.org">Fork Commons</a></li>
+        <li><a href="https://github.com/forkcommons/towncompute/tree/main/docs/manual">Documentation</a></li>
+        <li><a href="https://github.com/forkcommons/towncompute">Source on GitHub</a></li>
         <li><a href="#trust">Trust and privacy</a></li>
       </ul>
     </nav>

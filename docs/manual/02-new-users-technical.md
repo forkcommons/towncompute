@@ -9,8 +9,9 @@ built, it says so. A Windows installer is built by `deploy\windows\build.ps1`
 (see [Windows installer](#windows-installer)) and a Linux `.deb` is built by
 `deploy/linux/build-deb.sh` (see [Linux package](#linux-package-deb)) and an
 unsigned macOS test `.pkg` by `deploy/macos/build-pkg.sh` (see
-[macOS package](#macos-package-pkg---unsigned-test-build)). Everything below
-also works as a developer setup without an installer.
+[macOS package](#macos-package-pkg---unsigned-test-build)). None of them is
+published yet. Everything below also works as a developer setup without an
+installer.
 
 ## Prerequisites
 
@@ -99,7 +100,9 @@ trust `cert.pem` from the client. Automatic certificates (ACME) are a later TODO
 ## Windows installer
 
 `deploy\windows\build.ps1` builds one `.exe` that installs the whole hub on a
-Windows computer: PostgreSQL, the TownCompute service with the built dashboard,
+Windows computer. The installer is built and Sandbox-tested but is unsigned and
+**not published**; distribute it only as a pre-release file with its checksum.
+It installs PostgreSQL, the TownCompute service with the built dashboard,
 and LUCID with its llama.cpp runtime. No Python, Node, LiteLLM or Prisma is
 installed. No AI model is bundled; the setup wizard downloads one through LUCID.
 
@@ -176,7 +179,9 @@ group, the Add/Remove Programs entry and the program folder.
 ## Linux package (.deb)
 
 `deploy/linux/build-deb.sh` builds one `.deb` for Ubuntu 24.04 and Debian 12
-from parts that are already built: the TownCompute service, the dashboard,
+from parts that are already built. It is built and tested in CI but is **not
+published** yet; distribute it only as a pre-release file with its checksum. It
+packages the TownCompute service, the dashboard,
 `lucidd` from our fork, and the llama.cpp `llama-server` runtime. The package
 uses the distribution's PostgreSQL instead of bundling one.
 
@@ -327,6 +332,13 @@ database and the `_towncompute` user; `--purge` removes them too.
 runner and runs `deploy/macos/ci-test.sh`, which checks install, setup, restart,
 uninstall, reinstall and purge the same way `deploy/linux/ci-test.sh` does.
 
+A fresh install opens the seven-step setup wizard. The HTTPS step accepts your
+certificate or makes a test one; **System status** checks each part afterward.
+
+![The setup wizard step 1 of 7](../img/wizard.png)
+
+![System status, with one card per part and the recent alerts list](../img/status.png)
+
 ## Setting up each part
 
 ### 1. Postgres
@@ -416,10 +428,12 @@ name does not contain `test`.
 
 To serve the dashboard and API over HTTPS on the network:
 
-```sh
-BIND_ADDR=0.0.0.0:8443 TLS_CERT_PATH='C:\dev\phase-logs
-1\certs\cert.pem' TLS_KEY_PATH='C:\dev\phase-logs
-1\certs\key.pem' TOWNCOMPUTE_DASHBOARD_DIR='C:\dev	owncompute\dashboard\dist'   cargo run
+```powershell
+$env:BIND_ADDR = '0.0.0.0:8443'
+$env:TLS_CERT_PATH = 'C:\dev\phase-logs\r1\certs\cert.pem'
+$env:TLS_KEY_PATH = 'C:\dev\phase-logs\r1\certs\key.pem'
+$env:TOWNCOMPUTE_DASHBOARD_DIR = 'C:\dev\towncompute\dashboard\dist'
+cargo run
 ```
 
 Cookies are `Secure` automatically when TLS is configured. With no TLS paths the
@@ -716,13 +730,15 @@ and depended-on third-party parts and their licenses.
 
 ## What is not built yet
 
-- A signed and notarized macOS installer (the Windows installer is built by
-  `deploy\windows\build.ps1`, the Linux package by `deploy/linux/build-deb.sh`,
-  and an unsigned macOS test `.pkg` by `deploy/macos/build-pkg.sh`).
+- A signed, notarized and published macOS installer. The Windows installer
+  (`deploy\windowsuild.ps1`), the Linux package (`deploy/linux/build-deb.sh`)
+  and an unsigned macOS test `.pkg` (`deploy/macos/build-pkg.sh`) are built but
+  not published yet.
 - Automatic HTTPS certificates (ACME).
 - Two-factor sign-in and a staff lockout or audit log.
 - Library-card sign-in for the chat page.
 - Updating TownCompute from inside the dashboard.
+- A support bundle to collect logs and configuration for a bug report.
 - Dashboard screens or supported API calls for chat history retention, records
   export or per-person deletion. The columns exist in `org_settings`, but no
   dashboard screen sets them. See the
