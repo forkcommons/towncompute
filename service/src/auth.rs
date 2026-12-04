@@ -28,6 +28,9 @@ pub const SESSION_COOKIE: &str = "tc_session";
 pub enum AuthError {
     #[error("unauthorized")]
     Unauthorized,
+    /// The person is paused. The text is shown to them as-is.
+    #[error("{0}")]
+    Paused(String),
     #[error("password hashing failed")]
     Hash,
     #[error("database error: {0}")]
@@ -40,6 +43,11 @@ impl IntoResponse for AuthError {
             AuthError::Unauthorized => (
                 StatusCode::UNAUTHORIZED,
                 Json(serde_json::json!({ "error": "unauthorized" })),
+            )
+                .into_response(),
+            AuthError::Paused(message) => (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({ "error": message })),
             )
                 .into_response(),
             AuthError::Hash => (
@@ -143,9 +151,17 @@ impl FromRequestParts<AppState> for Session {
     ) -> Result<Self, Self::Rejection> {
         let token = cookie_token(parts).ok_or(AuthError::Unauthorized)?;
         let hash = hash_token(&token);
-        type SessionRow = (Uuid, Uuid, String, Option<String>, String, Option<String>);
+        type SessionRow = (
+            Uuid,
+            Uuid,
+            String,
+            Option<String>,
+            String,
+            Option<String>,
+            String,
+        );
         let row: Option<SessionRow> = sqlx::query_as(
-            "SELECT s.id, p.id, p.display_name, p.email, p.role, p.staff_role \
+            "SELECT s.id, p.id, p.display_name, p.email, p.role, p.staff_role, p.status \
                  FROM sessions s JOIN people p ON p.id = s.person_id \
                  WHERE s.token_hash = $1 AND s.revoked_at IS NULL \
                    AND s.expires_at > now()",
@@ -154,8 +170,16 @@ impl FromRequestParts<AppState> for Session {
         .fetch_optional(&state.pool)
         .await?;
 
-        let (session_id, id, display_name, email, role, staff_role) =
+        let (session_id, id, display_name, email, role, staff_role, status) =
             row.ok_or(AuthError::Unauthorized)?;
+        // A removed person signs in like an unknown one; their sessions are
+        // deleted when they are removed, so this is the belt to that braces.
+        if status == "removed" {
+            return Err(AuthError::Unauthorized);
+        }
+        if status == "suspended" {
+            return Err(AuthError::Paused(paused_message(&state.pool).await?));
+        }
         Ok(Session {
             session_id,
             id,
@@ -252,6 +276,19 @@ pub async fn create_session(pool: &PgPool, person_id: Uuid) -> Result<String, Au
         .execute(pool)
         .await?;
     Ok(token)
+}
+
+/// The plain message a paused person sees, naming their organization.
+pub async fn paused_message(pool: &PgPool) -> Result<String, AuthError> {
+    let org: Option<String> = sqlx::query_scalar("SELECT org_name FROM org_settings WHERE id")
+        .fetch_optional(pool)
+        .await?;
+    let org = org
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("your organization");
+    Ok(format!("Your account is paused. Please contact {org}."))
 }
 
 pub async fn revoke_session(pool: &PgPool, session_id: Uuid) -> Result<(), AuthError> {

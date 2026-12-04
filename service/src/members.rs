@@ -16,9 +16,11 @@ use uuid::Uuid;
 use crate::accounts::{normalize_email, valid_email};
 use crate::allowance::period_start_for;
 use crate::auth::{self, Session, StaffSession};
+use crate::email;
 use crate::{AppError, AppState};
 
 const INVITE_TTL_DAYS: i64 = 7;
+const RESET_TTL_HOURS: i64 = 1;
 const MIN_PASSWORD_LEN: usize = 8;
 
 fn validate_password(password: &str) -> Result<(), AppError> {
@@ -46,14 +48,38 @@ pub struct InviteRequest {
     pub email: String,
     #[serde(default)]
     pub display_name: Option<String>,
+    /// Also email the link now (requires email to be set up).
+    #[serde(default)]
+    pub email_invite: bool,
+    /// The dashboard's origin, e.g. `https://chat.example.org`, used in the link.
+    #[serde(default)]
+    pub invite_base: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct InviteResponse {
+    pub id: Uuid,
     /// The plaintext invite token: returned once and never stored.
     pub token: String,
     pub email: String,
     pub expires_at: DateTime<Utc>,
+    /// True when the invite was emailed as well as returned.
+    pub email_sent: bool,
+    /// Why the email did not go out, when it was asked for and failed.
+    pub email_error: Option<String>,
+}
+
+fn invite_link(base: &str, token: &str) -> String {
+    format!("{base}/accept-member-invite/{token}")
+}
+
+fn invite_email_text(base: &str, token: &str) -> String {
+    format!(
+        "You have been invited to chat with this organization's AI.\n\n\
+         Open this link to choose your name and a password:\n{}\n\n\
+         The link works once and lasts 7 days.\n",
+        invite_link(base, token)
+    )
 }
 
 /// `POST /admin/members/invite` (staff session): make a one-time member invite.
@@ -72,27 +98,242 @@ pub async fn invite(
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(str::to_string);
+    let base = match body.invite_base.as_deref() {
+        Some(value) => Some(
+            email::valid_base_url(value)
+                .ok_or_else(|| AppError::BadRequest("invite_base must be a valid URL".into()))?,
+        ),
+        None => None,
+    };
+    if body.email_invite {
+        if base.is_none() {
+            return Err(AppError::BadRequest(
+                "invite_base is required to email the invite".into(),
+            ));
+        }
+        if !email::configured(&state.pool).await? {
+            return Err(AppError::BadRequest(
+                "Email is not set up. Copy the link and send it yourself.".into(),
+            ));
+        }
+    }
+
     let (token, hash) = new_invite_token();
     let expires_at = Utc::now() + Duration::days(INVITE_TTL_DAYS);
-    sqlx::query(
+    let invite_id: Uuid = sqlx::query_scalar(
         "INSERT INTO member_invites (token_hash, email, display_name, created_by, expires_at) \
-         VALUES ($1, $2, $3, $4, $5)",
+         VALUES ($1, $2, $3, $4, $5) RETURNING id",
     )
     .bind(&hash)
     .bind(&email)
     .bind(&display_name)
     .bind(staff.id)
     .bind(expires_at)
-    .execute(&state.pool)
+    .fetch_one(&state.pool)
     .await?;
+
+    let mut email_sent = false;
+    let mut email_error = None;
+    if body.email_invite {
+        if let Some(base) = base.as_deref() {
+            match email::send(
+                &state,
+                &email,
+                "Your invitation to chat",
+                &invite_email_text(base, &token),
+            )
+            .await
+            {
+                Ok(()) => email_sent = true,
+                Err(error) => {
+                    // The invite exists and the link is still returned; staff
+                    // copy it themselves when the email could not go out.
+                    tracing::warn!(%error, "invite email was not sent");
+                    email_error = Some(error.to_string());
+                }
+            }
+        }
+    }
+
     Ok((
         axum::http::StatusCode::CREATED,
         Json(InviteResponse {
+            id: invite_id,
             token,
             email,
             expires_at,
+            email_sent,
+            email_error,
         }),
     ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EmailInviteRequest {
+    pub token: String,
+    #[serde(default)]
+    pub invite_base: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OkResponse {
+    pub ok: bool,
+}
+
+/// `POST /admin/members/invite/email` (staff session): email an invite that was
+/// just made. The dashboard still holds the plaintext token.
+pub async fn email_invite(
+    State(state): State<AppState>,
+    _staff: StaffSession,
+    Json(body): Json<EmailInviteRequest>,
+) -> Result<Json<OkResponse>, AppError> {
+    let base = body
+        .invite_base
+        .as_deref()
+        .and_then(email::valid_base_url)
+        .ok_or_else(|| AppError::BadRequest("invite_base must be a valid URL".into()))?;
+    let hash = Sha256::digest(body.token.trim().as_bytes()).to_vec();
+    let email_address: Option<String> = sqlx::query_scalar(
+        "SELECT email FROM member_invites \
+         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()",
+    )
+    .bind(&hash)
+    .fetch_optional(&state.pool)
+    .await?;
+    let email_address =
+        email_address.ok_or_else(|| AppError::BadRequest("this invite has expired".into()))?;
+    email::send(
+        &state,
+        &email_address,
+        "Your invitation to chat",
+        &invite_email_text(&base, body.token.trim()),
+    )
+    .await?;
+    Ok(Json(OkResponse { ok: true }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ForgotPasswordRequest {
+    pub email: String,
+    #[serde(default)]
+    pub invite_base: Option<String>,
+}
+
+/// `POST /auth/forgot-password`: email a one-time reset link. The answer is the
+/// same whether or not the email belongs to anyone.
+pub async fn forgot_password(
+    State(state): State<AppState>,
+    Json(body): Json<ForgotPasswordRequest>,
+) -> Result<Json<OkResponse>, AppError> {
+    let ok = Json(OkResponse { ok: true });
+    let email_address = normalize_email(&body.email);
+    if !valid_email(&email_address) {
+        return Ok(ok);
+    }
+    // Without email set up there is nothing to send; staff can still reset a
+    // member from the dashboard.
+    if !email::configured(&state.pool).await? {
+        return Ok(ok);
+    }
+    let Some(base) = body.invite_base.as_deref().and_then(email::valid_base_url) else {
+        return Ok(ok);
+    };
+    let person: Option<(Uuid, String)> =
+        sqlx::query_as("SELECT id, status FROM people WHERE lower(email) = lower($1) LIMIT 1")
+            .bind(&email_address)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((person_id, status)) = person else {
+        return Ok(ok);
+    };
+    if status != "active" {
+        return Ok(ok);
+    }
+    let (token, hash) = new_invite_token();
+    let expires_at = Utc::now() + Duration::hours(RESET_TTL_HOURS);
+    sqlx::query(
+        "INSERT INTO password_resets (person_id, token_hash, expires_at) VALUES ($1, $2, $3)",
+    )
+    .bind(person_id)
+    .bind(&hash)
+    .bind(expires_at)
+    .execute(&state.pool)
+    .await?;
+    let text = format!(
+        "Someone asked to reset your password for this organization's AI chat.\n\n\
+         Open this link to choose a new password:\n{base}/reset-password/{token}\n\n\
+         The link works once and lasts 1 hour. If you did not ask, ignore this email.\n"
+    );
+    if let Err(error) = email::send(&state, &email_address, "Reset your password", &text).await {
+        tracing::warn!(%error, "password reset email was not sent");
+    }
+    Ok(ok)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ResetPasswordRequest {
+    pub token: String,
+    pub password: String,
+}
+
+/// `POST /auth/reset-password`: set a new password from a one-time link and
+/// sign every old session out.
+pub async fn reset_password(
+    State(state): State<AppState>,
+    Json(body): Json<ResetPasswordRequest>,
+) -> Result<Json<OkResponse>, AppError> {
+    validate_password(&body.password)?;
+    if body.token.trim().is_empty() {
+        return Err(AppError::BadRequest("reset link is missing".into()));
+    }
+    let hash = Sha256::digest(body.token.trim().as_bytes()).to_vec();
+    let password_hash = auth::hash_password(&body.password).map_err(|_| AppError::Forbidden)?;
+
+    let mut tx = state.pool.begin().await?;
+    let person: Option<Uuid> = sqlx::query_scalar(
+        "SELECT person_id FROM password_resets \
+         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() FOR UPDATE",
+    )
+    .bind(&hash)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let person_id = person
+        .ok_or_else(|| AppError::BadRequest("this reset link is invalid or has expired".into()))?;
+    sqlx::query("UPDATE password_resets SET used_at = now() WHERE token_hash = $1")
+        .bind(&hash)
+        .execute(&mut *tx)
+        .await?;
+    let is_staff: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM staff_credentials WHERE person_id = $1)")
+            .bind(person_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if is_staff {
+        sqlx::query(
+            "UPDATE staff_credentials SET password_hash = $2, updated_at = now() \
+             WHERE person_id = $1",
+        )
+        .bind(person_id)
+        .bind(&password_hash)
+        .execute(&mut *tx)
+        .await?;
+    } else {
+        sqlx::query(
+            "INSERT INTO member_credentials (person_id, password_hash) VALUES ($1, $2) \
+             ON CONFLICT (person_id) DO UPDATE \
+             SET password_hash = EXCLUDED.password_hash, updated_at = now()",
+        )
+        .bind(person_id)
+        .bind(&password_hash)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query("DELETE FROM sessions WHERE person_id = $1")
+        .bind(person_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(OkResponse { ok: true }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -208,6 +449,11 @@ pub struct MeSummary {
     pub topup_cents: i64,
     pub spend_cents: f64,
     pub balance_cents: i64,
+    /// True when the organization enforces a cutoff at zero balance.
+    pub allowance_enforced: bool,
+    /// True when a monthly allowance or a top-up exists, so a balance means
+    /// something. A new organization reports both false and shows no balance.
+    pub allowance_set: bool,
     /// When false, the organization stores no chat history; the chat page
     /// keeps the conversation in the browser tab only.
     pub keep_chat_history: bool,
@@ -219,6 +465,7 @@ pub async fn me(
     session: Session,
 ) -> Result<Json<MeSummary>, AppError> {
     let settings = crate::allowance::Settings::load(&state.pool).await?;
+    let allowance_enforced = settings.mode == "enforce";
     let keep_chat_history: bool =
         sqlx::query_scalar("SELECT keep_chat_history FROM org_settings WHERE id")
             .fetch_one(&state.pool)
@@ -245,6 +492,8 @@ pub async fn me(
             topup_cents: 0,
             spend_cents: 0.0,
             balance_cents: 0,
+            allowance_enforced,
+            allowance_set: false,
             keep_chat_history,
         }));
     };
@@ -293,6 +542,8 @@ pub async fn me(
         topup_cents,
         spend_cents,
         balance_cents: allowance_cents + topup_cents - spend_cents.round() as i64,
+        allowance_enforced,
+        allowance_set: allowance_cents > 0 || topup_cents > 0,
         keep_chat_history,
     }))
 }

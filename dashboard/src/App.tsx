@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import {
   NavLink,
   Navigate,
@@ -17,13 +18,15 @@ import { Machines } from './Machines'
 import { MemberAcceptInvite } from './MemberAcceptInvite'
 import { People } from './People'
 import { Providers } from './Providers'
+import { ResetPassword } from './ResetPassword'
+import { Settings } from './Settings'
 import { Setup } from './Setup'
 import { SignIn } from './SignIn'
 import { Staff } from './Staff'
 
 const NAV: { to: string; label: string; adminOnly?: boolean }[] = [
   { to: '/activity', label: 'Activity' },
-  { to: '/people', label: 'People & keys' },
+  { to: '/people', label: 'People' },
   { to: '/guests', label: 'Guest invites' },
   { to: '/allowance', label: 'Monthly allowance' },
   { to: '/providers', label: 'Backup AI providers' },
@@ -48,6 +51,7 @@ function Layout() {
             </NavLink>
           ))}
           {admin ? <NavLink to="/staff">Staff</NavLink> : null}
+          {admin ? <NavLink to="/settings">Settings</NavLink> : null}
         </nav>
         <div className="sidebar-foot">
           Signed in as {me?.display_name ?? 'staff'}
@@ -94,9 +98,24 @@ function StaffOnly() {
   return <Staff />
 }
 
+function SettingsOnly() {
+  const { me } = useAuth()
+  if (me?.staff_role !== 'admin') return <Navigate to="/activity" replace />
+  return <Settings />
+}
+
 export default function App() {
   const { me, setup, ready } = useAuth()
   const location = useLocation()
+
+  // The browser tab says whose pages these are: staff pages name the staff
+  // dashboard, member pages name the organization's AI.
+  useEffect(() => {
+    const org = setup?.org_name?.trim() || 'TownCompute'
+    if (!me) document.title = org
+    else if (me.role === 'staff') document.title = `${org}: staff`
+    else document.title = `${org} AI`
+  }, [me, setup])
 
   if (!ready || !setup) {
     return <p className="loading">Checking session…</p>
@@ -122,6 +141,14 @@ export default function App() {
     return (
       <Routes>
         <Route path="/accept-invite/:token" element={<AcceptInvite />} />
+      </Routes>
+    )
+  }
+
+  if (location.pathname.startsWith('/reset-password/')) {
+    return (
+      <Routes>
+        <Route path="/reset-password/:token" element={<ResetPassword />} />
       </Routes>
     )
   }
@@ -183,6 +210,7 @@ export default function App() {
         <Route path="/providers" element={<Providers />} />
         <Route path="/machines" element={<MachinesOnly />} />
         <Route path="/staff" element={<StaffOnly />} />
+        <Route path="/settings" element={<SettingsOnly />} />
         <Route path="/signin" element={<Navigate to="/activity" replace />} />
         {/* Old addresses keep working. */}
         <Route path="/usage" element={<Navigate to="/activity" replace />} />

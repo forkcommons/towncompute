@@ -6,8 +6,9 @@ function rowWith(page: Page, text: string) {
   return page.locator('tbody tr').filter({ hasText: text })
 }
 
-test('people: admins read as Admin and a resident can be added and given a key', async ({
+test('people: admins read as Admin and a member can be added and given a tool key', async ({
   page,
+  browser,
 }) => {
   const consoleErrors: string[] = []
   page.on('console', (message) => {
@@ -16,48 +17,74 @@ test('people: admins read as Admin and a resident can be added and given a key',
   page.on('pageerror', (error) => consoleErrors.push(error.message))
 
   await page.goto('/people')
-  await expect(
-    page.getByRole('heading', { name: 'People & keys' }),
-  ).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'People' })).toBeVisible()
 
   // The admin is named by role, not by the person kind.
   const adminRow = rowWith(page, 'ux-admin@example.test')
-  await expect(adminRow.locator('td').nth(2)).toHaveText('Admin')
+  await expect(adminRow).toContainText('Admin')
 
-  await page.getByRole('button', { name: 'Add person' }).click()
+  await page.getByRole('button', { name: 'Add a member' }).click()
   await expect(
-    page.getByRole('dialog', { name: 'Add a person' }),
+    page.getByRole('dialog', { name: 'Add a member' }),
   ).toBeVisible()
 
-  await page.locator('#person-name').fill('Rita Resident')
-  await page.locator('#person-email').fill('rita@example.test')
+  await page.locator('#member-invite-email').fill('rita@example.test')
+  await page.locator('#member-invite-name').fill('Rita Resident')
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.screenshot({ path: `${SCREENSHOT_DIR}/people.png` })
+  await page.getByRole('button', { name: 'Make invite link' }).click()
+  await expect(page.getByTestId('member-invite-link')).toBeVisible()
+  const link = await page
+    .getByTestId('member-invite-link')
+    .locator('input')
+    .inputValue()
+  await page.getByRole('button', { name: 'Done' }).click()
 
-  await page.getByRole('button', { name: 'Add person', exact: true }).last().click()
+  // The person appears once they accept the invite and choose a password.
+  const context = await browser.newContext()
+  const joining = await context.newPage()
+  await joining.goto(link)
+  await joining.locator('#member-invite-name').fill('Rita Resident')
+  await joining.locator('#member-invite-password').fill('rita-password-123')
+  await joining.locator('#member-invite-confirm').fill('rita-password-123')
+  await joining.getByRole('button', { name: 'Create my account' }).click()
+  await expect(joining).toHaveURL(/\/chat$/)
+  await context.close()
+  await page.reload()
 
   const resident = rowWith(page, 'rita@example.test')
   await expect(resident).toBeVisible()
-  await expect(resident.locator('td').nth(2)).toHaveText('Member')
-  await expect(resident).toContainText('No key')
-  await expect(resident.getByRole('button', { name: 'Make key' })).toBeVisible()
+  await expect(resident).toContainText('Member')
+  await expect(resident).toContainText('Active')
 
-  // Make key works for the new person: the request is issued for them. The
-  // service's LiteLLM is not reachable in tests, so answer it here.
+  // Tool keys live under the collapsed advanced section.
+  await page.getByTestId('advanced-keys').locator('summary').click()
+  const toolKeyRow = page
+    .getByTestId('advanced-keys')
+    .locator('li')
+    .filter({ hasText: 'Rita Resident' })
+  await expect(toolKeyRow.getByRole('button', { name: 'Make tool key' })).toBeVisible()
+
   let keyCalls = 0
-  await page.route('**/admin/people/*/key', async (route) => {
+  await page.route('**/admin/people/*/tool-key', async (route) => {
     keyCalls += 1
     expect(route.request().method()).toBe('POST')
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ id: 'test-key', person_id: 'test-person' }),
+      body: JSON.stringify({
+        id: 'test-key',
+        person_id: 'test-person',
+        key: 'tc_test',
+        last4: 'test',
+      }),
     })
   })
-  await resident.getByRole('button', { name: 'Make key' }).click()
+  await toolKeyRow.getByRole('button', { name: 'Make tool key' }).click()
   await expect.poll(() => keyCalls).toBe(1)
-  await expect(page.locator('.error-text')).toHaveCount(0)
-  await page.unroute('**/admin/people/*/key')
+  await expect(page.getByTestId('tool-key')).toBeVisible()
+  await page.getByRole('button', { name: 'Done' }).click()
+  await page.unroute('**/admin/people/*/tool-key')
 
   expect(consoleErrors).toEqual([])
 })

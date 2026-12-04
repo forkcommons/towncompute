@@ -3,11 +3,12 @@ import { expect, test, type Page } from '@playwright/test'
 
 const SCREENS = [
   { path: '/activity', title: 'Activity' },
-  { path: '/people', title: 'People & keys' },
+  { path: '/people', title: 'People' },
   { path: '/guests', title: 'Guest invites' },
   { path: '/allowance', title: 'Monthly allowance' },
   { path: '/providers', title: 'Backup AI providers' },
   { path: '/staff', title: 'Staff' },
+  { path: '/settings', title: 'Settings' },
 ]
 
 async function seriousViolations(page: Page) {
@@ -78,7 +79,7 @@ test('every_screen_loads: the sign-in page is accessible', async ({ browser }) =
     page.getByText(/Members and guests go straight to the chat/),
   ).toBeVisible()
   await expect(
-    page.getByText(/Ask a staff member of your organization to send a reset link/),
+    page.getByText(/Ask a staff member of your organization to reset your/),
   ).toBeVisible()
   await context.close()
 })

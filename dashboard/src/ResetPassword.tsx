@@ -1,0 +1,96 @@
+import { useState } from 'react'
+import type { FormEvent } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { api } from './api'
+import { PasswordStrength } from './ui'
+
+/** A person opens the one-hour reset link from their email and chooses a new
+ * password. Every old session is signed out by the service. */
+export function ResetPassword() {
+  const { token } = useParams<{ token: string }>()
+  const navigate = useNavigate()
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [touched, setTouched] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const errors = {
+    password: password.length >= 8 ? '' : 'Use at least 8 characters.',
+    confirm: confirm === password ? '' : 'The passwords do not match.',
+  }
+  const valid = Object.values(errors).every((value) => value === '')
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    setTouched(true)
+    setError(null)
+    if (!valid || !token) return
+    setBusy(true)
+    try {
+      await api.resetPassword(token, password)
+      navigate('/signin', { replace: true })
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : 'Could not reset the password',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <main className="auth-screen">
+      <form className="auth-card" onSubmit={(event) => void submit(event)}>
+        <div>
+          <h1>Choose a new password</h1>
+          <p className="intro">
+            This link works once and for one hour. Signing in with the new
+            password signs out every older session.
+          </p>
+        </div>
+
+        <div className="field">
+          <label htmlFor="reset-password">
+            New password<span className="required">*</span>
+          </label>
+          <input
+            id="reset-password"
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            aria-invalid={touched && errors.password ? 'true' : undefined}
+          />
+          <PasswordStrength password={password} />
+          {touched && errors.password ? (
+            <span className="field-error">{errors.password}</span>
+          ) : null}
+        </div>
+
+        <div className="field">
+          <label htmlFor="reset-confirm">
+            New password again<span className="required">*</span>
+          </label>
+          <input
+            id="reset-confirm"
+            type="password"
+            autoComplete="new-password"
+            value={confirm}
+            onChange={(event) => setConfirm(event.target.value)}
+            aria-invalid={touched && errors.confirm ? 'true' : undefined}
+          />
+          {touched && errors.confirm ? (
+            <span className="field-error">{errors.confirm}</span>
+          ) : null}
+        </div>
+
+        {error ? <p className="form-error">{error}</p> : null}
+
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {busy ? 'Saving…' : 'Save my new password'}
+        </button>
+      </form>
+    </main>
+  )
+}

@@ -30,10 +30,10 @@ async function seriousViolations(page: Page) {
     }))
 }
 
-/** Staff invite a member from People & keys and return the invite link. */
+/** Staff invite a member from the People page and return the invite link. */
 async function inviteMember(adminPage: Page, email: string): Promise<string> {
   await adminPage.goto('/people')
-  await adminPage.getByRole('button', { name: 'Invite a member' }).click()
+  await adminPage.getByRole('button', { name: 'Add a member' }).click()
   await adminPage.locator('#member-invite-email').fill(email)
   await adminPage.getByRole('button', { name: 'Make invite link' }).click()
   const link = await adminPage

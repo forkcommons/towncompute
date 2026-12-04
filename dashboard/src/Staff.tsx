@@ -16,14 +16,17 @@ function roleLabel(role: StaffMember['staff_role']): string {
 }
 
 function InviteStaffDrawer({
+  emailConfigured,
   onClose,
   onInvited,
 }: {
+  emailConfigured: boolean
   onClose: () => void
   onInvited: (invite: StaffInvite) => void
 }) {
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<'staff' | 'admin'>('staff')
+  const [alsoEmail, setAlsoEmail] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const valid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
@@ -34,7 +37,11 @@ function InviteStaffDrawer({
     setBusy(true)
     setError(null)
     try {
-      const invite = await api.inviteStaff(email.trim(), role)
+      const invite = await api.inviteStaff(
+        email.trim(),
+        role,
+        alsoEmail && emailConfigured,
+      )
       onInvited(invite)
       onClose()
     } catch (cause) {
@@ -98,10 +105,21 @@ function InviteStaffDrawer({
             Admins can invite people, reset passwords and manage providers.
           </span>
         </div>
-        <p className="muted small">
-          No email is sent yet. You will get a one-time link to share yourself.
-          It is valid for 7 days.
-        </p>
+        {emailConfigured ? (
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={alsoEmail}
+              onChange={(event) => setAlsoEmail(event.target.checked)}
+            />
+            Also email the invite
+          </label>
+        ) : (
+          <p className="muted small">
+            Email is not set up. You will get a one-time link to share yourself.
+            It is valid for 7 days.
+          </p>
+        )}
         {error ? <p className="form-error">{error}</p> : null}
       </form>
     </Drawer>
@@ -111,6 +129,8 @@ function InviteStaffDrawer({
 export function Staff() {
   const load = useCallback(() => api.staff(), [])
   const { data, error, loading, reload } = useApiData(load)
+  const emailStatus = useApiData(useCallback(() => api.emailStatus(), []))
+  const emailConfigured = emailStatus.data?.configured ?? false
   const { me } = useAuth()
   const [inviting, setInviting] = useState(false)
   const [invite, setInvite] = useState<{ invite: StaffInvite; reset: boolean } | null>(
@@ -243,6 +263,7 @@ export function Staff() {
 
       {inviting ? (
         <InviteStaffDrawer
+          emailConfigured={emailConfigured}
           onClose={() => setInviting(false)}
           onInvited={(created) => {
             setCopied(false)

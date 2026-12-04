@@ -13,7 +13,17 @@ use uuid::Uuid;
 
 use crate::accounts::{normalize_email, require_admin, valid_email};
 use crate::allowance::period_start_for;
-use crate::auth::StaffSession;
+use crate::auth::{Session, StaffSession};
+
+/// Pause, restore and remove are for staff; any other signed-in person gets a
+/// plain 403 rather than a sign-in prompt.
+fn require_staff(session: &Session) -> Result<(), AppError> {
+    if session.role == "staff" {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
 use crate::{AppError, AppState};
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -23,22 +33,41 @@ pub struct PersonRow {
     pub email: Option<String>,
     pub role: String,
     pub staff_role: Option<String>,
+    /// active | suspended | removed
+    pub status: String,
     pub account_id: Option<Uuid>,
     pub has_active_key: bool,
     pub key_created_at: Option<DateTime<Utc>>,
     pub has_tool_key: bool,
+    /// The latest sign-in or chat use, whichever is newer.
+    pub last_used: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PeopleQuery {
+    /// Off by default: removed people only show under the staff filter.
+    #[serde(default)]
+    pub include_removed: bool,
 }
 
 /// `GET /admin/people` (staff session): people with account and key status.
-/// The key itself is never selected.
+/// The key itself is never selected. Removed people are hidden unless asked.
 pub async fn list_people(
     State(state): State<AppState>,
     _staff: StaffSession,
+    axum::extract::Query(query): axum::extract::Query<PeopleQuery>,
 ) -> Result<Json<Vec<PersonRow>>, AppError> {
     let rows = sqlx::query_as::<_, PersonRow>(
-        "SELECT p.id, p.display_name, p.email, p.role, p.staff_role, a.id AS account_id, \
+        "SELECT p.id, p.display_name, p.email, p.role, p.staff_role, p.status, \
+                a.id AS account_id, \
                 (k.id IS NOT NULL) AS has_active_key, k.created_at AS key_created_at, \
-                (tk.id IS NOT NULL) AS has_tool_key \
+                (tk.id IS NOT NULL) AS has_tool_key, \
+                GREATEST( \
+                    (SELECT max(s.created_at) FROM sessions s WHERE s.person_id = p.id), \
+                    (SELECT max(u.created_at) FROM usage_receipts u \
+                     JOIN accounts ua ON ua.id = u.account_id \
+                     WHERE ua.person_id = p.id) \
+                ) AS last_used \
          FROM people p \
          LEFT JOIN LATERAL ( \
              SELECT id FROM accounts WHERE person_id = p.id ORDER BY created_at LIMIT 1 \
@@ -53,11 +82,111 @@ pub async fn list_people(
              WHERE person_id = p.id AND revoked_at IS NULL \
              ORDER BY created_at DESC LIMIT 1 \
          ) tk ON true \
-         ORDER BY p.display_name, p.email",
+         WHERE $1 OR p.status <> 'removed' \
+         ORDER BY p.status = 'removed', p.display_name, p.email",
     )
+    .bind(query.include_removed)
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
+}
+
+#[derive(Debug, Serialize)]
+pub struct MemberStatusResponse {
+    pub id: Uuid,
+    pub status: String,
+}
+
+/// Load a person that staff may pause or remove. Only members are targets:
+/// staff remove themselves from the Staff page, and guests have their own
+/// expiry rules.
+async fn member_target(state: &AppState, person_id: Uuid) -> Result<String, AppError> {
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT role, status FROM people WHERE id = $1")
+            .bind(person_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let (role, status) = row.ok_or(AppError::PersonNotFound)?;
+    if role != "member" {
+        return Err(AppError::BadRequest(
+            "only members can be paused or removed here".into(),
+        ));
+    }
+    Ok(status)
+}
+
+async fn set_member_status(
+    state: &AppState,
+    person_id: Uuid,
+    status: &str,
+) -> Result<Json<MemberStatusResponse>, AppError> {
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("UPDATE people SET status = $2 WHERE id = $1")
+        .bind(person_id)
+        .bind(status)
+        .execute(&mut *tx)
+        .await?;
+    if status == "removed" {
+        // A removed member can no longer sign in and no key works. The
+        // person row, chats, usage rows and receipts stay for the records
+        // decision; only the ways in are deleted.
+        sqlx::query("DELETE FROM sessions WHERE person_id = $1")
+            .bind(person_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM tool_api_keys WHERE person_id = $1")
+            .bind(person_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(Json(MemberStatusResponse {
+        id: person_id,
+        status: status.to_string(),
+    }))
+}
+
+/// `POST /admin/people/:id/suspend` (staff session): pause a member at once.
+pub async fn suspend(
+    State(state): State<AppState>,
+    session: Session,
+    Path(person_id): Path<Uuid>,
+) -> Result<Json<MemberStatusResponse>, AppError> {
+    require_staff(&session)?;
+    let status = member_target(&state, person_id).await?;
+    if status == "removed" {
+        return Err(AppError::Conflict(
+            "this person was removed and cannot be paused".into(),
+        ));
+    }
+    set_member_status(&state, person_id, "suspended").await
+}
+
+/// `POST /admin/people/:id/restore` (staff session): let a paused member in.
+pub async fn restore(
+    State(state): State<AppState>,
+    session: Session,
+    Path(person_id): Path<Uuid>,
+) -> Result<Json<MemberStatusResponse>, AppError> {
+    require_staff(&session)?;
+    let status = member_target(&state, person_id).await?;
+    if status == "removed" {
+        return Err(AppError::Conflict(
+            "this person was removed and cannot be restored".into(),
+        ));
+    }
+    set_member_status(&state, person_id, "active").await
+}
+
+/// `POST /admin/people/:id/remove` (staff session): soft delete a member.
+pub async fn remove(
+    State(state): State<AppState>,
+    session: Session,
+    Path(person_id): Path<Uuid>,
+) -> Result<Json<MemberStatusResponse>, AppError> {
+    require_staff(&session)?;
+    member_target(&state, person_id).await?;
+    set_member_status(&state, person_id, "removed").await
 }
 
 #[derive(Debug, Deserialize)]
@@ -120,10 +249,12 @@ pub async fn create_person(
             email: Some(email),
             role: "member".into(),
             staff_role: None,
+            status: "active".into(),
             account_id: Some(account_id),
             has_active_key: false,
             key_created_at: None,
             has_tool_key: false,
+            last_used: None,
         }),
     ))
 }
@@ -404,6 +535,160 @@ pub async fn create_tool_key(
         key,
         last4,
     }))
+}
+
+#[derive(Debug, Serialize)]
+pub struct EmailStatus {
+    pub configured: bool,
+}
+
+/// `GET /admin/email-status` (staff session): may an invite be emailed?
+pub async fn email_status(
+    State(state): State<AppState>,
+    _staff: StaffSession,
+) -> Result<Json<EmailStatus>, AppError> {
+    Ok(Json(EmailStatus {
+        configured: crate::email::configured(&state.pool).await?,
+    }))
+}
+
+/// `GET /admin/email-settings` (admin session). Never returns the password.
+pub async fn get_email_settings(
+    State(state): State<AppState>,
+    staff: StaffSession,
+) -> Result<Json<crate::email::PublicSettings>, AppError> {
+    require_admin(&state.pool, &staff).await?;
+    let settings = crate::email::Settings::load(&state.pool).await?;
+    Ok(Json(settings.public_view()))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EmailSettingsUpdate {
+    pub server: String,
+    pub port: i32,
+    pub security: String,
+    #[serde(default)]
+    pub username: Option<String>,
+    /// A new password. Omitted or empty keeps the stored one.
+    #[serde(default)]
+    pub password: Option<String>,
+    pub from_address: String,
+    #[serde(default)]
+    pub from_name: Option<String>,
+}
+
+/// `PUT /admin/email-settings` (admin session): store SMTP settings.
+pub async fn put_email_settings(
+    State(state): State<AppState>,
+    staff: StaffSession,
+    Json(body): Json<EmailSettingsUpdate>,
+) -> Result<Json<crate::email::PublicSettings>, AppError> {
+    require_admin(&state.pool, &staff).await?;
+    let server = body.server.trim();
+    if server.is_empty() {
+        return Err(AppError::BadRequest("enter the mail server address".into()));
+    }
+    if !(1..=65535).contains(&body.port) {
+        return Err(AppError::BadRequest(
+            "port must be between 1 and 65535".into(),
+        ));
+    }
+    if !matches!(body.security.as_str(), "starttls" | "tls" | "none") {
+        return Err(AppError::BadRequest(
+            "security must be starttls, tls or none".into(),
+        ));
+    }
+    let from_address = normalize_email(&body.from_address);
+    if !valid_email(&from_address) {
+        return Err(AppError::BadRequest("enter a valid from address".into()));
+    }
+    let username = body
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let from_name = body
+        .from_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+
+    let current = crate::email::Settings::load(&state.pool).await?;
+    let new_password = body.password.as_deref().filter(|value| !value.is_empty());
+    let (ciphertext, nonce) = match new_password {
+        Some(password) => {
+            let (ciphertext, nonce) = state.crypto.encrypt(password.as_bytes())?;
+            (Some(ciphertext), Some(nonce))
+        }
+        None => (
+            current.smtp_password_ciphertext.clone(),
+            current.smtp_password_nonce.clone(),
+        ),
+    };
+
+    sqlx::query(
+        "UPDATE org_settings SET smtp_host = $1, smtp_port = $2, smtp_security = $3, \
+             smtp_username = $4, smtp_password_ciphertext = $5, smtp_password_nonce = $6, \
+             smtp_from_address = $7, smtp_from_name = $8, updated_at = now() \
+         WHERE id",
+    )
+    .bind(server)
+    .bind(body.port)
+    .bind(&body.security)
+    .bind(&username)
+    .bind(&ciphertext)
+    .bind(&nonce)
+    .bind(&from_address)
+    .bind(&from_name)
+    .execute(&state.pool)
+    .await?;
+
+    let settings = crate::email::Settings::load(&state.pool).await?;
+    Ok(Json(settings.public_view()))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EmailTestRequest {
+    pub to: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EmailTestResponse {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// `POST /admin/email-settings/test` (admin session): send one test email.
+pub async fn test_email(
+    State(state): State<AppState>,
+    staff: StaffSession,
+    Json(body): Json<EmailTestRequest>,
+) -> Result<Json<EmailTestResponse>, AppError> {
+    require_admin(&state.pool, &staff).await?;
+    let to = normalize_email(&body.to);
+    if !valid_email(&to) {
+        return Err(AppError::BadRequest("enter a valid email address".into()));
+    }
+    match crate::email::send(
+        &state,
+        &to,
+        "Test email from your AI service",
+        "This is a test email. If you can read it, email is set up.\n",
+    )
+    .await
+    {
+        Ok(()) => Ok(Json(EmailTestResponse {
+            ok: true,
+            error: None,
+        })),
+        Err(error) => Ok(Json(EmailTestResponse {
+            ok: false,
+            error: Some(error.to_string()),
+        })),
+    }
 }
 
 fn new_tool_key_pair() -> (String, String) {

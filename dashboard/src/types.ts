@@ -24,12 +24,17 @@ export interface StaffInvite {
   email: string
   role: 'admin' | 'staff'
   expires_at: string
+  email_sent: boolean
+  email_error: string | null
 }
 
 export interface MemberInvite {
+  id: string
   token: string
   email: string
   expires_at: string
+  email_sent: boolean
+  email_error: string | null
 }
 
 export interface Person {
@@ -38,10 +43,29 @@ export interface Person {
   email: string | null
   role: string
   staff_role: 'admin' | 'staff' | null
+  /** active | suspended | removed */
+  status: 'active' | 'suspended' | 'removed'
   account_id: string | null
   has_active_key: boolean
   key_created_at: string | null
   has_tool_key: boolean
+  last_used: string | null
+}
+
+export interface EmailSettings {
+  configured: boolean
+  server: string | null
+  port: number
+  security: 'starttls' | 'tls' | 'none'
+  username: string | null
+  password_set: boolean
+  from_address: string | null
+  from_name: string | null
+}
+
+export interface EmailTestResult {
+  ok: boolean
+  error?: string
 }
 
 export interface OrgSettings {
@@ -182,6 +206,10 @@ export interface MeSummary extends Me {
   topup_cents: number
   spend_cents: number
   balance_cents: number
+  /** True when the organization cuts off at zero balance. */
+  allowance_enforced: boolean
+  /** True when a monthly allowance or top-up exists, so a balance means something. */
+  allowance_set: boolean
   keep_chat_history: boolean
 }
 
