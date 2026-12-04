@@ -422,6 +422,7 @@ pub fn self_signed_paths(data_dir: &Path) -> (PathBuf, PathBuf) {
 /// Make a self-signed certificate for `host` (and localhost) under the data
 /// folder. Browsers will warn about it; that is expected for a test.
 pub fn generate_self_signed(host: &str, data_dir: &Path) -> Result<CertInfo, String> {
+    use chrono::Datelike;
     use rcgen::{CertificateParams, DnType, KeyPair};
 
     let host = host.trim().to_lowercase();
@@ -436,6 +437,19 @@ pub fn generate_self_signed(host: &str, data_dir: &Path) -> Result<CertInfo, Str
     params
         .distinguished_name
         .push(DnType::CommonName, host.clone());
+    // A fixed organization name marks this as our test certificate, so System
+    // status can tell it apart from a real one.
+    params
+        .distinguished_name
+        .push(DnType::OrganizationName, crate::health::TEST_CERT_ORG);
+    // One year, not rcgen's default of the year 4096. Start a day back so a
+    // clock a little behind does not see it as not yet valid.
+    let ymd = |date: chrono::NaiveDate| {
+        rcgen::date_time_ymd(date.year(), date.month() as u8, date.day() as u8)
+    };
+    let today = chrono::Utc::now().date_naive();
+    params.not_before = ymd(today - chrono::Duration::days(1));
+    params.not_after = ymd(today + chrono::Duration::days(365));
     let key_pair = KeyPair::generate().map_err(|_| "The key could not be made.".to_string())?;
     let certificate = params
         .self_signed(&key_pair)

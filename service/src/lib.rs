@@ -61,6 +61,9 @@ pub struct AppState {
     pub database_url: Option<String>,
     /// `TOWNCOMPUTE_DATA_DIR`: generated files, including a test certificate.
     pub data_dir: PathBuf,
+    /// The HTTPS choice the service started with. System status compares this
+    /// with the saved settings so a wizard change that needs a restart shows.
+    pub tls: TlsChoice,
 }
 
 /// Select a process-wide TLS crypto provider. Call once before serving TLS.
@@ -75,7 +78,10 @@ pub fn build_app(state: AppState) -> Router {
     let app = Router::new()
         .route("/health", get(health))
         .route("/setup/status", get(accounts::setup_status))
-        .route("/setup", post(accounts::setup))
+        // GET /setup serves the dashboard's setup page; POST /setup creates the
+        // first admin. Without the GET route axum answers 405 and the page the
+        // installer opens could not load.
+        .route("/setup", get(setup_page).post(accounts::setup))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
         .route("/auth/me", get(me))
@@ -234,6 +240,13 @@ async fn csrf_guard(request: Request, next: Next) -> Response {
 
 async fn not_found() -> Response {
     error_response(StatusCode::NOT_FOUND, "not found")
+}
+
+/// The dashboard's `/setup` page. The single-page app routes it itself, so the
+/// server returns `index.html`; without this a GET would be 405 because the
+/// same path also accepts the setup POST.
+async fn setup_page(State(state): State<AppState>) -> Response {
+    static_file(State(state), Uri::from_static("/setup")).await
 }
 
 /// Serve the built dashboard. Unknown paths fall back to `index.html` so the

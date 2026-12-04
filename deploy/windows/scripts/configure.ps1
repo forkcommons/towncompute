@@ -1,0 +1,188 @@
+# TownCompute installer configuration (runs once, elevated, from the installer).
+#
+# Creates %ProgramData%\TownCompute, generates every secret on this machine,
+# initializes the embedded Postgres cluster, registers it as a Windows service,
+# adds the firewall rule for the service port, and writes the config the hub
+# processes read. Secrets are written to %ProgramData%\TownCompute\config\hub.env
+# and never printed.
+#
+# Idempotent: a repair install keeps the existing secrets and data.
+
+param(
+    [Parameter(Mandatory = $true)][string]$InstallDir
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+# The installer passes "%~dp0.."; keep the stored path clean (no .. segments).
+$InstallDir = (Resolve-Path -LiteralPath $InstallDir).Path
+
+$PgPort = 5545
+$ServicePort = 8090
+$LucidPort = 11435
+$ServiceName = 'TownComputePostgres'
+$TaskName = 'TownComputeHub'
+$FirewallRule = 'TownCompute service'
+
+$CurrentUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$Root = Join-Path $env:ProgramData 'TownCompute'
+$ConfigDir = Join-Path $Root 'config'
+$DataDir = Join-Path $Root 'data'
+$PgData = Join-Path $Root 'pgdata'
+$LucidDir = Join-Path $Root 'lucid'
+$ModelsDir = Join-Path $Root 'models'
+$BackupsDir = Join-Path $Root 'backups'
+$LogDir = Join-Path $Root 'logs'
+$RunDir = Join-Path $Root 'run'
+$EnvFile = Join-Path $ConfigDir 'hub.env'
+
+New-Item -ItemType Directory -Force $ConfigDir, $DataDir, $PgData, $LucidDir,
+    $ModelsDir, $BackupsDir, $LogDir, $RunDir | Out-Null
+
+$PgBin = Join-Path $InstallDir 'postgres\bin'
+$InitDb = Join-Path $PgBin 'initdb.exe'
+$PgCtl = Join-Path $PgBin 'pg_ctl.exe'
+$Psql = Join-Path $PgBin 'psql.exe'
+foreach ($exe in @($InitDb, $PgCtl, $Psql)) {
+    if (-not (Test-Path $exe)) { throw "missing Postgres binary $exe" }
+}
+
+function New-RandomBytes([int]$Count) {
+    $buffer = New-Object byte[] $Count
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($buffer) } finally { $rng.Dispose() }
+    return $buffer
+}
+
+function New-Hex([int]$Bytes) {
+    return -join ((New-RandomBytes $Bytes) | ForEach-Object { $_.ToString('x2') })
+}
+
+function Read-EnvFile([string]$Path) {
+    $values = @{}
+    if (Test-Path $Path) {
+        foreach ($line in Get-Content -Path $Path) {
+            if ($line -match '^([A-Z0-9_]+)=(.*)$') { $values[$Matches[1]] = $Matches[2] }
+        }
+    }
+    return $values
+}
+
+# --- Secrets: reuse on repair, generate on first install ---------------------
+$existing = Read-EnvFile $EnvFile
+$encKey = $existing['TOWNCOMPUTE_KEY_ENC_KEY']
+$pgPassword = $existing['PG_SUPERUSER_PASSWORD']
+$dbPassword = $existing['PG_APP_PASSWORD']
+
+if (-not $encKey) { $encKey = [Convert]::ToBase64String((New-RandomBytes 32)) }
+if (-not $pgPassword) { $pgPassword = New-Hex 24 }
+if (-not $dbPassword) { $dbPassword = New-Hex 24 }
+
+# --- Postgres cluster -------------------------------------------------------
+if (-not (Test-Path (Join-Path $PgData 'PG_VERSION'))) {
+    $pwFile = Join-Path $env:TEMP ('tc-pg-' + [guid]::NewGuid().ToString('N') + '.txt')
+    try {
+        Set-Content -Path $pwFile -Value $pgPassword -NoNewline -Encoding ASCII
+        & $InitDb -D $PgData -U postgres --pwfile=$pwFile `
+            --auth-local=scram-sha-256 --auth-host=scram-sha-256 -E UTF8 --locale=C | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "initdb failed with exit code $LASTEXITCODE" }
+    }
+    finally {
+        Remove-Item -Path $pwFile -Force -ErrorAction SilentlyContinue
+    }
+    Add-Content -Path (Join-Path $PgData 'postgresql.conf') -Encoding ASCII -Value @(
+        '',
+        '# TownCompute hub settings',
+        "port = $PgPort",
+        "listen_addresses = '127.0.0.1'",
+        "password_encryption = 'scram-sha-256'"
+    )
+}
+
+# The NetworkService account runs the Postgres service; it must own the data.
+icacls $PgData /grant '*S-1-5-20:(OI)(CI)F' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'could not grant the Postgres service access to its data directory' }
+icacls $PgData /grant "*$($CurrentUserSid):(OI)(CI)F" | Out-Null
+
+$service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+if (-not $service) {
+    & $PgCtl register -N $ServiceName -D $PgData -U 'NT AUTHORITY\NetworkService' -S auto | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "pg_ctl register failed with exit code $LASTEXITCODE" }
+}
+
+$service = Get-Service -Name $ServiceName
+if ($service.Status -ne 'Running') { Start-Service -Name $ServiceName }
+
+$deadline = (Get-Date).AddSeconds(90)
+while (-not (Get-NetTCPConnection -LocalPort $PgPort -State Listen -ErrorAction SilentlyContinue)) {
+    if ((Get-Date) -gt $deadline) { throw "Postgres did not listen on 127.0.0.1:$PgPort" }
+    Start-Sleep -Seconds 2
+}
+
+# --- Database and role ------------------------------------------------------
+$env:PGPASSWORD = $pgPassword
+function Invoke-Psql([string]$sql) {
+    $result = & $Psql -h 127.0.0.1 -p $PgPort -U postgres -d postgres -tAc $sql
+    if ($LASTEXITCODE -ne 0) { throw 'psql failed' }
+    return ($result | Out-String).Trim()
+}
+$hasRole = Invoke-Psql "SELECT 1 FROM pg_roles WHERE rolname = 'towncompute'"
+if ($hasRole -ne '1') {
+    Invoke-Psql "CREATE ROLE towncompute LOGIN PASSWORD '$dbPassword'" | Out-Null
+}
+else {
+    Invoke-Psql "ALTER ROLE towncompute WITH LOGIN PASSWORD '$dbPassword'" | Out-Null
+}
+$hasDb = Invoke-Psql "SELECT 1 FROM pg_database WHERE datname = 'towncompute'"
+if ($hasDb -ne '1') {
+    Invoke-Psql "CREATE DATABASE towncompute OWNER towncompute" | Out-Null
+}
+Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue
+
+# --- Config -----------------------------------------------------------------
+$envLines = @(
+    "DATABASE_URL=postgres://towncompute:$dbPassword@127.0.0.1:$PgPort/towncompute",
+    "PG_SUPERUSER_PASSWORD=$pgPassword",
+    "PG_APP_PASSWORD=$dbPassword",
+    "TOWNCOMPUTE_KEY_ENC_KEY=$encKey",
+    "BIND_ADDR=0.0.0.0:$ServicePort",
+    "TOWNCOMPUTE_COOKIE_SECURE=0",
+    "TOWNCOMPUTE_DASHBOARD_DIR=$(Join-Path $InstallDir 'dashboard')",
+    "TOWNCOMPUTE_DATA_DIR=$DataDir",
+    "TOWNCOMPUTE_PG_BIN_DIR=$PgBin",
+    "TOWNCOMPUTE_LUCID_URL=http://127.0.0.1:$LucidPort/v1",
+    "TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE=$(Join-Path $LucidDir 'identity.key.control-token')",
+    "LUCIDD_PORT=$LucidPort",
+    "TOWNCOMPUTE_INSTALL_DIR=$InstallDir",
+    "TOWNCOMPUTE_HOME=$Root",
+    "PGPORT=$PgPort",
+    "PGDATA=$PgData"
+)
+Set-Content -Path $EnvFile -Value $envLines -Encoding ASCII
+
+# Only SYSTEM, Administrators and the installing user may read the secrets.
+icacls $ConfigDir /inheritance:r | Out-Null
+icacls $ConfigDir /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' `
+    "*$($CurrentUserSid):(OI)(CI)F" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'could not restrict access to the config directory' }
+
+# --- Firewall ---------------------------------------------------------------
+# One inbound rule for the service port, Private and Domain profiles only.
+& netsh advfirewall firewall delete rule name="$FirewallRule" | Out-Null
+& netsh advfirewall firewall add rule name="$FirewallRule" dir=in action=allow `
+    protocol=TCP localport=$ServicePort profile=private,domain | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'could not add the firewall rule' }
+
+# --- Boot-time task ---------------------------------------------------------
+$hostScript = Join-Path $InstallDir 'scripts\hub-host.ps1'
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' `
+    -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$hostScript`""
+$trigger = New-ScheduledTaskTrigger -AtStartup
+$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+    -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
+    -Principal $principal -Settings $settings -Force | Out-Null
+
+Write-Output 'TownCompute configured.'
