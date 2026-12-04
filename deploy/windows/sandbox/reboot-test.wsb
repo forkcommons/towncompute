@@ -1,0 +1,23 @@
+<Configuration>
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>C:\dev\tc-build\win3\out</HostFolder>
+      <SandboxFolder>C:\tc-out</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>C:\dev\towncompute-win3\deploy\windows\sandbox</HostFolder>
+      <SandboxFolder>C:\tc-test</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+    <MappedFolder>
+      <HostFolder>C:\dev\phase-logs\win3\sandbox</HostFolder>
+      <SandboxFolder>C:\tc-logs</SandboxFolder>
+      <ReadOnly>false</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>
+  <Networking>Default</Networking>
+  <LogonCommand>
+    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\tc-test\boot-test.ps1</Command>
+  </LogonCommand>
+</Configuration>

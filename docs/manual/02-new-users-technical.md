@@ -4,8 +4,10 @@ This guide is for the person who installs, configures, backs up and repairs
 TownCompute. It assumes you are comfortable with a terminal, environment
 variables, Postgres and HTTP.
 
-It describes the code in this repository on Dec 3 2026. Where a part is not
-built, it says so. Today's setup is a developer setup; there are no installers.
+It describes the code in this repository on Dec 4 2026. Where a part is not
+built, it says so. A Windows installer is built by `deploy\windows\build.ps1`
+(see [Windows installer](#windows-installer)); macOS and Linux installers are not
+built. Everything below also works as a developer setup without the installer.
 
 ## Prerequisites
 
@@ -14,7 +16,7 @@ built, it says so. Today's setup is a developer setup; there are no installers.
 | Rust | stable | Builds the service (router, auth, HTTPS). |
 | Node.js | 22 | Builds the dashboard. |
 | pnpm | 10 | Dashboard package manager. |
-| Postgres | 18.6 in the dev setup; 17 in CI | Stores all service data. |
+| Postgres | 18.6 in the dev setup; 17.6 in the Windows installer | Stores all service data. |
 | LUCID | separate project | Installed or built as-is; AGPL-3.0-or-later. |
 
 The service now includes its own chat router and member sign-in. LiteLLM,
@@ -89,6 +91,83 @@ trust `cert.pem` from the client. Automatic certificates (ACME) are a later TODO
 | `TOWNCOMPUTE_NEW_STAFF_PASSWORD` | Password for `create-staff`; read from the environment, never argv. |
 | `TC_E2E_STAFF_PASSWORD` | Password for the end-to-end test staff account. |
 | `restore --file <dump> --into <new_db>` | Restore a backup into a new database. Refuses an existing name. |
+
+## Windows installer
+
+`deploy\windows\build.ps1` builds one `.exe` that installs the whole hub on a
+Windows computer: PostgreSQL, the TownCompute service with the built dashboard,
+and LUCID with its llama.cpp runtime. No Python, Node, LiteLLM or Prisma is
+installed. No AI model is bundled; the setup wizard downloads one through LUCID.
+
+Build it on a machine that already has the inputs (the cached PostgreSQL zip,
+`lucidd.exe`, the llama.cpp runtime folder, Rust, pnpm and Inno Setup):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\windows\build.ps1
+```
+
+The output is `C:\dev\tc-build\win3\out\TownCompute-Setup-<version>-unsigned.exe`
+and `SHA256SUMS`. The build does not sign; the release process signs the final
+installer before publishing.
+
+### What is installed where
+
+| Path | Contents |
+| --- | --- |
+| `C:\Program Files\TownCompute\service\towncompute-service.exe` | The Rust service. |
+| `C:\Program Files\TownCompute\dashboard\` | The built dashboard (the service serves it). |
+| `C:\Program Files\TownCompute\lucid\lucidd.exe` | LUCID. |
+| `C:\Program Files\TownCompute\lucid\runtime\` | The llama.cpp runtime (`llama-server` and DLLs). |
+| `C:\Program Files\TownCompute\postgres\` | PostgreSQL 17.6 binaries and tools. |
+| `C:\Program Files\TownCompute\scripts\` | `configure.ps1`, `hub-host.ps1`, `hubctl.ps1`, `uninstall.ps1`. |
+| `C:\Program Files\TownCompute\licenses\` | `LICENSE`, `NOTICE` and third-party license texts. |
+
+Data and configuration live outside the program folder so an uninstall can keep
+them:
+
+| Path | Contents |
+| --- | --- |
+| `%ProgramData%\TownCompute\pgdata\` | The PostgreSQL cluster. |
+| `%ProgramData%\TownCompute\data\` | `TOWNCOMPUTE_DATA_DIR`: generated files, including a test certificate. |
+| `%ProgramData%\TownCompute\lucid\` | LUCID identity key and its `.control-token` sidecar. |
+| `%ProgramData%\TownCompute\models\` | Models downloaded by the wizard. |
+| `%ProgramData%\TownCompute\backups\` | Default place for database backups. |
+| `%ProgramData%\TownCompute\logs\` | Service and LUCID logs. |
+| `%ProgramData%\TownCompute\config\hub.env` | Secrets and settings; readable only by SYSTEM, Administrators and the installing user. |
+
+### Services, task and ports
+
+The installer registers PostgreSQL as the Windows service `TownComputePostgres`
+(127.0.0.1:5545), adds the boot task `TownComputeHub` that runs the supervisor
+`hub-host.ps1` as SYSTEM, and adds one inbound firewall rule for TCP 8090,
+Private and Domain profiles only. The supervisor starts and restarts LUCID
+(127.0.0.1:11435) and the service (`0.0.0.0:8090`), with backoff.
+
+After a silent install, open `http://localhost:8090/setup`; an interactive
+install opens it for you. The wizard's HTTPS step can add TLS later; the service
+reads the saved certificate on its next start.
+
+### Start, stop and status
+
+```powershell
+powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" status
+powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" stop
+powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" start
+```
+
+`stop` stops the supervisor, LUCID, the service and the Postgres service; data
+stays on disk. `start` wakes the boot task and waits for port 8090. The Start Menu
+has the same start and stop shortcuts and a dashboard link.
+
+### Uninstall
+
+Use **Settings → Apps → TownCompute → Uninstall** (or
+`C:\Program Files\TownCompute\unins000.exe`). The uninstaller asks whether to
+remove the hub database, configuration and logs; answer No to keep them for a
+reinstall. Silent runs: `/VERYSILENT /SUPPRESSMSGBOXES` keeps data,
+`/VERYSILENT /SUPPRESSMSGBOXES /REMOVEDATA=1` removes it. Uninstall stops the hub,
+removes the boot task, the Postgres service, the firewall rule, the Start Menu
+group, the Add/Remove Programs entry and the program folder.
 
 ## Setting up each part
 
@@ -469,7 +548,8 @@ and depended-on third-party parts and their licenses.
 
 - Guest invite redemption. Codes can be created and listed only.
 - A local-only install that forces `X-Lucid-Local-Only` and disables overflow.
-- Windows, macOS and Linux installers.
+- macOS and Linux installers (the Windows installer is built by
+  `deploy\windows\build.ps1`).
 - A member sign-in path for the chat page (for example, library cards).
 - Daily metrics and energy estimates in this branch. The step-10 work is not
   merged here.

@@ -50,6 +50,32 @@ You need:
 If nobody has set up the organization yet, the first person to open the
 dashboard sees the setup screen.
 
+## Installing on Windows
+
+Someone technical builds one file, `TownCompute-Setup.exe`. You copy it to the
+computer that will run the hub and double-click it. Windows asks for permission;
+allow it. The installer sets up everything the hub needs: the database, the
+TownCompute service and the local AI software (LUCID). You do not install
+anything else, and you do not need Python or a separate database.
+
+When it finishes, your web browser opens the setup screen at
+`http://localhost:8090/setup`. If it does not open, open that address yourself.
+The first screen is the one described in the next section. After that, the wizard
+helps you choose the address, HTTPS, an AI model, and try a test chat.
+
+You can change the AI model later from the dashboard; the models are downloaded
+inside TownCompute, not by hand.
+
+The program lives in `C:\Program Files\TownCompute`. Your organization's data,
+settings and logs live in `C:\ProgramData\TownCompute`; they stay there if you
+uninstall and reinstall. The Start Menu has **TownCompute** shortcuts to open
+the dashboard, start the hub and stop the hub. Starting or stopping the hub
+affects everyone using it, so ask the person who looks after the computer.
+
+To remove TownCompute, open **Settings → Apps → Installed apps**, find
+**TownCompute** and choose **Uninstall**. It asks whether to also remove your
+organization's data. Answer **No** to keep the data for a later reinstall.
+
 ## First-run setup screen
 
 The setup screen appears only when the organization has no staff account at all.
@@ -516,8 +542,9 @@ credit to one account.
 You can create and list them, but redeeming a code is not built yet.
 
 **Is there an installer?**
-No. The current setup is a developer setup. Installers for Windows, macOS and
-Linux are not built.
+Yes, for Windows: one `TownCompute-Setup.exe` installs the database, the service
+and LUCID. macOS and Linux installers are not built yet, so those use the
+developer setup in the [technical guide](02-new-users-technical.md).
 
 ## Glossary
 
