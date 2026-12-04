@@ -203,6 +203,7 @@ fn bearer_auth(key: &str) -> [(&'static str, &str); 1] {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn routes_to_local_first_and_records_receipt() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -239,6 +240,7 @@ async fn routes_to_local_first_and_records_receipt() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn strips_fields_the_target_does_not_accept() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -277,6 +279,7 @@ async fn strips_fields_the_target_does_not_accept() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn falls_back_to_a_backup_on_5xx() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -326,6 +329,7 @@ async fn falls_back_to_a_backup_on_5xx() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn connect_error_is_reported_as_unreachable() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -355,6 +359,7 @@ async fn connect_error_is_reported_as_unreachable() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn local_only_never_falls_back() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -403,6 +408,7 @@ async fn local_only_never_falls_back() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn budget_cap_stops_a_backup_provider() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -455,6 +461,7 @@ async fn budget_cap_stops_a_backup_provider() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn records_tokens_cost_and_receipt_headers() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -511,6 +518,7 @@ async fn records_tokens_cost_and_receipt_headers() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn member_can_sign_in_and_chat() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -551,6 +559,7 @@ async fn member_can_sign_in_and_chat() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn tc_key_authenticates_the_chat_path() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -585,6 +594,7 @@ async fn tc_key_authenticates_the_chat_path() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn shared_app_token_path_is_gone() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -613,6 +623,7 @@ async fn shared_app_token_path_is_gone() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn guest_session_is_limited() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -682,6 +693,7 @@ async fn guest_session_is_limited() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn admin_routes_refuse_members() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
@@ -699,6 +711,7 @@ async fn admin_routes_refuse_members() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn https_serves_dashboard_and_me() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
