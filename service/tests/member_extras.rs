@@ -9,7 +9,7 @@ mod common;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use common::{env_var, fake_provider, runtime, serve, state, with_database, Reply};
+use common::{env_var, fake_provider, runtime, serve, state, with_database, FakeProvider, Reply};
 use serde_json::{json, Value};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{Connection, PgConnection, PgPool};
@@ -22,6 +22,10 @@ static NEXT_DB: AtomicUsize = AtomicUsize::new(0);
 struct TestEnv {
     addr: SocketAddr,
     db_url: String,
+    /// Kept alive so the fake provider's server task and port outlive `init`.
+    #[allow(dead_code)]
+    lucid: FakeProvider,
+    lucid_url: String,
 }
 
 static ENV: tokio::sync::OnceCell<TestEnv> = tokio::sync::OnceCell::const_new();
@@ -74,14 +78,20 @@ async fn init() -> TestEnv {
     let test_url = env_var("TEST_DATABASE_URL");
     let (pool, db_url) = fresh_extras_database(&test_url).await;
     let lucid = fake_provider(Reply::chat_stream(&["Hello", " from lucid"])).await;
+    let lucid_url = lucid.url();
     sqlx::query("UPDATE org_settings SET lucid_base_url = $1 WHERE id")
-        .bind(lucid.url())
+        .bind(&lucid_url)
         .execute(&pool)
         .await
         .expect("point lucid at the fake");
-    let app_state = state(&pool, &lucid.url());
+    let app_state = state(&pool, &lucid_url);
     let addr = serve(app_state).await;
-    TestEnv { addr, db_url }
+    TestEnv {
+        addr,
+        db_url,
+        lucid,
+        lucid_url,
+    }
 }
 
 async fn pool(env: &TestEnv) -> PgPool {
@@ -109,21 +119,26 @@ fn set_cookie(response: &reqwest::Response) -> String {
         .to_string()
 }
 
-async fn reset_globals(pool: &PgPool) {
+/// Put every shared org setting back the way `init()` left it. Tests share one
+/// database and one service, so a test that changes a setting must not leak it
+/// into whichever test runs next.
+async fn reset_org(env: &TestEnv) {
+    let pool = pool(env).await;
     sqlx::query("DELETE FROM overflow_providers")
-        .execute(pool)
+        .execute(&pool)
         .await
         .expect("clear providers");
     sqlx::query(
-        "UPDATE org_settings SET local_only = false, monthly_allowance_cents = 0, \
-             mode = 'report_only', grace_days = 3, reminder_at_pct = 80, \
-             keep_chat_history = true, chat_retention_days = NULL, \
-             smtp_host = NULL, smtp_port = NULL, smtp_security = NULL, \
-             smtp_username = NULL, smtp_password_ciphertext = NULL, \
-             smtp_password_nonce = NULL, smtp_from_address = NULL, \
-             smtp_from_name = NULL WHERE id",
+        "UPDATE org_settings SET lucid_base_url = $1, local_only = false, \
+             monthly_allowance_cents = 0, mode = 'report_only', grace_days = 3, \
+             reminder_at_pct = 80, keep_chat_history = true, \
+             chat_retention_days = NULL, smtp_host = NULL, smtp_port = NULL, \
+             smtp_security = NULL, smtp_username = NULL, \
+             smtp_password_ciphertext = NULL, smtp_password_nonce = NULL, \
+             smtp_from_address = NULL, smtp_from_name = NULL WHERE id",
     )
-    .execute(pool)
+    .bind(&env.lucid_url)
+    .execute(&pool)
     .await
     .expect("reset settings");
 }
@@ -268,7 +283,7 @@ async fn member_must_accept_the_notice_before_chatting() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
     let pool = pool(env).await;
-    reset_globals(&pool).await;
+    reset_org(env).await;
     let staff = seed_staff_with_role(env, &pool, "admin").await;
     let (member, _person, _, _) = seed_member(env, &staff).await;
 
@@ -326,7 +341,7 @@ async fn a_new_notice_version_asks_again_and_the_editor_is_admin_only() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
     let pool = pool(env).await;
-    reset_globals(&pool).await;
+    reset_org(env).await;
     let admin = seed_staff_with_role(env, &pool, "admin").await;
     let plain_staff = seed_staff_with_role(env, &pool, "staff").await;
     let (member, _, _, _) = seed_member(env, &admin).await;
@@ -390,7 +405,7 @@ async fn guest_must_accept_the_notice_too() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
     let pool = pool(env).await;
-    reset_globals(&pool).await;
+    reset_org(env).await;
     let staff = seed_staff_with_role(env, &pool, "admin").await;
 
     let created = client()
@@ -440,7 +455,7 @@ async fn pending_invites_are_listed_and_resend_or_cancel_ends_the_old_link() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
     let pool = pool(env).await;
-    reset_globals(&pool).await;
+    reset_org(env).await;
     let staff = seed_staff_with_role(env, &pool, "admin").await;
 
     let email = format!("pending-{}@example.test", Uuid::new_v4());
@@ -560,7 +575,7 @@ async fn member_facing_refusals_carry_a_stable_code() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
     let pool = pool(env).await;
-    reset_globals(&pool).await;
+    reset_org(env).await;
     let staff = seed_staff_with_role(env, &pool, "admin").await;
     let (member, person_id, _, _) = seed_member(env, &staff).await;
 
