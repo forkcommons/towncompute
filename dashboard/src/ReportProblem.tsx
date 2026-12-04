@@ -1,9 +1,27 @@
 import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useLocation } from 'react-router-dom'
-import { api } from './api'
+import { api, ApiError } from './api'
+import { en, useT } from './i18n'
+import type { MessageKey } from './i18n'
 import { MAX_REPORT_CHARS, reportProblemError } from './reportValidation'
 import { Modal } from './ui'
+
+/** Turn a refused report into a translated, plain-language message. */
+function sendErrorMessage(
+  t: ReturnType<typeof useT>['t'],
+  cause: unknown,
+): string {
+  if (cause instanceof ApiError) {
+    // A stable service code wins when the service sends one.
+    if (cause.code && `error.${cause.code}` in en) {
+      return t(`error.${cause.code}` as MessageKey)
+    }
+    if (cause.status === 429) return t('report.errorRateLimited')
+    if (cause.status === 400) return t('report.errorBadRequest')
+  }
+  return t('report.errorGeneric')
+}
 
 /**
  * A small "Report a problem" link and the dialog behind it. Any signed-in
@@ -12,6 +30,7 @@ import { Modal } from './ui'
  */
 export function ReportProblem() {
   const location = useLocation()
+  const { t } = useT()
   const [open, setOpen] = useState(false)
   const helpId = useId()
   const errorId = useId()
@@ -23,7 +42,7 @@ export function ReportProblem() {
         className="btn-link report-problem-link"
         onClick={() => setOpen(true)}
       >
-        Report a problem
+        {t('report.link')}
       </button>
       {open ? (
         <ReportProblemDialog
@@ -48,6 +67,7 @@ function ReportProblemDialog({
   errorId: string
   onClose: () => void
 }) {
+  const { t } = useT()
   const [message, setMessage] = useState('')
   const [contactOk, setContactOk] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -57,18 +77,18 @@ function ReportProblemDialog({
   async function submit(event: FormEvent) {
     event.preventDefault()
     const problem = reportProblemError(message)
-    setError(problem)
+    setError(
+      problem
+        ? t(problem === 'empty' ? 'report.errorEmpty' : 'report.errorTooLong')
+        : null,
+    )
     if (problem) return
     setBusy(true)
     try {
       await api.reportProblem({ page, message: message.trim(), contact_ok: contactOk })
       setSent(true)
     } catch (cause) {
-      setError(
-        cause instanceof Error && cause.message
-          ? cause.message
-          : 'Your report could not be sent. Please try again.',
-      )
+      setError(sendErrorMessage(t, cause))
     } finally {
       setBusy(false)
     }
@@ -76,12 +96,12 @@ function ReportProblemDialog({
 
   return (
     <Modal
-      title="Report a problem"
+      title={t('report.title')}
       onClose={onClose}
       footer={
         sent ? (
           <button type="button" className="btn btn-primary" onClick={onClose}>
-            Close
+            {t('report.close')}
           </button>
         ) : (
           <>
@@ -91,7 +111,7 @@ function ReportProblemDialog({
               onClick={onClose}
               disabled={busy}
             >
-              Cancel
+              {t('report.cancel')}
             </button>
             <button
               type="submit"
@@ -99,7 +119,7 @@ function ReportProblemDialog({
               className="btn btn-primary"
               disabled={busy || !message.trim()}
             >
-              {busy ? 'Sending…' : 'Send'}
+              {busy ? t('report.sending') : t('report.send')}
             </button>
           </>
         )
@@ -107,11 +127,11 @@ function ReportProblemDialog({
     >
       {sent ? (
         <p role="status" className="report-thanks">
-          Thank you. Staff will see your report.
+          {t('report.thanks')}
         </p>
       ) : (
         <form id="report-problem-form" onSubmit={submit} className="report-form">
-          <label htmlFor="report-problem-message">What went wrong?</label>
+          <label htmlFor="report-problem-message">{t('report.label')}</label>
           <textarea
             id="report-problem-message"
             rows={5}
@@ -122,8 +142,7 @@ function ReportProblemDialog({
             autoFocus
           />
           <p id={helpId} className="muted small">
-            Describe the problem. Please do not paste private messages; only
-            this text is sent.
+            {t('report.help')}
           </p>
           <label className="checkbox">
             <input
@@ -131,7 +150,7 @@ function ReportProblemDialog({
               checked={contactOk}
               onChange={(event) => setContactOk(event.target.checked)}
             />
-            You may contact me about this
+            {t('report.contact')}
           </label>
           {error ? (
             <p id={errorId} className="form-error" role="alert">

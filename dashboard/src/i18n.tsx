@@ -117,6 +117,24 @@ export const en = {
   'code.copyAria': 'Copy code',
   'code.copiedAria': 'Code copied',
 
+  'report.link': 'Report a problem',
+  'report.title': 'Report a problem',
+  'report.label': 'What went wrong?',
+  'report.help':
+    'Describe the problem. Please do not paste private messages; only this text is sent.',
+  'report.contact': 'You may contact me about this',
+  'report.cancel': 'Cancel',
+  'report.send': 'Send',
+  'report.sending': 'Sending…',
+  'report.close': 'Close',
+  'report.thanks': 'Thank you. Staff will see your report.',
+  'report.errorEmpty': 'Please write what went wrong.',
+  'report.errorTooLong': 'Please keep the message under 2,000 characters.',
+  'report.errorRateLimited':
+    'You have sent several reports in the last hour. Please try again later.',
+  'report.errorBadRequest': 'Please check your report and try again.',
+  'report.errorGeneric': 'Your report could not be sent. Please try again.',
+
   'error.notice_required': 'Please read and accept the notice first.',
   'error.account_paused': 'Your account is paused. Please contact your organization.',
   'error.allowance_exceeded': 'This account has reached its limit.',
@@ -243,6 +261,24 @@ export const es: Record<MessageKey, string> = {
   'code.copied': 'Copiado',
   'code.copyAria': 'Copiar código',
   'code.copiedAria': 'Código copiado',
+
+  'report.link': 'Informar un problema',
+  'report.title': 'Informar un problema',
+  'report.label': '¿Qué salió mal?',
+  'report.help':
+    'Describe el problema. No pegues mensajes privados; solo se envía este texto.',
+  'report.contact': 'Puedes contactarme sobre esto',
+  'report.cancel': 'Cancelar',
+  'report.send': 'Enviar',
+  'report.sending': 'Enviando…',
+  'report.close': 'Cerrar',
+  'report.thanks': 'Gracias. El personal verá tu reporte.',
+  'report.errorEmpty': 'Escribe qué salió mal.',
+  'report.errorTooLong': 'Mantén el mensaje por debajo de 2000 caracteres.',
+  'report.errorRateLimited':
+    'Has enviado varios reportes en la última hora. Inténtalo de nuevo más tarde.',
+  'report.errorBadRequest': 'Revisa tu reporte e inténtalo de nuevo.',
+  'report.errorGeneric': 'No se pudo enviar tu reporte. Inténtalo de nuevo.',
 
   'error.notice_required': 'Primero lee y acepta el aviso.',
   'error.account_paused':

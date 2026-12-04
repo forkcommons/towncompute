@@ -3,8 +3,8 @@ import { MAX_REPORT_CHARS, reportProblemError } from './reportValidation'
 
 describe('reportProblemError', () => {
   it('asks for a message when the box is empty or only spaces', () => {
-    expect(reportProblemError('')).toBe('Please write what went wrong.')
-    expect(reportProblemError('   \n\t')).toBe('Please write what went wrong.')
+    expect(reportProblemError('')).toBe('empty')
+    expect(reportProblemError('   \n\t')).toBe('empty')
   })
 
   it('accepts a short message', () => {
@@ -16,9 +16,7 @@ describe('reportProblemError', () => {
   })
 
   it('refuses a message one character too long', () => {
-    expect(reportProblemError('x'.repeat(MAX_REPORT_CHARS + 1))).toBe(
-      'Please keep the message under 2,000 characters.',
-    )
+    expect(reportProblemError('x'.repeat(MAX_REPORT_CHARS + 1))).toBe('tooLong')
   })
 
   it('measures the message without surrounding space', () => {

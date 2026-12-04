@@ -361,7 +361,7 @@ export function Chat() {
         </button>
         <nav className="chat-list" aria-label={t('chat.chatList')}>
           {chats.length === 0 ? (
-            <p className="muted small">{t('chat.chatsHint')}</p>
+            <p className="chat-list-hint small">{t('chat.chatsHint')}</p>
           ) : (
             chats.map((chat) => (
               <button
