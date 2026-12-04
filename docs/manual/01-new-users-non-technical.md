@@ -210,7 +210,8 @@ If it says you are out of credit, ask a staff member.
 
 The left sidebar has **Chat** and seven screens for every staff member: Activity,
 People, Guest invites, Monthly allowance, Backup AI providers, System status and
-Problem reports. Admins also see **Your machines**, **Staff** and **Settings**.
+Problem reports and **Your machines** (which every staff member can look at;
+only admins can change it). Admins also see **Staff** and **Settings**.
 The top bar shows the organization name and your name.
 
 ### Activity
@@ -464,24 +465,60 @@ it, chooses a name and password, and joins.
 **To remove a staff member:** click **Remove** and confirm. They are signed out
 and cannot sign in again. You cannot remove yourself or the last admin.
 
-### Your machines: see your AI computer and choose the AI model (admins only)
+### Your machines: the computers that run AI here
 
-This screen shows the computer that runs AI for your organization, starting
-with this one.
+This screen shows the computers that run AI for your organization, starting
+with this one. Every staff member can look. Only an admin can change anything;
+plain staff see the same page without the buttons.
 
 - **This computer**: its name, graphics card, free memory and free disk space.
   It also says **Busy** or **Idle** and how many people are waiting.
-- **AI models on this computer**: the models that are ready to use. The model
-  members currently use is marked **In use for members**. To change it, click
-  **Use for members** next to another model. The change applies to the next
-  question someone asks.
-- **Get another AI model**: models that fit this computer and are not here yet.
-  Click **Download** to get one. A bar shows that the download is running and
-  a note says when it has finished.
-- **Other computers in your circle**: how many other computers are connected.
-  Joining and inviting computers comes in a later step.
-
-The screen refreshes by itself every few seconds.
+- **Sharing rules**:
+  - **Pause sharing now** stops this computer helping anyone until you switch
+    it back on. It is the big switch to use when the computer is needed for
+    something else.
+  - **Pause when this computer is on battery** stops sharing when the power
+    cable is out.
+  - **Heat limit** is the temperature, in degrees, above which this computer
+    stops helping. Leave it blank for no limit.
+  - **Serve model files to the circle** lets other computers in your circle use
+    the AI model files on this computer.
+  - **Outside jobs at once** is set by the AI engine and is shown for
+    information.
+  - Some changes show **Restart needed**. Close and reopen the AI engine, or
+    restart this computer, for those changes to take effect.
+- **Computers on your network**: the computers the AI engine found nearby. Each
+  one says whether it is **In your circle** or **Not in your circle**. The AI
+  engine does not know their names, so an admin can type a name such as
+  “Library desk 2”.
+  - **Invite a computer** makes a code (`lucid://join/...`) that the person at
+    the other computer pastes there. The code works for a short time. Share it
+    only with that person, because anyone who has it can ask to join.
+  - **Join another circle** is for joining someone else's circle with a code
+    they gave you.
+- **AI models**:
+  - **On this computer** lists the models that are ready. The model members
+    use is marked **In use for members**; click **Use for members** next to
+    another one to change it for the next question.
+  - **Offer to the circle** lets other computers use a model you are allowed to
+    share. You are asked to confirm. **Stop offering** takes it back.
+  - **Found elsewhere** lists models that fit but are not here yet. Click
+    **Download** to get one.
+  - **Model folders** lets you add a folder of AI model files already on this
+    computer. The AI engine checks the folder and says plainly if it cannot use
+    it.
+- **Big models across computers**: when turned on, one large model is split
+  across several computers so it can run even when it does not fit on one.
+  **Parts ready** shows how many parts of each split model are online.
+  **Rebalance** repacks the parts onto the best computers. **Plan a split**
+  works out how the chosen computers would share the model and how much memory
+  it needs. **Run this plan** sends one piece of text across those computers;
+  it asks you to confirm first.
+- **AI engine**: the program that runs AI models here. It shows whether the
+  engine is ready. **Check hardware again** looks at this computer afresh.
+  **Install the pinned engine** installs the exact version TownCompute expects.
+  **Use the detected engine** uses one that is already on the computer. Both
+  ask you to confirm.
 
 If a red box says **The AI service on this computer is not answering**, restart
 this computer. If it still does not answer, restart the TownCompute service.

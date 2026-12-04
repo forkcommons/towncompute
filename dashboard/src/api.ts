@@ -12,6 +12,9 @@ import type {
   EmailSettings,
   HealthReport,
   EmailTestResult,
+  LucidActionResult,
+  LucidInvitation,
+  LucidOverview,
   MachinesResponse,
   ModelsResponse,
   GuestRow,
@@ -292,6 +295,96 @@ export const api = {
 
   downloadProgress: () =>
     request<DownloadProgress>('/admin/models/download-progress'),
+
+  // Full LUCID control ("Your machines"). Reads are for any staff member;
+  // every change is refused for plain staff.
+  lucidOverview: () => request<LucidOverview>('/admin/lucid/overview'),
+
+  saveLucidSettings: (input: Record<string, unknown>) =>
+    request<LucidActionResult>('/admin/lucid/settings', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  provideModel: (input: {
+    model_name: string
+    enable: boolean
+    confirm_permission?: boolean
+    local_path?: string
+  }) =>
+    request<LucidActionResult>('/admin/lucid/provide', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  modelFolder: (action: 'add' | 'remove', path: string) =>
+    request<LucidActionResult>('/admin/lucid/folders', {
+      method: 'POST',
+      body: JSON.stringify({ action, path }),
+    }),
+
+  createInvitation: (ttl_seconds = 900) =>
+    request<LucidInvitation>('/admin/lucid/invitations', {
+      method: 'POST',
+      body: JSON.stringify({ ttl_seconds }),
+    }),
+
+  joinCircle: (invitation: string) =>
+    request<LucidActionResult>('/admin/lucid/enroll', {
+      method: 'POST',
+      body: JSON.stringify({ invitation }),
+    }),
+
+  refreshProbe: () =>
+    request<Record<string, unknown>>('/admin/lucid/probe/refresh', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  setupRuntime: (action: 'pin_detected' | 'download_pinned') =>
+    request<LucidActionResult>('/admin/lucid/runtime/setup', {
+      method: 'POST',
+      body: JSON.stringify({ action, confirm_permission: true }),
+    }),
+
+  rebalanceCluster: () =>
+    request<LucidActionResult>('/admin/lucid/cluster/rebalance', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  planCluster: (input: {
+    model_name: string
+    total_layers?: number
+    size_bytes?: number
+    peers: { peer_id: string; available_memory_bytes: number; backend?: string }[]
+  }) =>
+    request<{ required_memory_bytes: number; signed_plan: unknown }>(
+      '/admin/lucid/cluster/plan',
+      { method: 'POST', body: JSON.stringify(input) },
+    ),
+
+  executeCluster: (input: {
+    signed_plan: unknown
+    input: string
+    job_id?: string
+  }) =>
+    request<LucidActionResult>('/admin/lucid/cluster/execute', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  setPeerNickname: (peer_id: string, nickname: string) =>
+    request<{ peer_id: string; nickname: string }>(
+      `/admin/lucid/peers/${encodeURIComponent(peer_id)}/nickname`,
+      { method: 'PUT', body: JSON.stringify({ nickname }) },
+    ),
+
+  clearPeerNickname: (peer_id: string) =>
+    request<{ peer_id: string; nickname: null }>(
+      `/admin/lucid/peers/${encodeURIComponent(peer_id)}/nickname`,
+      { method: 'DELETE' },
+    ),
 
   people: (includeRemoved = false) =>
     request<Person[]>(

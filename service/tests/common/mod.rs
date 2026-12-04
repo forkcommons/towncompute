@@ -129,8 +129,13 @@ async fn drop_database(admin_url: &str, name: &str) {
 /// process exits, so a run leaves none of its own databases behind.
 pub async fn fresh_database(test_url: &str) -> (PgPool, String) {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
+    // `TC_TEST_DB_PREFIX` lets one worker keep its throwaway databases apart
+    // from another's (e.g. `towncompute_test_lucidint`).
+    let prefix =
+        std::env::var("TC_TEST_DB_PREFIX").unwrap_or_else(|_| "towncompute_test".to_string());
     let name = format!(
-        "towncompute_test_{}_{}",
+        "{}_{}_{}",
+        prefix,
         std::process::id(),
         NEXT.fetch_add(1, Ordering::SeqCst)
     );

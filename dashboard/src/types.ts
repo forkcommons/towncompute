@@ -319,6 +319,126 @@ export interface DownloadProgress {
   message?: string
 }
 
+/** One model on the "Your machines" page. */
+export interface LucidModel extends AiModel {
+  source: string | null
+  provided: boolean
+  local_path: string | null
+  quantization: string | null
+  cid: string | null
+}
+
+/** A computer LUCID found on the network. */
+export interface LucidPeer {
+  peer_id: string
+  path: string | null
+  authorized: boolean
+  nickname: string | null
+}
+
+export interface LucidSettings {
+  manual_pause: boolean
+  auto_pause_on_battery: boolean
+  thermal_limit_c: number | null
+  max_concurrent_remote_jobs: number | null
+  serve_model_content: boolean
+  providing_enabled: boolean
+  paused_reason: string | null
+  cluster_enabled: boolean
+  cluster_rpc_peers: string[]
+  cluster_tensor_split: string | null
+  cluster_helper_budget_bytes: number | null
+  cluster_auto_split: boolean
+  cluster_slice_overrides: Record<string, number>
+}
+
+export interface LucidClusterHelper {
+  label: string
+  slices: number
+  backend: string
+  status: string
+}
+
+export interface LucidQuorum {
+  model: string
+  required_slices: number
+  online_slices: number
+  state: string
+  reason: string | null
+  local_slices: number | null
+  helpers: LucidClusterHelper[]
+}
+
+export interface LucidCluster {
+  cluster_enabled: boolean
+  cluster_auto_split: boolean
+  quorum: LucidQuorum[]
+  local_node: {
+    peer_id: string
+    device_name: string
+    available_memory_bytes: number
+    backend: string
+  } | null
+  connected_peers: { peer_id: string; path: string; authorized: boolean }[]
+}
+
+export interface LucidRuntime {
+  hardware?: {
+    device_name?: string
+    os?: string
+    gpu_name?: string
+    gpu_backend?: string
+    total_memory_bytes?: number
+    available_memory_bytes?: number
+    free_disk_bytes?: number
+    summary?: string
+  }
+  runtime?: {
+    status?: string
+    pinned_path?: string | null
+    pinned_sha256?: string | null
+    detected_path?: string | null
+    downloadable_tag?: string | null
+    downloadable_size_bytes?: number | null
+  }
+}
+
+export interface LucidOverviewOk {
+  reachable: true
+  this_machine: ThisMachine
+  settings: LucidSettings
+  peers: LucidPeer[]
+  peer_count: number
+  active_path: string | null
+  models: LucidModel[]
+  model_dirs: string[]
+  member_model: string
+  runtime: LucidRuntime
+  cluster: LucidCluster | null
+  probe: { discovered_models?: unknown[]; providing_enabled?: boolean } | null
+}
+
+export interface LucidOverviewDown {
+  reachable: false
+  message: string
+}
+
+export type LucidOverview = LucidOverviewOk | LucidOverviewDown
+
+export interface LucidActionResult {
+  restart_required?: boolean
+  model_dirs?: string[]
+  message?: string
+  state?: string
+  [key: string]: unknown
+}
+
+export interface LucidInvitation {
+  invitation: string
+  expires_at: string
+  grant_expires_at: string
+}
+
 /** System status (R3b): one plain state per part of the service. */
 export type HealthState = 'ok' | 'warning' | 'problem'
 

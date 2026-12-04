@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -118,6 +119,35 @@ impl LucidAdmin {
         Err(ControlError::Unreachable)
     }
 
+    /// `POST` a control endpoint with only the documented fields, retrying
+    /// once with a re-read token on 401. Non-2xx answers become typed errors so
+    /// each handler can show a plain sentence.
+    pub(crate) async fn post(
+        &self,
+        state: &AppState,
+        path: &str,
+        body: &Value,
+    ) -> Result<Value, ControlError> {
+        let url = format!("{}{path}", control_base(state).await);
+        let mut token = self.cached_token().await?;
+        for attempt in 0..2 {
+            let response = state
+                .http
+                .post(&url)
+                .bearer_auth(&token)
+                .json(body)
+                .send()
+                .await
+                .map_err(|_| ControlError::Unreachable)?;
+            if response.status() == reqwest::StatusCode::UNAUTHORIZED && attempt == 0 {
+                token = self.reread_token().await?;
+                continue;
+            }
+            return decode_post(response).await;
+        }
+        Err(ControlError::Unreachable)
+    }
+
     /// Download a model. LUCID's pull call can take a long time, so it runs in
     /// the background with its own longer timeout.
     async fn pull(&self, state: &AppState, model: &str) -> Result<Value, String> {
@@ -174,6 +204,41 @@ async fn decode(response: reqwest::Response) -> Result<Value, ControlError> {
         .map_err(|_| ControlError::BadBody)
 }
 
+/// Decode a POST answer, keeping LUCID's own message when it sends one.
+async fn decode_post(response: reqwest::Response) -> Result<Value, ControlError> {
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    let parsed: Option<Value> = serde_json::from_str(&text).ok();
+    if status.is_success() {
+        return parsed.ok_or(ControlError::BadBody);
+    }
+    let message = upstream_message(parsed.as_ref(), &text);
+    match status.as_u16() {
+        401 => Err(ControlError::Unauthorized),
+        428 => Err(ControlError::PermissionRequired),
+        409 => Err(ControlError::Conflict(message)),
+        400 | 422 => Err(ControlError::Refused(message)),
+        403 => Err(ControlError::Forbidden),
+        _ => Err(ControlError::Upstream(message)),
+    }
+}
+
+/// LUCID writes `{error: "..."}` or `{message: "..."}`; some routes answer
+/// with plain text. Keep it short and never echo a whole page.
+fn upstream_message(body: Option<&Value>, raw: &str) -> String {
+    let from_json = body.and_then(|body| {
+        body.get("error")
+            .or_else(|| body.get("message"))
+            .and_then(Value::as_str)
+    });
+    let message = from_json.unwrap_or(raw).trim();
+    if message.is_empty() {
+        String::new()
+    } else {
+        message.chars().take(300).collect()
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum ControlError {
     NotSetUp,
@@ -181,6 +246,15 @@ pub(crate) enum ControlError {
     Unauthorized,
     Status,
     BadBody,
+    /// LUCID wants the change confirmed (`428 Precondition Required`).
+    PermissionRequired,
+    /// LUCID refused because the change does not fit what it is doing now.
+    Conflict(String),
+    /// LUCID rejected the request; its message is safe to show.
+    Refused(String),
+    Forbidden,
+    /// Any other answer; `message` is a short plain sentence.
+    Upstream(String),
 }
 
 impl ControlError {
@@ -193,6 +267,67 @@ impl ControlError {
             ControlError::Unreachable | ControlError::Status | ControlError::BadBody => {
                 CONTROL_UNAVAILABLE.to_string()
             }
+            ControlError::PermissionRequired => {
+                "The AI service needs you to confirm this change. Confirm it and try again."
+                    .to_string()
+            }
+            ControlError::Conflict(message) => {
+                if message.trim().is_empty() {
+                    "That change cannot be made right now.".to_string()
+                } else {
+                    message.clone()
+                }
+            }
+            ControlError::Refused(message) => {
+                if message.trim().is_empty() {
+                    "The AI service did not accept that change.".to_string()
+                } else {
+                    message.clone()
+                }
+            }
+            ControlError::Forbidden => {
+                "This computer is not allowed to make that change.".to_string()
+            }
+            ControlError::Upstream(message) => {
+                if message.trim().is_empty() {
+                    CONTROL_UNAVAILABLE.to_string()
+                } else {
+                    message.clone()
+                }
+            }
+        }
+    }
+
+    /// `refused` for a decision LUCID made; `failed` for a broken connection.
+    pub(crate) fn outcome(&self) -> &'static str {
+        match self {
+            ControlError::PermissionRequired
+            | ControlError::Conflict(_)
+            | ControlError::Refused(_)
+            | ControlError::Forbidden => "refused",
+            _ => "failed",
+        }
+    }
+}
+
+impl From<ControlError> for AppError {
+    fn from(error: ControlError) -> Self {
+        let (status, code) = match &error {
+            ControlError::PermissionRequired => {
+                (StatusCode::PRECONDITION_REQUIRED, "confirm_required")
+            }
+            ControlError::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
+            ControlError::Refused(_) => (StatusCode::BAD_REQUEST, "lucid_refused"),
+            ControlError::Forbidden => (StatusCode::FORBIDDEN, "lucid_forbidden"),
+            ControlError::Unauthorized | ControlError::NotSetUp => {
+                (StatusCode::BAD_GATEWAY, "lucid_control")
+            }
+            _ => (StatusCode::BAD_GATEWAY, "lucid_unavailable"),
+        };
+        AppError::Coded {
+            status,
+            code,
+            message: error.message(),
         }
     }
 }
@@ -226,7 +361,10 @@ pub async fn member_model(pool: &PgPool) -> Option<String> {
 }
 
 /// Staff admin only: members, guests and other staff get 403.
-async fn require_staff_admin(state: &AppState, session: &Session) -> Result<(), AppError> {
+pub(crate) async fn require_staff_admin(
+    state: &AppState,
+    session: &Session,
+) -> Result<(), AppError> {
     if session.role != "staff" {
         return Err(AppError::Forbidden);
     }
@@ -240,7 +378,7 @@ async fn require_staff_admin(state: &AppState, session: &Session) -> Result<(), 
     require_admin(&state.pool, &staff).await
 }
 
-fn os_name(os: &str) -> String {
+pub(crate) fn os_name(os: &str) -> String {
     match os {
         "windows" => "Windows".into(),
         "macos" | "darwin" => "macOS".into(),
@@ -250,7 +388,7 @@ fn os_name(os: &str) -> String {
     }
 }
 
-fn string_at(value: &Value, path: &[&str]) -> Option<String> {
+pub(crate) fn string_at(value: &Value, path: &[&str]) -> Option<String> {
     let mut current = value;
     for key in path {
         current = current.get(key)?;
@@ -258,7 +396,7 @@ fn string_at(value: &Value, path: &[&str]) -> Option<String> {
     current.as_str().map(str::to_string)
 }
 
-fn number_at(value: &Value, path: &[&str]) -> Option<i64> {
+pub(crate) fn number_at(value: &Value, path: &[&str]) -> Option<i64> {
     let mut current = value;
     for key in path {
         current = current.get(key)?;
@@ -266,7 +404,7 @@ fn number_at(value: &Value, path: &[&str]) -> Option<i64> {
     current.as_i64()
 }
 
-fn bool_at(value: &Value, path: &[&str]) -> bool {
+pub(crate) fn bool_at(value: &Value, path: &[&str]) -> bool {
     let mut current = value;
     for key in path {
         current = match current.get(key) {
@@ -279,7 +417,7 @@ fn bool_at(value: &Value, path: &[&str]) -> bool {
 
 /// LUCID's `on_device` is true for every model it knows about; only
 /// `available_locally` means the files are really on this computer.
-fn downloaded(row: &Value) -> bool {
+pub(crate) fn downloaded(row: &Value) -> bool {
     bool_at(row, &["available_locally"])
 }
 

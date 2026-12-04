@@ -26,8 +26,15 @@ if (!TEST_DATABASE_URL || !TEST_DATABASE_URL.includes('towncompute_test')) {
 }
 process.env.TC_TEST_DATABASE_URL = TEST_DATABASE_URL
 
-const SERVICE_PORT = process.env.TC_E2E_SERVICE_PORT ?? '8097'
-const DASHBOARD_PORT = process.env.TC_E2E_DASHBOARD_PORT ?? '5177'
+const SERVICE_PORT = process.env.TC_E2E_SERVICE_PORT ?? '8095'
+const DASHBOARD_PORT = process.env.TC_E2E_DASHBOARD_PORT ?? '5176'
+const STUB_LUCID_PORT = process.env.TC_E2E_STUB_PORT ?? '8199'
+const REAL_LUCID = process.env.TC_REAL_LUCID === '1'
+const STUB_LUCID_URL = `http://127.0.0.1:${STUB_LUCID_PORT}/v1`
+const TOKEN_FILE = fileURLToPath(new URL('./e2e/.lucid-token', import.meta.url))
+// The reset helper (run inside a spec) reads TOWNCOMPUTE_LUCID_URL too, so it
+// repoints the test database at the same AI engine the service uses.
+if (!REAL_LUCID) process.env.TOWNCOMPUTE_LUCID_URL = STUB_LUCID_URL
 const SERVICE_URL =
   process.env.TC_E2E_SERVICE_URL ?? `http://127.0.0.1:${SERVICE_PORT}`
 const DASHBOARD_URL =
@@ -62,6 +69,19 @@ export default defineConfig({
     },
   ],
   webServer: [
+    // A stand-in for LUCID, so no test ever changes the real AI engine.
+    // Skipped for the one read-only real-LUCID check.
+    ...(REAL_LUCID
+      ? []
+      : [
+          {
+            command: `node e2e/lucid-stub.mjs "${TOKEN_FILE}"`,
+            url: `http://127.0.0.1:${STUB_LUCID_PORT}/health`,
+            timeout: 30_000,
+            reuseExistingServer: false,
+            env: { ...process.env, TC_STUB_PORT: STUB_LUCID_PORT },
+          },
+        ]),
     {
       command:
         'cargo run --quiet --manifest-path ../service/Cargo.toml --bin towncompute-service',
@@ -75,6 +95,13 @@ export default defineConfig({
         TOWNCOMPUTE_COOKIE_SECURE: '0',
         RUST_LOG: 'warn',
         CARGO_TARGET_DIR,
+        // The stub engine (or the real one for the read-only check).
+        ...(REAL_LUCID
+          ? {}
+          : {
+              TOWNCOMPUTE_LUCID_URL: STUB_LUCID_URL,
+              TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE: TOKEN_FILE,
+            }),
         // Keep test models out of a shared gateway (see harden1).
         ...(process.env.TC_E2E_PREFIX
           ? { TOWNCOMPUTE_LITELLM_PREFIX: process.env.TC_E2E_PREFIX }

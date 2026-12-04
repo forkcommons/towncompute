@@ -1,122 +1,358 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
+import { useAuth } from './auth'
 import { bytes } from './format'
+import {
+  bytesToGb,
+  expiryText,
+  gbToBytes,
+  peerLabel,
+  restartNotice,
+  validateFolderPath,
+  validateNickname,
+  validateThermalLimit,
+} from './lucid'
 import { useApiData } from './useApiData'
-import { PageHead, Pill } from './ui'
-import type { AiModel, DownloadProgress, MachinesResponse, ModelsResponse } from './types'
+import { Modal, PageHead, Pill } from './ui'
+import type {
+  DownloadProgress,
+  LucidCluster,
+  LucidInvitation,
+  LucidModel,
+  LucidOverview,
+  LucidOverviewOk,
+  LucidPeer,
+  LucidQuorum,
+} from './types'
 
-interface MachinesData {
-  machines: MachinesResponse
-  models: ModelsResponse
+interface PageData {
+  overview: LucidOverview
   progress: DownloadProgress
 }
 
-function ModelRow({
-  model,
-  onUse,
-  busy,
-}: {
-  model: AiModel
-  onUse: (model: string) => void
-  busy: boolean
-}) {
+interface ConfirmRequest {
+  title: string
+  body: string
+  label: string
+  run: () => Promise<void>
+}
+
+function errorText(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause)
+}
+
+function stateTone(state: string | undefined): 'ready' | 'warn' | 'danger' | 'off' {
+  const value = (state ?? '').toLowerCase()
+  if (value === 'ready' || value === 'online' || value === 'connected') return 'ready'
+  if (value === 'blocked' || value === 'refused') return 'danger'
+  if (value === 'waiting' || value === 'stale' || value === 'loading') return 'warn'
+  return 'off'
+}
+
+function QuorumRow({ quorum }: { quorum: LucidQuorum }) {
   return (
     <li className="model-row">
       <span className="model-name">
-        <strong>{model.name}</strong>
-        <span className="muted small">{bytes(model.size_bytes)}</span>
+        <strong>{quorum.model}</strong>
+        <span className="muted small">
+          {quorum.online_slices} of {quorum.required_slices} parts ready
+          {quorum.reason ? ` — ${quorum.reason}` : ''}
+        </span>
       </span>
-      {model.in_use_for_members ? (
-        <Pill tone="ready">In use for members</Pill>
-      ) : (
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={busy}
-          onClick={() => onUse(model.id)}
-        >
-          Use for members
-        </button>
-      )}
+      <Pill tone={stateTone(quorum.state)}>{quorum.state}</Pill>
     </li>
   )
 }
 
 export function Machines() {
-  const load = useCallback(async (): Promise<MachinesData> => {
-    const [machines, models, progress] = await Promise.all([
-      api.machines(),
-      api.models(),
-      api.downloadProgress(),
+  const { me } = useAuth()
+  const isAdmin = me?.staff_role === 'admin'
+
+  const load = useCallback(async (): Promise<PageData> => {
+    // Download progress is an admin-only route; plain staff may read the page
+    // without it.
+    const [overview, progress] = await Promise.all([
+      api.lucidOverview(),
+      isAdmin
+        ? api.downloadProgress()
+        : Promise.resolve({ state: 'idle' } as DownloadProgress),
     ])
-    return { machines, models, progress }
-  }, [])
+    return { overview, progress }
+  }, [isAdmin])
 
   const { data, error, loading, reload } = useApiData(load)
-  const [downStarting, setDownStarting] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null)
+  const [downStarting, setDownStarting] = useState<string | null>(null)
 
-  // Refresh every 5 seconds while the page is open.
+  // Sharing rule drafts (null means "use the value from LUCID").
+  const [pauseDraft, setPauseDraft] = useState<boolean | null>(null)
+  const [thermalDraft, setThermalDraft] = useState<string | null>(null)
+  const [autoBattery, setAutoBattery] = useState<boolean | null>(null)
+  const [serveContent, setServeContent] = useState<boolean | null>(null)
+  const [helperDraft, setHelperDraft] = useState<string | null>(null)
+
+  // Circle invitation and join.
+  const [invitation, setInvitation] = useState<LucidInvitation | null>(null)
+  const [joinCode, setJoinCode] = useState('')
+  const [joinResult, setJoinResult] = useState<string | null>(null)
+
+  // Peer nicknames.
+  const [nicknameDrafts, setNicknameDrafts] = useState<Record<string, string>>({})
+
+  // Model folders.
+  const [folderPath, setFolderPath] = useState('')
+
+  // Big-model plan.
+  const [planModel, setPlanModel] = useState('')
+  const [planPeers, setPlanPeers] = useState<Record<string, { checked: boolean; gb: string }>>({})
+  const [plan, setPlan] = useState<{ required_memory_bytes: number; signed_plan: unknown } | null>(
+    null,
+  )
+  const [runInput, setRunInput] = useState('')
+
   useEffect(() => {
-    const timer = setInterval(reload, 5000)
-    return () => clearInterval(timer)
-  }, [reload])
-
-  const chooseForMembers = async (model: string) => {
-    setBusy(true)
-    setMessage(null)
-    try {
-      await api.setMemberModel(model)
-      setMessage(`${model} is now the AI model members use.`)
-      reload()
-    } catch (cause) {
-      setMessage(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setBusy(false)
+    if (invitation) {
+      const timer = setTimeout(() => setInvitation(null), 15 * 60 * 1000)
+      return () => clearTimeout(timer)
     }
-  }
+  }, [invitation])
 
-  const download = async (model: string) => {
-    setMessage(null)
-    setDownStarting(model)
-    try {
-      await api.downloadModel(model)
-      reload()
-    } catch (cause) {
-      setDownStarting(null)
-      setMessage(cause instanceof Error ? cause.message : String(cause))
-    }
-  }
-
-  const machine = data?.machines.this_machine
-  const onDevice = data?.models.models.filter((model) => model.downloaded) ?? []
-  const downloadable =
-    data?.models.models.filter(
-      (model) => model.fits_hardware && !model.downloaded,
-    ) ?? []
+  const overview = data?.overview
+  const ok = overview && overview.reachable ? (overview as LucidOverviewOk) : null
+  const settings = ok?.settings
+  const cluster: LucidCluster | null = ok?.cluster ?? null
   const progress = data?.progress
+
+  const act = async (label: string, run: () => Promise<string | void>) => {
+    setBusy(label)
+    setMessage(null)
+    let succeeded = false
+    try {
+      const text = await run()
+      if (text) setMessage(text)
+      succeeded = true
+      reload()
+    } catch (cause) {
+      setMessage(errorText(cause))
+    } finally {
+      setBusy(null)
+    }
+    return succeeded
+  }
+
+  const saveSettings = (input: Record<string, unknown>, label: string) =>
+    act(label, async () => {
+      const result = await api.saveLucidSettings(input)
+      setPauseDraft(null)
+      setThermalDraft(null)
+      setAutoBattery(null)
+      setServeContent(null)
+      setHelperDraft(null)
+      return (
+        restartNotice(result.restart_required) ??
+        'Saved. This computer follows the new sharing rules.'
+      )
+    })
+
+  const chooseForMembers = (model: string) =>
+    act(`use ${model}`, async () => {
+      await api.setMemberModel(model)
+      return `${model} is now the AI model members use.`
+    })
+
+  const download = (model: string) => {
+    setDownStarting(model)
+    void act(`download ${model}`, async () => {
+      await api.downloadModel(model)
+    })
+  }
+
+  const toggleProvide = (model: LucidModel) => {
+    if (model.provided) {
+      void act(`stop offering ${model.name}`, async () => {
+        await api.provideModel({ model_name: model.name, enable: false })
+        return `${model.name} is no longer offered to the circle.`
+      })
+      return
+    }
+    setConfirm({
+      title: `Offer ${model.name} to the circle?`,
+      body: 'Other computers in your circle can then use this AI model. Only do this for a model you are allowed to share.',
+      label: 'Offer this model',
+      run: async () => {
+        await act(`offer ${model.name}`, async () => {
+          const result = await api.provideModel({
+            model_name: model.name,
+            enable: true,
+            confirm_permission: true,
+          })
+          return (
+            restartNotice(result.restart_required) ??
+            `${model.name} is now offered to the circle.`
+          )
+        })
+      },
+    })
+  }
+
+  const addFolder = () => {
+    const problem = validateFolderPath(folderPath)
+    if (problem) {
+      setMessage(problem)
+      return
+    }
+    void act('add folder', async () => {
+      const result = await api.modelFolder('add', folderPath.trim())
+      setFolderPath('')
+      return result.model_dirs?.length
+        ? `Folder added. LUCID can now use ${result.model_dirs.length} folder${result.model_dirs.length === 1 ? '' : 's'}.`
+        : 'Folder added.'
+    })
+  }
+
+  const saveNickname = (peer: LucidPeer) => {
+    const draft = nicknameDrafts[peer.peer_id] ?? peer.nickname ?? ''
+    const problem = validateNickname(draft)
+    if (problem) {
+      setMessage(problem)
+      return
+    }
+    void act('rename computer', async () => {
+      await api.setPeerNickname(peer.peer_id, draft.trim())
+      return `This computer is now called “${draft.trim()}”.`
+    })
+  }
+
+  const invite = () =>
+    act('invite a computer', async () => {
+      const result = await api.createInvitation(900)
+      setInvitation(result)
+      return 'Invitation ready. Copy the code to the other computer.'
+    })
+
+  const join = () =>
+    act('join another circle', async () => {
+      const result = await api.joinCircle(joinCode.trim())
+      setJoinResult(
+        [result.state ? `State: ${result.state}.` : '', result.message ?? '']
+          .filter(Boolean)
+          .join(' ') || 'Asked to join.',
+      )
+      setJoinCode('')
+      return ''
+    })
+
+  /** A participant's checkbox and memory, before staff touch them. */
+  const defaultPeerValue = (peerId: string) => {
+    const isLocal = peerId === cluster?.local_node?.peer_id
+    return {
+      checked: isLocal,
+      gb: isLocal ? bytesToGb(cluster?.local_node?.available_memory_bytes) || '8' : '8',
+    }
+  }
+
+  const startPlan = () => {
+    if (!cluster || !ok) return
+    const chosen = participantIds
+      .map((peerId) => [peerId, planPeers[peerId] ?? defaultPeerValue(peerId)] as const)
+      .filter(([, value]) => value.checked)
+    if (chosen.length < 2) {
+      setMessage('Choose at least two computers to split the model across.')
+      return
+    }
+    const peers: { peer_id: string; available_memory_bytes: number; backend?: string }[] = []
+    for (const [peerId, value] of chosen) {
+      const bytesValue = gbToBytes(value.gb)
+      if (bytesValue === undefined || bytesValue === null) {
+        setMessage('Type how much memory each chosen computer can lend, in whole GB.')
+        return
+      }
+      const backend =
+        peerId === cluster.local_node?.peer_id ? cluster.local_node?.backend : undefined
+      peers.push({ peer_id: peerId, available_memory_bytes: bytesValue, backend })
+    }
+    const model = ok.models.find((row) => row.id === (planModel || ok.models[0]?.id))
+    void act('plan a split', async () => {
+      const result = await api.planCluster({
+        model_name: model?.name ?? planModel,
+        size_bytes: model?.size_bytes ?? undefined,
+        peers,
+      })
+      setPlan(result)
+      return `Plan ready. It needs ${bytes(result.required_memory_bytes)} of memory in total.`
+    })
+  }
+
+  const runPlan = () => {
+    if (!plan) return
+    setConfirm({
+      title: 'Run this plan across the computers?',
+      body: 'The computers in the plan will work together on this text. Only do this when you are ready for them to share the work.',
+      label: 'Run the plan',
+      run: async () => {
+        await act('run the plan', async () => {
+          const result = await api.executeCluster({ signed_plan: plan.signed_plan, input: runInput })
+          let output = ''
+          const encoded = result.output_base64
+          if (typeof encoded === 'string') {
+            try {
+              output = atob(encoded)
+            } catch {
+              output = ''
+            }
+          }
+          return output
+            ? `The plan ran. Answer: ${output}`
+            : 'The plan ran across the computers.'
+        })
+      },
+    })
+  }
+
+  const onThisComputer = ok?.models.filter((model) => model.downloaded) ?? []
+  const elsewhere =
+    ok?.models.filter((model) => !model.downloaded && model.fits_hardware) ?? []
   const downloading =
     progress?.state === 'downloading' ||
     (downStarting !== null &&
       progress?.state !== 'done' &&
       progress?.state !== 'failed')
 
+  const modelChoices = ok?.models ?? []
+  const localNode = cluster?.local_node ?? null
+  const participantIds = [
+    ...(localNode ? [localNode.peer_id] : []),
+    ...(cluster?.connected_peers ?? [])
+      .map((peer) => peer.peer_id)
+      .filter((peerId) => peerId !== localNode?.peer_id),
+  ]
+
   return (
     <section className="stack">
       <PageHead
         title="Your machines"
-        intro="See the computer that runs AI here, choose the AI model members use, and get another model."
+        intro="See the computers that run AI here, decide what is shared, and keep the AI engine in good shape."
+        actions={
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => reload()}
+          >
+            Refresh
+          </button>
+        }
       />
       {error ? <p className="error-text">{error}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
       {message ? (
-        <p className="small" role="status">
+        <p className="small" role="status" data-testid="lucid-message">
           {message}
         </p>
       ) : null}
 
-      {data && !data.machines.reachable ? (
+      {overview && !overview.reachable ? (
         <div className="notice notice-danger" role="alert">
           <strong>The AI service on this computer is not answering.</strong>
           <p>
@@ -126,102 +362,357 @@ export function Machines() {
         </div>
       ) : null}
 
-      {data && data.machines.reachable && machine ? (
+      {ok && settings ? (
         <>
+          {/* 1. This computer */}
           <div className="card machine-card">
             <div className="settings-head">
-              <h2>{machine.name}</h2>
+              <h2>{ok.this_machine.name}</h2>
               <p className="muted">This computer</p>
             </div>
             <dl className="machine-facts">
               <div>
                 <dt>Graphics</dt>
-                <dd>{machine.gpu_name ?? 'No graphics card found'}</dd>
+                <dd>{ok.this_machine.gpu_name ?? 'No graphics card found'}</dd>
               </div>
               <div>
                 <dt>Memory</dt>
                 <dd>
-                  {bytes(machine.memory_free_bytes)} free of{' '}
-                  {bytes(machine.memory_total_bytes)}
+                  {bytes(ok.this_machine.memory_free_bytes)} free of{' '}
+                  {bytes(ok.this_machine.memory_total_bytes)}
                 </dd>
               </div>
               <div>
                 <dt>Free disk space</dt>
-                <dd>{bytes(machine.disk_free_bytes)}</dd>
+                <dd>{bytes(ok.this_machine.disk_free_bytes)}</dd>
               </div>
               <div>
                 <dt>Right now</dt>
                 <dd>
-                  <Pill tone={machine.busy ? 'warn' : 'ready'}>
-                    {machine.busy ? 'Busy' : 'Idle'}
+                  <Pill tone={ok.this_machine.busy ? 'warn' : 'ready'}>
+                    {ok.this_machine.busy ? 'Busy' : 'Idle'}
                   </Pill>{' '}
                   <span className="muted small">
-                    {machine.queued === 1
+                    {ok.this_machine.queued === 1
                       ? '1 person waiting'
-                      : `${machine.queued} people waiting`}
+                      : `${ok.this_machine.queued} people waiting`}
                   </span>
                 </dd>
               </div>
             </dl>
-            {machine.paused_reason ? (
-              <p className="small muted">Paused: {machine.paused_reason}</p>
+            {ok.this_machine.paused_reason ? (
+              <p className="small muted">Paused: {ok.this_machine.paused_reason}</p>
             ) : null}
           </div>
 
-          <div className="card">
+          {/* Sharing rules */}
+          <div className="card" data-testid="sharing-rules">
             <div className="settings-head">
-              <h2>AI models on this computer</h2>
+              <h2>Sharing rules</h2>
               <p className="muted">
-                Members use the model marked “In use for members”.
+                These decide when this computer helps other people and the
+                circle, and when it rests.
               </p>
             </div>
-            {data.models.reachable === false ? (
-              <p className="error-text">
-                {data.models.message ?? 'The list of AI models is not available.'}
-              </p>
-            ) : onDevice.length === 0 ? (
-              <p className="muted">No AI models are on this computer yet.</p>
+            <label className="switch-row">
+              <input
+                type="checkbox"
+                checked={pauseDraft ?? settings.manual_pause}
+                disabled={!isAdmin || busy !== null}
+                onChange={(event) => {
+                  const paused = event.target.checked
+                  setPauseDraft(paused)
+                  void saveSettings(
+                    { manual_pause: paused },
+                    paused ? 'pause sharing' : 'resume sharing',
+                  ).then((saved) => {
+                    if (!saved) setPauseDraft(null)
+                  })
+                }}
+                data-testid="pause-sharing"
+              />
+              <span>
+                <strong>Pause sharing now</strong>
+                <span className="muted small">
+                  {' '}
+                  Stop helping anyone until you switch this back on.
+                </span>
+              </span>
+            </label>
+            {settings.paused_reason ? (
+              <p className="small muted">Paused: {settings.paused_reason}</p>
+            ) : null}
+
+            <label className="field">
+              <span>Pause when this computer is on battery</span>
+              <input
+                type="checkbox"
+                checked={autoBattery ?? settings.auto_pause_on_battery}
+                disabled={!isAdmin}
+                onChange={(event) => setAutoBattery(event.target.checked)}
+                data-testid="pause-on-battery"
+              />
+            </label>
+            <label className="field">
+              <span>Heat limit (°C, blank for none)</span>
+              <input
+                type="number"
+                min={40}
+                max={105}
+                value={thermalDraft ?? settings.thermal_limit_c?.toString() ?? ''}
+                disabled={!isAdmin}
+                onChange={(event) => setThermalDraft(event.target.value)}
+                data-testid="thermal-limit"
+              />
+            </label>
+            <label className="field">
+              <span>Serve model files to the circle</span>
+              <input
+                type="checkbox"
+                checked={serveContent ?? settings.serve_model_content}
+                disabled={!isAdmin}
+                onChange={(event) => setServeContent(event.target.checked)}
+                data-testid="serve-content"
+              />
+            </label>
+            <p className="muted small">
+              Outside jobs at once: {settings.max_concurrent_remote_jobs ?? 'not reported'}.
+              This is set by the AI engine, not here.
+            </p>
+            {isAdmin ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={busy !== null}
+                onClick={() => {
+                  const problem = validateThermalLimit(thermalDraft ?? '')
+                  if (problem) {
+                    setMessage(problem)
+                    return
+                  }
+                  const limit = (thermalDraft ?? '').trim()
+                  void saveSettings(
+                    {
+                      auto_pause_on_battery: autoBattery ?? settings.auto_pause_on_battery,
+                      thermal_limit_c: limit === '' ? null : Number(limit),
+                      serve_model_content: serveContent ?? settings.serve_model_content,
+                    },
+                    'save sharing rules',
+                  )
+                }}
+                data-testid="save-sharing"
+              >
+                Save sharing rules
+              </button>
             ) : (
-              <ul className="model-list" data-testid="models-on-device">
-                {onDevice.map((model) => (
-                  <ModelRow
-                    key={model.id}
-                    model={model}
-                    onUse={(id) => void chooseForMembers(id)}
-                    busy={busy}
-                  />
-                ))}
-              </ul>
+              <p className="muted small">Only an admin can change these rules.</p>
             )}
           </div>
 
-          <div className="card">
+          {/* 2. Computers on your network */}
+          <div className="card" data-testid="network-computers">
             <div className="settings-head">
-              <h2>Get another AI model</h2>
-              <p className="muted">Models that fit this computer.</p>
-            </div>
-            {downloadable.length === 0 ? (
+              <h2>Computers on your network</h2>
               <p className="muted">
-                Every AI model that fits is already on this computer.
+                {ok.peer_count === 1
+                  ? '1 other computer found.'
+                  : `${ok.peer_count} other computers found.`}{' '}
+                Joining a circle happens by invitation.
               </p>
+            </div>
+            {ok.peers.length === 0 ? (
+              <p className="muted">No other computers found yet.</p>
             ) : (
-              <ul className="model-list" data-testid="models-to-download">
-                {downloadable.map((model) => (
+              <ul className="model-list" data-testid="peer-list">
+                {ok.peers.map((peer) => (
+                  <li className="model-row" key={peer.peer_id}>
+                    <span className="model-name">
+                      <strong>{peerLabel(peer)}</strong>
+                      <span className="muted small">
+                        {peer.path ?? 'unknown connection'} ·{' '}
+                        {peer.nickname ? peer.peer_id.slice(0, 10) + '…' : peer.peer_id}
+                      </span>
+                    </span>
+                    <Pill tone={peer.authorized ? 'ready' : 'off'}>
+                      {peer.authorized ? 'In your circle' : 'Not in your circle'}
+                    </Pill>
+                    {isAdmin ? (
+                      <span className="btn-row">
+                        <input
+                          aria-label={`Name for ${peerLabel(peer)}`}
+                          placeholder="Name this computer"
+                          value={nicknameDrafts[peer.peer_id] ?? peer.nickname ?? ''}
+                          onChange={(event) =>
+                            setNicknameDrafts({
+                              ...nicknameDrafts,
+                              [peer.peer_id]: event.target.value,
+                            })
+                          }
+                          className="input-inline"
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busy !== null}
+                          onClick={() => saveNickname(peer)}
+                        >
+                          Save name
+                        </button>
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {isAdmin ? (
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy !== null}
+                  onClick={() => void invite()}
+                  data-testid="invite-computer"
+                >
+                  Invite a computer
+                </button>
+              </div>
+            ) : null}
+
+            {invitation ? (
+              <div className="invite-box" data-testid="invitation-code">
+                <p className="small">
+                  Give this code to the other computer. Anyone with it can ask
+                  to join, so share it only with the person at that computer.
+                </p>
+                <div className="btn-row">
+                  <input readOnly value={invitation.invitation} aria-label="Invitation code" />
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(invitation.invitation)
+                      setMessage('Invitation copied. Paste it into the other computer.')
+                    }}
+                  >
+                    Copy
+                  </button>
+                </div>
+                <p className="muted small">{expiryText(invitation.expires_at)}</p>
+              </div>
+            ) : null}
+
+            <div className="invite-box">
+              <label className="field">
+                <span>Join another circle</span>
+                <textarea
+                  rows={2}
+                  placeholder="Paste the lucid://join/... code here"
+                  value={joinCode}
+                  disabled={!isAdmin}
+                  onChange={(event) => setJoinCode(event.target.value)}
+                  data-testid="join-code"
+                />
+              </label>
+              {isAdmin ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={busy !== null || joinCode.trim() === ''}
+                  onClick={() => void join()}
+                  data-testid="join-circle"
+                >
+                  Join with this code
+                </button>
+              ) : null}
+              {joinResult ? (
+                <p className="small" role="status">
+                  {joinResult}
+                </p>
+              ) : null}
+            </div>
+          </div>
+
+          {/* 3. Models */}
+          <div className="card" data-testid="models-card">
+            <div className="settings-head">
+              <h2>AI models</h2>
+              <p className="muted">
+                Members use the model marked “In use for members”. Models
+                offered to the circle can also run on other computers.
+              </p>
+            </div>
+
+            <h3>On this computer</h3>
+            {onThisComputer.length === 0 ? (
+              <p className="muted">No AI models are on this computer yet.</p>
+            ) : (
+              <ul className="model-list" data-testid="models-on-device">
+                {onThisComputer.map((model) => (
                   <li className="model-row" key={model.id}>
                     <span className="model-name">
                       <strong>{model.name}</strong>
                       <span className="muted small">
                         {bytes(model.size_bytes)}
+                        {model.source ? ` · ${model.source}` : ''}
                       </span>
                     </span>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={downloading}
-                      onClick={() => void download(model.id)}
-                    >
-                      Download
-                    </button>
+                    <span className="btn-row">
+                      {model.provided ? <Pill tone="ready">Offered to the circle</Pill> : null}
+                      {model.in_use_for_members ? (
+                        <Pill tone="ready">In use for members</Pill>
+                      ) : isAdmin ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busy !== null}
+                          onClick={() => void chooseForMembers(model.id)}
+                        >
+                          Use for members
+                        </button>
+                      ) : null}
+                      {isAdmin ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busy !== null}
+                          onClick={() => toggleProvide(model)}
+                        >
+                          {model.provided ? 'Stop offering' : 'Offer to the circle'}
+                        </button>
+                      ) : null}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <h3>Found elsewhere</h3>
+            {elsewhere.length === 0 ? (
+              <p className="muted">
+                Every AI model that fits is already on this computer.
+              </p>
+            ) : (
+              <ul className="model-list" data-testid="models-to-download">
+                {elsewhere.map((model) => (
+                  <li className="model-row" key={model.id}>
+                    <span className="model-name">
+                      <strong>{model.name}</strong>
+                      <span className="muted small">
+                        {bytes(model.size_bytes)}
+                        {model.source ? ` · ${model.source}` : ''}
+                      </span>
+                    </span>
+                    {isAdmin ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={downloading}
+                        onClick={() => download(model.id)}
+                      >
+                        Download
+                      </button>
+                    ) : null}
                   </li>
                 ))}
               </ul>
@@ -229,8 +720,7 @@ export function Machines() {
             {downloading ? (
               <div className="download-status">
                 <p>
-                  Downloading {progress?.model ?? downStarting ?? 'the AI model'}
-                  …
+                  Downloading {progress?.model ?? downStarting ?? 'the AI model'} …
                 </p>
                 <div
                   className="download-bar"
@@ -242,21 +732,415 @@ export function Machines() {
               </div>
             ) : null}
             {progress?.state === 'done' ? (
-              <p className="small muted">
-                Download finished: {progress.model}.
-              </p>
+              <p className="small muted">Download finished: {progress.model}.</p>
             ) : null}
             {progress?.state === 'failed' ? (
               <p className="error-text">
                 {progress.message ?? 'The download did not finish.'}
               </p>
             ) : null}
+
+            <h3>Model folders</h3>
+            <p className="muted small">
+              Use AI model files that are already in a folder on this computer.
+            </p>
+            {ok.model_dirs.length > 0 ? (
+              <ul className="model-list" data-testid="model-folders">
+                {ok.model_dirs.map((dir) => (
+                  <li className="model-row" key={dir}>
+                    <span className="model-name">
+                      <strong>{dir}</strong>
+                    </span>
+                    {isAdmin ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={busy !== null}
+                        onClick={() =>
+                          void act('remove folder', async () => {
+                            await api.modelFolder('remove', dir)
+                            return 'Folder removed.'
+                          })
+                        }
+                      >
+                        Remove
+                      </button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted">No folders added yet.</p>
+            )}
+            {isAdmin ? (
+              <div className="btn-row">
+                <input
+                  aria-label="Model folder path"
+                  placeholder="Folder path, for example D:\models"
+                  value={folderPath}
+                  onChange={(event) => setFolderPath(event.target.value)}
+                  data-testid="folder-path"
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={busy !== null}
+                  onClick={addFolder}
+                  data-testid="add-folder"
+                >
+                  Add folder
+                </button>
+              </div>
+            ) : null}
           </div>
 
-          <p className="muted" data-testid="circle-count">
-            Other computers in your circle: {data.machines.peers?.count ?? 0}
-          </p>
+          {/* 4. Big models across computers */}
+          <div className="card" data-testid="big-models">
+            <div className="settings-head">
+              <h2>Big models across computers</h2>
+              <p className="muted">
+                Split one large AI model across several computers so it can run
+                even when it does not fit on one.
+              </p>
+            </div>
+            {!settings.cluster_enabled ? (
+              <>
+                <p className="muted">
+                  Splitting big models is turned off on this computer.
+                </p>
+                {isAdmin ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={busy !== null}
+                    onClick={() =>
+                      setConfirm({
+                        title: 'Turn on big models across computers?',
+                        body: 'This lets this computer share parts of a large AI model with the computers in your circle. A restart is needed afterwards.',
+                        label: 'Turn it on',
+                        run: async () => {
+                          await saveSettings(
+                            { cluster_enabled: true, cluster_auto_split: true },
+                            'turn on big models',
+                          )
+                        },
+                      })
+                    }
+                    data-testid="enable-cluster"
+                  >
+                    Turn on big models
+                  </button>
+                ) : null}
+              </>
+            ) : (
+              <>
+                {cluster ? (
+                  <>
+                    <p className="muted small">
+                      {cluster.cluster_auto_split
+                        ? 'This computer chooses the split automatically.'
+                        : 'This computer uses a fixed split.'}
+                    </p>
+                    <h3>Parts ready</h3>
+                    {cluster.quorum.length === 0 ? (
+                      <p className="muted">No model is split right now.</p>
+                    ) : (
+                      <ul className="model-list" data-testid="quorum-list">
+                        {cluster.quorum.map((row) => (
+                          <QuorumRow key={row.model} quorum={row} />
+                        ))}
+                      </ul>
+                    )}
+                    {isAdmin ? (
+                      <div className="btn-row">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busy !== null}
+                          onClick={() =>
+                            void act('rebalance', async () => {
+                              await api.rebalanceCluster()
+                              return 'Parts repacked onto the best computers.'
+                            })
+                          }
+                          data-testid="rebalance"
+                        >
+                          Rebalance
+                        </button>
+                      </div>
+                    ) : null}
+
+                    <label className="field">
+                      <span>Memory helpers may lend (GB, blank for automatic)</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={
+                          helperDraft ?? bytesToGb(settings.cluster_helper_budget_bytes)
+                        }
+                        disabled={!isAdmin}
+                        onChange={(event) => setHelperDraft(event.target.value)}
+                        data-testid="helper-budget"
+                      />
+                    </label>
+                    {isAdmin ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={busy !== null}
+                        onClick={() => {
+                          const bytesValue = gbToBytes(helperDraft ?? '')
+                          if (bytesValue === undefined) {
+                            setMessage('Type a whole number of GB, or leave it blank.')
+                            return
+                          }
+                          void saveSettings(
+                            { cluster_helper_budget_bytes: bytesValue },
+                            'save helper memory',
+                          )
+                        }}
+                      >
+                        Save helper memory
+                      </button>
+                    ) : null}
+
+                    <h3>Plan a split</h3>
+                    <label className="field">
+                      <span>Model</span>
+                      <select
+                        value={planModel || modelChoices[0]?.id || ''}
+                        disabled={!isAdmin}
+                        onChange={(event) => setPlanModel(event.target.value)}
+                        data-testid="plan-model"
+                      >
+                        {modelChoices.map((model) => (
+                          <option key={model.id} value={model.id}>
+                            {model.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <ul className="model-list" data-testid="plan-computers">
+                      {participantIds.map((peerId) => {
+                        const value = planPeers[peerId] ?? defaultPeerValue(peerId)
+                        const isLocal = peerId === localNode?.peer_id
+                        return (
+                          <li className="model-row" key={peerId}>
+                            <label className="switch-row">
+                              <input
+                                type="checkbox"
+                                checked={value.checked}
+                                disabled={!isAdmin}
+                                onChange={(event) =>
+                                  setPlanPeers({
+                                    ...planPeers,
+                                    [peerId]: { ...value, checked: event.target.checked },
+                                  })
+                                }
+                              />
+                              <span>
+                                <strong>
+                                  {isLocal
+                                    ? `${localNode?.device_name ?? 'This computer'} (this computer)`
+                                    : peerId.slice(0, 12) + '…'}
+                                </strong>
+                              </span>
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              aria-label={`Memory in GB for ${peerId}`}
+                              value={value.gb}
+                              disabled={!isAdmin}
+                              onChange={(event) =>
+                                setPlanPeers({
+                                  ...planPeers,
+                                  [peerId]: { ...value, gb: event.target.value },
+                                })
+                              }
+                              className="input-inline"
+                            />
+                          </li>
+                        )
+                      })}
+                    </ul>
+                    {isAdmin ? (
+                      <div className="btn-row">
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          disabled={busy !== null}
+                          onClick={startPlan}
+                          data-testid="plan-split"
+                        >
+                          Plan this split
+                        </button>
+                      </div>
+                    ) : null}
+                    {plan ? (
+                      <div className="invite-box" data-testid="plan-result">
+                        <p className="small">
+                          This plan needs {bytes(plan.required_memory_bytes)} of memory
+                          in total.
+                        </p>
+                        <label className="field">
+                          <span>Text to run across the computers</span>
+                          <textarea
+                            rows={2}
+                            value={runInput}
+                            disabled={!isAdmin}
+                            onChange={(event) => setRunInput(event.target.value)}
+                            data-testid="run-input"
+                          />
+                        </label>
+                        {isAdmin ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={busy !== null || runInput.trim() === ''}
+                            onClick={runPlan}
+                            data-testid="run-plan"
+                          >
+                            Run this plan
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="muted">The split status is not available right now.</p>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* 5. AI engine */}
+          <div className="card" data-testid="ai-engine">
+            <div className="settings-head">
+              <h2>AI engine</h2>
+              <p className="muted">
+                The program that runs AI models on this computer.
+              </p>
+            </div>
+            <p className="small">
+              Engine:{' '}
+              <Pill tone={stateTone(ok.runtime.runtime?.status)}>
+                {ok.runtime.runtime?.status ?? 'unknown'}
+              </Pill>
+            </p>
+            {ok.probe?.discovered_models ? (
+              <p className="muted small">
+                {ok.probe.discovered_models.length === 1
+                  ? '1 model file found on this computer.'
+                  : `${ok.probe.discovered_models.length} model files found on this computer.`}
+              </p>
+            ) : null}
+            {isAdmin ? (
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    void act('check hardware', async () => {
+                      const probe = await api.refreshProbe()
+                      const found = Array.isArray(probe.discovered_models)
+                        ? probe.discovered_models.length
+                        : 0
+                      return `Hardware checked. ${found} model file${found === 1 ? '' : 's'} found on disk.`
+                    })
+                  }
+                  data-testid="check-hardware"
+                >
+                  Check hardware again
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    setConfirm({
+                      title: 'Use the AI engine already on this computer?',
+                      body: 'TownCompute will use the engine it found here instead of installing the pinned one.',
+                      label: 'Use this engine',
+                      run: async () => {
+                        await act('use detected engine', async () => {
+                          const result = await api.setupRuntime('pin_detected')
+                          return (
+                            (typeof result.detail === 'string' ? result.detail : null) ??
+                            'The AI engine on this computer is now in use.'
+                          )
+                        })
+                      },
+                    })
+                  }
+                >
+                  Use the detected engine
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    setConfirm({
+                      title: 'Install the pinned AI engine?',
+                      body: 'This installs the exact AI engine version TownCompute expects. A restart may be needed afterwards.',
+                      label: 'Install the pinned engine',
+                      run: async () => {
+                        await act('install pinned engine', async () => {
+                          const result = await api.setupRuntime('download_pinned')
+                          return (
+                            restartNotice(result.restart_required) ??
+                            (typeof result.detail === 'string'
+                              ? result.detail
+                              : 'The pinned AI engine is installed.')
+                          )
+                        })
+                      },
+                    })
+                  }
+                  data-testid="install-engine"
+                >
+                  Install the pinned engine
+                </button>
+              </div>
+            ) : (
+              <p className="muted small">Only an admin can change the AI engine.</p>
+            )}
+          </div>
         </>
+      ) : null}
+
+      {confirm ? (
+        <Modal
+          title={confirm.title}
+          onClose={() => setConfirm(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setConfirm(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="confirm-action"
+                onClick={() => {
+                  const run = confirm.run
+                  setConfirm(null)
+                  void run()
+                }}
+              >
+                {confirm.label}
+              </button>
+            </>
+          }
+        >
+          <p>{confirm.body}</p>
+        </Modal>
       ) : null}
     </section>
   )

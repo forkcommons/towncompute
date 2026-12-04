@@ -38,7 +38,7 @@ const NAV: { to: string; label: string; adminOnly?: boolean }[] = [
   { to: '/guests', label: 'Guest invites' },
   { to: '/allowance', label: 'Monthly allowance' },
   { to: '/providers', label: 'Backup AI providers' },
-  { to: '/machines', label: 'Your machines', adminOnly: true },
+  { to: '/machines', label: 'Your machines' },
   { to: '/status', label: 'System status' },
   { to: '/reports', label: 'Problem reports' },
 ]
@@ -145,8 +145,7 @@ function Layout() {
 }
 
 function MachinesOnly() {
-  const { me } = useAuth()
-  if (me?.staff_role !== 'admin') return <Navigate to="/activity" replace />
+  // Plain staff may look; the page hides every change.
   return <Machines />
 }
 

@@ -13,6 +13,7 @@ pub mod guests;
 pub mod health;
 pub mod local_only;
 pub mod lucid_admin;
+pub mod lucid_control;
 pub mod members;
 pub mod metrics;
 pub mod notice;
@@ -175,6 +176,46 @@ pub fn build_app(state: AppState) -> Router {
             "/admin/models/download-progress",
             get(lucid_admin::download_progress),
         )
+        // Full LUCID control from "Your machines". Reads are for any staff
+        // member; every change is admin only (checked in each handler).
+        .route("/admin/lucid/overview", get(lucid_control::overview))
+        .route("/admin/lucid/status", get(lucid_control::status))
+        .route("/admin/lucid/telemetry", get(lucid_control::telemetry))
+        .route("/admin/lucid/probe", get(lucid_control::probe))
+        .route("/admin/lucid/runtime", get(lucid_control::runtime))
+        .route("/admin/lucid/cluster", get(lucid_control::cluster))
+        .route("/admin/lucid/models", get(lucid_control::models_list))
+        .route("/admin/lucid/peers", get(lucid_control::peers))
+        .route(
+            "/admin/lucid/peers/{peer_id}/nickname",
+            axum::routing::put(lucid_control::put_nickname).delete(lucid_control::delete_nickname),
+        )
+        .route("/admin/lucid/settings", post(lucid_control::put_settings))
+        .route("/admin/lucid/provide", post(lucid_control::provide))
+        .route("/admin/lucid/folders", post(lucid_control::folders))
+        .route("/admin/lucid/invitations", post(lucid_control::invitations))
+        .route("/admin/lucid/enroll", post(lucid_control::enroll))
+        .route(
+            "/admin/lucid/probe/refresh",
+            post(lucid_control::probe_refresh),
+        )
+        .route(
+            "/admin/lucid/runtime/setup",
+            post(lucid_control::runtime_setup),
+        )
+        .route(
+            "/admin/lucid/cluster/rebalance",
+            post(lucid_control::cluster_rebalance),
+        )
+        .route(
+            "/admin/lucid/cluster/plan",
+            post(lucid_control::cluster_plan),
+        )
+        .route(
+            "/admin/lucid/cluster/execute",
+            post(lucid_control::cluster_execute),
+        )
+        .route("/admin/lucid/actions", get(lucid_control::actions))
         .route(
             "/admin/setup",
             get(wizard::get_setup).put(wizard::put_setup),

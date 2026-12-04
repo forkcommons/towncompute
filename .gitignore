@@ -3,3 +3,4 @@ target/
 
 dashboard/test-results/
 dashboard/e2e/.auth/
+dashboard/e2e/.lucid-token

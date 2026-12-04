@@ -65,7 +65,7 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Automatic HTTPS certificates (ACME) | Not built; use your own certificate or the test certificate |
 | Records screens: retention setting UI, export, delete on request | Works: Settings > Records, People actions, read-only records log |
 | Staff two-factor sign-in, lockout and audit log | Not built |
-| Joining other machines to the circle from the dashboard | Not built; screens show the circle, joining is a later step |
+| Joining other machines to the circle from the dashboard | Works: Your machines shows found computers, invitations, joining, nicknames, sharing rules, model folders, big-model plans and engine setup |
 | Updates from the dashboard | Not built |
 | Support bundle | Not built |
 | Library-card sign-in | Not built |
