@@ -359,6 +359,141 @@ function Invoke-LucidImport([string]$Name) {
     }
 }
 
+# A download that moves slower than 100 KB/s for this many seconds is stopped.
+# TOWNCOMPUTE_DOWNLOAD_STALL_SECONDS overrides it (used by the tests).
+function Get-DownloadStallSeconds {
+    $raw = [string]$env:TOWNCOMPUTE_DOWNLOAD_STALL_SECONDS
+    $seconds = 120
+    $parsed = 0
+    if ($raw -and [int]::TryParse($raw, [ref]$parsed) -and $parsed -gt 0) { $seconds = $parsed }
+    return $seconds
+}
+
+# An overall ceiling so no download can hang forever, even while bytes trickle
+# in just above the stall floor. TOWNCOMPUTE_DOWNLOAD_TIMEOUT_SECONDS overrides.
+function Get-DownloadTimeoutSeconds {
+    $raw = [string]$env:TOWNCOMPUTE_DOWNLOAD_TIMEOUT_SECONDS
+    $seconds = 14400
+    $parsed = 0
+    if ($raw -and [int]::TryParse($raw, [ref]$parsed) -and $parsed -gt 0) { $seconds = $parsed }
+    return $seconds
+}
+
+function Get-DownloadStallMessage([int]$StallSeconds) {
+    $when = "$StallSeconds seconds"
+    if ($StallSeconds -ge 60 -and ($StallSeconds % 60) -eq 0) {
+        $minutes = [int]($StallSeconds / 60)
+        $when = if ($minutes -eq 1) { '1 minute' } else { "$minutes minutes" }
+    }
+    return ("The download stopped moving for {0}. Check this computer's internet connection and run the command again." -f $when)
+}
+
+# Plain progress, one line per 10%: no terminal cursor games and no CPU cost.
+function Write-DownloadProgress([int64]$Have, [int64]$Total, [ref]$LastStep) {
+    if ($Total -le 0) { return }
+    $percent = [Math]::Floor(($Have * 100.0) / $Total)
+    $step = [int]([Math]::Floor($percent / 10))
+    if ($step -gt $LastStep.Value) {
+        $LastStep.Value = $step
+        Write-Output ("  {0}% ({1:N0} MB of {2:N0} MB)" -f ($step * 10), ($Have / 1MB), ($Total / 1MB))
+    }
+}
+
+function Quote-ProcessArg([string]$Value) {
+    if ($Value -match '[\s"]') {
+        return '"' + ($Value -replace '"', '\"') + '"'
+    }
+    return $Value
+}
+
+# curl.exe ships with Windows 10/11. --speed-time stops a transfer that stalls
+# instead of waiting on it forever. The file is still checked afterwards.
+function Get-ModelFileWithCurl([string]$Url, [string]$Part, [int64]$Size) {
+    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+    $stall = Get-DownloadStallSeconds
+    # -sS: no progress meter of curl's own (ours is a plain line every 10%);
+    # still print real errors to stderr.
+    # --retry-max-time is one second under the stall window: a stalled transfer
+    # is reported after that single window instead of being retried into more
+    # minutes of waiting, while quick connection errors still get their retries.
+    $retryMax = [Math]::Max(1, $stall - 1)
+    $arguments = @('-sS', '-fL', '--retry', '3', '--retry-delay', '2', '--connect-timeout', '30',
+        '--speed-limit', '102400', '--speed-time', [string]$stall,
+        '--retry-max-time', [string]$retryMax, '-o', $Part, $Url)
+    $argLine = (@($arguments | ForEach-Object { Quote-ProcessArg ([string]$_) })) -join ' '
+    $started = Get-Date
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    $info.FileName = $curl
+    $info.Arguments = $argLine
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardError = $true
+    $process = [System.Diagnostics.Process]::Start($info)
+    $errTask = $process.StandardError.ReadToEndAsync()
+    $lastStep = 0
+    $limit = Get-DownloadTimeoutSeconds
+    while (-not $process.HasExited) {
+        Start-Sleep -Milliseconds 1000
+        if (Test-Path -LiteralPath $Part) {
+            Write-DownloadProgress ([int64](Get-Item -LiteralPath $Part).Length) $Size ([ref]$lastStep)
+        }
+        if (((Get-Date) - $started).TotalSeconds -gt $limit) {
+            Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+            throw ('The download took too long and was stopped. Check this computer''s internet connection and run the command again.')
+        }
+    }
+    $process.WaitForExit()
+    $exitCode = $process.ExitCode
+    $errorText = $errTask.Result.Trim()
+    if ($exitCode -ne 0) {
+        if ($errorText -match 'too slow') { throw (Get-DownloadStallMessage $stall) }
+        throw ("The download failed. Check this computer's internet connection and run the command again. ({0})" -f $errorText)
+    }
+}
+
+# Fallback for a Windows without curl.exe: stream with the framework HTTP
+# client and time out any single read that takes longer than the stall window.
+function Get-ModelFileWithDotNet([string]$Url, [string]$Part, [int64]$Size) {
+    Add-Type -AssemblyName System.Net.Http
+    $stall = Get-DownloadStallSeconds
+    $limit = Get-DownloadTimeoutSeconds
+    $started = Get-Date
+    $client = New-Object System.Net.Http.HttpClient
+    $client.Timeout = [TimeSpan]::FromSeconds($limit)
+    $file = $null
+    $stream = $null
+    try {
+        $response = $client.GetAsync($Url, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+        $response.EnsureSuccessStatusCode() | Out-Null
+        $stream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+        $file = [System.IO.File]::Create($Part)
+        $buffer = New-Object byte[] 131072
+        $have = [int64]0
+        $lastStep = 0
+        while ($true) {
+            $readTask = $stream.ReadAsync($buffer, 0, $buffer.Length)
+            $completed = $false
+            try { $completed = $readTask.Wait([TimeSpan]::FromSeconds($stall)) }
+            catch [System.AggregateException] { throw $_.Exception.GetBaseException() }
+            if (-not $completed) { throw (Get-DownloadStallMessage $stall) }
+            $count = $readTask.Result
+            if ($count -le 0) { break }
+            $file.Write($buffer, 0, $count)
+            $have += $count
+            Write-DownloadProgress $have $Size ([ref]$lastStep)
+            if (((Get-Date) - $started).TotalSeconds -gt $limit) {
+                throw ('The download took too long and was stopped. Check this computer''s internet connection and run the command again.')
+            }
+        }
+        $file.Flush()
+    }
+    finally {
+        if ($file) { $file.Dispose() }
+        if ($stream) { $stream.Dispose() }
+        $client.Dispose()
+    }
+}
+
 # Download one locked model, verify it, save it, import it and offer it. A
 # failed download leaves no half file behind.
 function Invoke-GetModel([string]$Name) {
@@ -401,9 +536,20 @@ function Invoke-GetModel([string]$Name) {
     else {
         try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            $ProgressPreference = 'SilentlyContinue'
             $label = if ($entry.label) { [string]$entry.label } else { $modelName }
             Write-Output ("Downloading {0} ({1:N0} MB)..." -f $label, ($size / 1MB))
-            Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
+            $noCurl = ([string]$env:TOWNCOMPUTE_DOWNLOAD_NO_CURL).Trim().ToLower()
+            $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+            if ($noCurl -and $noCurl -notin @('0', 'false', 'no', 'off')) {
+                Get-ModelFileWithDotNet $url $part $size
+            }
+            elseif (Test-Path -LiteralPath $curl) {
+                Get-ModelFileWithCurl $url $part $size
+            }
+            else {
+                Get-ModelFileWithDotNet $url $part $size
+            }
             $got = (Get-Item -LiteralPath $part).Length
             if ($got -ne $size) {
                 throw ("The downloaded model is {0} bytes, but the list says {1} bytes. It was discarded; try the download again." -f $got, $size)

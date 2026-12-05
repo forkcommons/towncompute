@@ -128,8 +128,10 @@ the circle:
 
 To choose another model from the list, add its name, for example
 `hubctl.ps1 get-model granite4.2-3b` or
-`sudo towncompute-get-model granite4.2-3b`. If a download fails, nothing
-half-finished is kept; run the same command again.
+`sudo towncompute-get-model granite4.2-3b`. If the connection stops moving for
+two minutes, the download stops with a plain message instead of waiting
+forever. If a download fails, nothing half-finished is kept; run the same
+command again.
 
 To see the models on the computer and whether each is offered:
 

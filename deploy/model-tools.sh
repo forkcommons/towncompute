@@ -34,7 +34,8 @@ tc_init() {
     TC_LOCK=${TOWNCOMPUTE_MODELS_LOCK:-$TC_BIN_DIR/models.lock}
     TC_BODY_FILE=$(mktemp)
     TC_PART=''
-    trap 'rm -f "$TC_BODY_FILE" ${TC_PART:+"$TC_PART"}' EXIT INT TERM
+    TC_CURL_ERR=''
+    trap 'rm -f "$TC_BODY_FILE" ${TC_PART:+"$TC_PART"} ${TC_CURL_ERR:+"$TC_CURL_ERR"}' EXIT INT TERM
 }
 
 tc_sha256_file() {
@@ -225,10 +226,25 @@ tc_download_model() {
 
     TC_PART=$part
     tc_msg "Downloading $name ($(tc_human_size "$size"))..."
-    if ! curl -fsSL --retry 3 --retry-delay 2 -o "$part" "$url"; then
+    curl_err=$part.curl-error
+    TC_CURL_ERR=$curl_err
+    # --retry-max-time stays under the 2-minute stall window so a stalled
+    # transfer is reported after that window instead of being retried into
+    # more minutes of waiting.
+    curl -fsSL --retry 3 --retry-delay 2 --retry-max-time 119 --connect-timeout 30 \
+        --speed-limit 102400 --speed-time 120 -o "$part" "$url" 2>"$curl_err"
+    curl_rc=$?
+    TC_CURL_ERR=''
+    if [ "$curl_rc" -ne 0 ]; then
         rm -f "$part"
+        if grep -qi 'too slow' "$curl_err" 2>/dev/null; then
+            rm -f "$curl_err"
+            tc_die "The download stopped moving for 2 minutes. Check this computer's internet connection and run the command again."
+        fi
+        rm -f "$curl_err"
         tc_die "The model could not be downloaded. Check this computer's internet connection and try again."
     fi
+    rm -f "$curl_err"
     got=$(wc -c <"$part" | tr -d ' ')
     if [ "$got" != "$size" ]; then
         rm -f "$part"
