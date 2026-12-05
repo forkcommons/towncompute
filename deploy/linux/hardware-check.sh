@@ -28,8 +28,29 @@ done
 [ -n "$DATA_DIR" ] || { echo "hardware-check: --data-dir is required" >&2; exit 2; }
 mkdir -p "$DATA_DIR"
 
+# A JSON string body: backslash and quote are escaped, a newline becomes the
+# two characters \n, and every other control character (CR, tab, 0x00-0x1F)
+# becomes a space. POSIX awk only, so stock Ubuntu and macOS (BSD awk) agree.
 json_escape() {
-    printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/ /g' | tr -d '\r'
+    printf '%s' "$1" | awk '
+        BEGIN { ORS = "" }
+        {
+            if (NR > 1) printf "%s", "\\n"
+            line = $0
+            for (i = 1; i <= length(line); i++) {
+                c = substr(line, i, 1)
+                if (c == "\\") printf "%s", "\\\\"
+                else if (c == "\"") printf "%s", "\\\""
+                else if (c ~ /[[:cntrl:]]/) printf "%s", " "
+                else printf "%s", c
+            }
+        }'
+}
+
+# A plain JSON number even when detection failed and the value is empty.
+json_number() {
+    n=$(printf '%s' "${1:-0}" | tr -cd '0-9')
+    printf '%s' "${n:-0}"
 }
 
 # --- Facts ------------------------------------------------------------------
@@ -38,7 +59,9 @@ if [ -r /proc/meminfo ]; then
     TOTAL_MEMORY=$(awk '/^MemTotal:/ { print $2 * 1024; exit }' /proc/meminfo)
 fi
 FREE_DISK=$(df -Pk "$DATA_DIR" 2>/dev/null | awk 'NR == 2 { print $4 * 1024 }')
-FREE_DISK=${FREE_DISK:-0}
+# Keep both numbers plain integers: a failed detection must still be valid JSON.
+TOTAL_MEMORY=$(json_number "$TOTAL_MEMORY")
+FREE_DISK=$(json_number "$FREE_DISK")
 
 OS_NAME="Linux"
 if [ -r /etc/os-release ]; then
@@ -101,7 +124,7 @@ while IFS='	' read -r name label size; do
         [ -n "$FITS_TEXT" ] && FITS_TEXT="$FITS_TEXT, "
         FITS_TEXT="$FITS_TEXT$label ($gb GB)"
         [ -n "$FITS_JSON" ] && FITS_JSON="$FITS_JSON, "
-        FITS_JSON="$FITS_JSON{\"name\":\"$(json_escape "$name")\",\"label\":\"$(json_escape "$label")\",\"size_bytes\":$size}"
+        FITS_JSON="$FITS_JSON{\"name\":\"$(json_escape "$name")\",\"label\":\"$(json_escape "$label")\",\"size_bytes\":$(json_number "$size")}"
     fi
 done <"$MODELS_FILE"
 if [ -n "$FITS_TEXT" ]; then
@@ -137,7 +160,7 @@ MODELS_JSON=
 while IFS='	' read -r name label size; do
     [ -n "${size:-}" ] || continue
     [ -n "$MODELS_JSON" ] && MODELS_JSON="$MODELS_JSON, "
-    MODELS_JSON="$MODELS_JSON{\"name\":\"$(json_escape "$name")\",\"label\":\"$(json_escape "$label")\",\"size_bytes\":$size}"
+    MODELS_JSON="$MODELS_JSON{\"name\":\"$(json_escape "$name")\",\"label\":\"$(json_escape "$label")\",\"size_bytes\":$(json_number "$size")}"
 done <"$MODELS_FILE"
 
 GENERATED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -147,8 +170,8 @@ cat >"$JSON_PATH" <<EOF
   "generated_at": "$GENERATED_AT",
   "os": "$(json_escape "$OS_NAME")",
   "data_dir": "$(json_escape "$DATA_DIR")",
-  "total_memory_bytes": ${TOTAL_MEMORY:-0},
-  "free_disk_bytes": ${FREE_DISK:-0},
+  "total_memory_bytes": $(json_number "$TOTAL_MEMORY"),
+  "free_disk_bytes": $(json_number "$FREE_DISK"),
   "graphics_devices": [$DEVICES_JSON],
   "graphics_text": "$(json_escape "$GRAPHICS_TEXT")",
   "advice": [$ADVICE_JSON],
