@@ -851,15 +851,29 @@ async fn providers_part(state: &AppState) -> HealthPart {
 
 /// Read the `notAfter` time from the first PEM certificate in `pem`.
 ///
+/// The certificate authority returns a chain (leaf plus intermediate), each
+/// certificate wrapped in its own PEM markers. Only the first block is read:
+/// gluing the blocks together puts the leaf's base64 padding in the middle of
+/// one string, which the base64 decoder rejects.
+///
 /// The dashboard needs only one date, so this reads the short path through
 /// the DER structure instead of pulling in a full X.509 library.
 pub fn cert_expiry(pem: &str) -> Result<DateTime<Utc>, String> {
     use base64::Engine;
-    let encoded: String = pem
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with("-----"))
-        .collect();
+    let mut encoded = String::new();
+    let mut in_block = false;
+    for line in pem.lines().map(str::trim) {
+        if line.starts_with("-----") {
+            if in_block {
+                break; // the end of the first certificate
+            }
+            in_block = true;
+            continue;
+        }
+        if in_block && !line.is_empty() {
+            encoded.push_str(line);
+        }
+    }
     if encoded.is_empty() {
         return Err("no certificate found in the file".into());
     }
@@ -1589,6 +1603,59 @@ mod tests {
         let key = rcgen::KeyPair::generate().expect("key");
         let cert = params.self_signed(&key).expect("certificate");
         let expires = cert_expiry(&cert.pem()).expect("expiry");
+        assert_eq!(
+            expires.format("%Y-%m-%d").to_string(),
+            "2031-01-02",
+            "got {expires}"
+        );
+    }
+
+    /// The certificate authority returns the leaf plus the intermediate, each
+    /// wrapped at 64 columns, the way Pebble and Let's Encrypt do. The first
+    /// certificate is the one whose date the dashboard shows.
+    #[test]
+    fn certificate_expiry_is_read_from_a_full_chain() {
+        let mut leaf_params =
+            rcgen::CertificateParams::new(vec!["hub.example.com".to_string()]).expect("params");
+        leaf_params.not_after = rcgen::date_time_ymd(2031, 1, 2);
+        let leaf_key = rcgen::KeyPair::generate().expect("leaf key");
+        let body = |cert: &rcgen::Certificate| -> String {
+            cert.pem()
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty() && !line.starts_with("-----"))
+                .collect()
+        };
+        // An ECDSA signature varies by a byte or two, so the leaf's body length
+        // varies too. Sign until the base64 ends in padding: joining every PEM
+        // line into one string (the old reading) moves that padding into the
+        // middle once the intermediate is appended, which is the bug this test
+        // covers.
+        let mut leaf = None;
+        for _ in 0..64 {
+            let cert = leaf_params
+                .clone()
+                .self_signed(&leaf_key)
+                .expect("leaf certificate");
+            if body(&cert).ends_with('=') {
+                leaf = Some(cert);
+                break;
+            }
+        }
+        let leaf = leaf.expect("a leaf certificate whose base64 ends in padding");
+
+        let mut issuer_params =
+            rcgen::CertificateParams::new(vec!["Test Intermediate CA".to_string()])
+                .expect("params");
+        issuer_params.not_after = rcgen::date_time_ymd(2035, 6, 7);
+        let issuer_key = rcgen::KeyPair::generate().expect("issuer key");
+        let issuer = issuer_params
+            .self_signed(&issuer_key)
+            .expect("issuer certificate");
+
+        let chain = format!("{}\n{}", leaf.pem(), issuer.pem());
+        assert!(body(&leaf).ends_with('='), "leaf body: {}", body(&leaf));
+        let expires = cert_expiry(&chain).expect("expiry from the chain");
         assert_eq!(
             expires.format("%Y-%m-%d").to_string(),
             "2031-01-02",
