@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{overflow, AppState};
+use crate::{overflow, strata, AppState};
 
 /// Fields each provider kind accepts. Anything else is stripped before the
 /// request is forwarded.
@@ -93,6 +93,8 @@ pub struct Provider {
     pub api_key: Option<String>,
     pub provider_id: Option<Uuid>,
     pub monthly_budget_cents: Option<i64>,
+    /// The Strata settings, when this provider is Strata.
+    pub strata: Option<strata::Settings>,
 }
 
 impl Provider {
@@ -132,7 +134,39 @@ pub enum RouteFailure {
 }
 
 /// Build the provider list in fallback order.
-pub async fn build_providers(state: &AppState, local_only: bool) -> Vec<Provider> {
+///
+/// A chat for a model Strata reported goes to Strata first, then to the
+/// organization's LUCID model. Local-only mode keeps Strata only when its
+/// address is loopback.
+pub async fn build_providers(
+    state: &AppState,
+    local_only: bool,
+    request_model: Option<&str>,
+) -> Vec<Provider> {
+    let strata_settings = strata::load(&state.pool).await;
+    let use_strata = request_model
+        .map(|model| {
+            strata_settings.enabled
+                && strata_settings.models.iter().any(|known| known == model)
+                && (!local_only || strata_settings.is_loopback())
+        })
+        .unwrap_or(false);
+
+    let mut providers = Vec::new();
+    if use_strata {
+        providers.push(Provider {
+            kind: "strata".into(),
+            label: "Strata".into(),
+            base_url: strata_settings.base_url.clone(),
+            model: request_model.map(str::to_string),
+            api_version: None,
+            api_key: strata_settings.api_key(state),
+            provider_id: None,
+            monthly_budget_cents: None,
+            strata: Some(strata_settings.clone()),
+        });
+    }
+
     let lucid_base =
         sqlx::query_scalar::<_, String>("SELECT lucid_base_url FROM org_settings WHERE id")
             .fetch_optional(&state.pool)
@@ -142,16 +176,28 @@ pub async fn build_providers(state: &AppState, local_only: bool) -> Vec<Provider
             .filter(|url| !url.trim().is_empty())
             .unwrap_or_else(|| state.lucid_base_url.clone());
 
-    let mut providers = vec![Provider {
+    // When the request was for a big Strata model, LUCID answers with the
+    // organization's own model instead.
+    let lucid_model = if use_strata {
+        let member = crate::lucid_admin::member_model(&state.pool).await;
+        let member =
+            member.filter(|model| !strata_settings.models.iter().any(|known| known == model));
+        Some(member.unwrap_or_else(|| state.default_model.clone()))
+    } else {
+        None
+    };
+
+    providers.push(Provider {
         kind: "lucid".into(),
         label: "Local engine".into(),
         base_url: lucid_base,
-        model: None,
+        model: lucid_model,
         api_version: None,
         api_key: None,
         provider_id: None,
         monthly_budget_cents: None,
-    }];
+        strata: None,
+    });
 
     if local_only {
         return providers;
@@ -170,6 +216,7 @@ pub async fn build_providers(state: &AppState, local_only: bool) -> Vec<Provider
             api_key: overflow::decrypt_key(state, &row),
             provider_id: Some(row.id),
             monthly_budget_cents: row.monthly_budget_cents,
+            strata: None,
         });
     }
     providers
@@ -398,11 +445,6 @@ pub async fn chat(
     request: Value,
     local_only: bool,
 ) -> Result<Routed, RouteFailure> {
-    let providers = build_providers(state, local_only).await;
-    if providers.is_empty() {
-        return Err(RouteFailure::NoProvider);
-    }
-
     let mut request = request;
     // A request without a model uses the organization's member model, then the
     // environment default.
@@ -422,6 +464,10 @@ pub async fn chat(
         .get("model")
         .and_then(Value::as_str)
         .map(str::to_string);
+    let providers = build_providers(state, local_only, request_model.as_deref()).await;
+    if providers.is_empty() {
+        return Err(RouteFailure::NoProvider);
+    }
     let is_stream = request
         .get("stream")
         .and_then(Value::as_bool)
@@ -453,6 +499,63 @@ pub async fn chat(
                 .await;
                 last_error = Some(format!("{} reached its budget", provider.label));
                 continue;
+            }
+        }
+
+        if provider.kind == "strata" {
+            let Some(settings) = provider.strata.as_ref() else {
+                continue;
+            };
+            match strata::complete(state, settings, provider.model.as_deref(), &request).await {
+                Ok(completed) => {
+                    let model = completed
+                        .model
+                        .clone()
+                        .or(provider.model.clone())
+                        .or(request_model.clone())
+                        .unwrap_or_else(|| "unknown".into());
+                    return Ok(Routed {
+                        status: StatusCode::OK,
+                        content_type: Some(if is_stream {
+                            "text/event-stream; charset=utf-8".into()
+                        } else {
+                            "application/json".into()
+                        }),
+                        body: completed.body,
+                        served_by: "strata".into(),
+                        provider_id: None,
+                        provider_kind: "strata".into(),
+                        model,
+                        tokens_in: completed.tokens_in,
+                        tokens_out: completed.tokens_out,
+                        cost_cents: 0.0,
+                        routed_via: Some("local".into()),
+                        trust_label: None,
+                        receipt_verified: None,
+                        phase_receipt: None,
+                        request_id: completed
+                            .request_id
+                            .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                    });
+                }
+                Err(strata::EngineError::Upstream(message)) => {
+                    return Err(RouteFailure::UpstreamError {
+                        status: 502,
+                        body: message,
+                    });
+                }
+                Err(error) => {
+                    let detail = error.message().to_string();
+                    tracing::warn!(%detail, "Strata failed; trying next");
+                    let kind = if error.stalled() {
+                        "strata_stall"
+                    } else {
+                        "strata_down"
+                    };
+                    log_event(&state.pool, None, kind, &detail).await;
+                    last_error = Some(detail);
+                    continue;
+                }
             }
         }
 
@@ -604,6 +707,14 @@ pub struct StreamStart {
     pub trust_label: Option<String>,
     pub receipt_verified: Option<String>,
     pub phase_receipt: Option<String>,
+    /// The first chunk already read while checking that Strata answered.
+    pub first_chunk: Option<Vec<u8>>,
+    /// Remove thinking text and reasoning fields from this stream (Strata).
+    pub strip_thinking: bool,
+    /// No new token for this long means the stream stalled (Strata).
+    pub stall: Option<Duration>,
+    /// A plain line to show the member before the answer (waiting, fallback).
+    pub notice: Option<String>,
 }
 
 /// Start one streaming chat request through the provider chain. Used by the
@@ -614,14 +725,16 @@ pub async fn chat_stream(
     request: Value,
     local_only: bool,
 ) -> Result<StreamStart, RouteFailure> {
-    let providers = build_providers(state, local_only).await;
-    if providers.is_empty() {
-        return Err(RouteFailure::NoProvider);
-    }
     let request_model = request
         .get("model")
         .and_then(Value::as_str)
         .map(str::to_string);
+    let providers = build_providers(state, local_only, request_model.as_deref()).await;
+    if providers.is_empty() {
+        return Err(RouteFailure::NoProvider);
+    }
+    // A plain line the member sees when Strata stalled or was down.
+    let mut strata_notice: Option<String> = None;
 
     for provider in providers {
         if let (Some(cap), Some(id)) = (provider.monthly_budget_cents, provider.provider_id) {
@@ -634,6 +747,53 @@ pub async fn chat_stream(
                 )
                 .await;
                 continue;
+            }
+        }
+
+        if provider.kind == "strata" {
+            let Some(settings) = provider.strata.as_ref() else {
+                continue;
+            };
+            match strata::start_stream(state, settings, provider.model.as_deref(), &request).await {
+                Ok(started) => {
+                    return Ok(StreamStart {
+                        response: started.response,
+                        served_by: "strata".into(),
+                        provider_kind: "strata".into(),
+                        provider_id: None,
+                        model: provider
+                            .model
+                            .clone()
+                            .or(request_model.clone())
+                            .unwrap_or_else(|| "unknown".into()),
+                        routed_via: Some("local".into()),
+                        trust_label: None,
+                        receipt_verified: None,
+                        phase_receipt: None,
+                        first_chunk: started.first_chunk,
+                        strip_thinking: true,
+                        stall: Some(Duration::from_secs(settings.stall_seconds.max(1) as u64)),
+                        notice: started.waited.then(|| strata::WAITING_NOTICE.to_string()),
+                    });
+                }
+                Err(strata::EngineError::Upstream(message)) => {
+                    return Err(RouteFailure::UpstreamError {
+                        status: 502,
+                        body: message,
+                    });
+                }
+                Err(error) => {
+                    let detail = error.message().to_string();
+                    tracing::warn!(%detail, "Strata failed; trying next");
+                    let kind = if error.stalled() {
+                        "strata_stall"
+                    } else {
+                        "strata_down"
+                    };
+                    log_event(&state.pool, None, kind, &detail).await;
+                    strata_notice = Some(strata::FALLBACK_NOTICE.to_string());
+                    continue;
+                }
             }
         }
 
@@ -717,6 +877,10 @@ pub async fn chat_stream(
             trust_label: header_value(&headers, "x-lucid-trust-label"),
             receipt_verified: header_value(&headers, "x-lucid-receipt-verified"),
             phase_receipt: header_value(&headers, "x-phase-receipt"),
+            first_chunk: None,
+            strip_thinking: false,
+            stall: None,
+            notice: strata_notice.take(),
             response,
         });
     }
@@ -811,8 +975,9 @@ pub async fn models(state: &AppState) -> Value {
         api_key: None,
         provider_id: None,
         monthly_budget_cents: None,
+        strata: None,
     };
-    match state
+    let mut value = match state
         .http
         .get(models_url(&lucid))
         .timeout(Duration::from_secs(10))
@@ -824,7 +989,21 @@ pub async fn models(state: &AppState) -> Value {
             .await
             .unwrap_or_else(|_| default_models(state)),
         _ => default_models(state),
+    };
+    // Big models Strata reported, so a member's client can ask for one.
+    let settings = strata::load(&state.pool).await;
+    if settings.enabled && !settings.models.is_empty() {
+        if let Some(data) = value.get_mut("data").and_then(Value::as_array_mut) {
+            for model in &settings.models {
+                data.push(json!({
+                    "id": model,
+                    "object": "model",
+                    "owned_by": "strata",
+                }));
+            }
+        }
     }
+    value
 }
 
 fn default_models(state: &AppState) -> Value {

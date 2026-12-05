@@ -82,7 +82,8 @@ pub async fn run_for_day(pool: &PgPool, day: NaiveDate) -> Result<DailyMetricRow
                     COALESCE(sum(tokens_in), 0)::bigint, \
                     COALESCE(sum(tokens_out), 0)::bigint, \
                     COALESCE(sum(spend_cents), 0)::float8, \
-                    count(*) FILTER (WHERE served_by IS NOT NULL AND served_by <> 'lucid')::bigint \
+                    count(*) FILTER (WHERE served_by IS NOT NULL \
+                        AND served_by NOT IN ('lucid', 'strata'))::bigint \
              FROM usage_receipts WHERE created_at >= $1 AND created_at < $2",
         )
         .bind(start)

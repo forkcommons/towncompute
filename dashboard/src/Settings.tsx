@@ -5,6 +5,7 @@ import { api } from './api'
 import { ChatMarkdown } from './ChatMarkdown'
 import { bytes, when } from './format'
 import { deleteWarning, parseDays, retentionSummary } from './records'
+import { strataFormValid } from './strata'
 import { Modal, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
 import type {
@@ -14,6 +15,7 @@ import type {
   EmailSettings,
   RecordsPreview,
   RecordsSettings,
+  StrataSettings,
 } from './types'
 
 type Security = EmailSettings['security']
@@ -870,6 +872,260 @@ function BackupsBody({
   )
 }
 
+/** Strata: the second engine for very large models. TownCompute attaches to a
+ * Strata server staff start themselves; it never installs or starts one. */
+function StrataSection() {
+  const load = useCallback(() => api.strataSettings(), [])
+  const { data, error, loading, reload } = useApiData(load)
+
+  if (!data) {
+    return (
+      <section className="card stack" aria-labelledby="strata-heading">
+        <h2 id="strata-heading">AI engines</h2>
+        {error ? <p className="error-text">{error}</p> : null}
+        {loading ? <p className="muted">Loading…</p> : null}
+      </section>
+    )
+  }
+  return <StrataBody initial={data} reload={reload} />
+}
+
+function StrataBody({
+  initial,
+  reload,
+}: {
+  initial: StrataSettings
+  reload: () => void
+}) {
+  const [enabled, setEnabled] = useState(initial.enabled)
+  const [baseUrl, setBaseUrl] = useState(initial.base_url)
+  const [apiKey, setApiKey] = useState('')
+  const [clearKey, setClearKey] = useState(false)
+  const [budget, setBudget] = useState(String(initial.reasoning_budget_tokens))
+  const [stall, setStall] = useState(String(initial.stall_timeout_seconds))
+  const [queue, setQueue] = useState(String(initial.queue_limit))
+  const [status, setStatus] = useState(initial.status)
+  const [busy, setBusy] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+
+  const budgetNumber = Number.parseInt(budget, 10)
+  const stallNumber = Number.parseInt(stall, 10)
+  const queueNumber = Number.parseInt(queue, 10)
+  const valid = strataFormValid({
+    base_url: baseUrl,
+    reasoning_budget_tokens: budgetNumber,
+    stall_timeout_seconds: stallNumber,
+    queue_limit: queueNumber,
+  })
+
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    if (busy || !valid) return
+    setBusy(true)
+    setFormError(null)
+    setNote(null)
+    try {
+      const saved = await api.saveStrataSettings({
+        enabled,
+        base_url: baseUrl.trim(),
+        api_key: apiKey || undefined,
+        clear_key: clearKey,
+        reasoning_budget_tokens: budgetNumber,
+        stall_timeout_seconds: stallNumber,
+        queue_limit: queueNumber,
+      })
+      setStatus(saved.status)
+      setApiKey('')
+      setClearKey(false)
+      setNote('Strata settings saved.')
+      reload()
+    } catch (cause) {
+      setFormError(
+        cause instanceof Error
+          ? cause.message
+          : 'The Strata settings could not be saved',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function check() {
+    if (checking) return
+    setChecking(true)
+    setNote(null)
+    try {
+      setStatus(await api.checkStrata())
+    } catch (cause) {
+      setStatus({
+        running: false,
+        model: null,
+        models: [],
+        error: cause instanceof Error ? cause.message : 'Strata could not be reached',
+      })
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  return (
+    <section className="card stack" aria-labelledby="strata-heading" data-testid="strata-settings">
+      <div>
+        <h2 id="strata-heading">AI engines</h2>
+        <p className="muted small">
+          LUCID answers chats on your own computers. Strata is a second engine
+          for very large models: it keeps the most-used parts on the graphics
+          card, others in memory and the rest on disk. Start Strata yourself on
+          the computer that has the big model; TownCompute connects to it and
+          never installs or starts it.
+        </p>
+        <p className="small" data-testid="strata-status">
+          {status.running ? (
+            <>
+              <Pill tone="ready">Running</Pill>{' '}
+              {status.model ? <span className="mono">{status.model}</span> : null}
+            </>
+          ) : (
+            <>
+              <Pill tone="off">Not running</Pill>{' '}
+              <span className="muted">
+                Start Strata on this computer, then press Check again.
+              </span>
+            </>
+          )}
+        </p>
+        {status.error ? <p className="muted small">{status.error}</p> : null}
+      </div>
+
+      <form className="stack" id="strata-form" onSubmit={(event) => void save(event)}>
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(event) => setEnabled(event.target.checked)}
+            data-testid="strata-enabled"
+          />
+          <span>Use Strata for big models</span>
+        </label>
+        <div className="field">
+          <label htmlFor="strata-address">Strata address</label>
+          <input
+            id="strata-address"
+            type="text"
+            autoComplete="off"
+            value={baseUrl}
+            onChange={(event) => setBaseUrl(event.target.value)}
+            placeholder="http://127.0.0.1:18191"
+            data-testid="strata-address"
+          />
+          <span className="field-help">
+            This computer (127.0.0.1 or localhost) or a private address on your
+            local network.
+          </span>
+        </div>
+        <div className="field">
+          <label htmlFor="strata-key">API key (optional)</label>
+          <input
+            id="strata-key"
+            type="password"
+            autoComplete="new-password"
+            value={apiKey}
+            onChange={(event) => setApiKey(event.target.value)}
+            placeholder={initial.key_set ? 'Saved — leave blank to keep it' : 'Optional'}
+            data-testid="strata-key"
+          />
+          {initial.key_set ? (
+            <span className="field-help">
+              A key is saved{initial.key_last4 ? ` (ending ${initial.key_last4})` : ''}.
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={clearKey}
+                  onChange={(event) => setClearKey(event.target.checked)}
+                />
+                <span>Remove the saved key</span>
+              </label>
+            </span>
+          ) : null}
+        </div>
+        <div className="field">
+          <label htmlFor="strata-budget">Thinking budget (tokens)</label>
+          <input
+            id="strata-budget"
+            type="number"
+            inputMode="numeric"
+            min="0"
+            max="16384"
+            value={budget}
+            onChange={(event) => setBudget(event.target.value)}
+            data-testid="strata-budget"
+          />
+          <span className="field-help">
+            Big models think before they answer. This leaves room for that
+            thinking, and the answer gets extra room on top.
+          </span>
+        </div>
+        <div className="field">
+          <label htmlFor="strata-stall">Stall timeout (seconds)</label>
+          <input
+            id="strata-stall"
+            type="number"
+            inputMode="numeric"
+            min="5"
+            max="900"
+            value={stall}
+            onChange={(event) => setStall(event.target.value)}
+            data-testid="strata-stall"
+          />
+          <span className="field-help">
+            If Strata sends no new token for this long, the chat is answered by
+            the next computer instead.
+          </span>
+        </div>
+        <div className="field">
+          <label htmlFor="strata-queue">Chats that may wait for a free slot</label>
+          <input
+            id="strata-queue"
+            type="number"
+            inputMode="numeric"
+            min="0"
+            max="32"
+            value={queue}
+            onChange={(event) => setQueue(event.target.value)}
+            data-testid="strata-queue"
+          />
+          <span className="field-help">
+            Strata answers one chat at a time. More chats than this fall back to
+            another computer.
+          </span>
+        </div>
+        {formError ? <p className="form-error">{formError}</p> : null}
+        {note ? (
+          <p className="small" role="status">
+            {note}
+          </p>
+        ) : null}
+        <div className="btn-row">
+          <button type="submit" className="btn btn-primary" disabled={busy || !valid}>
+            {busy ? 'Saving…' : 'Save Strata settings'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={checking}
+            onClick={() => void check()}
+            data-testid="strata-check"
+          >
+            {checking ? 'Checking…' : 'Check again'}
+          </button>
+        </div>
+      </form>
+    </section>
+  )
+}
+
 export function Settings() {
   const load = useCallback(() => api.emailSettings(), [])
   const { data, error, loading } = useApiData(load)
@@ -894,6 +1150,7 @@ export function Settings() {
       </section>
       {error ? <p className="error-text">{error}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
+      <StrataSection />
       {data ? <EmailSection initial={data} /> : null}
       <NoticeLoader />
       <RecordsSection />

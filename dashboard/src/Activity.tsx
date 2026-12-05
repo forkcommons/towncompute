@@ -7,7 +7,11 @@ import type { DailyMetric, UsageRow } from './types'
 
 /** Who answered, in words a clerk understands. */
 function answeredBy(row: UsageRow): string {
-  if (!row.served_by || row.served_by === 'lucid') {
+  if (
+    !row.served_by ||
+    row.served_by === 'lucid' ||
+    row.served_by === 'strata'
+  ) {
     return row.x_lucid_routed_via === 'peer' || row.x_lucid_routed_via === 'coop'
       ? 'another computer here'
       : 'this computer'
@@ -21,7 +25,7 @@ function answeredBy(row: UsageRow): string {
 function answeredByDay(metric: DailyMetric): string {
   const total = Object.values(metric.served_by).reduce((sum, n) => sum + n, 0)
   if (total === 0) return '—'
-  const lucid = metric.served_by['lucid'] ?? 0
+  const lucid = (metric.served_by['lucid'] ?? 0) + (metric.served_by['strata'] ?? 0)
   const peer = metric.served_by['overflow'] ?? 0
   const backup = total - lucid - peer
   const pct = (n: number) => Math.round((n / total) * 100)
@@ -48,7 +52,8 @@ function DailyTotals({ metrics }: { metrics: DailyMetric[] }) {
   const shares = metrics.map((metric) => {
     const total = Object.values(metric.served_by).reduce((sum, n) => sum + n, 0)
     if (total === 0) return { lucid: '—', peer: '—', backup: '—' }
-    const lucid = metric.served_by['lucid'] ?? 0
+    const lucid =
+      (metric.served_by['lucid'] ?? 0) + (metric.served_by['strata'] ?? 0)
     const peer = metric.served_by['overflow'] ?? 0
     const backup = total - lucid - peer
     const pct = (n: number) => `${Math.round((n / total) * 100)}%`

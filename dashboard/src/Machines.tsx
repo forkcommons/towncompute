@@ -17,6 +17,7 @@ import { useApiData } from './useApiData'
 import { Modal, PageHead, Pill } from './ui'
 import { useT } from './i18n'
 import { downloadPercent, starterModels } from './models'
+import { bigModels as bigModelRows, engineHelp, engineLine } from './strata'
 import type {
   DownloadProgress,
   LucidCluster,
@@ -26,11 +27,14 @@ import type {
   LucidOverviewOk,
   LucidPeer,
   LucidQuorum,
+  StrataSettings,
+  StrataStatus,
 } from './types'
 
 interface PageData {
   overview: LucidOverview
   progress: DownloadProgress
+  strata: StrataSettings | null
 }
 
 interface ConfirmRequest {
@@ -75,13 +79,15 @@ export function Machines() {
   const load = useCallback(async (): Promise<PageData> => {
     // Download progress is an admin-only route; plain staff may read the page
     // without it.
-    const [overview, progress] = await Promise.all([
+    const [overview, progress, strata] = await Promise.all([
       api.lucidOverview(),
       isAdmin
         ? api.downloadProgress()
         : Promise.resolve({ state: 'idle' } as DownloadProgress),
+      // Older services may not know the Strata route yet.
+      api.strataSettings().catch(() => null),
     ])
-    return { overview, progress }
+    return { overview, progress, strata }
   }, [isAdmin])
 
   const { data, error, loading, reload } = useApiData(load)
@@ -128,6 +134,11 @@ export function Machines() {
   const settings = ok?.settings
   const cluster: LucidCluster | null = ok?.cluster ?? null
   const progress = data?.progress
+  const strata = data?.strata ?? null
+  // "Check again" replaces the status from the last page load.
+  const [checkedStatus, setCheckedStatus] = useState<StrataStatus | null>(null)
+  const strataStatus = checkedStatus ?? strata?.status ?? null
+  const [checkingStrata, setCheckingStrata] = useState(false)
 
   const act = async (label: string, run: () => Promise<string | void>) => {
     setBusy(label)
@@ -321,7 +332,11 @@ export function Machines() {
     })
   }
 
-  const onThisComputer = ok?.models.filter((model) => model.downloaded) ?? []
+  const bigModels = bigModelRows(ok?.models ?? [])
+  const onThisComputer =
+    ok?.models.filter(
+      (model) => model.downloaded && model.engine !== 'strata',
+    ) ?? []
   const { all: starters } = starterModels(ok?.starter_models ?? [], ok?.models ?? [])
   const elsewhere =
     ok?.models.filter((model) => !model.downloaded && model.fits_hardware) ?? []
@@ -415,6 +430,73 @@ export function Machines() {
             {ok.this_machine.paused_reason ? (
               <p className="small muted">Paused: {ok.this_machine.paused_reason}</p>
             ) : null}
+          </div>
+
+          {/* AI engines */}
+          <div className="card" data-testid="ai-engines">
+            <div className="settings-head">
+              <h2>AI engines</h2>
+              <p className="muted">
+                The programs that answer chats on the computers here.
+              </p>
+            </div>
+            <ul className="model-list">
+              <li className="model-row" data-testid="engine-lucid">
+                <span className="model-name">
+                  <strong>LUCID</strong>
+                  <span className="muted small">
+                    Answers chats on your own computers.
+                  </span>
+                </span>
+                <Pill tone={overview?.reachable ? 'ready' : 'off'}>
+                  {overview?.reachable ? 'Running' : 'Not running'}
+                </Pill>
+              </li>
+              <li className="model-row" data-testid="engine-strata">
+                <span className="model-name">
+                  <strong>Strata</strong>
+                  <span className="muted small">
+                    {engineHelp(strata, strataStatus)}
+                  </span>
+                </span>
+                <Pill tone={strataStatus?.running ? 'ready' : 'off'}>
+                  {engineLine(strata, strataStatus)}
+                </Pill>
+              </li>
+            </ul>
+            {strata?.enabled && !strataStatus?.running ? (
+              <p className="muted small">
+                Start Strata on this computer, then press Check again.
+              </p>
+            ) : null}
+            <div className="btn-row">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={checkingStrata || !strata?.enabled}
+                onClick={() => {
+                  setCheckingStrata(true)
+                  api
+                    .checkStrata()
+                    .then(setCheckedStatus)
+                    .catch((cause: unknown) =>
+                      setCheckedStatus({
+                        running: false,
+                        model: null,
+                        models: [],
+                        error:
+                          cause instanceof Error
+                            ? cause.message
+                            : 'Strata could not be reached',
+                      }),
+                    )
+                    .finally(() => setCheckingStrata(false))
+                }}
+                data-testid="strata-check-again"
+              >
+                {checkingStrata ? 'Checking…' : 'Check again'}
+              </button>
+            </div>
           </div>
 
           {/* Sharing rules */}
@@ -671,6 +753,36 @@ export function Machines() {
                 offered to your group can also run on other computers.
               </p>
             </div>
+
+            {bigModels.length > 0 ? (
+              <>
+                <h3>Big models (Strata)</h3>
+                <ul className="model-list" data-testid="strata-models">
+                  {bigModels.map((model) => (
+                    <li className="model-row" key={model.id}>
+                      <span className="model-name">
+                        <strong>{model.name}</strong>
+                        <span className="muted small">
+                          Big model (Strata) · answered by the Strata engine
+                        </span>
+                      </span>
+                      {model.in_use_for_members ? (
+                        <Pill tone="ready">In use for members</Pill>
+                      ) : isAdmin ? (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busy !== null}
+                          onClick={() => void chooseForMembers(model.id)}
+                        >
+                          Use for members
+                        </button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
 
             <h3>On this computer</h3>
             {onThisComputer.length === 0 ? (

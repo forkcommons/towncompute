@@ -42,6 +42,9 @@ import type {
   ShareBase,
   StaffInvite,
   StaffMember,
+  StrataSettings,
+  StrataSettingsInput,
+  StrataStatus,
   TestChatResult,
   TlsSaved,
   ToolKey,
@@ -631,6 +634,15 @@ export const api = {
     request<OverflowTestResult>(`/admin/overflow/${id}/test`, {
       method: 'POST',
     }),
+
+  strataSettings: () => request<StrataSettings>('/admin/settings/strata'),
+  saveStrataSettings: (input: StrataSettingsInput) =>
+    request<StrataSettings>('/admin/settings/strata', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+  checkStrata: () =>
+    request<StrataStatus>('/admin/settings/strata/check', { method: 'POST' }),
 
   /** Streaming answers: the caller reads the SSE body itself. */
   sendMessage: (

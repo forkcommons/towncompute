@@ -666,6 +666,31 @@ pub async fn machines(
     })))
 }
 
+/// The rows Strata contributes to the model chooser, labelled as big models.
+async fn strata_model_rows(state: &AppState, member_model: &str) -> Vec<Value> {
+    let strata = crate::strata::load(&state.pool).await;
+    if !strata.enabled {
+        return Vec::new();
+    }
+    strata
+        .models
+        .iter()
+        .map(|name| {
+            json!({
+                "id": name,
+                "name": name,
+                "size_bytes": Value::Null,
+                "downloaded": true,
+                "on_device": false,
+                "fits_hardware": true,
+                "in_use_for_members": name == member_model,
+                "engine": "strata",
+                "label": "Big model (Strata)",
+            })
+        })
+        .collect()
+}
+
 /// `GET /admin/models`: what is on this computer and which model members use.
 pub async fn models(
     State(state): State<AppState>,
@@ -684,7 +709,7 @@ pub async fn models(
                 "reachable": false,
                 "message": error.message(),
                 "member_model": member_model,
-                "models": [],
+                "models": strata_model_rows(&state, &member_model).await,
                 "starter_models": catalog.rows(&[]),
             })));
         }
@@ -731,6 +756,17 @@ pub async fn models(
             row["in_use_for_members"] = json!(true);
         }
     }
+    // Big models come from Strata, not from LUCID's model list.
+    for row in strata_model_rows(&state, &member_model).await {
+        let name = row["name"].as_str().unwrap_or_default();
+        if rows
+            .iter()
+            .any(|seen| seen["id"] == name || seen["name"] == name)
+        {
+            continue;
+        }
+        rows.push(row);
+    }
 
     Ok(Json(json!({
         "reachable": true,
@@ -757,25 +793,25 @@ pub async fn put_member_model(
     if model.is_empty() {
         return Err(AppError::BadRequest("choose an AI model first".into()));
     }
-    let list = state
-        .lucid_admin
-        .get(&state, "/models")
-        .await
-        .map_err(|error| AppError::BadRequest(error.message()))?;
+    let list = state.lucid_admin.get(&state, "/models").await;
     let wanted = strip_latest(model);
     let is_downloaded = list
-        .get("models")
-        .and_then(Value::as_array)
-        .map(|models| {
-            models.iter().any(|row| {
-                downloaded(row)
-                    && (string_at(row, &["id"]).is_some_and(|id| strip_latest(&id) == wanted)
-                        || string_at(row, &["name"])
-                            .is_some_and(|name| strip_latest(&name) == wanted))
+        .ok()
+        .and_then(|list| {
+            list.get("models").and_then(Value::as_array).map(|models| {
+                models.iter().any(|row| {
+                    downloaded(row)
+                        && (string_at(row, &["id"]).is_some_and(|id| strip_latest(&id) == wanted)
+                            || string_at(row, &["name"])
+                                .is_some_and(|name| strip_latest(&name) == wanted))
+                })
             })
         })
         .unwrap_or(false);
-    if !is_downloaded {
+    // A big model served by Strata is chosen the same way.
+    let strata = crate::strata::load(&state.pool).await;
+    let is_strata = strata.enabled && strata.models.iter().any(|known| known == model);
+    if !is_downloaded && !is_strata {
         return Err(AppError::BadRequest(
             "That AI model is not on this computer yet.".into(),
         ));

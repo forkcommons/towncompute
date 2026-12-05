@@ -22,6 +22,7 @@ pub mod overflow;
 pub mod records;
 pub mod router;
 pub mod settings;
+pub mod strata;
 pub mod wizard;
 
 use std::path::PathBuf;
@@ -290,6 +291,11 @@ pub fn build_app(state: AppState) -> Router {
             get(settings::get_coop).put(settings::put_coop),
         )
         .route("/admin/settings/coop/test", post(settings::test_coop))
+        .route(
+            "/admin/settings/strata",
+            get(strata::get_settings).put(strata::put_settings),
+        )
+        .route("/admin/settings/strata/check", post(strata::check))
         .route("/v1/chat/completions", post(injector_chat))
         .route("/v1/models", get(injector_models));
 

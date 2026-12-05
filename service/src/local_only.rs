@@ -33,12 +33,17 @@ pub async fn enabled(state: &AppState) -> bool {
 }
 
 /// True when `model` may be served locally in local-only mode: the service's
-/// default model, any `lucid`-prefixed name, or any model that is not the
-/// configured model of a backup provider.
+/// default model, any `lucid`-prefixed name, a Strata model on a loopback
+/// address, or any model that is not the configured model of a backup provider.
 pub async fn is_lucid_model(state: &AppState, model: &str) -> bool {
     let base = model.strip_prefix("lucid-").unwrap_or(model);
     if base != model || model == state.default_model {
         return true;
+    }
+    let strata = crate::strata::load(&state.pool).await;
+    if strata.enabled && strata.models.iter().any(|known| known == model) {
+        // A big Strata model is local only when Strata runs on this computer.
+        return strata.is_loopback();
     }
     let rows = overflow::load_all(&state.pool).await.unwrap_or_default();
     !rows

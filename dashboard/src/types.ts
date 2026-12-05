@@ -304,6 +304,10 @@ export interface AiModel {
   on_device: boolean
   fits_hardware: boolean
   in_use_for_members: boolean
+  /** `strata` for a big model served by Strata, absent for LUCID models. */
+  engine?: 'strata'
+  /** The plain label shown in the chooser ("Big model (Strata)"). */
+  label?: string
 }
 
 /** One starter model from the service's `models.lock`, shown even when LUCID
@@ -326,6 +330,36 @@ export interface ModelsResponse {
   member_model: string
   models: AiModel[]
   starter_models: StarterModel[]
+}
+
+/** Strata's live state, from `/health` and `/v1/models`. */
+export interface StrataStatus {
+  running: boolean
+  model: string | null
+  models: string[]
+  error?: string
+}
+
+/** The Strata engine settings and live state. Never includes the key. */
+export interface StrataSettings {
+  enabled: boolean
+  base_url: string
+  key_set: boolean
+  key_last4: string | null
+  reasoning_budget_tokens: number
+  stall_timeout_seconds: number
+  queue_limit: number
+  status: StrataStatus
+}
+
+export interface StrataSettingsInput {
+  enabled: boolean
+  base_url: string
+  api_key?: string
+  clear_key?: boolean
+  reasoning_budget_tokens: number
+  stall_timeout_seconds: number
+  queue_limit: number
 }
 
 export interface DownloadProgress {
