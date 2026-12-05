@@ -467,6 +467,11 @@ export function Machines() {
                 ) : null}
               </div>
             ) : null}
+            {hardware && !hardware.present && hardware.message ? (
+              <p className="muted small" data-testid="hardware-check-missing">
+                {hardware.message}
+              </p>
+            ) : null}
           </div>
 
           {/* AI engines */}
