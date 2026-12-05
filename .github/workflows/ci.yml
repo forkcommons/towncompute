@@ -196,8 +196,6 @@ jobs:
       TC_E2E_DASHBOARD_PORT: '5176'
       TC_E2E_STUB_PORT: '8199'
       TC_E2E_DASHBOARD_URL: http://127.0.0.1:5176
-      # Keep spec screenshots out of the checkout on Linux.
-      TC_E2E_SCREENSHOT_DIR: ${{ runner.temp }}/e2e-screens
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -226,6 +224,10 @@ jobs:
       - name: Build the dashboard
         run: pnpm build
       - name: Run the browser suite
+        # Keep spec screenshots out of the checkout on Linux. runner.temp is
+        # only available in step-level env, not at job level.
+        env:
+          TC_E2E_SCREENSHOT_DIR: ${{ runner.temp }}/e2e-screens
         run: pnpm exec playwright test --reporter=line,html
       - name: Upload the Playwright report on failure
         if: failure()
