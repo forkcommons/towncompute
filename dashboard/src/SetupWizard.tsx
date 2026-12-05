@@ -3,6 +3,8 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api } from './api'
 import { bytes } from './format'
 import { useAuth } from './auth'
+import { useT } from './i18n'
+import { downloadPercent, sameModel, starterModels } from './models'
 import {
   canLeaveModelStep,
   cleanHost,
@@ -22,6 +24,7 @@ import type {
   DownloadProgress,
   ModelsResponse,
   SetupWizardState,
+  StarterModel,
   TestChatResult,
 } from './types'
 
@@ -49,6 +52,7 @@ function Status({ error, note }: { error: string | null; note: string | null }) 
 
 export function SetupWizard() {
   const navigate = useNavigate()
+  const { t } = useT()
   const [state, setState] = useState<SetupWizardState | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [step, setStep] = useState(1)
@@ -121,8 +125,10 @@ export function SetupWizard() {
       setModels(value)
       setMemberModel(value.member_model)
       setModelsError(null)
+      return value
     } catch (cause) {
       setModelsError(message(cause))
+      return null
     }
   }, [])
 
@@ -134,17 +140,31 @@ export function SetupWizard() {
 
   useEffect(() => {
     if (!polling) return
-    const timer = setInterval(() => {
-      void api
-        .downloadProgress()
-        .then((value) => {
-          setProgress(value)
-          if (value.state === 'done' || value.state === 'failed') {
-            setPolling(false)
-            void loadModels()
+    const timer = setInterval(async () => {
+      try {
+        const value = await api.downloadProgress()
+        setProgress(value)
+        if (value.state === 'done' || value.state === 'failed') {
+          setPolling(false)
+          const fresh = await loadModels()
+          // A starter model that just arrived becomes the members' model.
+          if (
+            value.state === 'done' &&
+            fresh &&
+            value.model &&
+            fresh.starter_models.some((entry) => entry.name === value.model)
+          ) {
+            try {
+              const saved = await api.setMemberModel(value.model)
+              setMemberModel(saved.member_model)
+            } catch {
+              // The person can still choose it by hand on this step.
+            }
           }
-        })
-        .catch(() => setPolling(false))
+        }
+      } catch {
+        setPolling(false)
+      }
     }, 2000)
     return () => clearInterval(timer)
   }, [polling, loadModels])
@@ -355,10 +375,20 @@ export function SetupWizard() {
     )
   }
 
-  const downloaded = models?.models.filter((model) => model.downloaded) ?? []
-  const downloadable = models?.models.filter((model) => model.fits_hardware && !model.downloaded) ?? []
+  const modelRows = models?.models ?? []
+  const { all: starters } = starterModels(
+    models?.starter_models ?? [],
+    modelRows,
+  )
+  const starterFor = (model: AiModel): StarterModel | undefined =>
+    starters.find((entry) => sameModel(entry.name, model.name) || sameModel(entry.name, model.id))
+  const downloaded = modelRows.filter((model) => model.downloaded)
+  const downloadable = modelRows.filter((model) => model.fits_hardware && !model.downloaded)
+  const otherDownloadable = downloadable.filter((model) => !starterFor(model))
   const downloadedNames = downloaded.flatMap((model) => [model.name, model.id])
-  const recommended = models ? recommendedModel(models.models) : null
+  const recommended = models ? recommendedModel(modelRows) : null
+  const downloading = progress?.state === 'downloading' || polling
+  const progressPercent = downloadPercent(progress)
   const effectiveTls = tlsChoice ?? savedTlsMode
   const address = quickStartUrl(host, Number.parseInt(port, 10), effectiveTls)
   const lastStep = step === STEP_COUNT
@@ -635,72 +665,113 @@ export function SetupWizard() {
                 <div className="field">
                   <span className="field-label">On this computer</span>
                   <ul className="model-list">
-                    {downloaded.map((model) => (
-                      <li key={model.id} className="model-row">
-                        <label className="choice">
-                          <input
-                            type="radio"
-                            name="member-model"
-                            value={model.id}
-                            checked={
-                              memberModel !== null &&
-                              memberModel.replace(/:latest$/, '') ===
-                                model.name.replace(/:latest$/, '')
-                            }
-                            onChange={() => void chooseModel(model)}
-                            disabled={modelBusy !== null}
-                          />
-                          <span>
-                            {model.name}{' '}
-                            <span className="muted small">{bytes(model.size_bytes)}</span>
-                            {model.id === recommended ? (
-                              <strong className="suggestion-recommended">
-                                {' '}Recommended for this computer
-                              </strong>
-                            ) : null}
-                            <span className="muted small block">
-                              {modelBlurb(model.size_bytes)}
+                    {downloaded.map((model) => {
+                      const starter = starterFor(model)
+                      return (
+                        <li key={model.id} className="model-row">
+                          <label className="choice">
+                            <input
+                              type="radio"
+                              name="member-model"
+                              value={model.id}
+                              checked={
+                                memberModel !== null &&
+                                memberModel.replace(/:latest$/, '') ===
+                                  model.name.replace(/:latest$/, '')
+                              }
+                              onChange={() => void chooseModel(model)}
+                              disabled={modelBusy !== null}
+                            />
+                            <span>
+                              {starter?.label ?? model.name}{' '}
+                              <span className="muted small">{bytes(model.size_bytes)}</span>
+                              {starter?.recommended || model.id === recommended ? (
+                                <strong className="suggestion-recommended">
+                                  {' '}{t('models.recommended')}
+                                </strong>
+                              ) : null}
+                              <span className="muted small block">
+                                {starter?.speed_quality ?? modelBlurb(model.size_bytes)}
+                              </span>
                             </span>
-                          </span>
-                        </label>
-                      </li>
-                    ))}
+                          </label>
+                        </li>
+                      )
+                    })}
                   </ul>
                 </div>
               ) : models && models.reachable ? (
                 <p className="muted">
-                  No model is on this computer yet. Download one below.
+                  No computer provides an AI model yet. Download one below.
                 </p>
               ) : null}
 
-              {downloadable.length > 0 ? (
+              {starters.length > 0 ? (
                 <div className="field">
-                  <span className="field-label">Models that fit this computer</span>
+                  <span className="field-label">Starter models</span>
+                  <ul className="model-list" data-testid="starter-models">
+                    {starters.map((starter) => (
+                      <li key={starter.name} className="model-row">
+                        <span>
+                          <strong>{starter.label}</strong>{' '}
+                          <span className="muted small">
+                            {bytes(starter.size_bytes)} · {starter.license}
+                          </span>
+                          {starter.recommended ? (
+                            <strong className="suggestion-recommended">
+                              {' '}{t('models.recommended')}
+                            </strong>
+                          ) : null}
+                          <span className="muted small block">{starter.speed_quality}</span>
+                          {!starter.downloaded && downloadEstimate(starter.size_bytes) ? (
+                            <span className="muted small block">
+                              Download takes {downloadEstimate(starter.size_bytes)}.
+                            </span>
+                          ) : null}
+                        </span>
+                        {starter.downloaded ? (
+                          <span className="muted small">{t('models.downloaded')}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={modelBusy !== null || downloading}
+                            onClick={() => void downloadModel(starter.name)}
+                          >
+                            {t('models.download')}
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {otherDownloadable.length > 0 ? (
+                <div className="field">
+                  <span className="field-label">Models your group offers</span>
                   <ul className="model-list">
-                    {downloadable.map((model) => (
+                    {otherDownloadable.map((model) => (
                       <li key={model.id} className="model-row">
                         <span>
                           {model.name}{' '}
                           <span className="muted small">{bytes(model.size_bytes)}</span>
                           {model.id === recommended ? (
                             <strong className="suggestion-recommended">
-                              {' '}Recommended for this computer
+                              {' '}{t('models.recommended')}
                             </strong>
                           ) : null}
                           <span className="muted small block">
                             {modelBlurb(model.size_bytes)}
-                            {downloadEstimate(model.size_bytes)
-                              ? ` Download takes ${downloadEstimate(model.size_bytes)}.`
-                              : ''}
                           </span>
                         </span>
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
-                          disabled={modelBusy !== null || polling}
+                          disabled={modelBusy !== null || downloading}
                           onClick={() => void downloadModel(model.id)}
                         >
-                          Download
+                          {t('models.download')}
                         </button>
                       </li>
                     ))}
@@ -709,15 +780,27 @@ export function SetupWizard() {
               ) : null}
 
               {progress ? (
-                <p className="muted small" role="status">
-                  {progress.state === 'downloading'
-                    ? `Getting ${progress.model ?? 'the model'}…`
-                    : progress.state === 'done'
-                      ? 'The model is ready.'
-                      : progress.state === 'failed'
-                        ? `The download failed: ${progress.message ?? 'unknown error'}`
-                        : ''}
-                </p>
+                <div className="muted small" role="status">
+                  {progress.state === 'downloading' ? (
+                    <>
+                      <p>{t('models.downloading', { model: progress.model ?? 'the model' })}</p>
+                      <progress
+                        className="model-progress"
+                        data-testid="download-progress"
+                        value={progress.bytes_done ?? 0}
+                        max={progress.bytes_total ?? undefined}
+                        aria-label={t('models.downloading', {
+                          model: progress.model ?? 'the model',
+                        })}
+                      />
+                      {progressPercent !== null ? <p>{progressPercent}%</p> : null}
+                    </>
+                  ) : progress.state === 'done' ? (
+                    <p>{t('models.ready')}</p>
+                  ) : progress.state === 'failed' ? (
+                    <p>{t('models.failed', { message: progress.message ?? 'unknown error' })}</p>
+                  ) : null}
+                </div>
               ) : null}
             </div>
           ) : null}

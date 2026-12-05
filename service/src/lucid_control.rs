@@ -17,8 +17,8 @@ use serde_json::{json, Value};
 use crate::accounts::require_admin;
 use crate::auth::{Session, StaffSession};
 use crate::lucid_admin::{
-    bool_at, downloaded, member_model, number_at, os_name, require_staff_admin, string_at,
-    strip_latest,
+    bool_at, downloaded, member_model, models_on_device, number_at, os_name, require_staff_admin,
+    string_at, strip_latest,
 };
 use crate::{AppError, AppState};
 
@@ -110,6 +110,7 @@ pub async fn overview(
             return Ok(Json(json!({
                 "reachable": false,
                 "message": error.message(),
+                "starter_models": state.lucid_admin.catalog().rows(&[]),
             })));
         }
     };
@@ -181,6 +182,8 @@ pub async fn overview(
         .await
         .unwrap_or_else(|| state.default_model.clone());
     let model_rows = overview_models(models.as_ref(), &member_model);
+    let downloaded_names = models_on_device(&models.clone().unwrap_or(Value::Null));
+    let starter_models = state.lucid_admin.catalog().rows(&downloaded_names);
 
     let cluster_value = cluster.unwrap_or(Value::Null);
     let cluster_present = !cluster_value.is_null();
@@ -208,6 +211,7 @@ pub async fn overview(
         "peer_count": number_at(&status, &["peer_count"]).unwrap_or(peer_rows.len() as i64),
         "active_path": status.get("active_path").cloned().unwrap_or(Value::Null),
         "models": model_rows,
+        "starter_models": starter_models,
         "model_dirs": models.as_ref().and_then(|v| v.get("model_dirs")).cloned().unwrap_or_else(|| json!([])),
         "member_model": member_model,
         "runtime": runtime.unwrap_or(Value::Null),

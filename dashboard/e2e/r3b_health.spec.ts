@@ -156,7 +156,7 @@ test('backup_now_and_check', async ({ page }) => {
 
   await row.getByRole('button', { name: 'Check this backup' }).click()
   await expect(
-    page.getByText(/This backup works: \d+ people, \d+ chats/),
+    page.getByText(/This backup works: \d+ (person|people), \d+ (chat|chats)/),
   ).toBeVisible({ timeout: 120_000 })
 
   expect(

@@ -81,6 +81,16 @@ test('admin_adds_a_model_folder', async ({ page }) => {
   expect(errors).toEqual([])
 })
 
+test('admin_sees_the_pinned_starter_model', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/machines')
+  const starters = page.getByTestId('starter-models')
+  await expect(starters).toContainText('IBM Granite 4.2 3B')
+  await expect(starters).toContainText('Recommended')
+  await expect(starters.getByRole('button', { name: 'Download' })).toBeVisible()
+  expect(errors).toEqual([])
+})
+
 test('admin_offers_a_model', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/machines')

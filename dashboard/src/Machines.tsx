@@ -14,6 +14,8 @@ import {
 } from './lucid'
 import { useApiData } from './useApiData'
 import { Modal, PageHead, Pill } from './ui'
+import { useT } from './i18n'
+import { downloadPercent, starterModels } from './models'
 import type {
   DownloadProgress,
   LucidCluster,
@@ -66,6 +68,7 @@ function QuorumRow({ quorum }: { quorum: LucidQuorum }) {
 
 export function Machines() {
   const { me } = useAuth()
+  const { t } = useT()
   const isAdmin = me?.staff_role === 'admin'
 
   const load = useCallback(async (): Promise<PageData> => {
@@ -312,8 +315,10 @@ export function Machines() {
   }
 
   const onThisComputer = ok?.models.filter((model) => model.downloaded) ?? []
+  const { all: starters } = starterModels(ok?.starter_models ?? [], ok?.models ?? [])
   const elsewhere =
     ok?.models.filter((model) => !model.downloaded && model.fits_hardware) ?? []
+  const progressPercent = downloadPercent(progress)
   const downloading =
     progress?.state === 'downloading' ||
     (downStarting !== null &&
@@ -691,6 +696,40 @@ export function Machines() {
               </ul>
             )}
 
+            <h3>Starter models</h3>
+            {starters.length === 0 ? (
+              <p className="muted">No starter models are listed.</p>
+            ) : (
+              <ul className="model-list" data-testid="starter-models">
+                {starters.map((starter) => (
+                  <li className="model-row" key={starter.name}>
+                    <span className="model-name">
+                      <strong>{starter.label}</strong>
+                      <span className="muted small">
+                        {bytes(starter.size_bytes)} · {starter.license}
+                      </span>
+                      <span className="muted small">{starter.speed_quality}</span>
+                      {starter.recommended ? (
+                        <Pill tone="ready">{t('models.recommended')}</Pill>
+                      ) : null}
+                    </span>
+                    {starter.downloaded ? (
+                      <Pill tone="ready">{t('models.downloaded')}</Pill>
+                    ) : isAdmin ? (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={downloading}
+                        onClick={() => download(starter.name)}
+                      >
+                        {t('models.download')}
+                      </button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+
             <h3>Found elsewhere</h3>
             {elsewhere.length === 0 ? (
               <p className="muted">
@@ -724,23 +763,34 @@ export function Machines() {
             {downloading ? (
               <div className="download-status">
                 <p>
-                  Downloading {progress?.model ?? downStarting ?? 'the AI model'} …
+                  {t('models.downloading', {
+                    model: progress?.model ?? downStarting ?? 'the AI model',
+                  })}
                 </p>
-                <div
-                  className="download-bar"
-                  role="progressbar"
-                  aria-label="Downloading the AI model"
-                >
-                  <span />
-                </div>
+                <progress
+                  className="model-progress"
+                  data-testid="download-progress"
+                  value={progress?.bytes_done ?? 0}
+                  max={progress?.bytes_total ?? undefined}
+                  aria-label={t('models.downloading', {
+                    model: progress?.model ?? downStarting ?? 'the AI model',
+                  })}
+                />
+                <p className="small muted">
+                  {bytes(progress?.bytes_done ?? 0)}
+                  {progress?.bytes_total ? ` of ${bytes(progress.bytes_total)}` : ''}
+                  {progressPercent !== null ? ` · ${progressPercent}%` : ''}
+                </p>
               </div>
             ) : null}
             {progress?.state === 'done' ? (
-              <p className="small muted">Download finished: {progress.model}.</p>
+              <p className="small muted">{t('models.ready')}</p>
             ) : null}
             {progress?.state === 'failed' ? (
               <p className="error-text">
-                {progress.message ?? 'The download did not finish.'}
+                {t('models.failed', {
+                  message: progress.message ?? 'The download did not finish.',
+                })}
               </p>
             ) : null}
 

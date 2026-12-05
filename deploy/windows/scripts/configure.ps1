@@ -292,6 +292,7 @@ if ($Mode -eq 'hub') {
         "TOWNCOMPUTE_PG_BIN_DIR=$PgBin",
         "TOWNCOMPUTE_LUCID_URL=http://127.0.0.1:$LucidPort/v1",
         "TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE=$(Join-Path $LucidDir 'identity.key.control-token')",
+        "TOWNCOMPUTE_MODEL_DIR=$ModelsDir",
         "LUCIDD_PORT=$LucidPort",
         "LUCIDD_P2P_PORT=$P2pPort",
         "TOWNCOMPUTE_INSTALL_DIR=$InstallDir",

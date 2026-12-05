@@ -306,16 +306,33 @@ export interface AiModel {
   in_use_for_members: boolean
 }
 
+/** One starter model from the service's `models.lock`, shown even when LUCID
+ * knows no models at all. */
+export interface StarterModel {
+  name: string
+  label: string
+  speed_quality: string
+  size_bytes: number
+  sha256: string
+  url: string
+  license: string
+  recommended: boolean
+  downloaded: boolean
+}
+
 export interface ModelsResponse {
   reachable: boolean
   message?: string
   member_model: string
   models: AiModel[]
+  starter_models: StarterModel[]
 }
 
 export interface DownloadProgress {
   state: 'idle' | 'downloading' | 'done' | 'failed'
   model?: string
+  bytes_done?: number
+  bytes_total?: number | null
   message?: string
 }
 
@@ -411,6 +428,7 @@ export interface LucidOverviewOk {
   peer_count: number
   active_path: string | null
   models: LucidModel[]
+  starter_models: StarterModel[]
   model_dirs: string[]
   member_model: string
   runtime: LucidRuntime
@@ -421,6 +439,7 @@ export interface LucidOverviewOk {
 export interface LucidOverviewDown {
   reachable: false
   message: string
+  starter_models: StarterModel[]
 }
 
 export type LucidOverview = LucidOverviewOk | LucidOverviewDown

@@ -94,7 +94,10 @@ test('wizard_finish: model, test chat, quick-start sheet and done', async ({
   await page.goto('/setup')
   await expectStep(page, 'AI model')
 
-  // Step 4: choose the model that is already on this computer.
+  // Step 4: the pinned starter model is offered even without group peers.
+  await expect(page.getByTestId('starter-models')).toContainText('IBM Granite 4.2 3B')
+
+  // Choose the model that is already on this computer.
   const model = page.getByRole('radio', { name: /phi4-mini/ }).first()
   await expect(model).toBeVisible({ timeout: 60_000 })
   await model.check()

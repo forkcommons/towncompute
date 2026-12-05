@@ -5,16 +5,19 @@
 //! and re-reads it once when LUCID answers 401. Every route here is for staff
 //! admins only (members, guests and other staff get 403).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
-use serde::Deserialize;
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
 use crate::accounts::require_admin;
@@ -25,35 +28,144 @@ const CONTROL_UNAVAILABLE: &str = "The AI service on this computer is not answer
 const CONTROL_NOT_SET_UP: &str =
     "Staff controls are not set up on this computer. Ask whoever installed TownCompute.";
 
-/// Cached control token and the in-memory download state.
-#[derive(Clone, Default)]
-pub struct LucidAdmin {
-    token_file: Option<PathBuf>,
-    token: Arc<Mutex<Option<String>>>,
-    download: Arc<Mutex<Download>>,
+/// The starter-model list shipped in `deploy/models.lock`. Embedded so a hub
+/// always has it, whatever folder the service runs from.
+const STARTER_MODELS_LOCK: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../deploy/models.lock"
+));
+
+/// One starter model from `models.lock`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StarterModel {
+    pub name: String,
+    pub label: String,
+    pub speed_quality: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub url: String,
+    pub license: String,
 }
 
 #[derive(Clone, Debug, Default)]
-enum Download {
-    #[default]
-    Idle,
-    Downloading(String),
-    Done(String),
-    Failed(String),
+pub struct StarterCatalog {
+    pub default: Option<String>,
+    pub models: Vec<StarterModel>,
+}
+
+impl StarterCatalog {
+    pub fn get(&self, name: &str) -> Option<&StarterModel> {
+        let wanted = strip_latest(name);
+        self.models
+            .iter()
+            .find(|model| strip_latest(&model.name) == wanted)
+    }
+
+    /// Each lock entry as a plain row for the dashboard.
+    pub fn rows(&self, downloaded_names: &[String]) -> Vec<Value> {
+        self.models
+            .iter()
+            .map(|model| {
+                let downloaded = downloaded_names
+                    .iter()
+                    .any(|name| strip_latest(name) == strip_latest(&model.name));
+                json!({
+                    "name": model.name,
+                    "label": model.label,
+                    "speed_quality": model.speed_quality,
+                    "size_bytes": model.size_bytes,
+                    "sha256": model.sha256,
+                    "url": model.url,
+                    "license": model.license,
+                    "recommended": self.default.as_deref() == Some(model.name.as_str()),
+                    "downloaded": downloaded,
+                })
+            })
+            .collect()
+    }
+}
+
+/// Cached control token, the starter-model list, and the in-memory download
+/// state.
+#[derive(Clone, Default)]
+pub struct LucidAdmin {
+    token_file: Option<PathBuf>,
+    model_dir: Option<PathBuf>,
+    catalog: Arc<StarterCatalog>,
+    token: Arc<Mutex<Option<String>>>,
+    download: Arc<Mutex<DownloadStatus>>,
+}
+
+/// What `GET /admin/models/download-progress` answers.
+#[derive(Clone, Debug, Serialize)]
+pub struct DownloadStatus {
+    pub state: String,
+    pub model: Option<String>,
+    pub bytes_done: u64,
+    pub bytes_total: Option<u64>,
+    pub message: Option<String>,
+}
+
+impl Default for DownloadStatus {
+    fn default() -> Self {
+        Self {
+            state: "idle".into(),
+            model: None,
+            bytes_done: 0,
+            bytes_total: None,
+            message: None,
+        }
+    }
+}
+
+impl DownloadStatus {
+    fn downloading(model: &str, bytes_total: Option<u64>) -> Self {
+        Self {
+            state: "downloading".into(),
+            model: Some(model.to_string()),
+            bytes_done: 0,
+            bytes_total,
+            message: None,
+        }
+    }
 }
 
 impl LucidAdmin {
-    /// Read the token file path from the environment (never the token itself).
+    /// Read the token file path and model folder from the environment (never
+    /// the token itself), and load the starter model list.
     pub fn from_env() -> Self {
         let token_file = std::env::var("TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE")
             .ok()
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
+        let model_dir = std::env::var("TOWNCOMPUTE_MODEL_DIR")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let catalog = match std::env::var("TOWNCOMPUTE_MODELS_LOCK") {
+            Ok(path) if !path.trim().is_empty() => match std::fs::read_to_string(&path) {
+                Ok(text) => parse_models_lock(&text).unwrap_or_else(|error| {
+                    tracing::warn!(%error, %path, "could not read the starter model list");
+                    StarterCatalog::default()
+                }),
+                Err(error) => {
+                    tracing::warn!(%error, %path, "could not read the starter model list");
+                    StarterCatalog::default()
+                }
+            },
+            _ => parse_models_lock(STARTER_MODELS_LOCK).unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not read the built-in starter model list");
+                StarterCatalog::default()
+            }),
+        };
         Self {
             token_file,
+            model_dir,
+            catalog: Arc::new(catalog),
             token: Arc::new(Mutex::new(None)),
-            download: Arc::new(Mutex::new(Download::Idle)),
+            download: Arc::new(Mutex::new(DownloadStatus::default())),
         }
     }
 
@@ -63,6 +175,26 @@ impl LucidAdmin {
             token_file: Some(token_file.into()),
             ..Self::default()
         }
+    }
+
+    /// Tests: use this folder for downloaded model files.
+    pub fn with_model_dir(mut self, model_dir: impl Into<PathBuf>) -> Self {
+        self.model_dir = Some(model_dir.into());
+        self
+    }
+
+    /// Tests: read the starter list from this file.
+    pub fn with_lock_file(mut self, path: impl AsRef<Path>) -> Self {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Ok(catalog) = parse_models_lock(&text) {
+                self.catalog = Arc::new(catalog);
+            }
+        }
+        self
+    }
+
+    pub fn catalog(&self) -> &StarterCatalog {
+        &self.catalog
     }
 
     /// Forget the cached token (tests and a fresh start).
@@ -148,46 +280,73 @@ impl LucidAdmin {
         Err(ControlError::Unreachable)
     }
 
-    /// Download a model. LUCID's pull call can take a long time, so it runs in
-    /// the background with its own longer timeout.
-    async fn pull(&self, state: &AppState, model: &str) -> Result<Value, String> {
+    /// Pull a model offered by group peers, through LUCID's control API.
+    /// LUCID's pull call can take a long time, so it runs in the background
+    /// with its own longer timeout.
+    async fn pull_peer(&self, state: &AppState, model: &str) -> Result<Value, String> {
         let url = format!("{}/pull", control_base(state).await);
-        let token = self.cached_token().await.map_err(|error| error.message())?;
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(3600))
-            .build()
-            .map_err(|_| CONTROL_UNAVAILABLE.to_string())?;
-        let response = client
-            .post(&url)
-            .bearer_auth(token)
-            .json(&json!({ "model": model }))
-            .send()
-            .await
-            .map_err(|_| CONTROL_UNAVAILABLE.to_string())?;
-        let status = response.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED {
-            let fresh = self.reread_token().await.map_err(|error| error.message())?;
-            let retry = client
+        let client = self.client("pull").await?;
+        let mut token = self.cached_token().await.map_err(|error| error.message())?;
+        for attempt in 0..2 {
+            let response = client
                 .post(&url)
-                .bearer_auth(fresh)
+                .bearer_auth(&token)
                 .json(&json!({ "model": model }))
                 .send()
                 .await
                 .map_err(|_| CONTROL_UNAVAILABLE.to_string())?;
-            return finish_pull(retry).await;
+            if response.status() == reqwest::StatusCode::UNAUTHORIZED && attempt == 0 {
+                token = self.reread_token().await.map_err(|error| error.message())?;
+                continue;
+            }
+            return decode_post(response).await.map_err(|error| error.message());
         }
-        finish_pull(response).await
+        Err(CONTROL_UNAVAILABLE.to_string())
+    }
+
+    /// Ask LUCID to import the file we just saved into its model folder.
+    /// This is LUCID's Ollama-compatible endpoint, not the control API.
+    async fn import_local(&self, state: &AppState, model: &str) -> Result<Value, String> {
+        let url = format!("{}/api/pull", lucid_root(state).await);
+        let client = self.client("import").await?;
+        let mut token = self.cached_token().await.map_err(|error| error.message())?;
+        for attempt in 0..2 {
+            let response = client
+                .post(&url)
+                .bearer_auth(&token)
+                .json(&json!({ "name": model, "stream": false }))
+                .send()
+                .await
+                .map_err(|_| CONTROL_UNAVAILABLE.to_string())?;
+            if response.status() == reqwest::StatusCode::UNAUTHORIZED && attempt == 0 {
+                token = self.reread_token().await.map_err(|error| error.message())?;
+                continue;
+            }
+            return decode_post(response).await.map_err(|error| error.message());
+        }
+        Err(CONTROL_UNAVAILABLE.to_string())
+    }
+
+    async fn client(&self, purpose: &str) -> Result<reqwest::Client, String> {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(3600))
+            .build()
+            .map_err(|error| {
+                tracing::warn!(%purpose, %error, "could not build the download client");
+                CONTROL_UNAVAILABLE.to_string()
+            })
     }
 }
 
-async fn finish_pull(response: reqwest::Response) -> Result<Value, String> {
-    let status = response.status();
-    let body: Value = response.json().await.unwrap_or(Value::Null);
-    if status.is_success() {
-        Ok(body)
-    } else {
-        Err(CONTROL_UNAVAILABLE.to_string())
-    }
+/// The LUCID base without the control suffix (`/api/lucid`), for the
+/// Ollama-compatible `/api/pull`.
+async fn lucid_root(state: &AppState) -> String {
+    let control = control_base(state).await;
+    control
+        .strip_suffix("/api/lucid")
+        .unwrap_or(&control)
+        .trim_end_matches('/')
+        .to_string()
 }
 
 async fn decode(response: reqwest::Response) -> Result<Value, ControlError> {
@@ -517,6 +676,7 @@ pub async fn models(
     let member_model = member_model(&state.pool)
         .await
         .unwrap_or_else(|| state.default_model.clone());
+    let catalog = state.lucid_admin.catalog();
     let list = match state.lucid_admin.get(&state, "/models").await {
         Ok(list) => list,
         Err(error) => {
@@ -525,9 +685,13 @@ pub async fn models(
                 "message": error.message(),
                 "member_model": member_model,
                 "models": [],
+                "starter_models": catalog.rows(&[]),
             })));
         }
     };
+
+    let downloaded_names = models_on_device(&list);
+    let starter_models = catalog.rows(&downloaded_names);
 
     // One entry per model: `phi4-mini` and `phi4-mini:latest` are the same
     // model, and the downloaded row is the one worth showing.
@@ -572,6 +736,7 @@ pub async fn models(
         "reachable": true,
         "member_model": member_model,
         "models": rows,
+        "starter_models": starter_models,
     })))
 }
 
@@ -629,6 +794,11 @@ pub struct DownloadRequest {
 }
 
 /// `POST /admin/models/download`: start a download in the background.
+///
+/// A starter model from `models.lock` is downloaded from its locked URL,
+/// checked against its size and SHA-256, saved into the LUCID model folder,
+/// and then imported with LUCID's `/api/pull`. Any other model keeps the peer
+/// pull through the control API.
 pub async fn download(
     State(state): State<AppState>,
     session: Session,
@@ -640,21 +810,324 @@ pub async fn download(
     if model.is_empty() {
         return Err(AppError::BadRequest("choose an AI model first".into()));
     }
-    *state.lucid_admin.download.lock().await = Download::Downloading(model.clone());
+    let starter = state.lucid_admin.catalog().get(&model).cloned();
+    {
+        let mut progress = state.lucid_admin.download.lock().await;
+        if progress.state == "downloading" {
+            return Err(AppError::Coded {
+                status: StatusCode::CONFLICT,
+                code: "download_busy",
+                message: "A model download is already running. Wait for it to finish.".to_string(),
+            });
+        }
+        *progress =
+            DownloadStatus::downloading(&model, starter.as_ref().map(|starter| starter.size_bytes));
+    }
 
     let background = state.clone();
     let task_model = model.clone();
     tokio::spawn(async move {
         let admin = background.lucid_admin.clone();
-        let outcome = admin.pull(&background, &task_model).await;
-        let mut download = background.lucid_admin.download.lock().await;
-        *download = match outcome {
-            Ok(_) => Download::Done(task_model),
-            Err(message) => Download::Failed(message),
+        let outcome = match starter {
+            Some(starter) => admin.download_starter(&background, &starter).await,
+            None => admin.pull_peer(&background, &task_model).await.map(|_| ()),
+        };
+        let mut progress = background.lucid_admin.download.lock().await;
+        let bytes_done = progress.bytes_done;
+        let bytes_total = progress.bytes_total;
+        *progress = match outcome {
+            Ok(()) => DownloadStatus {
+                state: "done".into(),
+                model: Some(task_model),
+                bytes_done,
+                bytes_total,
+                message: None,
+            },
+            Err(message) => DownloadStatus {
+                state: "failed".into(),
+                model: Some(task_model),
+                bytes_done,
+                bytes_total,
+                message: Some(message),
+            },
         };
     });
 
     Ok(Json(json!({ "state": "downloading", "model": model })))
+}
+
+impl LucidAdmin {
+    /// Download one locked starter model, verify it, save it and import it.
+    async fn download_starter(
+        &self,
+        state: &AppState,
+        starter: &StarterModel,
+    ) -> Result<(), String> {
+        let dir = self.model_dir(state).await.ok_or_else(|| {
+            "I could not find the folder where this computer keeps AI models. \
+                 Add a model folder in Your computers and try again."
+                .to_string()
+        })?;
+        let name = safe_model_file_name(&starter.name)?;
+        let target = dir.join(format!("{name}.gguf"));
+
+        let already_there = match tokio::fs::metadata(&target).await {
+            Ok(metadata) if metadata.len() == starter.size_bytes => file_sha256(&target)
+                .await
+                .map(|digest| digest == starter.sha256)
+                .unwrap_or(false),
+            Ok(_) => false,
+            Err(_) => false,
+        };
+        if !already_there {
+            self.download_file(state, starter, &target).await?;
+        }
+        self.set_progress(|progress| progress.bytes_done = starter.size_bytes);
+        self.import_local(state, &starter.name).await.map(|_| ())
+    }
+
+    async fn download_file(
+        &self,
+        state: &AppState,
+        starter: &StarterModel,
+        target: &Path,
+    ) -> Result<(), String> {
+        let part = target.with_extension("gguf.part");
+        let response = state.http.get(&starter.url).send().await.map_err(|_| {
+            "The model could not be downloaded. Check this computer's internet \
+                 connection and try again."
+                .to_string()
+        })?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(format!(
+                "The model download failed: the server answered {}.",
+                status.as_u16()
+            ));
+        }
+        if let Some(length) = response.content_length() {
+            if length != starter.size_bytes {
+                return Err(format!(
+                    "The model file on the server is {length} bytes, but the list says \
+                     {} bytes. Check the download list.",
+                    starter.size_bytes
+                ));
+            }
+        }
+
+        let mut file = tokio::fs::File::create(&part).await.map_err(save_error)?;
+        let mut hasher = Sha256::new();
+        let mut done: u64 = 0;
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|_| {
+                "The model download stopped before it finished. Check this computer's \
+                 internet connection and try again."
+                    .to_string()
+            })?;
+            file.write_all(&chunk).await.map_err(save_error)?;
+            hasher.update(&chunk);
+            done += chunk.len() as u64;
+            self.set_progress(|progress| progress.bytes_done = done);
+        }
+        file.flush().await.map_err(save_error)?;
+        drop(file);
+
+        if done != starter.size_bytes {
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err(format!(
+                "The downloaded model is {done} bytes, but the list says {} bytes. \
+                 It was discarded; try the download again.",
+                starter.size_bytes
+            ));
+        }
+        let digest = hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        if digest != starter.sha256 {
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err(
+                "The downloaded model did not match its checksum (sha256), so it was \
+                 discarded. Try the download again."
+                    .to_string(),
+            );
+        }
+
+        // Windows will not rename over an existing file.
+        if tokio::fs::metadata(target).await.is_ok() {
+            tokio::fs::remove_file(target).await.map_err(save_error)?;
+        }
+        tokio::fs::rename(&part, target).await.map_err(save_error)?;
+        Ok(())
+    }
+
+    /// The folder LUCID keeps models in: `TOWNCOMPUTE_MODEL_DIR`, else the
+    /// first folder LUCID reports.
+    async fn model_dir(&self, state: &AppState) -> Option<PathBuf> {
+        if let Some(dir) = &self.model_dir {
+            return Some(dir.clone());
+        }
+        let models = self.get(state, "/models").await.ok()?;
+        models
+            .get("model_dirs")
+            .and_then(Value::as_array)
+            .and_then(|dirs| dirs.first())
+            .and_then(Value::as_str)
+            .filter(|dir| !dir.trim().is_empty())
+            .map(PathBuf::from)
+    }
+
+    fn set_progress(&self, update: impl FnOnce(&mut DownloadStatus)) {
+        if let Ok(mut progress) = self.download.try_lock() {
+            update(&mut progress);
+        }
+    }
+}
+
+/// Read a whole file and return its SHA-256 as lowercase hex.
+async fn file_sha256(path: &Path) -> std::io::Result<String> {
+    use tokio::io::AsyncReadExt;
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1024 * 1024];
+    loop {
+        let read = file.read(&mut buffer).await?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+/// A model name is used as a file name, so it must not escape the folder.
+fn safe_model_file_name(name: &str) -> Result<String, String> {
+    let valid = !name.is_empty()
+        && name.len() <= 120
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'));
+    if valid && !name.starts_with('.') {
+        Ok(name.replace(':', "-"))
+    } else {
+        Err("That model name cannot be used as a file name.".to_string())
+    }
+}
+
+/// A save failure that names the actual problem.
+fn save_error(error: std::io::Error) -> String {
+    let disk_full = matches!(error.kind(), std::io::ErrorKind::StorageFull)
+        || matches!(error.raw_os_error(), Some(28) | Some(112));
+    if disk_full {
+        "There is not enough free disk space to save the AI model. Free some space \
+         and try again."
+            .to_string()
+    } else {
+        format!("The AI model file could not be saved: {error}.")
+    }
+}
+
+/// Parse the small TOML subset used by `deploy/models.lock`: a top-level
+/// `default = "..."`, then `[[models]]` tables of strings and integers.
+pub fn parse_models_lock(text: &str) -> Result<StarterCatalog, String> {
+    let mut catalog = StarterCatalog::default();
+    let mut current: Option<StarterModel> = None;
+    for (number, raw) in text.lines().enumerate() {
+        let line = strip_comment(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line == "[[models]]" {
+            if let Some(model) = current.take() {
+                catalog.models.push(validate_model(model, number)?);
+            }
+            current = Some(StarterModel::default());
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            return Err(format!("line {}: expected `key = value`", number + 1));
+        };
+        let key = key.trim();
+        let value = value.trim();
+        match &mut current {
+            None => {
+                if key == "default" {
+                    catalog.default = Some(unquote(value)?);
+                }
+            }
+            Some(model) => match key {
+                "name" => model.name = unquote(value)?,
+                "label" => model.label = unquote(value)?,
+                "speed_quality" => model.speed_quality = unquote(value)?,
+                "size_bytes" => {
+                    model.size_bytes = value
+                        .parse()
+                        .map_err(|_| format!("line {}: size_bytes is not a number", number + 1))?
+                }
+                "sha256" => model.sha256 = unquote(value)?.to_lowercase(),
+                "url" => model.url = unquote(value)?,
+                "license" => model.license = unquote(value)?,
+                _ => {}
+            },
+        }
+    }
+    if let Some(model) = current.take() {
+        catalog
+            .models
+            .push(validate_model(model, text.lines().count())?);
+    }
+    Ok(catalog)
+}
+
+fn validate_model(model: StarterModel, line: usize) -> Result<StarterModel, String> {
+    if model.name.trim().is_empty() {
+        return Err(format!("model ending near line {line} has no name"));
+    }
+    if !valid_model_url(&model.url) {
+        return Err(format!("{} needs an https download address", model.name));
+    }
+    if model.size_bytes == 0 {
+        return Err(format!("{} needs a size", model.name));
+    }
+    if model.sha256.len() != 64 || !model.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("{} needs a 64-character sha256", model.name));
+    }
+    Ok(model)
+}
+
+/// Starter files come from the internet, so only HTTPS is allowed. Plain HTTP
+/// stays for a loopback test server.
+fn valid_model_url(url: &str) -> bool {
+    url.starts_with("https://")
+        || url.starts_with("http://127.0.0.1:")
+        || url.starts_with("http://localhost:")
+}
+
+fn strip_comment(line: &str) -> &str {
+    let mut quoted = false;
+    for (index, c) in line.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '#' if !quoted => return &line[..index],
+            _ => {}
+        }
+    }
+    line
+}
+
+fn unquote(value: &str) -> Result<String, String> {
+    let value = value.trim();
+    if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
+        Ok(value[1..value.len() - 1].to_string())
+    } else {
+        Err(format!("expected a quoted string, found {value}"))
+    }
 }
 
 /// `GET /admin/models/download-progress`: plain download progress.
@@ -663,11 +1136,6 @@ pub async fn download_progress(
     session: Session,
 ) -> Result<Json<Value>, AppError> {
     require_staff_admin(&state, &session).await?;
-    let download = state.lucid_admin.download.lock().await.clone();
-    Ok(Json(match download {
-        Download::Idle => json!({ "state": "idle" }),
-        Download::Downloading(model) => json!({ "state": "downloading", "model": model }),
-        Download::Done(model) => json!({ "state": "done", "model": model }),
-        Download::Failed(message) => json!({ "state": "failed", "message": message }),
-    }))
+    let progress = state.lucid_admin.download.lock().await.clone();
+    Ok(Json(json!(progress)))
 }

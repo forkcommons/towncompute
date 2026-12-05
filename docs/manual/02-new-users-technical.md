@@ -154,7 +154,10 @@ Windows computer. The installer is built and Sandbox-tested but is unsigned and
 **not published**; distribute it only as a pre-release file with its checksum.
 It installs PostgreSQL, the TownCompute service with the built dashboard,
 and LUCID with its llama.cpp runtime. No Python, Node, LiteLLM or Prisma is
-installed. No AI model is bundled; the setup wizard downloads one through LUCID.
+installed. No AI model is bundled; the setup wizard downloads a pinned starter
+model (`deploy/models.lock`: GGUF file URL, size and SHA-256) into the model
+folder and asks LUCID to import it, so a new hub with no group peers still
+gets a working model.
 
 The installer asks **How will this computer be used?** with **Main hub** and
 **Helper** as the two choices. For a silent install pass the mode and, for a
@@ -209,7 +212,7 @@ them:
 | `%ProgramData%\TownCompute\pgdata\` | The PostgreSQL cluster. |
 | `%ProgramData%\TownCompute\data\` | `TOWNCOMPUTE_DATA_DIR`: generated files, including a test certificate. |
 | `%ProgramData%\TownCompute\lucid\` | LUCID identity key and its `.control-token` sidecar. |
-| `%ProgramData%\TownCompute\models\` | Models downloaded by the wizard. |
+| `%ProgramData%\TownCompute\models\` | Models downloaded by the wizard; `TOWNCOMPUTE_MODEL_DIR` names this folder to the service. |
 | `%ProgramData%\TownCompute\backups\` | Default place for database backups. |
 | `%ProgramData%\TownCompute\logs\` | Service and LUCID logs. |
 | `%ProgramData%\TownCompute\config\hub.env` | Secrets and settings; readable only by SYSTEM, Administrators and the installing user. |

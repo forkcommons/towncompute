@@ -121,6 +121,12 @@ export const en = {
   'chat.stoppedEarly': 'The answer stopped early. Please try again.',
   'chat.genericError':
     'The AI is not reachable right now. Please try again in a minute.',
+  'models.recommended': 'Recommended',
+  'models.download': 'Download',
+  'models.downloaded': 'Downloaded',
+  'models.downloading': 'Getting {model}…',
+  'models.ready': 'The model is ready.',
+  'models.failed': 'The download failed: {message}',
 
   'code.copy': 'Copy',
   'code.copied': 'Copied',
@@ -280,6 +286,12 @@ export const es: Record<MessageKey, string> = {
   'chat.stoppedEarly': 'La respuesta se cortó. Inténtalo de nuevo.',
   'chat.genericError':
     'La IA no está disponible ahora. Inténtalo de nuevo en un minuto.',
+  'models.recommended': 'Recomendado',
+  'models.download': 'Descargar',
+  'models.downloaded': 'Descargado',
+  'models.downloading': 'Descargando {model}…',
+  'models.ready': 'El modelo está listo.',
+  'models.failed': 'La descarga falló: {message}',
 
   'code.copy': 'Copiar',
   'code.copied': 'Copiado',

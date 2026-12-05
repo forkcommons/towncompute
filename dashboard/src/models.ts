@@ -1,0 +1,40 @@
+import type { AiModel, DownloadProgress, StarterModel } from './types'
+
+/** Same model name with or without a `:latest` suffix. */
+export function sameModel(a: string, b: string): boolean {
+  return a.replace(/:latest$/, '') === b.replace(/:latest$/, '')
+}
+
+export interface StarterList {
+  /** The lock entries, with the downloaded state filled in from LUCID. */
+  all: StarterModel[]
+  /** Lock entries that are not on this computer yet. */
+  pending: StarterModel[]
+}
+
+/**
+ * Combine the service's `models.lock` entries with LUCID's model list, so the
+ * starter models show even when LUCID knows no models at all.
+ */
+export function starterModels(starters: StarterModel[], models: AiModel[]): StarterList {
+  const all = starters.map((starter) => ({
+    ...starter,
+    downloaded:
+      starter.downloaded ||
+      models.some(
+        (model) =>
+          model.downloaded &&
+          (sameModel(model.name, starter.name) || sameModel(model.id, starter.name)),
+      ),
+  }))
+  return { all, pending: all.filter((starter) => !starter.downloaded) }
+}
+
+/** Byte progress as a whole percentage, or null when the total is unknown. */
+export function downloadPercent(
+  progress: DownloadProgress | null | undefined,
+): number | null {
+  const total = progress?.bytes_total
+  if (!total || total <= 0) return null
+  return Math.min(100, Math.round(((progress.bytes_done ?? 0) / total) * 100))
+}
