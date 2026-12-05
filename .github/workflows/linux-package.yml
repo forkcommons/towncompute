@@ -12,6 +12,8 @@ on:
       - 'feat/linux-*'
     paths:
       - 'deploy/linux/**'
+      - 'deploy/models.lock'
+      - 'deploy/model-tools.sh'
       - 'deploy/third-party.lock'
       - 'deploy/third-party-fetch.sh'
       - '.github/workflows/linux-package.yml'

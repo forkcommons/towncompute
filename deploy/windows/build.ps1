@@ -214,6 +214,9 @@ $ScriptsOut = Join-Path $Stage 'scripts'
 if (Test-Path $ScriptsOut) { Remove-Item $ScriptsOut -Recurse -Force }
 New-Item -ItemType Directory -Force $ScriptsOut | Out-Null
 Copy-Item (Join-Path $PSScriptRoot 'scripts\*') $ScriptsOut -Force
+# The starter-model list ships beside the scripts so a helper can download a
+# model without the hub's service (hubctl.ps1 models|get-model|offer).
+Copy-Item (Join-Path $RepoRoot 'deploy\models.lock') (Join-Path $ScriptsOut 'models.lock') -Force
 
 # --- Licenses ---------------------------------------------------------------
 $LicOut = Join-Path $Stage 'licenses'

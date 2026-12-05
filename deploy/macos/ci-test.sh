@@ -24,10 +24,12 @@ BODY=$(mktemp)
 FAIL=0
 BUSY_LUCID_PID=
 BUSY_DASH_PID=
+MODEL_HTTP_PID=
 
 cleanup() {
     [ -n "$BUSY_LUCID_PID" ] && kill "$BUSY_LUCID_PID" 2>/dev/null || true
     [ -n "$BUSY_DASH_PID" ] && kill "$BUSY_DASH_PID" 2>/dev/null || true
+    [ -n "$MODEL_HTTP_PID" ] && kill "$MODEL_HTTP_PID" 2>/dev/null || true
     rm -f "$JAR" "$BODY"
 }
 trap cleanup EXIT
@@ -400,6 +402,118 @@ else
     fail helper_join_bootstrap_flag "the launchd job does not start LUCID with the hub address"
 fi
 if wait_tcp "$LUCID_PORT"; then pass helper_join_lucid_back; else fail helper_join_lucid_back "LUCID did not come back after the join restart"; fi
+
+# --- Helper models: download, verify, import and offer ----------------------
+# A small fake GGUF served from 127.0.0.1. The fake list is passed with
+# TOWNCOMPUTE_MODELS_LOCK, so the packaged models.lock is not touched.
+MODELS_DIR="$ROOT/models"
+FIXTURE=$(mktemp -d)
+printf 'GGUF\003\000\000\000' >"$FIXTURE/ci-fake.gguf"
+head -c 56 /dev/urandom >>"$FIXTURE/ci-fake.gguf"
+MODEL_SIZE=$(stat -f %z "$FIXTURE/ci-fake.gguf")
+MODEL_SHA=$(shasum -a 256 "$FIXTURE/ci-fake.gguf" | cut -d' ' -f1)
+python3 -m http.server 18990 --bind 127.0.0.1 --directory "$FIXTURE" >/tmp/tc-models-http.log 2>&1 &
+MODEL_HTTP_PID=$!
+for ((i = 0; i < 50; i++)); do
+    curl -sf -o /dev/null http://127.0.0.1:18990/ci-fake.gguf && break
+    sleep 0.2
+done
+
+MODEL_LOCK=$(mktemp)
+cat >"$MODEL_LOCK" <<EOF
+default = "ci-fake"
+
+[[models]]
+name = "ci-fake"
+label = "CI Fake Model"
+size_bytes = $MODEL_SIZE
+sha256 = "$MODEL_SHA"
+url = "http://127.0.0.1:18990/ci-fake.gguf"
+license = "test"
+EOF
+
+get_out=$(TOWNCOMPUTE_MODELS_LOCK=$MODEL_LOCK /usr/local/towncompute/bin/towncompute-get-model 2>&1)
+get_rc=$?
+record helper_get_model_exit "$get_rc"
+record helper_get_model_message "$(printf '%s' "$get_out" | tr '\n' ' ' | cut -c1-400)"
+check_eq helper_get_model_rc "$get_rc" 0
+if [ -f "$MODELS_DIR/ci-fake.gguf" ]; then
+    pass helper_get_model_saved
+else
+    fail helper_get_model_saved "missing $MODELS_DIR/ci-fake.gguf"
+fi
+if [ -e "$MODELS_DIR/ci-fake.gguf.part" ]; then
+    fail helper_get_model_no_part "a half file was left behind"
+else
+    pass helper_get_model_no_part
+fi
+if printf '%s' "$get_out" | grep -q 'now offers ci-fake'; then
+    pass helper_get_model_offered
+else
+    fail helper_get_model_offered "output=$get_out"
+fi
+if lucid_api /status | grep -q '"providing_models":\[[^]]*"ci-fake"'; then
+    pass helper_get_model_providing
+else
+    fail helper_get_model_providing "body=$(lucid_api /status | cut -c1-300)"
+fi
+
+# A bad checksum is refused in plain words and leaves no file.
+BAD_LOCK=$(mktemp)
+cat >"$BAD_LOCK" <<EOF
+[[models]]
+name = "ci-bad"
+size_bytes = $MODEL_SIZE
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+url = "http://127.0.0.1:18990/ci-fake.gguf"
+EOF
+bad_out=$(TOWNCOMPUTE_MODELS_LOCK=$BAD_LOCK /usr/local/towncompute/bin/towncompute-get-model ci-bad 2>&1)
+bad_rc=$?
+record helper_get_model_bad_exit "$bad_rc"
+record helper_get_model_bad_message "$(printf '%s' "$bad_out" | tr '\n' ' ' | cut -c1-300)"
+if [ "$bad_rc" -ne 0 ] && printf '%s' "$bad_out" | grep -q 'checksum'; then
+    pass helper_get_model_bad_sha
+else
+    fail helper_get_model_bad_sha "exit=$bad_rc output=$bad_out"
+fi
+if [ -e "$MODELS_DIR/ci-bad.gguf" ] || [ -e "$MODELS_DIR/ci-bad.gguf.part" ]; then
+    fail helper_get_model_bad_no_file "a file was left behind"
+else
+    pass helper_get_model_bad_no_file
+fi
+kill "$MODEL_HTTP_PID" 2>/dev/null || true
+MODEL_HTTP_PID=
+rm -rf "$FIXTURE" "$MODEL_LOCK" "$BAD_LOCK"
+
+# Un-offer the model, restart LUCID, and prove `towncompute-offer` offers it
+# again. The automatic offer skips a computer that has not joined a hub, which
+# is the state of this CI helper.
+curl -s -o /dev/null --max-time 30 -H "Authorization: Bearer $lucid_token" \
+    -H 'content-type: application/json' \
+    -d '{"model_name":"ci-fake","enable":false,"confirm_permission":true}' \
+    "http://127.0.0.1:$LUCID_PORT/api/lucid/provide" 2>/dev/null || true
+launchctl kickstart -k "system/$LUCID_LABEL" >/tmp/tc-models-restart.log 2>&1 || true
+if wait_tcp "$LUCID_PORT"; then pass helper_offer_restart_lucid; else fail helper_offer_restart_lucid "LUCID did not come back"; fi
+lucid_token=""
+[ -f "$LUCID_TOKEN_FILE" ] && lucid_token=$(cat "$LUCID_TOKEN_FILE")
+offer_out=$(/usr/local/towncompute/bin/towncompute-offer 2>&1)
+offer_rc=$?
+record helper_offer_exit "$offer_rc"
+record helper_offer_message "$(printf '%s' "$offer_out" | tr '\n' ' ' | cut -c1-400)"
+check_eq helper_offer_rc "$offer_rc" 0
+if printf '%s' "$offer_out" | grep -q 'offers:.*ci-fake'; then
+    pass helper_offer_after_restart
+else
+    fail helper_offer_after_restart "output=$offer_out"
+fi
+models_out=$(/usr/local/towncompute/bin/towncompute-models 2>&1)
+record helper_models_message "$(printf '%s' "$models_out" | tr '\n' ';' | cut -c1-400)"
+if printf '%s' "$models_out" | grep -q 'ci-fake' &&
+    printf '%s' "$models_out" | grep -q 'offered to the circle'; then
+    pass helper_models_lists_offered
+else
+    fail helper_models_lists_offered "output=$models_out"
+fi
 
 helper_status_out=$(/usr/local/towncompute/bin/towncompute-status 2>&1 || true)
 record helper_status "$(printf '%s' "$helper_status_out" | tr '\n' ';' | cut -c1-400)"

@@ -123,6 +123,25 @@ function Stop-Lucid {
     Start-Sleep -Milliseconds 500
 }
 
+# Ask hubctl.ps1 to offer this helper's models. hubctl decides whether this
+# computer is a helper, whether offering is turned off, and whether it has
+# joined; a failure here never stops the supervisor.
+function Invoke-AutoOffer {
+    $hubctl = Join-Path $InstallDir 'scripts\hubctl.ps1'
+    if (-not (Test-Path $hubctl)) { return }
+    try {
+        # Do not wait: hubctl -Auto waits for this helper's enrollment, and the
+        # supervisor must keep supervising while it does. hubctl does nothing
+        # unless this is a joined helper with offering turned on.
+        Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden `
+            -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+                '-File', "`"$hubctl`"", 'offer', '-Auto') | Out-Null
+    }
+    catch {
+        Add-Content -Path $SupervisorLog -Value ("[{0}] offering models failed: {1}" -f (Get-Date -Format o), $_.Exception.Message) -ErrorAction SilentlyContinue
+    }
+}
+
 function Get-LucidProcess {
     Get-CimInstance Win32_Process -Filter "Name = 'lucidd.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($LucidDir, [StringComparison]::OrdinalIgnoreCase) } |
@@ -186,19 +205,24 @@ if ($Mode -eq 'helper') {
     # --- Helper: LUCID only -------------------------------------------------
     $lucid = Start-LucidIfNeeded
     if (-not (Wait-Port $LucidPort 120)) { throw "LUCID did not open 127.0.0.1:$LucidPort; see $LogDir" }
+    # A helper offers its models again whenever LUCID starts.
+    Invoke-AutoOffer
 
     $lucidDelay = 5
     while (-not (Test-Path $StopFlag)) {
-        if (Test-Path $RestartFlag) { Restart-Lucid }
+        $lucidStarted = $false
+        if (Test-Path $RestartFlag) { Restart-Lucid; $lucidStarted = $true }
         if (-not (Test-Listening $LucidPort)) {
             if ($lucid -and -not $lucid.HasExited) { }
             else {
                 Start-Sleep -Seconds $lucidDelay
                 $lucidDelay = [Math]::Min($lucidDelay * 2, 60)
                 $lucid = Start-Lucid
+                $lucidStarted = $true
             }
         }
         else { $lucidDelay = 5 }
+        if ($lucidStarted) { Invoke-AutoOffer }
         Start-Sleep -Seconds 10
     }
 

@@ -54,6 +54,9 @@ existing() {
 
 # Saved by towncompute-join: the hub's addresses. A re-configure keeps them.
 BOOTSTRAP_PEERS=$(existing LUCIDD_BOOTSTRAP_PEERS)
+# Set by whoever looks after the computer: 0 turns automatic model offering
+# off. A re-configure keeps it.
+OFFER_MODELS=$(existing TOWNCOMPUTE_OFFER_MODELS)
 
 # The mode stays as installed unless --mode says otherwise.
 if [ -z "$MODE" ]; then
@@ -296,6 +299,9 @@ LUCIDD_BOOTSTRAP_PEERS=$BOOTSTRAP_PEERS
 LUCIDD_LLAMA_RUNTIME_FLAVOR=$LLAMA_RUNTIME_FLAVOR
 LUCIDD_LLAMA_SERVER_BINARY=$LLAMA_SERVER_BINARY
 EOF
+    if [ -n "$OFFER_MODELS" ]; then
+        echo "TOWNCOMPUTE_OFFER_MODELS=$OFFER_MODELS" >>"$tmp"
+    fi
     chown root:towncompute "$tmp"
     chmod 600 "$tmp"
     mv -f "$tmp" "$ENV_FILE"

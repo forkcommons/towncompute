@@ -1,6 +1,9 @@
 # Start, stop, inspect or join a TownCompute install.
 #   powershell -File hubctl.ps1 start|stop|status|url
 #   powershell -File hubctl.ps1 join <tcjoin1...>
+#   powershell -File hubctl.ps1 models
+#   powershell -File hubctl.ps1 get-model [name]
+#   powershell -File hubctl.ps1 offer
 #
 # start  wakes the boot task (or lets the next boot do it) and waits for the
 #        part this computer runs: the dashboard on a hub, LUCID on a helper.
@@ -13,10 +16,18 @@
 #        saves the hub's addresses, restarts LUCID with them, enrolls, asks the
 #        hub to enroll back, then offers this computer's models. Prints the
 #        result in plain words.
+# models lists the models on this computer and whether each is offered.
+# get-model downloads one model from the shipped models.lock (the default one
+#        when no name is given), checks its size and SHA-256, saves it in
+#        LUCID's model folder, imports it and offers it.
+# offer  offers every model on this helper to the circle. -Auto (used by the
+#        supervisor when LUCID starts) does nothing unless this is a joined
+#        helper and offering is not turned off with TOWNCOMPUTE_OFFER_MODELS=0.
 
 param(
-    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'url', 'join')][string]$Action = 'status',
-    [Parameter(Position = 1)][string]$Code = '',
+    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'url', 'join', 'models', 'get-model', 'offer')][string]$Action = 'status',
+    [Parameter(Position = 1)][string]$Target = '',
+    [switch]$Auto,
     [string]$Root = (Join-Path $env:ProgramData 'TownCompute'),
     [int]$TimeoutSeconds = 600
 )
@@ -256,6 +267,213 @@ function Enable-LocalModels {
     return $names
 }
 
+# --- Models without a dashboard ---------------------------------------------
+# A helper has no TownCompute service, so it reads the model list that ships
+# beside these scripts and asks LUCID directly. TOWNCOMPUTE_MODELS_LOCK points
+# the commands at another list (used by the package tests).
+function Get-ModelsLockPath {
+    if ($env:TOWNCOMPUTE_MODELS_LOCK) { return $env:TOWNCOMPUTE_MODELS_LOCK }
+    return (Join-Path $InstallDir 'scripts\models.lock')
+}
+
+function Read-ModelsLock {
+    $path = Get-ModelsLockPath
+    if (-not (Test-Path -LiteralPath $path)) {
+        throw 'The model list (models.lock) is missing. Reinstall TownCompute.'
+    }
+    $catalog = [pscustomobject]@{ Default = ''; Models = @() }
+    $models = New-Object System.Collections.ArrayList
+    $current = $null
+    foreach ($raw in Get-Content -LiteralPath $path) {
+        $line = ($raw -replace '#.*$', '').Trim()
+        if (-not $line) { continue }
+        if ($line -eq '[[models]]') {
+            if ($null -ne $current) { [void]$models.Add([pscustomobject]$current) }
+            $current = @{}
+            continue
+        }
+        $split = $line -split '=', 2
+        if ($split.Count -ne 2) { continue }
+        $key = $split[0].Trim()
+        $value = $split[1].Trim().Trim('"')
+        if ($null -eq $current) {
+            if ($key -eq 'default') { $catalog.Default = $value }
+        }
+        else { $current[$key] = $value }
+    }
+    if ($null -ne $current) { [void]$models.Add([pscustomobject]$current) }
+    $catalog.Models = @($models)
+    return $catalog
+}
+
+function Get-ModelKey([string]$Name) {
+    return ($Name.Trim() -replace ':latest$', '')
+}
+
+function Find-ModelEntry($Catalog, [string]$Name) {
+    $wanted = Get-ModelKey $Name
+    foreach ($entry in $Catalog.Models) {
+        if ((Get-ModelKey ([string]$entry.name)) -eq $wanted) { return $entry }
+    }
+    return $null
+}
+
+function Get-ModelFolder {
+    if ($envValues.ContainsKey('TOWNCOMPUTE_MODEL_DIR') -and $envValues['TOWNCOMPUTE_MODEL_DIR']) {
+        return $envValues['TOWNCOMPUTE_MODEL_DIR']
+    }
+    return (Join-Path $Root 'models')
+}
+
+function Get-ProvidingModels {
+    $status = Get-LucidControl '/status'
+    if ($status -and $status.providing_models) { return @($status.providing_models) }
+    return @()
+}
+
+function Test-Joined {
+    $status = Get-LucidControl '/status'
+    if (-not $status) { return $false }
+    $state = ''
+    if ($status.enrollment -and $status.enrollment.state) { $state = [string]$status.enrollment.state }
+    if ($state -in @('connected', 'authorized', 'enrolled')) { return $true }
+    return ($status.state -eq 'connected')
+}
+
+# Ask LUCID to import a file that is already in its model folder. This is
+# LUCID's Ollama-compatible endpoint, not the /api/lucid control API.
+function Invoke-LucidImport([string]$Name) {
+    $token = Get-LucidToken
+    if (-not $token) { throw 'LUCID is not running on this computer yet.' }
+    try {
+        return Invoke-RestMethod -Uri "http://127.0.0.1:$LucidPort/api/pull" -Method Post `
+            -ContentType 'application/json' `
+            -Body (@{ name = $Name; stream = $false } | ConvertTo-Json -Compress) `
+            -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 600
+    }
+    catch {
+        $text = ''
+        if ($_.ErrorDetails -and $_.ErrorDetails.Message) { $text = $_.ErrorDetails.Message }
+        elseif ($_.Exception.Message) { $text = $_.Exception.Message }
+        throw (Get-LucidError $text)
+    }
+}
+
+# Download one locked model, verify it, save it, import it and offer it. A
+# failed download leaves no half file behind.
+function Invoke-GetModel([string]$Name) {
+    $catalog = Read-ModelsLock
+    if (-not $Name) { $Name = [string]$catalog.Default }
+    if (-not $Name) { throw 'The model list does not name a default model.' }
+    $entry = Find-ModelEntry $catalog $Name
+    if (-not $entry) {
+        $available = (@($catalog.Models | ForEach-Object { $_.name }) -join ', ')
+        throw ("No model named {0} is in the list. Available: {1}" -f $Name, $available)
+    }
+    $modelName = [string]$entry.name
+    $url = [string]$entry.url
+    $sha = ([string]$entry.sha256).ToLower()
+    $size = [int64]$entry.size_bytes
+    if (-not $url -or -not $sha -or $size -le 0) {
+        throw ("The list entry for {0} is incomplete." -f $modelName)
+    }
+    if ($url -notmatch '^https://' -and $url -notmatch '^http://(127\.0\.0\.1|localhost)([:/]|$)') {
+        throw ("The download address for {0} is not https." -f $modelName)
+    }
+    if ($modelName -notmatch '^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$') {
+        throw 'That model name cannot be used as a file name.'
+    }
+    $fileName = $modelName.Replace(':', '-')
+    $folder = Get-ModelFolder
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    $target = Join-Path $folder "$fileName.gguf"
+    $part = "$target.part"
+
+    $alreadyThere = $false
+    if (Test-Path -LiteralPath $target) {
+        $item = Get-Item -LiteralPath $target
+        $digest = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLower()
+        if ($item.Length -eq $size -and $digest -eq $sha) { $alreadyThere = $true }
+    }
+    if ($alreadyThere) {
+        Write-Output ("{0}.gguf is already here." -f $fileName)
+    }
+    else {
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            $label = if ($entry.label) { [string]$entry.label } else { $modelName }
+            Write-Output ("Downloading {0} ({1:N0} MB)..." -f $label, ($size / 1MB))
+            Invoke-WebRequest -Uri $url -OutFile $part -UseBasicParsing
+            $got = (Get-Item -LiteralPath $part).Length
+            if ($got -ne $size) {
+                throw ("The downloaded model is {0} bytes, but the list says {1} bytes. It was discarded; try the download again." -f $got, $size)
+            }
+            Write-Output 'Checking the download...'
+            $digest = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLower()
+            if ($digest -ne $sha) {
+                throw 'The downloaded model did not match its checksum (sha256), so it was discarded. Try the download again.'
+            }
+            if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
+            Move-Item -LiteralPath $part -Destination $target -Force
+        }
+        catch {
+            if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
+            throw $_.Exception.Message
+        }
+        Write-Output ("Saved {0}.gguf." -f $fileName)
+    }
+
+    if (-not (Test-LucidApi)) {
+        throw 'The model is saved, but LUCID is not running. Start TownCompute, then run: hubctl.ps1 offer'
+    }
+    try { Invoke-LucidImport $modelName | Out-Null }
+    catch { throw ("The model file is saved, but the AI engine did not import it: " + $_.Exception.Message) }
+    Write-Output ("The AI engine imported {0}." -f $modelName)
+
+    $offered = @(Enable-LocalModels)
+    if ($offered -contains $modelName) {
+        Write-Output ("This computer now offers {0}." -f $modelName)
+    }
+    else {
+        Write-Output ("{0} is ready. If this computer has not joined a hub yet, it is not offered." -f $modelName)
+    }
+}
+
+# Offer every local model. -Auto is the supervisor's quiet call when LUCID
+# starts: it does nothing unless this is a helper, offering is not turned off
+# in hub.env and the computer has joined a hub.
+function Invoke-OfferModels([bool]$AutoMode) {
+    if ($Mode -ne 'helper') {
+        if ($AutoMode) { return }
+        throw 'This computer is a main hub. Its models are offered from the dashboard.'
+    }
+    if ($AutoMode) {
+        $setting = ''
+        if ($envValues.ContainsKey('TOWNCOMPUTE_OFFER_MODELS')) {
+            $setting = ([string]$envValues['TOWNCOMPUTE_OFFER_MODELS']).Trim().ToLower()
+        }
+        if ($setting -in @('0', 'false', 'no', 'off')) { return }
+        # LUCID restores its enrollment a few seconds after a start.
+        $deadline = (Get-Date).AddSeconds(90)
+        while ((Get-Date) -lt $deadline) {
+            if ((Test-LucidApi) -and (Test-Joined)) { break }
+            Start-Sleep -Seconds 2
+        }
+        if (-not (Test-Joined)) { return }
+    }
+    elseif (-not (Test-LucidApi)) {
+        throw 'LUCID is not running on this computer. Start TownCompute first.'
+    }
+
+    $offered = @(Enable-LocalModels)
+    if ($offered.Count -gt 0) {
+        Write-Output ("This computer offers: " + ($offered -join ', '))
+    }
+    else {
+        Write-Output 'This computer has no models to offer yet.'
+    }
+}
+
 # Join the hub with one code: save the hub's addresses, restart LUCID, enroll,
 # ask the hub to enroll back, then offer this computer's models.
 function Invoke-Join([string]$Code) {
@@ -451,10 +669,52 @@ switch ($Action) {
         }
     }
     'join' {
-        if (-not $Code) { throw 'usage: hubctl.ps1 join <tcjoin1...>' }
-        $ok = Invoke-Join $Code
+        if (-not $Target) { throw 'usage: hubctl.ps1 join <tcjoin1...>' }
+        $ok = Invoke-Join $Target
         if ($ok) { Remove-Item -Path $JoinFile -Force -ErrorAction SilentlyContinue }
         else { exit 1 }
+    }
+    'models' {
+        try {
+            if (-not (Test-LucidApi)) { throw 'LUCID is not running on this computer. Start TownCompute first.' }
+            $models = Get-LucidControl '/models'
+            $rows = @()
+            if ($models -and $models.models) {
+                $rows = @($models.models | Where-Object { $_.available_locally })
+            }
+            if ($rows.Count -eq 0) {
+                Write-Output 'This computer has no models yet.'
+                Write-Output 'Download one with: hubctl.ps1 get-model'
+            }
+            else {
+                $providing = @(Get-ProvidingModels)
+                Write-Output 'Models on this computer:'
+                foreach ($row in $rows) {
+                    $name = if ($row.name) { [string]$row.name } else { [string]$row.id }
+                    if (-not $name) { continue }
+                    $state = if ($providing -contains $name) { 'offered to the circle' } else { 'not offered' }
+                    Write-Output ("  {0,-32} {1}" -f $name, $state)
+                }
+            }
+        }
+        catch {
+            Write-Output ('Could not list models: ' + $_.Exception.Message)
+            exit 1
+        }
+    }
+    'get-model' {
+        try { Invoke-GetModel $Target }
+        catch {
+            Write-Output ('Could not get the model: ' + $_.Exception.Message)
+            exit 1
+        }
+    }
+    'offer' {
+        try { Invoke-OfferModels ([bool]$Auto) }
+        catch {
+            Write-Output ('Could not offer models: ' + $_.Exception.Message)
+            exit 1
+        }
     }
     'url' {
         if ($Mode -ne 'hub') { throw 'this computer is a helper; open the dashboard on the hub' }

@@ -92,6 +92,12 @@ $ExistingBootstrapPeers = if ($existing.ContainsKey('LUCIDD_BOOTSTRAP_PEERS')) {
     ([string]$existing['LUCIDD_BOOTSTRAP_PEERS']).Trim()
 } else { '' }
 $BootstrapLine = if ($ExistingBootstrapPeers) { "LUCIDD_BOOTSTRAP_PEERS=$ExistingBootstrapPeers" } else { $null }
+# Set by whoever looks after the computer: 0 turns automatic model offering
+# off (hubctl.ps1 offer -Auto). A re-configure keeps it.
+$ExistingOfferModels = if ($existing.ContainsKey('TOWNCOMPUTE_OFFER_MODELS')) {
+    ([string]$existing['TOWNCOMPUTE_OFFER_MODELS']).Trim()
+} else { '' }
+$OfferModelsLine = if ($ExistingOfferModels) { "TOWNCOMPUTE_OFFER_MODELS=$ExistingOfferModels" } else { $null }
 
 # --- Ports ------------------------------------------------------------------
 # Every port was once fixed. Another program (an Ollama daemon on 11435, for
@@ -310,6 +316,7 @@ if ($Mode -eq 'hub') {
         "PGDATA=$PgData"
     )
     if ($BootstrapLine) { $envLines += $BootstrapLine }
+    if ($OfferModelsLine) { $envLines += $OfferModelsLine }
 }
 else {
     # --- Convert to helper: stop and drop the hub-only pieces --------------
@@ -331,6 +338,7 @@ else {
         "LUCIDD_P2P_PORT=$P2pPort"
     )
     if ($BootstrapLine) { $envLines += $BootstrapLine }
+    if ($OfferModelsLine) { $envLines += $OfferModelsLine }
 }
 Set-Content -Path $EnvFile -Value $envLines -Encoding ASCII
 

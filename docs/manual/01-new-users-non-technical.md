@@ -116,6 +116,37 @@ model already on the helper. Both computers must be on the same local network.
 TownCompute then lists the helper under **Your computers** with the models it
 offers. The code lasts 15 minutes and works once.
 
+### Get a model on a helper
+
+A helper can download its own model; it does not need the hub's dashboard. The
+installer brings a list of starter models, and one command downloads the
+recommended model from that list, checks the file, saves it and offers it to
+the circle:
+
+- Windows: `hubctl.ps1 get-model`
+- Linux or macOS: `sudo towncompute-get-model`
+
+To choose another model from the list, add its name, for example
+`hubctl.ps1 get-model granite4.2-3b` or
+`sudo towncompute-get-model granite4.2-3b`. If a download fails, nothing
+half-finished is kept; run the same command again.
+
+To see the models on the computer and whether each is offered:
+
+- Windows: `hubctl.ps1 models`
+- Linux or macOS: `sudo towncompute-models`
+
+To offer the computer's models again (for example a model file copied into the
+model folder by hand):
+
+- Windows: `hubctl.ps1 offer`
+- Linux or macOS: `sudo towncompute-offer`
+
+A helper offers its models by itself every time its AI engine starts, as long
+as the computer has joined the hub. To turn that off, add
+`TOWNCOMPUTE_OFFER_MODELS=0` to the settings file `hub.env`; ask the person who
+looks after the computer to do that.
+
 To check a computer later, run the status command for its system (the
 technical guide lists them). It says whether the computer is a main hub or a
 helper, whether its AI engine is ready, and how many computers are connected.

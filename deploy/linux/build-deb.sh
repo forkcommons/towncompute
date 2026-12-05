@@ -82,6 +82,13 @@ install -D -m 0755 "$lucidd" "$pkgroot/opt/towncompute/lucid/lucidd"
 install -D -m 0755 "$here/towncompute-configure.sh" "$pkgroot/opt/towncompute/bin/towncompute-configure"
 install -D -m 0755 "$here/towncompute-join.sh" "$pkgroot/opt/towncompute/bin/towncompute-join"
 install -D -m 0755 "$here/towncompute-status.sh" "$pkgroot/opt/towncompute/bin/towncompute-status"
+install -D -m 0755 "$here/towncompute-models.sh" "$pkgroot/opt/towncompute/bin/towncompute-models"
+install -D -m 0755 "$here/towncompute-get-model.sh" "$pkgroot/opt/towncompute/bin/towncompute-get-model"
+install -D -m 0755 "$here/towncompute-offer.sh" "$pkgroot/opt/towncompute/bin/towncompute-offer"
+install -D -m 0644 "$repo_root/deploy/model-tools.sh" \
+    "$pkgroot/opt/towncompute/bin/towncompute-model-lib"
+install -D -m 0644 "$repo_root/deploy/models.lock" \
+    "$pkgroot/opt/towncompute/bin/models.lock"
 
 mkdir -p "$pkgroot/opt/towncompute/dashboard" "$pkgroot/opt/towncompute/lucid/runtime-cpu"
 cp -a "$dashboard/." "$pkgroot/opt/towncompute/dashboard/"

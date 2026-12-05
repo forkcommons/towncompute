@@ -13,6 +13,11 @@ Environment=RUST_LOG=info
 WorkingDirectory=/var/lib/towncompute
 Environment=LUCIDD_LLAMA_SERVER_BINARY=/opt/towncompute/lucid/runtime-cpu/llama-server
 ExecStart=/opt/towncompute/lucid/lucidd --mode worker --worker llama-cpp --identity-path /var/lib/towncompute/lucid/identity.key --control-token-file /var/lib/towncompute/lucid/identity.key.control-token --llama-server-binary ${LUCIDD_LLAMA_SERVER_BINARY} --node-config /var/lib/towncompute/lucid/node.toml --model-dir /var/lib/towncompute/models --listen-address /ip4/0.0.0.0/tcp/${LUCIDD_P2P_PORT} --no-default-bootstrap
+# A helper offers its models again whenever LUCID starts. `+` runs it as root
+# (hub.env is root-only); `-` keeps a failure from failing LUCID. It runs in the
+# background so a helper that has not joined yet does not delay the service
+# becoming active. In hub mode it does nothing.
+ExecStartPost=-+/bin/sh -c "/opt/towncompute/bin/towncompute-offer --auto >/dev/null 2>&1 &"
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30

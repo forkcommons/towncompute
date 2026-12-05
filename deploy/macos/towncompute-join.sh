@@ -92,7 +92,7 @@ rm -f "$TMP_ENV"
 # Replace any bootstrap flags from an earlier join, then add these.
 TMP_PLIST=$(mktemp)
 sed -E 's/ --bootstrap-peer [^ <]+//g' "$PLIST" >"$TMP_PLIST"
-sed "s|--no-default-bootstrap</string>|--no-default-bootstrap$BOOTSTRAP_FLAGS</string>|" \
+sed "s|--no-default-bootstrap|--no-default-bootstrap$BOOTSTRAP_FLAGS|" \
     "$TMP_PLIST" >"$TMP_PLIST.new"
 mv "$TMP_PLIST.new" "$PLIST"
 rm -f "$TMP_PLIST"

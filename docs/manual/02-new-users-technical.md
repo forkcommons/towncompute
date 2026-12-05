@@ -145,14 +145,22 @@ report the engine as `ready`; the `--llama-server-binary` flag alone does not.
 
 Commands added in this release:
 
-| Computer | Status | Join a hub |
-| --- | --- | --- |
-| Windows | `hubctl.ps1 status` | `hubctl.ps1 join <tcjoin1...>` |
-| Linux | `sudo towncompute-status` | `sudo towncompute-join <tcjoin1...>` |
-| macOS | `sudo towncompute-status` | `sudo towncompute-join <tcjoin1...>` |
+| Computer | Status | Join a hub | Models on a helper |
+| --- | --- | --- | --- |
+| Windows | `hubctl.ps1 status` | `hubctl.ps1 join <tcjoin1...>` | `hubctl.ps1 get-model [name]`, `hubctl.ps1 models`, `hubctl.ps1 offer` |
+| Linux | `sudo towncompute-status` | `sudo towncompute-join <tcjoin1...>` | `sudo towncompute-get-model [name]`, `sudo towncompute-models`, `sudo towncompute-offer` |
+| macOS | `sudo towncompute-status` | `sudo towncompute-join <tcjoin1...>` | `sudo towncompute-get-model [name]`, `sudo towncompute-models`, `sudo towncompute-offer` |
 
 The status command prints the mode, whether LUCID is running, the engine state
-from LUCID's runtime endpoint, and the circle peer count.
+from LUCID's runtime endpoint, and the circle peer count. `get-model` downloads
+the list's default model (or the named one) from `deploy/models.lock` into
+LUCID's model folder, checks its size and SHA-256, imports it with LUCID's
+`POST /api/pull` and offers it; a failed download leaves no half file.
+`models` lists local models and whether each is offered; `offer` offers them
+all again. A helper also offers its models whenever LUCID starts
+(`ExecStartPost` on Linux, the launchd wrapper on macOS, the supervisor on
+Windows), unless `TOWNCOMPUTE_OFFER_MODELS=0` is set in `hub.env` or the
+computer has not joined a hub.
 
 ## Windows installer
 
@@ -353,6 +361,11 @@ a helper opens the same port and nothing else.
 | `/opt/towncompute/bin/towncompute-configure` | Creates the database, role and `hub.env`; re-runnable; `--mode helper` converts this computer. |
 | `/opt/towncompute/bin/towncompute-join` | Sends a join code to this computer's LUCID. |
 | `/opt/towncompute/bin/towncompute-status` | Prints mode, LUCID, engine and circle state. |
+| `/opt/towncompute/bin/towncompute-get-model` | Downloads, checks, imports and offers a model from `models.lock`. |
+| `/opt/towncompute/bin/towncompute-models` | Lists local models and whether they are offered. |
+| `/opt/towncompute/bin/towncompute-offer` | Offers every local model; `--auto` is the start-time call. |
+| `/opt/towncompute/bin/towncompute-model-lib` | Shared helpers for those three commands. |
+| `/opt/towncompute/bin/models.lock` | The starter-model list (URL, size, SHA-256). |
 | `/opt/towncompute/licenses/` | `LICENSE`, `NOTICE` and third-party license texts. |
 | `/lib/systemd/system/towncompute.service` | The hub service unit. |
 | `/lib/systemd/system/towncompute-lucid.service` | The LUCID unit. |
@@ -384,14 +397,18 @@ the distribution's init script. A helper runs only `towncompute-lucid.service`.
 ```sh
 sudo /opt/towncompute/bin/towncompute-status
 sudo /opt/towncompute/bin/towncompute-join 'tcjoin1....'
+sudo /opt/towncompute/bin/towncompute-get-model
+sudo /opt/towncompute/bin/towncompute-models
+sudo /opt/towncompute/bin/towncompute-offer
 systemctl status towncompute towncompute-lucid postgresql
 sudo systemctl restart towncompute
 sudo systemctl stop towncompute towncompute-lucid
 sudo systemctl start towncompute-lucid towncompute
 ```
 
-`towncompute-status` and `towncompute-join` need root because they read LUCID's
-control token.
+`towncompute-status`, `towncompute-join` and the three model commands need root
+because they read LUCID's control token; `get-model` also writes into the
+model folder.
 
 ### Remove and purge
 
@@ -462,6 +479,9 @@ in the macOS firewall or the network firewall in front of it.
 ```sh
 sudo /usr/local/towncompute/bin/towncompute-status
 sudo /usr/local/towncompute/bin/towncompute-join 'tcjoin1....'
+sudo /usr/local/towncompute/bin/towncompute-get-model
+sudo /usr/local/towncompute/bin/towncompute-models
+sudo /usr/local/towncompute/bin/towncompute-offer
 sudo launchctl print system/org.towncompute.service
 sudo launchctl kickstart -k system/org.towncompute.service
 sudo /usr/local/towncompute/uninstall.sh           # keeps data and configuration
