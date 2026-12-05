@@ -114,6 +114,60 @@ trust `cert.pem` from the client. Automatic certificates (ACME) are a later TODO
 | `TC_E2E_STAFF_PASSWORD` | Password for the end-to-end test staff account. |
 | `restore --file <dump> --into <new_db>` | Restore a backup into a new database. Refuses an existing name. |
 
+## Check the computer before installing
+
+Every installer looks at the computer before it configures anything. This is
+advice only: a small computer still installs and still works, just with fewer
+models or slower answers.
+
+The check reads:
+
+- total memory,
+- free disk space on the drive that holds the data folder,
+- the operating system version, and
+- the graphics devices the bundled `llama-server --list-devices` reports
+  (Vulkan on Windows and Linux, Metal on macOS).
+
+It prints plain advice, for example:
+
+- "8 GB of memory or less: only small AI models will run well."
+- "No graphics card found: answers will be slow."
+- "Less than 20 GB free disk: there is no room for most models."
+- "This computer fits: IBM Granite 4.2 3B (2.1 GB)." (the sizes come from
+  `deploy/models.lock`)
+
+It also suggests a role, **Good main hub** or **Good helper**. The same facts
+are saved for the dashboard as `hardware-check.json` in the data folder:
+
+| System | Data folder |
+| --- | --- |
+| Windows | `%ProgramData%\TownCompute\data` |
+| Linux | `/var/lib/towncompute/data` |
+| macOS | `/Library/Application Support/TownCompute/data` |
+
+The Windows installer shows the lines on its last page. A silent install puts
+them in the configure log (`%ProgramData%\TownCompute-configure.log`) instead.
+The dashboard shows the hub's check on **Your computers**, under **This
+computer**, as **Installer hardware check**.
+
+Run the check by hand again (it only reads):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "C:\Program Files\TownCompute\scripts\hardware-check.ps1" `
+  -DataDir "$env:ProgramData\TownCompute\data" `
+  -ModelsLock "C:\Program Files\TownCompute\scripts\models.lock" `
+  -LlamaServer "C:\Program Files\TownCompute\lucid\runtime\llama-server.exe"
+```
+
+```sh
+# Linux
+sudo /opt/towncompute/bin/hardware-check \
+  --data-dir /var/lib/towncompute/data \
+  --models-lock /opt/towncompute/bin/models.lock \
+  --llama-server /opt/towncompute/lucid/runtime-cpu/llama-server
+# macOS: same flags, with /usr/local/towncompute/bin and /Library/Application Support paths
+```
+
 ## Two ways to install: main hub or helper
 
 Every installer can set up a computer in one of two modes.
@@ -819,6 +873,60 @@ pg_restore -h 127.0.0.1 -p 5544 -U towncompute -d towncompute_dev towncompute_de
 
 The service logs a failed receipt write but keeps serving the chat. Check for
 `failed to save usage receipt` when Activity looks incomplete.
+
+## Updating TownCompute
+
+Admins update from the dashboard: **Settings > Updates**.
+
+- **Check for updates** reads the project's release page
+  (`https://api.github.com/repos/forkcommons/towncompute/releases/latest`). It
+  compares the published version with the running one and says **Up to date**,
+  **Version X is available** (with a link to the release notes), or **No
+  releases are published yet**. A fork or a test can point at another address
+  by saving `updates_source_url` in `org_settings` or by setting
+  `TOWNCOMPUTE_RELEASES_URL`.
+- **Download** fetches the installer for this system (Windows `.exe`, Linux
+  `.deb`, macOS `.pkg`) and the release's `SHA256SUMS`. The SHA-256 is checked
+  before the file is kept; a bad download is deleted. Files are kept in
+  `<data dir>/updates`.
+- **Install update** (Windows, v1) warns "TownCompute will stop for about a
+  minute while it updates. Members' chats in progress will stop." It then
+  starts the downloaded installer silently (`/VERYSILENT /SUPPRESSMSGBOXES
+  /NORESTART`, keeping the installed hub or helper mode) through a one-time
+  scheduled task, so the install finishes even though the service stops. On
+  Linux and macOS the screen shows the one command to run, for example
+  `sudo dpkg -i "<file>"`.
+
+The daily check is on by default (**Check for updates once a day**). It only
+reads the release page and shows a small **Update available** line to admins.
+Nothing is ever downloaded or installed automatically.
+
+The running version is the `TOWNCOMPUTE_VERSION` environment variable when the
+installer sets one, otherwise the version compiled into the service.
+
+## Sending a support bundle
+
+An admin can download one file from **Settings > Support**: **Download support
+bundle**. It is a `.tar.gz` (no ZIP writer is in the dependency lock file).
+
+It contains:
+
+| File | Contents |
+| --- | --- |
+| `version.txt` | TownCompute version, system and data folder |
+| `lucid-source.txt` | LUCID's `SOURCE.txt` build record |
+| `hardware-check.json` | The installer's hardware check |
+| `status-command.txt` | `hubctl status` or `towncompute-status` output |
+| `system-status.json` | The System status report |
+| `logs/*.log` | The last 500 lines of the service, supervisor and LUCID logs |
+| `org-settings.json` | Organization settings with secrets removed |
+| `README.txt` | This list, and what was removed |
+
+Removed before writing: passwords, API keys, tokens (including LUCID control
+tokens and join codes), the encryption key, the SMTP password, session ids and
+every member email address (replaced with `member-1`, `member-2`, ...). Chats,
+member records and other personal data are never collected. Each download is
+recorded in the staff activity log.
 
 ## Upgrading
 

@@ -653,6 +653,11 @@ plain staff see the same page without the buttons.
 
 - **This computer**: its name, graphics card, free memory and free disk space.
   It also says **Busy** or **Idle** and how many people are waiting.
+  **Installer hardware check** repeats the plain advice from when TownCompute
+  was installed: whether only small models will run well, whether answers will
+  be slow without a graphics card, whether there is room for models, which
+  starter models fit, and whether this computer suits being a main hub or a
+  helper.
 - **Sharing rules**:
   - **Pause sharing now** stops this computer helping anyone until you switch
     it back on. It is the big switch to use when the computer is needed for
@@ -849,6 +854,23 @@ A yellow box on this screen says the copies do not include the secret key
 (`TOWNCOMPUTE_KEY_ENC_KEY`). Keep a copy of that key in a safe place. Without
 it, a restored system needs the backup-provider keys and the email password
 entered again.
+
+**Updates** is at the bottom of Settings. **Check for updates** says whether a
+newer TownCompute is published, links to what changed, or says that no releases
+are published yet. **Download** gets the right installer for this computer and
+checks it before keeping it. **Install update** (on Windows) asks first, then
+warns: "TownCompute will stop for about a minute while it updates. Members'
+chats in progress will stop." On Linux and macOS the screen shows the one
+command to run instead. The daily check switch is on by default and only ever
+looks; nothing is downloaded or installed unless you press the button. A small
+**Update available** line at the top of the page reminds admins when one exists.
+
+**Support** is also at the bottom of Settings. **Download support bundle** makes
+one file for whoever helps you run TownCompute. It has the version, the AI
+engine build, the hardware check, status output, the System status report, the
+last 500 log lines and the organization settings with every secret removed.
+Passwords, keys, tokens, join codes and members' email addresses are removed;
+chats and personal records are never included.
 
 ## What members see
 
