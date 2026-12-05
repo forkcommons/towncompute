@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use common::{env_var, fake_provider, fresh_database, serve, state, Reply};
 use rcgen::{date_time_ymd, CertificateParams, DnType, KeyPair};
 use serde_json::{json, Value};
-use towncompute_service::{choose_tls, TlsChoice};
+use towncompute_service::{choose_tls, AcmeChoice, TlsChoice};
 use uuid::Uuid;
 
 // ---------------------------------------------------------------- cert helpers
@@ -56,6 +56,10 @@ fn tls_choice_env_wins_over_saved_settings() {
         Some("self_signed"),
         Some("wizard-cert.pem"),
         Some("wizard-key.pem"),
+        AcmeChoice {
+            domain: None,
+            staging: true,
+        },
         data,
     );
     assert_eq!(
@@ -76,6 +80,10 @@ fn tls_choice_uses_saved_pair_when_env_is_empty() {
         Some("cert"),
         Some("C:/certs/site.pem"),
         Some("C:/certs/site-key.pem"),
+        AcmeChoice {
+            domain: None,
+            staging: true,
+        },
         data,
     );
     assert_eq!(
@@ -91,18 +99,51 @@ fn tls_choice_uses_saved_pair_when_env_is_empty() {
 fn tls_choice_self_signed_uses_the_data_folder_and_none_is_plain() {
     let data = Path::new("C:/tmp/data");
     assert_eq!(
-        choose_tls(None, None, Some("self_signed"), None, None, data),
+        choose_tls(
+            None,
+            None,
+            Some("self_signed"),
+            None,
+            None,
+            AcmeChoice {
+                domain: None,
+                staging: true
+            },
+            data
+        ),
         TlsChoice::SelfSigned {
             cert: PathBuf::from("C:/tmp/data/tls/self-signed-cert.pem"),
             key: PathBuf::from("C:/tmp/data/tls/self-signed-key.pem"),
         }
     );
     assert_eq!(
-        choose_tls(None, None, Some("none"), None, None, data),
+        choose_tls(
+            None,
+            None,
+            Some("none"),
+            None,
+            None,
+            AcmeChoice {
+                domain: None,
+                staging: true
+            },
+            data
+        ),
         TlsChoice::None
     );
     assert_eq!(
-        choose_tls(None, None, None, None, None, data),
+        choose_tls(
+            None,
+            None,
+            None,
+            None,
+            None,
+            AcmeChoice {
+                domain: None,
+                staging: true
+            },
+            data
+        ),
         TlsChoice::None
     );
 }

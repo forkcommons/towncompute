@@ -43,12 +43,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // HTTPS: env names win; otherwise the wizard's saved choice is used.
-    type TlsRow = (Option<String>, Option<String>, Option<String>);
-    let saved_tls: Option<TlsRow> =
-        sqlx::query_as("SELECT tls_mode, tls_cert_path, tls_key_path FROM org_settings WHERE id")
-            .fetch_optional(&pool)
-            .await?;
-    let (mode, cert_path, key_path) = saved_tls.unwrap_or((None, None, None));
+    type TlsRow = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<bool>,
+    );
+    let saved_tls: Option<TlsRow> = sqlx::query_as(
+        "SELECT tls_mode, tls_cert_path, tls_key_path, acme_domain, acme_staging \
+         FROM org_settings WHERE id",
+    )
+    .fetch_optional(&pool)
+    .await?;
+    let (mode, cert_path, key_path, acme_domain, acme_staging) =
+        saved_tls.unwrap_or((None, None, None, None, None));
     // The port the quick-start sheet prints. With HTTPS on it is also the port
     // the service listens on (see `listen_addr`).
     let public_port: Option<i32> =
@@ -62,8 +71,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         mode.as_deref(),
         cert_path.as_deref(),
         key_path.as_deref(),
+        towncompute_service::AcmeChoice {
+            domain: acme_domain.as_deref(),
+            staging: acme_staging.unwrap_or(true),
+        },
         &config.data_dir,
     );
+
+    // Automatic HTTPS (ACME): one manager serves the http-01 challenges, the
+    // admin routes and the renewal task.
+    let acme = match towncompute_service::acme::AcmeSettings::load(&pool).await? {
+        Some(settings) if matches!(tls, towncompute_service::TlsChoice::Automatic { .. }) => {
+            let manager = towncompute_service::acme::AcmeManager::new(
+                pool.clone(),
+                config.data_dir.clone(),
+                settings,
+            );
+            manager.clone().spawn_challenge_listener();
+            manager.clone().spawn_renewal();
+            Some(manager)
+        }
+        _ => None,
+    };
 
     let state = towncompute_service::AppState {
         pool,
@@ -80,6 +109,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         database_url: Some(config.database_url.clone()),
         data_dir: config.data_dir.clone(),
         tls: tls.clone(),
+        acme: acme.clone(),
     };
 
     // Daily metrics and guest expiry at 00:05 local, checked every five minutes.
@@ -117,12 +147,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = build_app(state);
     let addr: SocketAddr = towncompute_service::listen_addr(&config.bind_addr, &tls, public_port)?;
-    match tls.files() {
+    match tls.serving_files() {
         Some((cert, key)) => {
+            // Automatic HTTPS serves a self-signed certificate until the first
+            // ACME certificate arrives; make sure the fallback exists.
+            if let towncompute_service::TlsChoice::Automatic { domain, .. } = &tls {
+                let (fallback_cert, fallback_key) =
+                    towncompute_service::wizard::self_signed_paths(&config.data_dir);
+                if !fallback_cert.is_file() || !fallback_key.is_file() {
+                    towncompute_service::wizard::generate_self_signed(domain, &config.data_dir)?;
+                }
+            }
             towncompute_service::install_crypto_provider();
-            let tls = RustlsConfig::from_pem_file(cert, key).await?;
+            let rustls = RustlsConfig::from_pem_file(cert, key).await?;
+            // Let the ACME manager swap a new certificate in without a restart.
+            if let Some(manager) = &acme {
+                manager.set_reload(rustls.clone());
+            }
             tracing::info!(%addr, "towncompute-service listening with TLS");
-            axum_server::bind_rustls(addr, tls)
+            axum_server::bind_rustls(addr, rustls)
                 .serve(app.into_make_service())
                 .await?;
         }
@@ -181,6 +224,9 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
              setup_step = 1, setup_completed_at = now(), public_host = NULL, \
              public_port = NULL, tls_mode = NULL, tls_cert_path = NULL, \
              tls_key_path = NULL, support_contact = NULL, \
+             acme_domain = NULL, acme_email = NULL, acme_challenge = 'http-01', \
+             acme_staging = true, acme_last_attempt_at = NULL, \
+             acme_last_error = NULL, acme_cert_expires_at = NULL, \
              smtp_host = NULL, smtp_port = NULL, smtp_security = NULL, \
              smtp_username = NULL, smtp_password_ciphertext = NULL, \
              smtp_password_nonce = NULL, smtp_from_address = NULL, \

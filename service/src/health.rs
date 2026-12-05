@@ -673,20 +673,33 @@ pub async fn https_part_for(
 /// Read the saved HTTPS choice the same way the service did at start, then
 /// compare it with the choice the service is actually using.
 async fn https_part(state: &AppState) -> HealthPart {
-    type TlsRow = (Option<String>, Option<String>, Option<String>);
-    let saved: Option<TlsRow> =
-        sqlx::query_as("SELECT tls_mode, tls_cert_path, tls_key_path FROM org_settings WHERE id")
-            .fetch_optional(&state.pool)
-            .await
-            .ok()
-            .flatten();
-    let (mode, cert_path, key_path) = saved.unwrap_or((None, None, None));
+    type TlsRow = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<bool>,
+    );
+    let saved: Option<TlsRow> = sqlx::query_as(
+        "SELECT tls_mode, tls_cert_path, tls_key_path, acme_domain, acme_staging \
+         FROM org_settings WHERE id",
+    )
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
+    let (mode, cert_path, key_path, acme_domain, acme_staging) =
+        saved.unwrap_or((None, None, None, None, None));
     let saved_choice = crate::choose_tls(
         None,
         None,
         mode.as_deref(),
         cert_path.as_deref(),
         key_path.as_deref(),
+        crate::AcmeChoice {
+            domain: acme_domain.as_deref(),
+            staging: acme_staging.unwrap_or(true),
+        },
         &state.data_dir,
     );
     let (env_cert, env_key) = env_tls_paths();

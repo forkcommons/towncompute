@@ -197,6 +197,7 @@ pub fn state(pool: &PgPool, lucid_url: &str) -> AppState {
         database_url: None,
         data_dir: std::env::temp_dir(),
         tls: towncompute_service::TlsChoice::None,
+        acme: None,
     }
 }
 

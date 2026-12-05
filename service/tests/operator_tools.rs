@@ -436,6 +436,24 @@ fn support_bundle_holds_the_listed_parts_and_no_secrets() {
             "lucid line\n",
         )
         .expect("write lucid log");
+        // Automatic HTTPS keys: the bundle must never contain these.
+        let acme_dir = env.data_dir.join("acme").join("production");
+        std::fs::create_dir_all(&acme_dir).expect("acme dir");
+        std::fs::write(
+            acme_dir.join("account.json"),
+            "ACCOUNT-KEY-CANARY-do-not-share",
+        )
+        .expect("write account key");
+        std::fs::write(
+            acme_dir.join("key.pem"),
+            "-----BEGIN PRIVATE KEY-----\nKEY-CANARY-do-not-share\n-----END PRIVATE KEY-----\n",
+        )
+        .expect("write private key");
+        std::fs::write(
+            acme_dir.join("cert.pem"),
+            "-----BEGIN CERTIFICATE-----\nCERT-CANARY\n-----END CERTIFICATE-----\n",
+        )
+        .expect("write certificate");
 
         sqlx::query(
             "UPDATE org_settings SET support_contact = 'help@example.test', \
@@ -499,6 +517,10 @@ fn support_bundle_holds_the_listed_parts_and_no_secrets() {
         assert!(!all.contains("CHAT-CANARY-do-not-share"));
         assert!(!all.contains("member@example.test"));
         assert!(!all.contains("help@example.test"));
+        // The acme folder (account key, private key, certificate) is never read.
+        assert!(!all.contains("ACCOUNT-KEY-CANARY-do-not-share"));
+        assert!(!all.contains("KEY-CANARY-do-not-share"));
+        assert!(!all.contains("CERT-CANARY"));
         assert!(all.contains("member-1"));
         assert!(!all.contains("not-really-encrypted"));
         assert!(all.contains("[removed]"));

@@ -1,6 +1,7 @@
 //! TownCompute service library: router, state, handlers, chat router and crypto.
 
 pub mod accounts;
+pub mod acme;
 pub mod admin;
 pub mod allowance;
 pub mod audit;
@@ -76,6 +77,9 @@ pub struct AppState {
     /// The HTTPS choice the service started with. System status compares this
     /// with the saved settings so a wizard change that needs a restart shows.
     pub tls: TlsChoice,
+    /// Automatic HTTPS (ACME) when `tls` is `Automatic`. `None` otherwise and
+    /// in tests that never issue certificates.
+    pub acme: Option<acme::AcmeManager>,
 }
 
 /// The LUCID URL the service shipped with before installers picked a free port.
@@ -326,6 +330,9 @@ pub fn build_app(state: AppState) -> Router {
         .route("/admin/updates/install", post(updates::install))
         .route("/admin/support/bundle", get(support::bundle))
         .route("/admin/hardware-check", get(hardware::get))
+        // Plan step 7, part A: automatic HTTPS (ACME, http-01).
+        .route("/admin/https/acme", get(acme::get_status))
+        .route("/admin/https/acme/issue", post(acme::issue))
         .route("/v1/chat/completions", post(injector_chat))
         .route("/v1/models", get(injector_models));
 
@@ -1254,18 +1261,60 @@ impl Config {
 /// Where the service finds its TLS files on start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TlsChoice {
-    Custom { cert: PathBuf, key: PathBuf },
-    SelfSigned { cert: PathBuf, key: PathBuf },
+    Custom {
+        cert: PathBuf,
+        key: PathBuf,
+    },
+    SelfSigned {
+        cert: PathBuf,
+        key: PathBuf,
+    },
+    /// Let's Encrypt certificate fetched automatically. `cert`/`key` are the
+    /// ACME certificate; `fallback_cert`/`fallback_key` are the self-signed
+    /// pair served until the first certificate arrives.
+    Automatic {
+        domain: String,
+        cert: PathBuf,
+        key: PathBuf,
+        fallback_cert: PathBuf,
+        fallback_key: PathBuf,
+        staging: bool,
+    },
     None,
 }
 
 impl TlsChoice {
+    /// The certificate the service is serving with. Every automatic-HTTPS
+    /// choice counts as TLS on, even before the certificate exists, so the
+    /// cookie, Origin/Host check and listen address treat it like any other
+    /// HTTPS choice.
     pub fn files(&self) -> Option<(PathBuf, PathBuf)> {
         match self {
-            TlsChoice::Custom { cert, key } | TlsChoice::SelfSigned { cert, key } => {
-                Some((cert.clone(), key.clone()))
-            }
+            TlsChoice::Custom { cert, key }
+            | TlsChoice::SelfSigned { cert, key }
+            | TlsChoice::Automatic { cert, key, .. } => Some((cert.clone(), key.clone())),
             TlsChoice::None => None,
+        }
+    }
+
+    /// The pair to load at start. Automatic uses the real certificate once it
+    /// exists and the self-signed fallback until then.
+    pub fn serving_files(&self) -> Option<(PathBuf, PathBuf)> {
+        match self {
+            TlsChoice::Automatic {
+                cert,
+                key,
+                fallback_cert,
+                fallback_key,
+                ..
+            } => {
+                if cert.is_file() && key.is_file() {
+                    Some((cert.clone(), key.clone()))
+                } else {
+                    Some((fallback_cert.clone(), fallback_key.clone()))
+                }
+            }
+            other => other.files(),
         }
     }
 }
@@ -1293,6 +1342,14 @@ pub fn listen_addr(
     Ok(addr)
 }
 
+/// The saved automatic-HTTPS settings, grouped so `choose_tls` keeps a
+/// readable argument list.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AcmeChoice<'a> {
+    pub domain: Option<&'a str>,
+    pub staging: bool,
+}
+
 /// The environment wins over the wizard settings; the wizard settings are used
 /// when the environment names no certificate. No hot reload: a restart reads
 /// this again.
@@ -1302,6 +1359,7 @@ pub fn choose_tls(
     tls_mode: Option<&str>,
     cert_path: Option<&str>,
     key_path: Option<&str>,
+    acme: AcmeChoice<'_>,
     data_dir: &std::path::Path,
 ) -> TlsChoice {
     if let (Some(cert), Some(key)) = (env_cert, env_key) {
@@ -1320,6 +1378,21 @@ pub fn choose_tls(
         Some("self_signed") => {
             let (cert, key) = wizard::self_signed_paths(data_dir);
             TlsChoice::SelfSigned { cert, key }
+        }
+        Some("acme") => {
+            let Some(domain) = acme.domain.map(str::trim).filter(|value| !value.is_empty()) else {
+                return TlsChoice::None;
+            };
+            let (cert, key) = acme::cert_paths(data_dir, acme.staging);
+            let (fallback_cert, fallback_key) = wizard::self_signed_paths(data_dir);
+            TlsChoice::Automatic {
+                domain: domain.to_string(),
+                cert,
+                key,
+                fallback_cert,
+                fallback_key,
+                staging: acme.staging,
+            }
         }
         _ => TlsChoice::None,
     }
@@ -1353,5 +1426,148 @@ mod listen_addr_tests {
     fn plain_http_keeps_the_bind_port() {
         let addr = listen_addr("0.0.0.0:8090", &TlsChoice::None, Some(443)).unwrap();
         assert_eq!(addr.to_string(), "0.0.0.0:8090");
+    }
+}
+
+#[cfg(test)]
+mod automatic_tls_tests {
+    use super::*;
+    use crate::crypto::Crypto;
+    use axum::body::Body;
+    use axum::http::{header, Request, StatusCode};
+    use sqlx::postgres::PgPoolOptions;
+    use tower::ServiceExt;
+
+    fn state(data_dir: &std::path::Path) -> AppState {
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")
+            .expect("lazy pool");
+        let tls = choose_tls(
+            None,
+            None,
+            Some("acme"),
+            None,
+            None,
+            AcmeChoice {
+                domain: Some("hub.example.com"),
+                staging: true,
+            },
+            data_dir,
+        );
+        AppState {
+            pool,
+            crypto: Crypto::from_base64("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+                .expect("crypto"),
+            default_model: "test".into(),
+            cookie_secure: tls.files().is_some(),
+            http: reqwest::Client::new(),
+            lucid_base_url: "http://127.0.0.1:1/v1".into(),
+            local_only_forced: false,
+            dashboard_dir: None,
+            lucid_admin: crate::lucid_admin::LucidAdmin::from_env(),
+            database_url: None,
+            data_dir: data_dir.to_path_buf(),
+            tls,
+            acme: None,
+        }
+    }
+
+    #[test]
+    fn acme_mode_chooses_automatic_tls() {
+        let root = std::path::Path::new("data");
+        let tls = choose_tls(
+            None,
+            None,
+            Some("acme"),
+            None,
+            None,
+            AcmeChoice {
+                domain: Some("hub.example.com"),
+                staging: true,
+            },
+            root,
+        );
+        match &tls {
+            TlsChoice::Automatic {
+                domain,
+                staging,
+                cert,
+                ..
+            } => {
+                assert_eq!(domain, "hub.example.com");
+                assert!(*staging);
+                assert!(cert.ends_with("acme/staging/cert.pem"));
+            }
+            other => panic!("expected Automatic, got {other:?}"),
+        }
+        // Automatic counts as TLS on, so cookies are Secure and the listen
+        // address follows the public port.
+        assert!(tls.files().is_some());
+        assert_eq!(
+            listen_addr("0.0.0.0:8090", &tls, Some(443))
+                .unwrap()
+                .to_string(),
+            "0.0.0.0:443"
+        );
+    }
+
+    #[test]
+    fn acme_mode_without_a_domain_stays_plain() {
+        let tls = choose_tls(
+            None,
+            None,
+            Some("acme"),
+            None,
+            None,
+            AcmeChoice {
+                domain: Some("   "),
+                staging: true,
+            },
+            std::path::Path::new("data"),
+        );
+        assert_eq!(tls, TlsChoice::None);
+    }
+
+    #[tokio::test]
+    async fn automatic_https_guards_origin_and_would_secure_the_cookie() {
+        let dir = std::env::temp_dir().join("towncompute-acme-unit");
+        let state = state(&dir);
+        assert!(
+            state.cookie_secure,
+            "automatic HTTPS sets Secure on the session cookie"
+        );
+        let app = build_app(state);
+
+        let bad = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/anything")
+                    .header(header::COOKIE, format!("{}=", auth::SESSION_COOKIE))
+                    .header(header::ORIGIN, "https://evil.example")
+                    .header(header::HOST, "hub.example.com")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), StatusCode::FORBIDDEN);
+
+        let same = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/anything")
+                    .header(header::COOKIE, format!("{}=", auth::SESSION_COOKIE))
+                    .header(header::ORIGIN, "https://hub.example.com")
+                    .header(header::HOST, "hub.example.com")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_ne!(same.status(), StatusCode::FORBIDDEN);
     }
 }

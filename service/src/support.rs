@@ -68,6 +68,10 @@ pub async fn bundle(
 }
 
 /// Everything in the bundle, before packing.
+///
+/// Only the files named below are read. In particular nothing is ever read
+/// from `<data dir>/acme/`, which holds the HTTPS account key and the
+/// certificate's private key.
 pub async fn collect_files(state: &AppState) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut redactor = Redactor::default();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
@@ -95,6 +99,7 @@ pub async fn collect_files(state: &AppState) -> Result<Vec<(String, Vec<u8>)>, S
     readme.push_str("  email address is replaced with member-1, member-2, and so on.\n\n");
     readme.push_str("What was never collected:\n");
     readme.push_str("  Chats, chat history, member records and other personal data.\n");
+    readme.push_str("  The acme folder: the HTTPS account key and certificate private key.\n");
 
     let mut version = format!("TownCompute {}\n", crate::updates::current_version());
     version.push_str(&format!("System: {}\n", std::env::consts::OS));

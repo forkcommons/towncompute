@@ -28,6 +28,7 @@ fn test_state(dashboard_dir: PathBuf) -> AppState {
         database_url: None,
         data_dir: std::env::temp_dir(),
         tls: TlsChoice::None,
+        acme: None,
     }
 }
 

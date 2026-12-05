@@ -86,6 +86,7 @@ jobs:
         run: sh --version 2>&1 | head -n 1 || true
       - name: Show the PowerShell version
         if: runner.os == 'Windows'
+        shell: pwsh
         run: $PSVersionTable.PSVersion.ToString()
       - name: Hardware check (Linux and macOS scripts)
         if: runner.os != 'Windows'
@@ -131,7 +132,7 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y postgresql-client-18
       - name: Show PostgreSQL client version
-        run: "$TOWNCOMPUTE_PG_BIN_DIR/pg_dump --version"
+        run: '"$TOWNCOMPUTE_PG_BIN_DIR/pg_dump" --version'
       - name: Format
         run: cargo fmt --check
       - name: Clippy
@@ -139,7 +140,70 @@ jobs:
       - name: Test
         run: cargo test
       - name: Test (database-backed)
-        run: cargo test -- --ignored
+        # The Pebble order test needs Docker and runs in the acme job below.
+        run: cargo test -- --ignored --skip http_01_order_against_pebble
+
+  # Automatic HTTPS, part A: a real http-01 order against Pebble, Let's
+  # Encrypt's test CA. Pebble runs as a `docker run` step (not `services:`)
+  # because it needs flags (`-strict`, VA settings) and an /etc/hosts entry
+  # that a service container cannot be given.
+  #
+  # Why this works: Pebble validates http-01 by connecting to
+  #   http://<domain>:<httpPort>/.well-known/acme-challenge/<token>
+  # with httpPort 5002 from its default test config. `--add-host
+  # acme-test.example:host-gateway` puts the host's Docker bridge address in
+  # Pebble's /etc/hosts, so the domain resolves to the host. The test binds the
+  # challenge listener on 0.0.0.0:5002 (TOWNCOMPUTE_ACME_HTTP_PORT), so
+  # Pebble's request reaches it. The ACME client trusts Pebble's own minica
+  # root through TOWNCOMPUTE_ACME_EXTRA_ROOT. PEBBLE_VA_ALWAYS_VALID is never
+  # set, so Pebble really fetches the token.
+  acme:
+    name: Automatic HTTPS (Pebble)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Pebble test CA
+        run: |
+          curl -fsSL \
+            https://raw.githubusercontent.com/letsencrypt/pebble/main/test/certs/pebble.minica.pem \
+            -o "$RUNNER_TEMP/pebble.minica.pem"
+          openssl x509 -in "$RUNNER_TEMP/pebble.minica.pem" -noout -subject
+      - name: Start Pebble
+        run: |
+          docker run -d --name pebble \
+            --add-host acme-test.example:host-gateway \
+            -p 14000:14000 \
+            -e PEBBLE_VA_NOSLEEP=1 \
+            -e PEBBLE_WFE_NONCEREJECT=0 \
+            ghcr.io/letsencrypt/pebble:latest
+      - name: Wait for Pebble
+        run: |
+          for _ in $(seq 1 30); do
+            if curl -fsS --cacert "$RUNNER_TEMP/pebble.minica.pem" \
+                https://localhost:14000/dir > /dev/null; then
+              echo "Pebble is up"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs pebble
+          echo "::error::Pebble did not start"
+          exit 1
+      - name: HTTP-01 order against Pebble
+        env:
+          TOWNCOMPUTE_ACME_DIRECTORY: https://localhost:14000/dir
+          TOWNCOMPUTE_ACME_EXTRA_ROOT: ${{ runner.temp }}/pebble.minica.pem
+          TOWNCOMPUTE_ACME_HTTP_PORT: '5002'
+          TOWNCOMPUTE_ACME_TEST_DOMAIN: acme-test.example
+        run: cargo test --test acme http_01_order_against_pebble -- --ignored --exact
+      - name: Pebble log on failure
+        if: failure()
+        run: docker logs pebble || true
 
   dashboard:
     runs-on: ubuntu-latest
@@ -208,7 +272,7 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y postgresql-client-18
       - name: Show PostgreSQL client version
-        run: "$TOWNCOMPUTE_PG_BIN_DIR/pg_dump --version"
+        run: '"$TOWNCOMPUTE_PG_BIN_DIR/pg_dump" --version'
       - uses: pnpm/action-setup@v4
         with:
           version: 10

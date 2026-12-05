@@ -23,6 +23,9 @@ data-encoding = "2.11.1"
 dotenvy = "0.15"
 futures-util = "0.3"
 hmac = "0.12.1"
+# ACME (Let's Encrypt) client, part A: http-01 with hot certificate reload.
+# `ring` keeps the same crypto provider as the rest of the service.
+instant-acme = { version = "0.8.6", default-features = false, features = ["ring", "hyper-rustls"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls-tls"] }
 rand = "0.8"
 rcgen = "0.13"
