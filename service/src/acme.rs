@@ -354,6 +354,9 @@ impl AcmeManager {
     }
 
     async fn account(&self) -> Result<Account, String> {
+        // rustls must know which crypto provider to use before the ACME HTTP
+        // client builds its TLS config.
+        crate::install_crypto_provider();
         let dir = environment_dir(&self.inner.data_dir, self.inner.settings.staging);
         std::fs::create_dir_all(&dir)
             .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
