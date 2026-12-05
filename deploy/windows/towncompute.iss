@@ -100,3 +100,24 @@ begin
     repair install of a hub keeps its dashboard shortcut. }
   Result := GetMode('') <> 'helper';
 end;
+
+procedure CurPageChanged(CurPageID: Integer);
+var
+  AdvicePath: String;
+  Lines: TArrayOfString;
+  I: Integer;
+  Text: String;
+begin
+  { The installer's hardware check warns, but never blocks. Show the plain
+    advice on the last page; a silent install keeps it in the configure log. }
+  if CurPageID <> wpFinished then exit;
+  AdvicePath := ExpandConstant('{commonappdata}\TownCompute\data\hardware-check.txt');
+  if not FileExists(AdvicePath) then exit;
+  if not LoadStringsFromFile(AdvicePath, Lines) then exit;
+  Text := '';
+  for I := 0 to GetArrayLength(Lines) - 1 do
+    Text := Text + Lines[I] + #13#10;
+  WizardForm.FinishedLabel.Caption :=
+    WizardForm.FinishedLabel.Caption + #13#10#13#10 + Text;
+  WizardForm.FinishedLabel.Height := WizardForm.FinishedLabel.Height + 120;
+end;

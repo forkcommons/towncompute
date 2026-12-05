@@ -83,6 +83,7 @@ install -m 0755 "$here/towncompute-status.sh" "$install_dir/bin/towncompute-stat
 install -m 0755 "$here/towncompute-models.sh" "$install_dir/bin/towncompute-models"
 install -m 0755 "$here/towncompute-get-model.sh" "$install_dir/bin/towncompute-get-model"
 install -m 0755 "$here/towncompute-offer.sh" "$install_dir/bin/towncompute-offer"
+install -m 0755 "$here/hardware-check.sh" "$install_dir/bin/hardware-check"
 install -m 0644 "$repo_root/deploy/model-tools.sh" "$install_dir/bin/towncompute-model-lib"
 install -m 0644 "$repo_root/deploy/models.lock" "$install_dir/bin/models.lock"
 install -m 0755 "$here/uninstall.sh" "$install_dir/uninstall.sh"

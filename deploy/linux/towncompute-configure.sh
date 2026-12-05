@@ -255,6 +255,18 @@ if [ ! -x "$LLAMA_SERVER_BINARY" ]; then
 fi
 echo "towncompute: llama.cpp runtime: $LLAMA_RUNTIME_FLAVOR ($LLAMA_SERVER_BINARY)"
 
+# --- Hardware check ---------------------------------------------------------
+# Warn, never block. The advice also goes to the install log (stdout) and is
+# saved for the dashboard's "Your computers" page.
+if [ -x "$INSTALL_DIR/bin/hardware-check" ]; then
+    "$INSTALL_DIR/bin/hardware-check" --data-dir "$ROOT/data" \
+        --models-lock "$INSTALL_DIR/bin/models.lock" \
+        --llama-server "$LLAMA_SERVER_BINARY" || true
+    chown towncompute:towncompute "$ROOT/data" "$ROOT/data/hardware-check.json" 2>/dev/null || true
+else
+    echo "towncompute: hardware-check is missing; skipping the hardware check"
+fi
+
 # --- LUCID node config ------------------------------------------------------
 # LUCID's /api/lucid/runtime reports the binary recorded in node.toml, not the
 # --llama-server-binary flag. Pin the shipped runtime here and pass this file

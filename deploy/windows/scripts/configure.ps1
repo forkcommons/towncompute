@@ -190,6 +190,25 @@ else {
     New-Item -ItemType Directory -Force $ConfigDir, $LucidDir, $ModelsDir,
         $LogDir, $RunDir | Out-Null
 }
+New-Item -ItemType Directory -Force $DataDir, $LogDir | Out-Null
+
+# --- Hardware check ---------------------------------------------------------
+# Warn, never block: a small computer still installs, it just gets plain
+# advice. The same facts are saved for the dashboard.
+$hardwareScript = Join-Path $InstallDir 'scripts\hardware-check.ps1'
+if (Test-Path $hardwareScript) {
+    try {
+        & $hardwareScript -DataDir $DataDir `
+            -ModelsLock (Join-Path $InstallDir 'scripts\models.lock') `
+            -LlamaServer (Join-Path $InstallDir 'lucid\runtime\llama-server.exe')
+    }
+    catch {
+        Write-Output ("Hardware check: could not run ({0}). The install continues." -f $_.Exception.Message)
+    }
+}
+else {
+    Write-Output 'Hardware check: hardware-check.ps1 is missing. The install continues.'
+}
 
 $PgBin = Join-Path $InstallDir 'postgres\bin'
 $InitDb = Join-Path $PgBin 'initdb.exe'

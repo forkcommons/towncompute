@@ -181,6 +181,26 @@ check_eq launchd_lucid_state "$(launch_state "$LUCID_LABEL")" running
 check_eq launchd_service_state "$(launch_state "$SERVICE_LABEL")" running
 record lucid_log "$(tail -n 20 /Library/Logs/TownCompute/lucid.log 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
 
+# The installer's hardware check saved plain advice for the dashboard.
+HW_CHECK="$ROOT/data/hardware-check.json"
+if [ -f "$HW_CHECK" ]; then pass hardware_check_saved; else fail hardware_check_saved "missing $HW_CHECK"; fi
+hw_role=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("role",""))' "$HW_CHECK" 2>/dev/null || true)
+hw_advice=$(python3 -c 'import json,sys; print(" | ".join(json.load(open(sys.argv[1])).get("advice",[])))' "$HW_CHECK" 2>/dev/null || true)
+hw_memory=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("total_memory_bytes",0))' "$HW_CHECK" 2>/dev/null || true)
+record hardware_check_role "$hw_role"
+record hardware_check_advice "$hw_advice"
+record hardware_check_memory "$hw_memory"
+if [ "$hw_role" = 'Good main hub' ] || [ "$hw_role" = 'Good helper' ]; then
+    pass hardware_check_role_valid
+else
+    fail hardware_check_role_valid "role=[$hw_role]"
+fi
+if [ "${hw_memory:-0}" -gt 0 ]; then
+    pass hardware_check_memory_read
+else
+    fail hardware_check_memory_read "total_memory_bytes=[$hw_memory]"
+fi
+
 # LUCID must report the shipped engine as ready. It reads the binary from
 # node.toml (--node-config), not from the --llama-server-binary flag.
 LUCID_TOKEN_FILE="$ROOT/lucid/identity.key.control-token"

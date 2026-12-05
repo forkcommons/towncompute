@@ -226,6 +226,18 @@ install -d -o root -g "$GROUP_NAME" -m 0750 "$CONFIG_DIR"
 LLAMA_SERVER_BINARY=$INSTALL_DIR/lucid/runtime/llama-server
 [ -x "$LLAMA_SERVER_BINARY" ] || die "no llama-server at $LLAMA_SERVER_BINARY"
 
+# --- Hardware check ---------------------------------------------------------
+# Warn, never block. The advice also goes to the install log (stdout) and is
+# saved for the dashboard's "Your computers" page.
+if [ -x "$INSTALL_DIR/bin/hardware-check" ]; then
+    "$INSTALL_DIR/bin/hardware-check" --data-dir "$ROOT/data" \
+        --models-lock "$INSTALL_DIR/bin/models.lock" \
+        --llama-server "$LLAMA_SERVER_BINARY" || true
+    chown "$USER_NAME:$GROUP_NAME" "$ROOT/data" "$ROOT/data/hardware-check.json" 2>/dev/null || true
+else
+    echo "towncompute: hardware-check is missing; skipping the hardware check"
+fi
+
 # LUCID's /api/lucid/runtime reports the binary recorded in node.toml, not the
 # --llama-server-binary flag. Pin the shipped runtime here and pass this file
 # with --node-config so the dashboard shows the engine as ready.

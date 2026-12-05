@@ -85,6 +85,7 @@ install -D -m 0755 "$here/towncompute-status.sh" "$pkgroot/opt/towncompute/bin/t
 install -D -m 0755 "$here/towncompute-models.sh" "$pkgroot/opt/towncompute/bin/towncompute-models"
 install -D -m 0755 "$here/towncompute-get-model.sh" "$pkgroot/opt/towncompute/bin/towncompute-get-model"
 install -D -m 0755 "$here/towncompute-offer.sh" "$pkgroot/opt/towncompute/bin/towncompute-offer"
+install -D -m 0755 "$here/hardware-check.sh" "$pkgroot/opt/towncompute/bin/hardware-check"
 install -D -m 0644 "$repo_root/deploy/model-tools.sh" \
     "$pkgroot/opt/towncompute/bin/towncompute-model-lib"
 install -D -m 0644 "$repo_root/deploy/models.lock" \
