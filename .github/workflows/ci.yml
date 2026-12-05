@@ -68,6 +68,32 @@ jobs:
         working-directory: dashboard
         run: pnpm audit --prod --audit-level high
 
+  # The hardware check runs on the customer's computer and the dashboard reads
+  # its JSON, so a change that breaks graphics detection must fail here. The
+  # shell test runs on Linux and on macOS with the stock macOS sh; the Windows
+  # test runs with Windows PowerShell 5.1, the version the installer ships with.
+  deploy-scripts:
+    name: Hardware check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Show the shell
+        if: runner.os != 'Windows'
+        run: sh --version 2>&1 | head -n 1 || true
+      - name: Show the PowerShell version
+        if: runner.os == 'Windows'
+        run: $PSVersionTable.PSVersion.ToString()
+      - name: Hardware check (Linux and macOS scripts)
+        if: runner.os != 'Windows'
+        run: sh deploy/tests/hardware-check-json.sh
+      - name: Hardware check (Windows script)
+        if: runner.os == 'Windows'
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File deploy/tests/hardware-check-windows.ps1
+
   service:
     runs-on: ubuntu-latest
     defaults:
