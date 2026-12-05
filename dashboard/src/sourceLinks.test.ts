@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest'
+
+import lock from '../../deploy/third-party.lock?raw'
+import {
+  TOWNCOMPUTE_SOURCE,
+  lucidSourceUrl,
+  parseLucidCommit,
+} from './sourceLinks'
+
+describe('source links', () => {
+  it('reads the pinned LUCID commit from the third-party lock', () => {
+    expect(parseLucidCommit(lock)).toBe('4b81754')
+  })
+
+  it('links to the exact LUCID source tree that ships', () => {
+    const commit = parseLucidCommit(lock)
+    expect(commit).not.toBeNull()
+    expect(lucidSourceUrl(commit as string)).toBe(
+      'https://github.com/scottconverse/phase/tree/towncompute-pin-4b81754',
+    )
+  })
+
+  it('gives the footer the same LUCID address the lock file pins', () => {
+    const commit = parseLucidCommit(lock)
+    expect(import.meta.env.VITE_LUCID_SOURCE_URL).toBe(
+      lucidSourceUrl(commit as string),
+    )
+  })
+
+  it('keeps TownCompute pointed at its own source', () => {
+    expect(TOWNCOMPUTE_SOURCE).toBe('https://github.com/forkcommons/towncompute')
+  })
+})

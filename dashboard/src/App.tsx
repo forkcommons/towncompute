@@ -30,6 +30,7 @@ import { Setup } from './Setup'
 import { SetupBanner, SetupWizard } from './SetupWizard'
 import { SignIn } from './SignIn'
 import { Staff } from './Staff'
+import { TOWNCOMPUTE_SOURCE } from './sourceLinks'
 import { Status } from './Status'
 import { useApiData } from './useApiData'
 import { Welcome } from './Welcome'
@@ -172,10 +173,17 @@ function Layout() {
           Signed in as {me?.display_name ?? 'staff'}
           <a
             className="source-link"
-            href="https://github.com/forkcommons/towncompute"
+            href={TOWNCOMPUTE_SOURCE}
             rel="noreferrer noopener"
           >
             Source code
+          </a>
+          <a
+            className="source-link"
+            href={import.meta.env.VITE_LUCID_SOURCE_URL}
+            rel="noreferrer noopener"
+          >
+            LUCID source
           </a>
           <ReportProblem />
         </div>

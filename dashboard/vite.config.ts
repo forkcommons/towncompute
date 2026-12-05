@@ -1,5 +1,22 @@
+import { readFileSync } from 'node:fs'
+
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
+
+import { lucidSourceUrl, parseLucidCommit } from './src/sourceLinks.ts'
+
+// The exact LUCID source tree shipped in the installers, read from the pin the
+// installers download. Failing the build is better than an AGPL link to the
+// wrong commit.
+const thirdPartyLock = readFileSync(
+  new URL('../deploy/third-party.lock', import.meta.url),
+  'utf8',
+)
+const lucidCommit = parseLucidCommit(thirdPartyLock)
+if (!lucidCommit) {
+  throw new Error('deploy/third-party.lock has no lucid_commit')
+}
+const lucidSource = lucidSourceUrl(lucidCommit)
 
 // The dashboard talks to the service over HTTP only. In dev the Vite server
 // proxies the cookie-authenticated service paths, keeping requests same-origin.
@@ -33,6 +50,11 @@ const proxy = {
 
 export default defineConfig({
   plugins: [react()],
+  // Both the member chat footer and the staff "Source code" links read this, so
+  // the LUCID address lives in one place.
+  define: {
+    'import.meta.env.VITE_LUCID_SOURCE_URL': JSON.stringify(lucidSource),
+  },
   server: {
     host: '127.0.0.1',
     port: 5173,

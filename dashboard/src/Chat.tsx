@@ -7,6 +7,7 @@ import { ChatMarkdown } from './ChatMarkdown'
 import { money, showsBalance } from './format'
 import { ReportProblem } from './ReportProblem'
 import { LanguageSwitch, serviceError, useT, type Lang } from './i18n'
+import { TOWNCOMPUTE_SOURCE } from './sourceLinks'
 import {
   readChatStream,
   receiptFromHeaders,
@@ -445,10 +446,17 @@ export function Chat() {
         </nav>
         <a
           className="chat-source"
-          href="https://github.com/forkcommons/towncompute"
+          href={TOWNCOMPUTE_SOURCE}
           rel="noreferrer noopener"
         >
           {t('chat.source')}
+        </a>
+        <a
+          className="chat-source"
+          href={import.meta.env.VITE_LUCID_SOURCE_URL}
+          rel="noreferrer noopener"
+        >
+          {t('chat.lucidSource')}
         </a>
       </aside>
 
@@ -585,13 +593,14 @@ export function Chat() {
           </p>
         ) : null}
         <footer className="chat-footer">
-          <a
-            href="https://github.com/forkcommons/towncompute"
-            rel="noreferrer noopener"
-          >
+          <a href={TOWNCOMPUTE_SOURCE} rel="noreferrer noopener">
             {t('chat.source')}
           </a>{' '}
           · {t('chat.license')}
+          {' · '}
+          <a href={import.meta.env.VITE_LUCID_SOURCE_URL} rel="noreferrer noopener">
+            {t('chat.lucidSource')}
+          </a>
           {me?.role !== 'staff' ? (
             <>
               {' · '}
