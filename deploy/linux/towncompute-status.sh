@@ -39,8 +39,20 @@ fi
 
 if [ "$LUCID_UP" = 1 ] && [ -f "$TOKEN_FILE" ] && command -v curl >/dev/null 2>&1; then
     TOKEN=$(cat "$TOKEN_FILE")
-    RUNTIME=$(curl -s --max-time 15 -H "Authorization: Bearer $TOKEN" \
-        "http://127.0.0.1:$PORT/api/lucid/runtime" 2>/dev/null || true)
+    # A unit is "active" as soon as systemd starts the process, before LUCID's
+    # control API is listening (a join or a re-configure restarts it). Wait for
+    # the API instead of reporting an engine we could not ask (limit 30 s).
+    RUNTIME=""
+    i=0
+    while [ $i -lt 15 ]; do
+        RUNTIME=$(curl -s --max-time 5 -H "Authorization: Bearer $TOKEN" \
+            "http://127.0.0.1:$PORT/api/lucid/runtime" 2>/dev/null || true)
+        if [ -n "$RUNTIME" ]; then
+            break
+        fi
+        i=$((i + 1))
+        sleep 2
+    done
     ENGINE=$(printf '%s' "$RUNTIME" | sed -n 's/.*"runtime"[^}]*"status"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
     [ -n "$ENGINE" ] || ENGINE=unknown
     echo "engine:    $ENGINE"

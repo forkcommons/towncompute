@@ -10,9 +10,7 @@
 set -eu
 
 ENV_FILE=/etc/towncompute/hub.env
-INSTALL_DIR=/opt/towncompute
 UNIT_NAME=towncompute-lucid.service
-UNIT_FILE=/etc/systemd/system/$UNIT_NAME
 DROP_IN_DIR=/etc/systemd/system/$UNIT_NAME.d
 DROP_IN=$DROP_IN_DIR/bootstrap.conf
 
@@ -82,6 +80,31 @@ TOKEN_FILE=$(read_env TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE)
 command -v curl >/dev/null 2>&1 || die "curl is not installed."
 command -v systemctl >/dev/null 2>&1 || die "systemctl is not available."
 
+# --- Find the packaged LUCID unit before changing anything ------------------
+# The .deb installs the unit under /lib/systemd/system, not /etc/systemd/system.
+# Look where systemd looks, then fall back to systemd itself. Do this first so a
+# computer without the unit is left exactly as it was.
+find_unit_file() {
+    for dir in /etc/systemd/system /lib/systemd/system /usr/lib/systemd/system; do
+        if [ -f "$dir/$UNIT_NAME" ]; then
+            printf '%s\n' "$dir/$UNIT_NAME"
+            return 0
+        fi
+    done
+    return 1
+}
+
+UNIT_FILE=$(find_unit_file || true)
+EXEC_LINE=""
+if [ -n "$UNIT_FILE" ]; then
+    EXEC_LINE=$(sed -n 's/^ExecStart=//p' "$UNIT_FILE" | head -n 1)
+fi
+if [ -z "$EXEC_LINE" ]; then
+    # `systemctl cat` also needs systemd, but it knows the install path.
+    EXEC_LINE=$(systemctl cat "$UNIT_NAME" 2>/dev/null | sed -n 's/^ExecStart=//p' | head -n 1 || true)
+fi
+[ -n "$EXEC_LINE" ] || die "The LUCID service file is missing. Reinstall TownCompute."
+
 # --- Save the hub's addresses and restart LUCID with them -------------------
 TMP_ENV=$(mktemp)
 awk -v k=LUCIDD_BOOTSTRAP_PEERS -v v="$BOOTSTRAP" '
@@ -93,8 +116,15 @@ awk -v k=LUCIDD_BOOTSTRAP_PEERS -v v="$BOOTSTRAP" '
 cat "$TMP_ENV" >"$ENV_FILE"
 rm -f "$TMP_ENV"
 
-EXEC_LINE=$(sed -n 's/^ExecStart=//p' "$UNIT_FILE" 2>/dev/null | head -n 1)
-[ -n "$EXEC_LINE" ] || die "The LUCID service file is missing. Reinstall TownCompute."
+# Keep the old drop-in (if any) so a failed restart puts LUCID back as it was.
+OLD_DROP_IN=$(mktemp)
+DROP_IN_EXISTED=0
+if [ -f "$DROP_IN" ]; then
+    cp "$DROP_IN" "$OLD_DROP_IN"
+    DROP_IN_EXISTED=1
+fi
+trap 'rm -f "$OLD_DROP_IN"' EXIT
+
 mkdir -p "$DROP_IN_DIR"
 {
     echo '[Service]'
@@ -103,7 +133,16 @@ mkdir -p "$DROP_IN_DIR"
 } >"$DROP_IN"
 
 systemctl daemon-reload
-systemctl restart "$UNIT_NAME" || die "LUCID did not restart. See 'systemctl status $UNIT_NAME'."
+if ! systemctl restart "$UNIT_NAME"; then
+    if [ "$DROP_IN_EXISTED" = 1 ]; then
+        cp "$OLD_DROP_IN" "$DROP_IN"
+    else
+        rm -f "$DROP_IN"
+    fi
+    systemctl daemon-reload || true
+    systemctl start "$UNIT_NAME" || true
+    die "LUCID did not restart. See 'systemctl status $UNIT_NAME'."
+fi
 
 # Wait for LUCID's control API (time limit 120 s).
 i=0
@@ -134,7 +173,7 @@ lucid_get() {
 
 # --- Enroll, and re-send once if a restart put it back to idle --------------
 BODY_FILE=$(mktemp)
-trap 'rm -f "$BODY_FILE"' EXIT
+trap 'rm -f "$BODY_FILE" "$OLD_DROP_IN"' EXIT
 ESCAPED_INVITATION=$(printf '%s' "$INVITATION" | sed 's/\\/\\\\/g; s/"/\\"/g')
 HTTP=$(lucid_post /enroll "{\"invitation\":\"$ESCAPED_INVITATION\"}" || true)
 [ -n "$HTTP" ] || HTTP=000
