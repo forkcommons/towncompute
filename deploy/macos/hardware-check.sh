@@ -70,14 +70,57 @@ fi
 
 GRAPHICS_TEXT="llama-server was not found, so the graphics card could not be checked."
 DEVICES=
+GRAPHICS_MEMORY=0
+GRAPHICS_NAME=
 if [ -n "$LLAMA_SERVER" ] && [ -x "$LLAMA_SERVER" ]; then
     if command -v timeout >/dev/null 2>&1; then
         GRAPHICS_TEXT=$(timeout 20 "$LLAMA_SERVER" --list-devices 2>&1 || true)
     else
         GRAPHICS_TEXT=$("$LLAMA_SERVER" --list-devices 2>&1 || true)
     fi
-    DEVICES=$(printf '%s\n' "$GRAPHICS_TEXT" |
-        sed -n -E 's/^[[:space:]]*([Dd]evice[[:space:]]+[0-9]+[[:space:]]*:.*|ggml_[a-z0-9_]+:[[:space:]]*[0-9]+[[:space:]]*=.*)$/\1/p')
+    # llama.cpp b12651 and later list one line per device, for every backend:
+    # "  Vulkan0: NVIDIA GeForce RTX 5070 Ti (15995 MiB, 15227 MiB free)".
+    # Output: kind <TAB> total MiB <TAB> description (N = the new form, O = old).
+    DEVICE_LINES=$(printf '%s\n' "$GRAPHICS_TEXT" | tr -d '\r' | awk '
+        {
+            line = $0
+            if (line ~ /^[ \t]*[A-Za-z][A-Za-z0-9]*:[ \t]*.+\([0-9]+ MiB, [0-9]+ MiB free\)[ \t]*$/) {
+                desc = line
+                sub(/^[ \t]*[A-Za-z][A-Za-z0-9]*:[ \t]*/, "", desc)
+                mem = desc
+                sub(/.*\(/, "", mem)
+                sub(/ MiB,.*/, "", mem)
+                sub(/[ \t]*\([0-9]+ MiB, [0-9]+ MiB free\)[ \t]*$/, "", desc)
+                print "N\t" mem "\t" desc
+                next
+            }
+            clean = line
+            sub(/^[ \t]+/, "", clean)
+            sub(/[ \t]+$/, "", clean)
+            if (clean ~ /^[Dd]evice[ \t]+[0-9]+[ \t]*:/ || clean ~ /^ggml_[a-z0-9_]+:[ \t]*[0-9]+[ \t]*=/) {
+                print "O\t0\t" clean
+            }
+        }')
+    while IFS='	' read -r kind mib desc; do
+        [ -n "${desc:-}" ] || continue
+        if [ -n "$DEVICES" ]; then
+            DEVICES="$DEVICES
+$desc"
+        else
+            DEVICES=$desc
+        fi
+        if [ "$kind" = N ]; then
+            bytes=$((mib * 1048576))
+            if [ "$bytes" -gt "$GRAPHICS_MEMORY" ]; then
+                GRAPHICS_MEMORY=$bytes
+                GRAPHICS_NAME=$desc
+            fi
+        elif [ -z "$GRAPHICS_NAME" ]; then
+            GRAPHICS_NAME=$desc
+        fi
+    done <<EOF
+$DEVICE_LINES
+EOF
 fi
 DEVICE_COUNT=$(printf '%s\n' "$DEVICES" | grep -c . || true)
 # A driver may print a graphics name without a line the parser recognises.
@@ -107,8 +150,13 @@ trap 'rm -f "$MODELS_FILE" "$ADVICE_FILE"' EXIT
 if [ "$TOTAL_MEMORY" -gt 0 ] && [ "$TOTAL_MEMORY" -le 8589934592 ]; then
     echo '8 GB of memory or less: only small AI models will run well.' >>"$ADVICE_FILE"
 fi
-if [ "$GPU_PRESENT" -eq 0 ]; then
+if [ "$DEVICE_COUNT" -eq 0 ]; then
     echo 'No graphics card found: answers will be slow.' >>"$ADVICE_FILE"
+elif [ "$GRAPHICS_MEMORY" -gt 0 ]; then
+    gpu_gb=$(awk -v b="$GRAPHICS_MEMORY" 'BEGIN { printf "%.1f", b / 1073741824 }')
+    echo "Graphics card found: $GRAPHICS_NAME ($gpu_gb GB)." >>"$ADVICE_FILE"
+else
+    echo "Graphics card found: $GRAPHICS_NAME." >>"$ADVICE_FILE"
 fi
 if [ "$FREE_DISK" -gt 0 ] && [ "$FREE_DISK" -lt 21474836480 ]; then
     echo 'Less than 20 GB free disk: there is no room for most models.' >>"$ADVICE_FILE"
@@ -173,6 +221,7 @@ cat >"$JSON_PATH" <<EOF
   "total_memory_bytes": $(json_number "$TOTAL_MEMORY"),
   "free_disk_bytes": $(json_number "$FREE_DISK"),
   "graphics_devices": [$DEVICES_JSON],
+  "graphics_memory_bytes": $(json_number "$GRAPHICS_MEMORY"),
   "graphics_text": "$(json_escape "$GRAPHICS_TEXT")",
   "advice": [$ADVICE_JSON],
   "role": "$(json_escape "$ROLE")",

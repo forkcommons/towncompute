@@ -131,7 +131,8 @@ The check reads:
 It prints plain advice, for example:
 
 - "8 GB of memory or less: only small AI models will run well."
-- "No graphics card found: answers will be slow."
+- "Graphics card found: AMD Radeon 8060S (24.0 GB)." or, when llama.cpp sees
+  no device, "No graphics card found: answers will be slow."
 - "Less than 20 GB free disk: there is no room for most models."
 - "This computer fits: IBM Granite 4.2 3B (2.1 GB)." (the sizes come from
   `deploy/models.lock`)

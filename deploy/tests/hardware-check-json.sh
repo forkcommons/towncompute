@@ -1,6 +1,7 @@
 #!/bin/sh
 # The hardware check must save valid JSON even when llama-server prints
-# several lines with quotes, backslashes, tabs and a carriage return.
+# several lines with quotes, backslashes, tabs and a carriage return, and it
+# must find the graphics cards listed by current llama.cpp.
 #
 #   sh deploy/tests/hardware-check-json.sh
 
@@ -96,7 +97,121 @@ PY
     fi
 }
 
+# One device line per case. The JSON must name the devices, record the
+# largest device's total memory and say the right thing in the advice.
+check_case() {
+    label=$1
+    script=$2
+    server=$3
+    want_devices=$4
+    want_memory=$5
+    want_advice=$6
+    shift 6
+    data=$tmp/data-$label
+    mkdir -p "$data"
+    if ! sh "$script" --data-dir "$data" --models-lock "$tmp/models.lock" \
+        --llama-server "$server" >"$tmp/$label.out" 2>&1; then
+        echo "not ok - $label: hardware-check.sh exited nonzero"
+        sed 's/^/  /' "$tmp/$label.out"
+        failures=$((failures + 1))
+        return
+    fi
+    if python3 - "$data/hardware-check.json" "$label" "$want_devices" \
+        "$want_memory" "$want_advice" <<'PY'
+import json
+import sys
+
+path, label, want_devices, want_memory, want_advice = sys.argv[1:6]
+try:
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+except Exception as e:  # noqa: BLE001 - the message is the report
+    print(f"  {label}: invalid JSON: {e}")
+    sys.exit(1)
+
+problems = []
+devices = d.get("graphics_devices")
+expected = [name for name in want_devices.split("|") if name]
+if devices != expected:
+    problems.append(f"graphics_devices={devices!r}, want {expected!r}")
+
+memory = d.get("graphics_memory_bytes")
+if not isinstance(memory, int) or isinstance(memory, bool):
+    problems.append(f"graphics_memory_bytes={memory!r} is not a JSON number")
+elif memory != int(want_memory):
+    problems.append(f"graphics_memory_bytes={memory}, want {want_memory}")
+
+advice = d.get("advice") or []
+if want_advice.startswith("No graphics card"):
+    if want_advice not in advice:
+        problems.append(f"advice={advice!r} has no {want_advice!r}")
+elif want_advice not in advice:
+    problems.append(f"advice={advice!r} has no {want_advice!r}")
+if any(line.startswith("No graphics card found") for line in advice) and expected:
+    problems.append("advice still says no graphics card was found")
+
+memory_bytes = d.get("total_memory_bytes") or 0
+want_role = (
+    "Good main hub"
+    if isinstance(memory_bytes, int) and memory_bytes >= 17179869184 and expected
+    else "Good helper"
+)
+if d.get("role") != want_role:
+    problems.append(f"role={d.get('role')!r}, want {want_role!r}")
+
+if problems:
+    print(f"  {label}: " + "; ".join(problems))
+    sys.exit(1)
+PY
+    then
+        echo "ok - $label: devices, memory, advice and role"
+    else
+        echo "not ok - $label: hardware check facts are wrong"
+        failures=$((failures + 1))
+    fi
+}
+
+cat >"$tmp/rtx5070ti" <<'EOF'
+#!/bin/sh
+printf 'Available devices:\r\n  Vulkan0: NVIDIA GeForce RTX 5070 Ti (15995 MiB, 15227 MiB free)\r\n'
+EOF
+cat >"$tmp/two-devices" <<'EOF'
+#!/bin/sh
+printf '%s\n' 'Available devices:'
+printf '  Vulkan0: AMD Radeon 8060S Graphics (24576 MiB, 20000 MiB free)\n'
+printf '  Vulkan1: NVIDIA GeForce RTX 5070 Ti (15995 MiB, 15227 MiB free)\n'
+EOF
+cat >"$tmp/mtl0" <<'EOF'
+#!/bin/sh
+printf '%s\n' 'Available devices:'
+printf '  MTL0: Apple M4 (10922 MiB, 10922 MiB free)\n'
+EOF
+cat >"$tmp/no-device" <<'EOF'
+#!/bin/sh
+printf 'Available devices:\r\n'
+EOF
+chmod +x "$tmp/rtx5070ti" "$tmp/two-devices" "$tmp/mtl0" "$tmp/no-device"
+
+rtx_memory=$((15995 * 1048576))
+two_memory=$((24576 * 1048576))
+mtl_memory=$((10922 * 1048576))
+
 check_script linux "$root/deploy/linux/hardware-check.sh"
 check_script macos "$root/deploy/macos/hardware-check.sh"
+
+for script_name in linux macos; do
+    script=$root/deploy/$script_name/hardware-check.sh
+    check_case "$script_name-rtx5070ti" "$script" "$tmp/rtx5070ti" \
+        'NVIDIA GeForce RTX 5070 Ti' "$rtx_memory" \
+        'Graphics card found: NVIDIA GeForce RTX 5070 Ti (15.6 GB).'
+    check_case "$script_name-two-devices" "$script" "$tmp/two-devices" \
+        'AMD Radeon 8060S Graphics|NVIDIA GeForce RTX 5070 Ti' "$two_memory" \
+        'Graphics card found: AMD Radeon 8060S Graphics (24.0 GB).'
+    check_case "$script_name-mtl0" "$script" "$tmp/mtl0" \
+        'Apple M4' "$mtl_memory" \
+        'Graphics card found: Apple M4 (10.7 GB).'
+    check_case "$script_name-no-device" "$script" "$tmp/no-device" \
+        '' 0 'No graphics card found: answers will be slow.'
+done
 
 exit "$failures"

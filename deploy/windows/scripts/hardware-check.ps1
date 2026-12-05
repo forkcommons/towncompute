@@ -48,8 +48,10 @@ function Get-OsName {
 function Get-Graphics([string]$Exe) {
     if (-not $Exe -or -not (Test-Path -LiteralPath $Exe)) {
         return @{
-            text = 'llama-server was not found, so the graphics card could not be checked.'
+            text    = 'llama-server was not found, so the graphics card could not be checked.'
             devices = @()
+            memory  = [int64]0
+            name    = ''
         }
     }
     try {
@@ -71,12 +73,31 @@ function Get-Graphics([string]$Exe) {
         $text = ("The graphics check could not run: {0}" -f $_.Exception.Message)
     }
     $devices = @()
+    $memory = [int64]0
+    $name = ''
     foreach ($line in ($text -split "`n")) {
         $line = $line.Trim()
-        if ($line -match '(?i)^device\s+\d+\s*:\s*(.+)$') { $devices += $Matches[1].Trim() }
-        elseif ($line -match '(?i)^ggml_[a-z0-9_]+:\s*\d+\s*=\s*(.+)$') { $devices += $Matches[1].Trim() }
+        # llama.cpp b12651 and later list one line per device, for every
+        # backend: "  Vulkan0: NVIDIA GeForce RTX 5070 Ti (15995 MiB, 15227 MiB free)".
+        if ($line -match '^[A-Za-z][A-Za-z0-9]*:\s*(.+?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)$') {
+            $description = $Matches[1].Trim()
+            $bytes = [int64]$Matches[2] * 1MB
+            $devices += $description
+            if ($bytes -gt $memory) {
+                $memory = $bytes
+                $name = $description
+            }
+        }
+        elseif ($line -match '(?i)^device\s+\d+\s*:\s*(.+)$') {
+            $devices += $Matches[1].Trim()
+            if (-not $name) { $name = $Matches[1].Trim() }
+        }
+        elseif ($line -match '(?i)^ggml_[a-z0-9_]+:\s*\d+\s*=\s*(.+)$') {
+            $devices += $Matches[1].Trim()
+            if (-not $name) { $name = $Matches[1].Trim() }
+        }
     }
-    return @{ text = $text.Trim(); devices = $devices }
+    return @{ text = $text.Trim(); devices = $devices; memory = $memory; name = $name }
 }
 
 function Get-Models([string]$Path) {
@@ -111,6 +132,12 @@ if ($totalMemory -gt 0 -and $totalMemory -le 8GB) {
 if ($graphics.devices.Count -eq 0) {
     $advice.Add('No graphics card found: answers will be slow.')
 }
+elseif ($graphics.memory -gt 0) {
+    $advice.Add(('Graphics card found: {0} ({1:N1} GB).' -f $graphics.name, ($graphics.memory / 1GB)))
+}
+else {
+    $advice.Add(('Graphics card found: {0}.' -f $graphics.name))
+}
 if ($freeDisk -gt 0 -and $freeDisk -lt 20GB) {
     $advice.Add('Less than 20 GB free disk: there is no room for most models.')
 }
@@ -135,17 +162,18 @@ elseif ($models.Count -gt 0) {
 $role = if ($totalMemory -ge 16GB -and $graphics.devices.Count -gt 0) { 'Good main hub' } else { 'Good helper' }
 
 $record = [ordered]@{
-    generated_at        = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    os                  = $osName
-    data_dir            = $DataDir
-    total_memory_bytes  = $totalMemory
-    free_disk_bytes     = $freeDisk
-    graphics_devices    = @($graphics.devices)
-    graphics_text       = $graphics.text
-    advice              = @($advice)
-    role                = $role
-    fits_models         = @($fits)
-    models              = @($models)
+    generated_at          = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    os                    = $osName
+    data_dir              = $DataDir
+    total_memory_bytes    = $totalMemory
+    free_disk_bytes       = $freeDisk
+    graphics_devices      = @($graphics.devices)
+    graphics_memory_bytes = $graphics.memory
+    graphics_text         = $graphics.text
+    advice                = @($advice)
+    role                  = $role
+    fits_models           = @($fits)
+    models                = @($models)
 }
 
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
