@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::{email, AppState};
+
 /// Organization-wide allowance policy (the single `org_settings` row).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Settings {
@@ -437,6 +439,99 @@ async fn insert_decision(
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// The plain reminder email, in English or Spanish.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReminderCopy {
+    pub subject: String,
+    pub text: String,
+}
+
+const REMINDER_TEXT_EN: &str = "\
+Hello,
+
+You have used most of your monthly AI allowance.
+
+Your allowance starts again at the beginning of your next allowance period. If \
+you need more before then, ask your organization's staff for a top-up.
+
+You can see your balance on the Allowance page.
+
+TownCompute
+";
+
+const REMINDER_TEXT_ES: &str = "\
+Hola:
+
+Ha usado la mayor parte de su asignación mensual de IA.
+
+Su asignación se renueva al comenzar el próximo periodo. Si necesita más antes, \
+pida una recarga al personal de su organización.
+
+Puede ver su saldo en la página Asignación.
+
+TownCompute
+";
+
+/// Choose the reminder wording. Only a known Spanish preference gets Spanish;
+/// everything else, including an unknown language, gets English.
+pub fn reminder_copy(language: Option<&str>) -> ReminderCopy {
+    let spanish = language
+        .map(|value| value.trim().to_ascii_lowercase())
+        .map(|value| value == "es" || value.starts_with("es-") || value.starts_with("es_"))
+        .unwrap_or(false);
+    if spanish {
+        ReminderCopy {
+            subject: "TownCompute: casi ha usado su asignación mensual de IA".into(),
+            text: REMINDER_TEXT_ES.into(),
+        }
+    } else {
+        ReminderCopy {
+            subject: "TownCompute: your monthly AI allowance is nearly used".into(),
+            text: REMINDER_TEXT_EN.into(),
+        }
+    }
+}
+
+/// Email the member a reminder when this evaluation crossed the threshold.
+///
+/// The reminder itself is already recorded in `reminder_sent_period`, so it is
+/// sent once per period even when email is not set up: sending is simply
+/// skipped in that case.
+pub async fn email_reminder(state: &AppState, account_id: Uuid, decision: &Decision) {
+    if !decision.events.contains(&DecisionKind::ReminderSent) {
+        return;
+    }
+    let recipient: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT p.email, p.language FROM accounts a \
+         JOIN people p ON p.id = a.person_id WHERE a.id = $1",
+    )
+    .bind(account_id)
+    .fetch_optional(&state.pool)
+    .await
+    .unwrap_or(None);
+    let Some((Some(address), language)) = recipient else {
+        return;
+    };
+    let copy = reminder_copy(language.as_deref());
+    match email::send(state, &address, &copy.subject, &copy.text).await {
+        Ok(()) => {}
+        Err(email::EmailError::NotConfigured) => {}
+        Err(error) => tracing::warn!(%error, "an allowance reminder email did not go out"),
+    }
+}
+
+/// Send the reminder without making the request wait on the mail server.
+pub fn spawn_reminder_email(state: &AppState, account_id: Uuid, decision: &Decision) {
+    if !decision.events.contains(&DecisionKind::ReminderSent) {
+        return;
+    }
+    let state = state.clone();
+    let decision = decision.clone();
+    tokio::spawn(async move {
+        email_reminder(&state, account_id, &decision).await;
+    });
 }
 
 /// Add top-up credit, then re-evaluate. Clears grace when the balance is back

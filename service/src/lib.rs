@@ -725,6 +725,7 @@ async fn topup_account(
         json!({ "account_id": account_id, "added_cents": body.amount_cents, "balance_cents": decision.balance_cents }),
     )
     .await;
+    allowance::spawn_reminder_email(&state, account_id, &decision);
     Ok(Json(TopupResponse {
         account_id,
         balance_cents: decision.balance_cents,
@@ -1020,6 +1021,7 @@ pub(crate) async fn chat_precheck(
             ));
         }
     };
+    allowance::spawn_reminder_email(state, account_id, &decision);
     if !decision.allowed {
         // The page says when the allowance comes back: the next period start.
         let resets_at = decision
