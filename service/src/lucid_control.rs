@@ -5,6 +5,8 @@
 //! line per change. Plain staff may read; only staff admins may change.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -16,6 +18,7 @@ use serde_json::{json, Value};
 
 use crate::accounts::require_admin;
 use crate::auth::{Session, StaffSession};
+use crate::join_code::{self, JoinCode};
 use crate::lucid_admin::{
     bool_at, downloaded, member_model, models_on_device, number_at, os_name, require_staff_admin,
     string_at, strip_latest,
@@ -159,6 +162,45 @@ pub async fn overview(
             .into_iter()
             .collect();
 
+    // What each enrolled helper offers. LUCID lists the computers it enrolled
+    // back under `enrolled_peers`; the model list's key has changed before, so
+    // read any of the documented spellings.
+    let mut offers: HashMap<String, Vec<String>> = HashMap::new();
+    if let Some(rows) = cluster
+        .as_ref()
+        .and_then(|value| value.get("enrolled_peers"))
+        .and_then(Value::as_array)
+    {
+        for row in rows {
+            let Some(peer_id) = string_at(row, &["peer_id"]) else {
+                continue;
+            };
+            let mut models = Vec::new();
+            for key in [
+                "models",
+                "providing_models",
+                "provided_models",
+                "approved_provide_models",
+            ] {
+                if let Some(list) = row.get(key).and_then(Value::as_array) {
+                    for item in list {
+                        if let Some(name) = item
+                            .as_str()
+                            .map(str::to_string)
+                            .or_else(|| string_at(item, &["name"]))
+                            .or_else(|| string_at(item, &["model_name"]))
+                        {
+                            if !models.contains(&name) {
+                                models.push(name);
+                            }
+                        }
+                    }
+                }
+            }
+            offers.insert(peer_id, models);
+        }
+    }
+
     let peer_rows: Vec<Value> = peers
         .as_ref()
         .and_then(|value| value.get("peers"))
@@ -172,11 +214,27 @@ pub async fn overview(
                         "path": string_at(row, &["path"]),
                         "authorized": bool_at(row, &["authorized"]),
                         "nickname": names.get(&peer_id).cloned(),
+                        "offers": offers.get(&peer_id).cloned().unwrap_or_default(),
                     })
                 })
                 .collect()
         })
         .unwrap_or_default();
+    let helpers: Vec<Value> = peer_rows
+        .iter()
+        .filter(|row| bool_at(row, &["authorized"]))
+        .map(|row| {
+            let peer_id = string_at(row, &["peer_id"]).unwrap_or_default();
+            let name = string_at(row, &["nickname"])
+                .or_else(|| string_at(row, &["peer_id"]))
+                .unwrap_or_else(|| "A computer".to_string());
+            json!({
+                "peer_id": peer_id,
+                "name": name,
+                "offers": row.get("offers").cloned().unwrap_or_else(|| json!([])),
+            })
+        })
+        .collect();
 
     let member_model = member_model(&state.pool)
         .await
@@ -208,6 +266,7 @@ pub async fn overview(
         "this_machine": this_machine,
         "settings": settings,
         "peers": peer_rows,
+        "helpers": helpers,
         "peer_count": number_at(&status, &["peer_count"]).unwrap_or(peer_rows.len() as i64),
         "active_path": status.get("active_path").cloned().unwrap_or(Value::Null),
         "models": model_rows,
@@ -594,7 +653,100 @@ pub struct InvitationRequest {
     pub ttl_seconds: Option<u64>,
 }
 
-/// `POST /admin/lucid/invitations`: make a code another computer can join with.
+/// The port LUCID's peer-to-peer listener uses on the hub.
+fn p2p_port() -> u16 {
+    std::env::var("LUCIDD_P2P_PORT")
+        .ok()
+        .and_then(|value| value.trim().parse::<u16>().ok())
+        .filter(|port| *port > 0)
+        .unwrap_or(4002)
+}
+
+/// The hub's dashboard port as written in `BIND_ADDR`.
+fn dashboard_port() -> u16 {
+    std::env::var("BIND_ADDR")
+        .ok()
+        .and_then(|value| value.trim().rsplit(':').next().map(str::to_string))
+        .and_then(|value| value.trim().parse::<u16>().ok())
+        .filter(|port| *port > 0)
+        .unwrap_or(8090)
+}
+
+/// Make the one join code for a hub invitation, save the back token's hash and
+/// return the code. The helper decodes it and does the rest.
+async fn build_join_code(
+    state: &AppState,
+    session: &Session,
+    ttl: u64,
+    invitation_result: &Value,
+) -> Result<String, AppError> {
+    let invitation = string_at(invitation_result, &["invitation"])
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            AppError::BadRequest("The AI service did not return a usable invitation.".into())
+        })?;
+
+    let cluster = state
+        .lucid_admin
+        .get(state, "/cluster")
+        .await
+        .map_err(|error| {
+            AppError::BadRequest(format!(
+                "Could not read this computer's network identity. {}",
+                error.message()
+            ))
+        })?;
+    let peer_id = string_at(&cluster, &["local_node", "peer_id"])
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            AppError::BadRequest(
+                "This computer has no network identity yet. Start the AI service and try again."
+                    .into(),
+            )
+        })?;
+
+    let addresses = join_code::lan_ipv4s();
+    if addresses.is_empty() {
+        return Err(AppError::BadRequest(
+            "This computer is not on a local network yet. Connect it to the network and try again."
+                .into(),
+        ));
+    }
+    let port = p2p_port();
+    let bootstrap: Vec<String> = addresses
+        .iter()
+        .map(|address| format!("/ip4/{address}/tcp/{port}/p2p/{peer_id}"))
+        .collect();
+    let hub_url = format!("http://{}:{}", addresses[0], dashboard_port());
+
+    let mut token_bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut token_bytes);
+    let back_token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(token_bytes);
+    let expires_at = string_at(invitation_result, &["expires_at"])
+        .and_then(|value| chrono::DateTime::parse_from_rfc3339(&value).ok())
+        .map(|value| value.with_timezone(&chrono::Utc))
+        .unwrap_or_else(|| chrono::Utc::now() + chrono::Duration::seconds(ttl as i64));
+
+    sqlx::query(
+        "INSERT INTO helper_back_tokens (token_hash, expires_at) VALUES ($1, $2) \
+         ON CONFLICT (token_hash) DO UPDATE SET expires_at = EXCLUDED.expires_at, used_at = NULL",
+    )
+    .bind(join_code::token_hash(&back_token))
+    .bind(expires_at)
+    .execute(&state.pool)
+    .await?;
+    let _ = session;
+
+    Ok(JoinCode {
+        invitation,
+        bootstrap,
+        hub_url,
+        back_token,
+    }
+    .encode())
+}
+
+/// `POST /admin/lucid/invitations`: make one code another computer can join with.
 pub async fn invitations(
     State(state): State<AppState>,
     session: Session,
@@ -616,6 +768,105 @@ pub async fn invitations(
         json!({ "ttl_seconds": ttl }),
     )
     .await?;
+    let join_code = build_join_code(&state, &session, ttl, &result).await?;
+    let mut out = result;
+    if let Some(object) = out.as_object_mut() {
+        object.insert("join_code".into(), json!(join_code));
+    }
+    Ok(Json(out))
+}
+
+/// At most this many join-back attempts per minute, across the whole hub.
+const ENROLL_BACK_PER_MINUTE: usize = 20;
+static ENROLL_BACK_ATTEMPTS: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+
+fn enroll_back_allowed() -> bool {
+    let mut attempts = match ENROLL_BACK_ATTEMPTS.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let cutoff = Instant::now() - Duration::from_secs(60);
+    attempts.retain(|at| *at > cutoff);
+    if attempts.len() >= ENROLL_BACK_PER_MINUTE {
+        return false;
+    }
+    attempts.push(Instant::now());
+    true
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnrollBackRequest {
+    pub back_token: String,
+    pub invitation: String,
+}
+
+/// `POST /helper/enroll-back`: a helper asks this hub to enroll with the
+/// helper's own invitation, so the hub can use the helper's models.
+///
+/// No staff session: the single-use token from the join code is the whole
+/// proof, and the route is rate limited.
+pub async fn enroll_back(
+    State(state): State<AppState>,
+    Json(body): Json<EnrollBackRequest>,
+) -> Result<Json<Value>, AppError> {
+    if !enroll_back_allowed() {
+        return Err(AppError::Coded {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            code: "too_many_attempts",
+            message: "Too many computers are joining at once. Wait a minute and try again."
+                .to_string(),
+        });
+    }
+    let token = body.back_token.trim();
+    let invitation = body.invitation.trim();
+    if token.is_empty() || invitation.is_empty() {
+        return Err(AppError::BadRequest(
+            "This join request is missing its code.".into(),
+        ));
+    }
+
+    // Claim the token in one statement: valid, unexpired and unused.
+    let claimed: Option<(String,)> = sqlx::query_as(
+        "UPDATE helper_back_tokens SET used_at = now() \
+         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() \
+         RETURNING token_hash",
+    )
+    .bind(join_code::token_hash(token))
+    .fetch_optional(&state.pool)
+    .await?;
+    if claimed.is_none() {
+        return Err(AppError::BadRequest(
+            "This join code has expired or was already used. Ask the hub for a new one.".into(),
+        ));
+    }
+
+    let result = match state
+        .lucid_admin
+        .post(&state, "/enroll", &json!({ "invitation": invitation }))
+        .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            let message = error.message();
+            let outcome = error.outcome();
+            let _ = sqlx::query(
+                "INSERT INTO lucid_actions (person_name, action, detail, outcome, message) \
+                 VALUES ('A joining computer', 'enroll_back', NULL, $1, $2)",
+            )
+            .bind(outcome)
+            .bind(&message)
+            .execute(&state.pool)
+            .await;
+            return Err(error.into());
+        }
+    };
+    let _ = sqlx::query(
+        "INSERT INTO lucid_actions (person_name, action, detail, outcome, message) \
+         VALUES ('A joining computer', 'enroll_back', NULL, 'ok', '')",
+    )
+    .execute(&state.pool)
+    .await;
     Ok(Json(result))
 }
 
@@ -878,6 +1129,53 @@ pub async fn cluster_execute(
     )
     .await?;
     Ok(Json(result))
+}
+
+/// `POST /admin/lucid/restart`: ask the supervisor to restart the AI service.
+///
+/// Some AI settings (turning on "big models across computers") only take
+/// effect after LUCID restarts. The supervisor watches `run\restart.flag`; on
+/// computers without that supervisor the answer says plainly that a restart
+/// is needed.
+pub async fn restart(
+    State(state): State<AppState>,
+    session: Session,
+) -> Result<Json<Value>, AppError> {
+    require_staff_admin(&state, &session).await?;
+
+    let home = std::env::var("TOWNCOMPUTE_HOME")
+        .ok()
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| state.data_dir.clone());
+    let run_dir = home.join("run");
+    let flag = run_dir.join("restart.flag");
+    let written = std::fs::create_dir_all(&run_dir)
+        .and_then(|_| std::fs::write(&flag, b"restart"))
+        .is_ok();
+
+    let supervised = cfg!(windows) && written;
+    let message = if supervised {
+        "The AI service is restarting. This takes a few seconds."
+    } else {
+        "Restart TownCompute to finish setting this up."
+    };
+    log_action(
+        &state,
+        &session,
+        "restart",
+        None,
+        "ok",
+        if supervised {
+            "asked the supervisor"
+        } else {
+            "restart needed"
+        },
+    )
+    .await;
+    Ok(Json(json!({
+        "restart_requested": supervised,
+        "message": message,
+    })))
 }
 
 /// `GET /admin/lucid/actions`: the most recent changes, newest first.

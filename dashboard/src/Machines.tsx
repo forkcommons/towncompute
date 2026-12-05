@@ -12,6 +12,7 @@ import {
   validateNickname,
   validateThermalLimit,
 } from './lucid'
+import { joinCodeFor, offersText } from './join'
 import { useApiData } from './useApiData'
 import { Modal, PageHead, Pill } from './ui'
 import { useT } from './i18n'
@@ -283,6 +284,12 @@ export function Machines() {
         size_bytes: model?.size_bytes ?? undefined,
         peers,
       })
+      // The computer leading the split only polls helpers listed here, so
+      // record the chosen ones (not this computer).
+      const helpers = peers
+        .map((peer) => peer.peer_id)
+        .filter((peerId) => peerId !== cluster.local_node?.peer_id)
+      await api.saveLucidSettings({ cluster_rpc_peers: helpers })
       setPlan(result)
       return `Plan ready. It needs ${bytes(result.required_memory_bytes)} of memory in total.`
     })
@@ -541,6 +548,11 @@ export function Machines() {
                         {peer.path ?? 'unknown connection'}
                         {peer.nickname ? '' : ' · still needs a name'}
                       </span>
+                      {peer.authorized ? (
+                        <span className="muted small" data-testid="peer-offers">
+                          {offersText(peer)}
+                        </span>
+                      ) : null}
                     </span>
                     <Pill tone={peer.authorized ? 'ready' : 'off'}>
                       {peer.authorized ? 'In your group' : 'Not in your group'}
@@ -591,17 +603,25 @@ export function Machines() {
             {invitation ? (
               <div className="invite-box" data-testid="invitation-code">
                 <p className="small">
-                  Give this code to the other computer. Anyone with it can ask
-                  to join, so share it only with the person at that computer.
+                  Copy this code to the other computer and run the join command
+                  there with it (or paste it into the installer). It joins that
+                  computer to this hub, lets this hub use its models, and makes
+                  it offer its own. Anyone with it can join, so share it only
+                  with the person at that computer.
                 </p>
                 <div className="btn-row">
-                  <input readOnly value={invitation.invitation} aria-label="Invitation code" />
+                  <input
+                    readOnly
+                    value={joinCodeFor(invitation)}
+                    aria-label="Join code"
+                    data-testid="join-code-value"
+                  />
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
                     onClick={() => {
-                      void navigator.clipboard?.writeText(invitation.invitation)
-                      setMessage('Invitation copied. Paste it into the other computer.')
+                      void navigator.clipboard?.writeText(joinCodeFor(invitation))
+                      setMessage('Join code copied. The other computer joins with it.')
                     }}
                   >
                     Copy
@@ -879,6 +899,8 @@ export function Machines() {
                             { cluster_enabled: true, cluster_auto_split: true },
                             'turn on big models',
                           )
+                          // LUCID only plans slices after it restarts.
+                          await api.restartLucid()
                         },
                       })
                     }

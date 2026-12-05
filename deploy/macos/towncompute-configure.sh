@@ -61,6 +61,9 @@ existing() {
     sed -n "s/^$1=//p" "$ENV_FILE" | head -n 1
 }
 
+# Saved by towncompute-join: the hub's addresses. A re-configure keeps them.
+BOOTSTRAP_PEERS=$(existing LUCIDD_BOOTSTRAP_PEERS)
+
 if [ -z "$MODE" ]; then
     MODE=$(existing TOWNCOMPUTE_MODE)
     [ -n "$MODE" ] || MODE=hub
@@ -247,6 +250,7 @@ TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE="$ROOT/lucid/identity.key.control-token"
 LUCIDD_HOST=127.0.0.1
 LUCIDD_PORT=$LUCID_PORT
 LUCIDD_P2P_PORT=$LUCID_P2P_PORT
+LUCIDD_BOOTSTRAP_PEERS=$BOOTSTRAP_PEERS
 EOF
     chown "root:$GROUP_NAME" "$tmp"
     chmod 640 "$tmp"
@@ -395,6 +399,7 @@ TOWNCOMPUTE_MODEL_DIR="$ROOT/models"
 LUCIDD_HOST=127.0.0.1
 LUCIDD_PORT=$LUCID_PORT
 LUCIDD_P2P_PORT=$LUCID_P2P_PORT
+LUCIDD_BOOTSTRAP_PEERS=$BOOTSTRAP_PEERS
 TOWNCOMPUTE_INSTALL_DIR=$INSTALL_DIR
 TOWNCOMPUTE_HOME="$ROOT"
 EOF

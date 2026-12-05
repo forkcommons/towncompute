@@ -333,6 +333,12 @@ export const api = {
       body: JSON.stringify({ ttl_seconds }),
     }),
 
+  restartLucid: () =>
+    request<{ restart_requested: boolean; message: string }>(
+      '/admin/lucid/restart',
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+
   joinCircle: (invitation: string) =>
     request<LucidActionResult>('/admin/lucid/enroll', {
       method: 'POST',

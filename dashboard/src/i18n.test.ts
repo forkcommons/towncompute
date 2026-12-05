@@ -18,6 +18,11 @@ describe('i18n dictionary', () => {
     }
   })
 
+  it('has the waiting-for-a-slot text in both languages', () => {
+    expect(en['chat.waitingForSlot']).toContain('Waiting')
+    expect(es['chat.waitingForSlot']).toContain('Esperando')
+  })
+
   it('has a message for every stable service error code', () => {
     const codes = [
       'notice_required',

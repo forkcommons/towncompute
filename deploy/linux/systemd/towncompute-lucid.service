@@ -16,6 +16,9 @@ ExecStart=/opt/towncompute/lucid/lucidd --mode worker --worker llama-cpp --ident
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30
+# Stop llama-server and ggml-rpc-server with LUCID. A child left running can
+# hold LUCID's listening port, and the next start then fails.
+KillMode=control-group
 
 # Hardening. LUCID only writes inside /var/lib/towncompute.
 NoNewPrivileges=yes

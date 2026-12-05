@@ -47,6 +47,9 @@ $ServiceName = 'TownComputePostgres'
 $TaskName = 'TownComputeHub'
 $FirewallRule = 'TownCompute service'
 $LucidFirewallRule = 'TownCompute LUCID'
+# Many home networks are marked "Public" by Windows. Helpers still have to
+# reach the hub's peer port, so this rule allows it from the local subnet only.
+$LucidPublicFirewallRule = 'TownCompute LUCID (public network)'
 
 $CurrentUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $Root = Join-Path $env:ProgramData 'TownCompute'
@@ -83,6 +86,12 @@ function Read-EnvFile([string]$Path) {
 }
 
 $existing = Read-EnvFile $EnvFile
+# The join command saves the hub's addresses here. A re-configure must keep
+# them, or the helper loses the hub it already joined.
+$ExistingBootstrapPeers = if ($existing.ContainsKey('LUCIDD_BOOTSTRAP_PEERS')) {
+    ([string]$existing['LUCIDD_BOOTSTRAP_PEERS']).Trim()
+} else { '' }
+$BootstrapLine = if ($ExistingBootstrapPeers) { "LUCIDD_BOOTSTRAP_PEERS=$ExistingBootstrapPeers" } else { $null }
 
 # --- Ports ------------------------------------------------------------------
 # Every port was once fixed. Another program (an Ollama daemon on 11435, for
@@ -300,6 +309,7 @@ if ($Mode -eq 'hub') {
         "PGPORT=$PgPort",
         "PGDATA=$PgData"
     )
+    if ($BootstrapLine) { $envLines += $BootstrapLine }
 }
 else {
     # --- Convert to helper: stop and drop the hub-only pieces --------------
@@ -320,6 +330,7 @@ else {
         "LUCIDD_PORT=$LucidPort",
         "LUCIDD_P2P_PORT=$P2pPort"
     )
+    if ($BootstrapLine) { $envLines += $BootstrapLine }
 }
 Set-Content -Path $EnvFile -Value $envLines -Encoding ASCII
 
@@ -359,6 +370,29 @@ if ($Mode -eq 'hub') {
 & netsh advfirewall firewall add rule name="$LucidFirewallRule" dir=in action=allow `
     protocol=TCP localport=$P2pPort profile=private,domain | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'could not add the LUCID firewall rule' }
+
+# Windows marks many home networks "Public". The peer port must still accept
+# the hub (or its helpers) from the local subnet only, and only for our own
+# LUCID, so the rule cannot be used to reach anything else.
+& netsh advfirewall firewall delete rule name="$LucidPublicFirewallRule" | Out-Null
+& netsh advfirewall firewall add rule name="$LucidPublicFirewallRule" dir=in action=allow `
+    protocol=TCP localport=$P2pPort profile=public remoteip=LocalSubnet `
+    program="$(Join-Path $InstallDir 'lucid\lucidd.exe')" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'could not add the public-network LUCID firewall rule' }
+
+# A hub whose own network is Public still works with these rules, but say so:
+# Windows will not let this computer be found by name, and some routers block
+# computer-to-computer traffic.
+if ($Mode -eq 'hub') {
+    $publicProfiles = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue |
+        Where-Object { $_.NetworkCategory -eq 'Public' })
+    if ($publicProfiles.Count -gt 0) {
+        $names = ($publicProfiles | ForEach-Object { $_.Name }) -join ', '
+        Write-Output ("TownCompute: Windows treats this hub's network as Public ({0}). " -f $names)
+        Write-Output '  The peer port is open to this local network only. If helpers cannot join,'
+        Write-Output '  mark the network Private in Windows Settings.'
+    }
+}
 
 # --- Boot-time task ---------------------------------------------------------
 $hostScript = Join-Path $InstallDir 'scripts\hub-host.ps1'

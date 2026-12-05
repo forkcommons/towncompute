@@ -33,9 +33,13 @@ trap {
 }
 
 if (-not (Test-Path $EnvFile)) { throw "missing config $EnvFile" }
-Get-Content -Path $EnvFile | ForEach-Object {
-    if ($_ -match '^([A-Z0-9_]+)=(.*)$') { Set-Item -Path ('env:' + $Matches[1]) -Value $Matches[2] }
+
+function Import-EnvFile {
+    Get-Content -Path $EnvFile | ForEach-Object {
+        if ($_ -match '^([A-Z0-9_]+)=(.*)$') { Set-Item -Path ('env:' + $Matches[1]) -Value $Matches[2] }
+    }
 }
+Import-EnvFile
 
 $Mode = if ($env:TOWNCOMPUTE_MODE) { $env:TOWNCOMPUTE_MODE.Trim().ToLower() } else { 'hub' }
 $InstallDir = $env:TOWNCOMPUTE_INSTALL_DIR
@@ -61,8 +65,13 @@ $IdentityPath = Join-Path $Root 'lucid\identity.key'
 $ControlToken = Join-Path $Root 'lucid\identity.key.control-token'
 $ModelsDir = Join-Path $Root 'models'
 $NodeToml = Join-Path $Root 'lucid\node.toml'
+$RestartFlag = Join-Path $RunDir 'restart.flag'
+$LucidDir = Join-Path $InstallDir 'lucid'
 
 if (Test-Path $StopFlag) { exit 0 }
+# A restart requested while the supervisor was down is satisfied by the start
+# below, which reads the current hub.env.
+Remove-Item -Path $RestartFlag -Force -ErrorAction SilentlyContinue
 
 function Test-Listening([int]$Port) {
     return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
@@ -75,6 +84,49 @@ function Wait-Port([int]$Port, [int]$Seconds) {
         Start-Sleep -Seconds 2
     }
     return $true
+}
+
+# One `--bootstrap-peer` per hub address the join code saved. Without these
+# LUCID waits for local-network discovery and a helper may never find the hub.
+function Get-BootstrapArguments {
+    if (-not $env:LUCIDD_BOOTSTRAP_PEERS) { return @() }
+    $arguments = @()
+    foreach ($address in ($env:LUCIDD_BOOTSTRAP_PEERS -split ',')) {
+        $address = $address.Trim()
+        if ($address) { $arguments += @('--bootstrap-peer', "`"$address`"") }
+    }
+    return $arguments
+}
+
+# Stop lucidd and everything it started. On Windows a child (llama-server,
+# ggml-rpc-server) can inherit lucidd's listening socket, so stopping only the
+# parent leaves the port taken and the next lucidd never starts.
+function Stop-ProcessTree([int]$ProcessId) {
+    $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $ProcessId" -ErrorAction SilentlyContinue)
+    foreach ($child in $children) { Stop-ProcessTree ([int]$child.ProcessId) }
+    Stop-Process -Id $ProcessId -Force -ErrorAction SilentlyContinue
+}
+
+function Stop-Lucid {
+    $pidFile = Join-Path $RunDir 'lucid.pid'
+    if (Test-Path $pidFile) {
+        $lucidPid = 0
+        if ([int]::TryParse(([string](Get-Content -Path $pidFile | Select-Object -First 1)).Trim(), [ref]$lucidPid)) {
+            Stop-ProcessTree $lucidPid
+        }
+        Remove-Item -Path $pidFile -Force -ErrorAction SilentlyContinue
+    }
+    # Anything still running out of this install's lucid folder is ours too.
+    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($LucidDir, [StringComparison]::OrdinalIgnoreCase) } |
+        ForEach-Object { Stop-Process -Id ([int]$_.ProcessId) -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 500
+}
+
+function Get-LucidProcess {
+    Get-CimInstance Win32_Process -Filter "Name = 'lucidd.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($LucidDir, [StringComparison]::OrdinalIgnoreCase) } |
+        Select-Object -First 1
 }
 
 function Start-Lucid {
@@ -92,11 +144,34 @@ function Start-Lucid {
         '--model-dir', "`"$ModelsDir`"",
         '--listen-address', "/ip4/0.0.0.0/tcp/$P2pPort",
         '--no-default-bootstrap'
-    ) -join ' '
+    )
+    $arguments += Get-BootstrapArguments
+    $arguments = $arguments -join ' '
     $process = Start-Process -FilePath $LucidExe -ArgumentList $arguments -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
     Set-Content -Path (Join-Path $RunDir 'lucid.pid') -Value $process.Id
     return $process
+}
+
+# Start LUCID unless this install's own lucidd is already running. A port that
+# answers with no lucidd behind it is a leftover child holding the socket:
+# clear the whole tree first so the next start can bind.
+function Start-LucidIfNeeded {
+    if (Get-LucidProcess) { return $null }
+    if (Test-Listening $LucidPort) { Stop-Lucid }
+    return Start-Lucid
+}
+
+# The dashboard asks for a restart (turning on "big models across computers")
+# by writing run\restart.flag. Re-read hub.env so a new bootstrap list applies.
+function Restart-Lucid {
+    Remove-Item -Path $RestartFlag -Force -ErrorAction SilentlyContinue
+    Add-Content -Path $SupervisorLog -Value ("[{0}] restarting lucidd by request" -f (Get-Date -Format o)) -ErrorAction SilentlyContinue
+    if ($lucid -and -not $lucid.HasExited) { Stop-Process -Id $lucid.Id -Force -ErrorAction SilentlyContinue }
+    Stop-Lucid
+    Import-EnvFile
+    $script:lucid = Start-Lucid
+    [void](Wait-Port $LucidPort 120)
 }
 
 function Start-ServiceProcess {
@@ -109,12 +184,12 @@ function Start-ServiceProcess {
 
 if ($Mode -eq 'helper') {
     # --- Helper: LUCID only -------------------------------------------------
-    if (-not (Test-Listening $LucidPort)) { $lucid = Start-Lucid }
-    else { $lucid = $null }
+    $lucid = Start-LucidIfNeeded
     if (-not (Wait-Port $LucidPort 120)) { throw "LUCID did not open 127.0.0.1:$LucidPort; see $LogDir" }
 
     $lucidDelay = 5
     while (-not (Test-Path $StopFlag)) {
+        if (Test-Path $RestartFlag) { Restart-Lucid }
         if (-not (Test-Listening $LucidPort)) {
             if ($lucid -and -not $lucid.HasExited) { }
             else {
@@ -128,8 +203,9 @@ if ($Mode -eq 'helper') {
     }
 
     if ($lucid -and -not $lucid.HasExited) {
-        Stop-Process -Id $lucid.Id -Force -ErrorAction SilentlyContinue
+        Stop-ProcessTree $lucid.Id
     }
+    Stop-Lucid
     exit 0
 }
 
@@ -168,8 +244,7 @@ if ($postgres -and $postgres.Status -ne 'Running') { Start-Service -Name 'TownCo
 if (-not (Wait-Port $PgPort 120)) { throw "Postgres did not open 127.0.0.1:$PgPort" }
 $ServicePort = Get-ServicePort
 
-if (-not (Test-Listening $LucidPort)) { $lucid = Start-Lucid }
-else { $lucid = $null }
+$lucid = Start-LucidIfNeeded
 if (-not (Wait-Port $LucidPort 120)) { throw "LUCID did not open 127.0.0.1:$LucidPort; see $LogDir" }
 
 if (-not (Test-Listening $ServicePort)) { $service = Start-ServiceProcess }
@@ -180,12 +255,13 @@ else { $service = $null }
 $lucidDelay = 5
 $serviceDelay = 5
 while (-not (Test-Path $StopFlag)) {
+    if (Test-Path $RestartFlag) { Restart-Lucid }
     if (-not (Test-Listening $LucidPort)) {
         if ($lucid -and -not $lucid.HasExited) { }
         else {
             Start-Sleep -Seconds $lucidDelay
             $lucidDelay = [Math]::Min($lucidDelay * 2, 60)
-            $lucid = Start-Lucid
+            $lucid = Start-LucidIfNeeded
         }
     }
     else { $lucidDelay = 5 }
@@ -208,3 +284,5 @@ foreach ($process in @($lucid, $service)) {
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
     }
 }
+# Stop LUCID's whole tree last so no child keeps its listening socket.
+Stop-Lucid

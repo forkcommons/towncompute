@@ -213,3 +213,18 @@ package, and runs `ci-test.sh`. It writes one fact per line as `name=value` to
 - The package installs no AI model. The setup wizard downloads one through
   LUCID, as on Windows and Linux.
 - The maintainer address is a placeholder and is not exposed by the `.pkg`.
+
+## Joining a hub and the peer port
+
+A helper joins with one code from the hub's **Your computers** page:
+
+```sh
+sudo /usr/local/towncompute/bin/towncompute-join 'tcjoin1....'
+```
+
+The join command saves the hub's addresses in
+`/usr/local/etc/towncompute/hub.env` (`LUCIDD_BOOTSTRAP_PEERS`), adds one
+`--bootstrap-peer` per address to the launchd job, and restarts
+`org.towncompute.lucid`. macOS has no firewall profiles; if the `pf` packet
+filter or a third-party firewall is active, allow LUCID's peer-to-peer port
+(`LUCIDD_P2P_PORT` in `hub.env`, default 4002) from your local network.

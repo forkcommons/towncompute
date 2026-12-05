@@ -326,6 +326,53 @@ else
     fail helper_join_invalid_plain_error "exit=$helper_join_rc output=$helper_join_out"
 fi
 
+# A well-formed tcjoin1 code must get past the decoder and make the unit start
+# LUCID with the hub's address, even when LUCID itself refuses the invitation.
+join_code=$(python3 - <<'PY'
+import base64, json
+payload = {
+    "invitation": "lucid://join/not-a-real-code",
+    "bootstrap": ["/ip4/127.0.0.1/tcp/4002/p2p/12D3KooWFAKEHUB"],
+    "hub_url": "http://127.0.0.1:9",
+    "back_token": "not-a-real-token",
+}
+raw = json.dumps(payload, separators=(",", ":")).encode()
+print("tcjoin1." + base64.urlsafe_b64encode(raw).decode().rstrip("="))
+PY
+)
+record helper_join_code_prefix "$(printf '%s' "$join_code" | cut -c1-8)"
+helper_join_code_rc=0
+helper_join_code_out=$(timeout 240 /opt/towncompute/bin/towncompute-join "$join_code" 2>&1) ||
+    helper_join_code_rc=$?
+record helper_join_code_exit "$helper_join_code_rc"
+record helper_join_code_message "$(printf '%s' "$helper_join_code_out" | tr '\n' ' ' | cut -c1-300)"
+if printf '%s' "$helper_join_code_out" | grep -q 'not a TownCompute join code'; then
+    fail helper_join_code_decoded "the decoder rejected a well-formed code"
+else
+    pass helper_join_code_decoded
+fi
+if grep -q -- '--bootstrap-peer /ip4/127.0.0.1/tcp/4002/p2p/12D3KooWFAKEHUB' \
+    /etc/systemd/system/towncompute-lucid.service.d/bootstrap.conf 2>/dev/null; then
+    pass helper_join_bootstrap_flag
+else
+    fail helper_join_bootstrap_flag "the unit does not start LUCID with the hub address"
+fi
+if grep -q '^LUCIDD_BOOTSTRAP_PEERS=/ip4/127.0.0.1/tcp/4002/p2p/12D3KooWFAKEHUB' \
+    /etc/towncompute/hub.env 2>/dev/null; then
+    pass helper_join_bootstrap_env
+else
+    fail helper_join_bootstrap_env "hub.env has no LUCIDD_BOOTSTRAP_PEERS"
+fi
+if wait_tcp "$LUCID_PORT"; then pass helper_join_lucid_back; else fail helper_join_lucid_back "LUCID did not come back after the join restart"; fi
+check_eq helper_kill_mode "$(systemctl show -p KillMode --value towncompute-lucid 2>&1)" control-group
+
+# A re-configure must keep the port the running LUCID already holds.
+port_before=$(hub_env_value LUCIDD_PORT)
+/opt/towncompute/bin/towncompute-configure --mode helper >/tmp/tc-helper-reconfigure.log 2>&1 ||
+    true
+port_after=$(hub_env_value LUCIDD_PORT)
+check_eq helper_reconfigure_keeps_port "$port_after" "$port_before"
+
 helper_status_out=$(/opt/towncompute/bin/towncompute-status 2>&1 || true)
 record helper_status "$(printf '%s' "$helper_status_out" | tr '\n' ';' | cut -c1-400)"
 if printf '%s' "$helper_status_out" | grep -q '^mode:[[:space:]]*helper$'; then

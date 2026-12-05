@@ -351,6 +351,15 @@ export interface LucidPeer {
   path: string | null
   authorized: boolean
   nickname: string | null
+  /** Models this enrolled helper offers the group. */
+  offers?: string[]
+}
+
+/** One enrolled computer, as "Your computers" lists it. */
+export interface LucidHelper {
+  peer_id: string
+  name: string
+  offers: string[]
 }
 
 export interface LucidSettings {
@@ -425,6 +434,7 @@ export interface LucidOverviewOk {
   this_machine: ThisMachine
   settings: LucidSettings
   peers: LucidPeer[]
+  helpers?: LucidHelper[]
   peer_count: number
   active_path: string | null
   models: LucidModel[]
@@ -456,6 +466,8 @@ export interface LucidInvitation {
   invitation: string
   expires_at: string
   grant_expires_at: string
+  /** One string to copy: the invitation, the hub's addresses and a back token. */
+  join_code?: string
 }
 
 /** System status (R3b): one plain state per part of the service. */

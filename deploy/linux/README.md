@@ -187,3 +187,22 @@ The GitHub runner has no GPU, so its `linux-result.txt` records
   address before publishing the package anywhere.
 - The package installs no AI model. The setup wizard downloads one through
   LUCID, as on Windows.
+
+## Joining a hub and the peer port
+
+A helper joins with one code from the hub's **Your computers** page:
+
+```sh
+sudo /opt/towncompute/bin/towncompute-join 'tcjoin1....'
+```
+
+The join command saves the hub's addresses in
+`/etc/towncompute/hub.env` (`LUCIDD_BOOTSTRAP_PEERS`), writes a systemd drop-in
+(`/etc/systemd/system/towncompute-lucid.service.d/bootstrap.conf`) with one
+`--bootstrap-peer` per address, and restarts `towncompute-lucid`. The unit uses
+`KillMode=control-group`, so stopping it also stops `llama-server` and
+`ggml-rpc-server`; a child left behind would hold LUCID's listening port.
+
+The configure script opens LUCID's peer-to-peer port with `ufw` or
+`firewall-cmd` when either is active. If you use another firewall, allow that
+port (`LUCIDD_P2P_PORT` in `hub.env`, default 4002) from your local network.

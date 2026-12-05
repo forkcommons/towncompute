@@ -370,6 +370,37 @@ else
     fail helper_join_invalid_plain_error "exit=$helper_join_rc output=$helper_join_out"
 fi
 
+# A well-formed tcjoin1 code must get past the decoder and make the launchd job
+# start LUCID with the hub's address, even when LUCID refuses the invitation.
+join_code=$(python3 - <<'PY'
+import base64, json
+payload = {
+    "invitation": "lucid://join/not-a-real-code",
+    "bootstrap": ["/ip4/127.0.0.1/tcp/4002/p2p/12D3KooWFAKEHUB"],
+    "hub_url": "http://127.0.0.1:9",
+    "back_token": "not-a-real-token",
+}
+raw = json.dumps(payload, separators=(",", ":")).encode()
+print("tcjoin1." + base64.urlsafe_b64encode(raw).decode().rstrip("="))
+PY
+)
+record helper_join_code_prefix "$(printf '%s' "$join_code" | cut -c1-8)"
+helper_join_code_out=$(/usr/local/towncompute/bin/towncompute-join "$join_code" 2>&1) ||
+    true
+record helper_join_code_message "$(printf '%s' "$helper_join_code_out" | tr '\n' ' ' | cut -c1-300)"
+if printf '%s' "$helper_join_code_out" | grep -q 'not a TownCompute join code'; then
+    fail helper_join_code_decoded "the decoder rejected a well-formed code"
+else
+    pass helper_join_code_decoded
+fi
+if grep -q -- '--bootstrap-peer /ip4/127.0.0.1/tcp/4002/p2p/12D3KooWFAKEHUB' \
+    /Library/LaunchDaemons/org.towncompute.lucid.plist 2>/dev/null; then
+    pass helper_join_bootstrap_flag
+else
+    fail helper_join_bootstrap_flag "the launchd job does not start LUCID with the hub address"
+fi
+if wait_tcp "$LUCID_PORT"; then pass helper_join_lucid_back; else fail helper_join_lucid_back "LUCID did not come back after the join restart"; fi
+
 helper_status_out=$(/usr/local/towncompute/bin/towncompute-status 2>&1 || true)
 record helper_status "$(printf '%s' "$helper_status_out" | tr '\n' ';' | cut -c1-400)"
 if printf '%s' "$helper_status_out" | grep -q '^mode:[[:space:]]*helper$'; then

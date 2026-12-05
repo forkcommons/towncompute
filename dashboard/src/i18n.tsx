@@ -119,6 +119,7 @@ export const en = {
   'chat.answeredPeer': 'Answered by: a computer in your group (receipt verified)',
   'chat.answeredBackup': 'Answered by: backup provider {name}',
   'chat.stoppedEarly': 'The answer stopped early. Please try again.',
+  'chat.waitingForSlot': 'Waiting for a free AI slot...',
   'chat.genericError':
     'The AI is not reachable right now. Please try again in a minute.',
   'models.recommended': 'Recommended',
@@ -284,6 +285,7 @@ export const es: Record<MessageKey, string> = {
     'Respondido por: una computadora de tu grupo (recibo verificado)',
   'chat.answeredBackup': 'Respondido por: proveedor de respaldo {name}',
   'chat.stoppedEarly': 'La respuesta se cortó. Inténtalo de nuevo.',
+  'chat.waitingForSlot': 'Esperando un hueco libre de IA...',
   'chat.genericError':
     'La IA no está disponible ahora. Inténtalo de nuevo en un minuto.',
   'models.recommended': 'Recomendado',

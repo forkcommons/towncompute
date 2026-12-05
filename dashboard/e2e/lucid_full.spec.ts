@@ -55,7 +55,8 @@ test('admin_invites_a_computer', async ({ page }) => {
   await page.getByTestId('invite-computer').click()
 
   const code = page.getByTestId('invitation-code').locator('input')
-  await expect(code).toHaveValue('lucid://join/e2e-example-code')
+  // One copyable code carries the invitation, the hub's address and the back token.
+  await expect(code).toHaveValue(/^tcjoin1\./)
   await expect(page.getByTestId('invitation-code')).toContainText(/works for another|expired/)
   await page.screenshot({ path: `${SCREENS}/admin_invites_a_computer.png`, fullPage: true })
   expect(errors).toEqual([])

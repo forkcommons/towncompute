@@ -11,6 +11,7 @@ pub mod email;
 pub mod feedback;
 pub mod guests;
 pub mod health;
+pub mod join_code;
 pub mod local_only;
 pub mod lucid_admin;
 pub mod lucid_control;
@@ -255,7 +256,11 @@ pub fn build_app(state: AppState) -> Router {
             "/admin/lucid/cluster/execute",
             post(lucid_control::cluster_execute),
         )
+        .route("/admin/lucid/restart", post(lucid_control::restart))
         .route("/admin/lucid/actions", get(lucid_control::actions))
+        // A helper asks this hub to enroll back. The single-use token in the
+        // join code is the whole proof; no session is involved.
+        .route("/helper/enroll-back", post(lucid_control::enroll_back))
         .route(
             "/admin/setup",
             get(wizard::get_setup).put(wizard::put_setup),

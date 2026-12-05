@@ -7,7 +7,7 @@
 //! The router records which provider served, the four receipt headers, the
 //! token counts and a priced cost.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::http::{HeaderMap, StatusCode};
 use serde_json::{json, Value};
@@ -220,6 +220,21 @@ fn chat_url(provider: &Provider) -> String {
 fn models_url(provider: &Provider) -> String {
     let base = provider.base_url.trim_end_matches('/');
     format!("{base}/models")
+}
+
+/// How long a request may wait for a busy local engine before the member sees
+/// "the AI is busy".
+const BUSY_WAIT_TOTAL: Duration = Duration::from_secs(30);
+
+/// LUCID answers 503 with `Retry-After` when its queue is full. Read the wait
+/// in seconds; anything missing or odd means the documented 5 seconds.
+fn retry_after(headers: &HeaderMap) -> Duration {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(|seconds| Duration::from_secs(seconds.clamp(1, 30)))
+        .unwrap_or(Duration::from_secs(5))
 }
 
 fn header_value(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -442,22 +457,41 @@ pub async fn chat(
         }
 
         let body = prepare_body(&request, &provider);
-        let mut caller = client
-            .post(chat_url(&provider))
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .timeout(Duration::from_secs(120));
-        if let Some(key) = provider.api_key.as_deref() {
-            caller = if provider.kind == "azure_openai" {
-                caller.header("api-key", key)
-            } else {
-                caller.bearer_auth(key)
-            };
-        }
-        if local_only {
-            caller = caller.header(crate::local_only::HEADER, "1");
-        }
-
-        let response = match caller.json(&body).send().await {
+        let deadline = Instant::now() + BUSY_WAIT_TOTAL;
+        let response = loop {
+            let mut caller = client
+                .post(chat_url(&provider))
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .timeout(Duration::from_secs(120));
+            if let Some(key) = provider.api_key.as_deref() {
+                caller = if provider.kind == "azure_openai" {
+                    caller.header("api-key", key)
+                } else {
+                    caller.bearer_auth(key)
+                };
+            }
+            if local_only {
+                caller = caller.header(crate::local_only::HEADER, "1");
+            }
+            match caller.json(&body).send().await {
+                Ok(response) if response.status() == StatusCode::SERVICE_UNAVAILABLE => {
+                    let wait = retry_after(response.headers());
+                    if Instant::now() + wait <= deadline {
+                        tracing::info!(
+                            provider = %provider.label,
+                            wait_secs = wait.as_secs(),
+                            "provider is busy; waiting for a free slot"
+                        );
+                        drop(response);
+                        tokio::time::sleep(wait).await;
+                        continue;
+                    }
+                    break Ok(response);
+                }
+                other => break other,
+            }
+        };
+        let response = match response {
             Ok(response) => response,
             Err(error) => {
                 let detail = format!("{}: {error}", provider.label);
@@ -604,23 +638,42 @@ pub async fn chat_stream(
         }
 
         let body = prepare_body(&request, &provider);
-        let mut caller = state
-            .http
-            .post(chat_url(&provider))
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .timeout(Duration::from_secs(120));
-        if let Some(key) = provider.api_key.as_deref() {
-            caller = if provider.kind == "azure_openai" {
-                caller.header("api-key", key)
-            } else {
-                caller.bearer_auth(key)
-            };
-        }
-        if local_only {
-            caller = caller.header(crate::local_only::HEADER, "1");
-        }
-
-        let response = match caller.json(&body).send().await {
+        let deadline = Instant::now() + BUSY_WAIT_TOTAL;
+        let response = loop {
+            let mut caller = state
+                .http
+                .post(chat_url(&provider))
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .timeout(Duration::from_secs(120));
+            if let Some(key) = provider.api_key.as_deref() {
+                caller = if provider.kind == "azure_openai" {
+                    caller.header("api-key", key)
+                } else {
+                    caller.bearer_auth(key)
+                };
+            }
+            if local_only {
+                caller = caller.header(crate::local_only::HEADER, "1");
+            }
+            match caller.json(&body).send().await {
+                Ok(response) if response.status() == StatusCode::SERVICE_UNAVAILABLE => {
+                    let wait = retry_after(response.headers());
+                    if Instant::now() + wait <= deadline {
+                        tracing::info!(
+                            provider = %provider.label,
+                            wait_secs = wait.as_secs(),
+                            "provider is busy; waiting for a free slot"
+                        );
+                        drop(response);
+                        tokio::time::sleep(wait).await;
+                        continue;
+                    }
+                    break Ok(response);
+                }
+                other => break other,
+            }
+        };
+        let response = match response {
             Ok(response) => response,
             Err(error) => {
                 let detail = format!("{}: {error}", provider.label);

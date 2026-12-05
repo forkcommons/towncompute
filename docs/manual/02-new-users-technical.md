@@ -125,9 +125,16 @@ Every installer can set up a computer in one of two modes.
   rule. A helper still uses the same pinned LUCID and llama.cpp release as the
   hub.
 
-A helper joins the hub's circle with a code made on the hub's **Your machines**
-page (**Join with a code**). The code looks like `lucid://join/...`, lasts 15
-minutes by default, and is sent to the helper's own LUCID. Both computers need
+A helper joins the hub with one code made on the hub's **Your computers** page
+(**Invite a computer**). The code looks like `tcjoin1.<base64url JSON>` and
+carries the LUCID invitation, one bootstrap address per LAN address of the hub,
+the hub's dashboard URL and a single-use back token. It lasts 15 minutes by
+default. The join command saves the addresses to `LUCIDD_BOOTSTRAP_PEERS` in
+`hub.env`, restarts LUCID with one `--bootstrap-peer` per address, enrolls,
+waits up to 120 s for approval (re-sending once if a restart drops it back to
+idle), then makes the helper's own invitation and calls the hub's
+`POST /helper/enroll-back` so the hub enrolls back too. Finally it calls
+`/api/lucid/provide` for every local model. Both computers need
 LUCID's peer-to-peer port (TCP 4002) open on the local network.
 
 In both modes LUCID's HTTP control API stays on `127.0.0.1`; only its
@@ -140,9 +147,9 @@ Commands added in this release:
 
 | Computer | Status | Join a hub |
 | --- | --- | --- |
-| Windows | `hubctl.ps1 status` | `hubctl.ps1 join <code>` |
-| Linux | `sudo towncompute-status` | `sudo towncompute-join <code>` |
-| macOS | `sudo towncompute-status` | `sudo towncompute-join <code>` |
+| Windows | `hubctl.ps1 status` | `hubctl.ps1 join <tcjoin1...>` |
+| Linux | `sudo towncompute-status` | `sudo towncompute-join <tcjoin1...>` |
+| macOS | `sudo towncompute-status` | `sudo towncompute-join <tcjoin1...>` |
 
 The status command prints the mode, whether LUCID is running, the engine state
 from LUCID's runtime endpoint, and the circle peer count.
@@ -164,7 +171,7 @@ The installer asks **How will this computer be used?** with **Main hub** and
 helper, the join code:
 
 ```
-TownCompute-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MODE=helper /JOIN="lucid://join/..."
+TownCompute-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MODE=helper /JOIN="tcjoin1...."
 ```
 
 A fresh install defaults to hub; a repair install without `/MODE` keeps the
@@ -248,7 +255,7 @@ with `/setup` appended while setup is not complete.
 powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" status
 powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" stop
 powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" start
-powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" join "lucid://join/..."
+powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" join "tcjoin1...."
 ```
 
 `status` prints the mode, LUCID, the engine state from
@@ -256,8 +263,9 @@ powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" join "lucid:/
 Postgres and task state. `stop` stops the supervisor, LUCID, the service and
 the Postgres service; data stays on disk. `start` wakes the boot task and waits
 for the service port on a hub (the wizard's saved port when HTTPS is on,
-otherwise 8090) or for LUCID on a helper. `join` prints `Joined.`,
-`Waiting for the hub to accept.` or `Could not join: ...`. The Start Menu has
+otherwise 8090) or for LUCID on a helper. `join` prints
+`Joined the hub. This computer now offers: <models>` or a plain
+`Could not join: ...`. The Start Menu has
 start and stop shortcuts and, on a hub only, a dashboard link that follows the
 current scheme and port.
 
@@ -323,7 +331,7 @@ A package install is a main hub. Convert it to a helper, optionally joining a
 hub in the same command:
 
 ```sh
-sudo /opt/towncompute/bin/towncompute-configure --mode helper --join 'lucid://join/...'
+sudo /opt/towncompute/bin/towncompute-configure --mode helper --join 'tcjoin1....'
 ```
 
 The conversion stops and disables `towncompute.service` and the distribution's
@@ -375,7 +383,7 @@ the distribution's init script. A helper runs only `towncompute-lucid.service`.
 
 ```sh
 sudo /opt/towncompute/bin/towncompute-status
-sudo /opt/towncompute/bin/towncompute-join 'lucid://join/...'
+sudo /opt/towncompute/bin/towncompute-join 'tcjoin1....'
 systemctl status towncompute towncompute-lucid postgresql
 sudo systemctl restart towncompute
 sudo systemctl stop towncompute towncompute-lucid
@@ -442,7 +450,7 @@ a helper. Logs are in `/Library/Logs/TownCompute/`.
 Convert a Mac to a helper, optionally joining a hub in the same command:
 
 ```sh
-sudo /usr/local/towncompute/bin/towncompute-configure --mode helper --join 'lucid://join/...'
+sudo /usr/local/towncompute/bin/towncompute-configure --mode helper --join 'tcjoin1....'
 ```
 
 The conversion unloads `org.towncompute.service`, keeps only
@@ -453,7 +461,7 @@ in the macOS firewall or the network firewall in front of it.
 
 ```sh
 sudo /usr/local/towncompute/bin/towncompute-status
-sudo /usr/local/towncompute/bin/towncompute-join 'lucid://join/...'
+sudo /usr/local/towncompute/bin/towncompute-join 'tcjoin1....'
 sudo launchctl print system/org.towncompute.service
 sudo launchctl kickstart -k system/org.towncompute.service
 sudo /usr/local/towncompute/uninstall.sh           # keeps data and configuration

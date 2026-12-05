@@ -135,6 +135,9 @@ export function Chat() {
   const [messages, setMessages] = useState<UIMessage[]>([])
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
+  // Shown while the service waits for a free AI slot (it retries a busy
+  // engine for up to 30 seconds before answering "busy").
+  const [waiting, setWaiting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [loadingChat, setLoadingChat] = useState(false)
@@ -262,6 +265,8 @@ export function Chat() {
     const controller = new AbortController()
     abortRef.current = controller
     let streamed = false
+    setWaiting(false)
+    const waitTimer = setTimeout(() => setWaiting(true), 1200)
 
     try {
       let response: Response
@@ -301,6 +306,8 @@ export function Chat() {
         (event: ChatEvent) => {
           if (event.type === 'delta') {
             streamed = true
+            clearTimeout(waitTimer)
+            setWaiting(false)
             setMessages((current) =>
               current.map((message) =>
                 message.id === assistantId
@@ -345,6 +352,8 @@ export function Chat() {
         )
       }
     } finally {
+      clearTimeout(waitTimer)
+      setWaiting(false)
       setBusy(false)
       abortRef.current = null
       if (keepHistory && streamed) {
@@ -523,6 +532,12 @@ export function Chat() {
             </article>
           ))}
         </div>
+
+        {busy && waiting ? (
+          <p className="muted small" role="status" data-testid="chat-waiting">
+            {t('chat.waitingForSlot')}
+          </p>
+        ) : null}
 
         <form className="composer" onSubmit={submit}>
           <label className="sr-only" htmlFor="chat-input">

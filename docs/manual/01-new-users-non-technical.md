@@ -102,12 +102,19 @@ shows the dashboard. You can add other computers to give the hub more AI power.
 Those are called helpers. A helper does not keep your information and does not
 show a dashboard; it only lends its processing power when someone chats.
 
-On the hub's **Your machines** page, choose **Join with a code**. It makes a
-short-lived code starting with `lucid://join/`. Give that code to the person
-setting up the other computer. When they install TownCompute on it, they
-choose **Helper** and paste the code, or they run one command afterwards. The
-other computer must be on the same local network. TownCompute then shows it in
-**Your machines**, and you can see whether it is connected.
+On the hub's **Your computers** page, choose **Invite a computer**. It makes
+one code starting with `tcjoin1.`. Give that whole code to the person setting
+up the other computer. When they install TownCompute on it, they choose
+**Helper**, then run one command:
+
+- Windows: `hubctl.ps1 join <code>`
+- Linux or macOS: `sudo towncompute-join <code>`
+
+That one command does the rest: it tells the other computer where the hub is,
+joins it to the hub, lets the hub use the helper's models, and offers every
+model already on the helper. Both computers must be on the same local network.
+TownCompute then lists the helper under **Your computers** with the models it
+offers. The code lasts 15 minutes and works once.
 
 To check a computer later, run the status command for its system (the
 technical guide lists them). It says whether the computer is a main hub or a
@@ -512,9 +519,13 @@ plain staff see the same page without the buttons.
   one says whether it is **In your circle** or **Not in your circle**. The AI
   engine does not know their names, so an admin can type a name such as
   “Library desk 2”.
-  - **Invite a computer** makes a code (`lucid://join/...`) that the person at
-    the other computer pastes there. The code works for a short time. Share it
-    only with that person, because anyone who has it can ask to join.
+  - **Invite a computer** makes one code (`tcjoin1...`) that the person at the
+    other computer pastes into the join command there. That command joins the
+    helper, connects the two computers in both directions, and offers the
+    helper's models. The code works for a short time and once. Share it only
+    with that person, because anyone who has it can join.
+  - Each helper listed shows **Offers:** followed by the models the hub can use
+    from it.
   - **Join another circle** is for joining someone else's circle with a code
     they gave you.
 - **AI models**:
