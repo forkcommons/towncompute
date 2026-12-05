@@ -44,7 +44,8 @@ choose these answers for you.
 Do not promise these during a pilot:
 
 - A macOS installer, and a published Linux package.
-- Automatic HTTPS certificates (ACME).
+- Automatic HTTPS certificates with a DNS provider other than Hostinger.
+  Cloudflare is not supported yet.
 - Two-factor sign-in.
 - A staff lockout or audit log.
 - Library-card sign-in.

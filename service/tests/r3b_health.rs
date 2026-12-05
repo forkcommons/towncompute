@@ -996,6 +996,7 @@ async fn https_status_says_none_and_links_to_the_wizard() {
         &towncompute_service::TlsChoice::None,
         &towncompute_service::TlsChoice::None,
         false,
+        None,
     )
     .await;
     assert_eq!(part.state, PartState::Warning);
@@ -1017,7 +1018,7 @@ async fn https_status_names_a_test_certificate() {
         cert: PathBuf::from(info.cert_path),
         key: PathBuf::from(info.key_path),
     };
-    let part = health::https_part_for(&running, &running, false).await;
+    let part = health::https_part_for(&running, &running, false, None).await;
     assert_eq!(part.state, PartState::Warning);
     assert!(
         part.message.contains("test certificate"),
@@ -1035,7 +1036,7 @@ async fn https_status_accepts_a_real_certificate() {
     params.not_after = rcgen::date_time_ymd(2030, 6, 1);
     let (cert, key) = write_cert_pair(params, "real-cert");
     let running = towncompute_service::TlsChoice::Custom { cert, key };
-    let part = health::https_part_for(&running, &running, false).await;
+    let part = health::https_part_for(&running, &running, false, None).await;
     assert_eq!(part.state, PartState::Ok);
     assert!(
         part.message
@@ -1053,7 +1054,7 @@ async fn https_status_warns_when_a_restart_is_needed() {
         cert: PathBuf::from("cert.pem"),
         key: PathBuf::from("key.pem"),
     };
-    let part = health::https_part_for(&running, &saved, false).await;
+    let part = health::https_part_for(&running, &saved, false, None).await;
     assert_eq!(part.state, PartState::Warning);
     assert!(
         part.message.contains("New HTTPS settings are saved"),
@@ -1066,6 +1067,7 @@ async fn https_status_warns_when_a_restart_is_needed() {
     params.not_after = rcgen::date_time_ymd(2030, 6, 1);
     let (cert, key) = write_cert_pair(params, "env-cert");
     let running = towncompute_service::TlsChoice::Custom { cert, key };
-    let part = health::https_part_for(&running, &towncompute_service::TlsChoice::None, true).await;
+    let part =
+        health::https_part_for(&running, &towncompute_service::TlsChoice::None, true, None).await;
     assert_eq!(part.state, PartState::Ok);
 }

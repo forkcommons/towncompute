@@ -1,4 +1,6 @@
 import type {
+  AcmeSettings,
+  AcmeStatus,
   AlertEvent,
   AllowanceRow,
   AuditPage,
@@ -173,6 +175,31 @@ export const api = {
     request<TlsSaved>('/admin/setup/tls', {
       method: 'PUT',
       body: JSON.stringify(input),
+    }),
+
+  acmeSettings: () => request<AcmeSettings>('/admin/https/acme/settings'),
+
+  saveAcmeSettings: (input: {
+    domain: string
+    email: string
+    challenge: 'http-01' | 'dns-01'
+    staging: boolean
+    dns_provider: 'hostinger' | null
+    dns_zone: string
+    /** Omitted or empty keeps the saved token. */
+    dns_token: string | null
+  }) =>
+    request<AcmeSettings>('/admin/https/acme/settings', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+
+  acmeStatus: () => request<AcmeStatus>('/admin/https/acme'),
+
+  issueCertificate: () =>
+    request<{ ok: boolean; expires_at: string }>('/admin/https/acme/issue', {
+      method: 'POST',
+      body: '{}',
     }),
 
   testChat: (question: string) =>

@@ -580,6 +580,7 @@ pub async fn https_part_for(
     running: &crate::TlsChoice,
     saved: &crate::TlsChoice,
     env_wins: bool,
+    acme_last_error: Option<&str>,
 ) -> HealthPart {
     if !env_wins && running != saved {
         return HealthPart::new(
@@ -589,6 +590,15 @@ pub async fn https_part_for(
             "New HTTPS settings are saved. Restart TownCompute to use them.",
             None,
         );
+    }
+    if let crate::TlsChoice::Automatic {
+        domain,
+        cert,
+        staging,
+        ..
+    } = running
+    {
+        return automatic_https_part(domain, *staging, cert, acme_last_error).await;
     }
     let Some((cert_path, _key_path)) = running.files() else {
         return HealthPart::new(
@@ -670,6 +680,102 @@ pub async fn https_part_for(
     )
 }
 
+/// The HTTPS part for an automatic (Let's Encrypt) certificate. The certificate
+/// file is the source of truth for validity; the last attempt's error comes
+/// from settings. Plain words, no ACME jargon.
+async fn automatic_https_part(
+    domain: &str,
+    staging: bool,
+    cert_path: &Path,
+    last_error: Option<&str>,
+) -> HealthPart {
+    let pem = match tokio::fs::read_to_string(cert_path).await {
+        Ok(pem) => pem,
+        Err(_) => {
+            let (state, message) = match last_error {
+                Some(error) => (
+                    PartState::Warning,
+                    format!(
+                        "The last try to get a certificate failed: {error}. TownCompute will try again."
+                    ),
+                ),
+                None => (
+                    PartState::Warning,
+                    format!(
+                        "There is no certificate for {domain} yet. TownCompute will try again."
+                    ),
+                ),
+            };
+            return HealthPart::new("https", "HTTPS", state, message, None);
+        }
+    };
+    let expires = match cert_expiry(&pem) {
+        Ok(expires) => expires,
+        Err(error) => {
+            return HealthPart::new(
+                "https",
+                "HTTPS",
+                PartState::Warning,
+                "The HTTPS certificate could not be read.",
+                Some(error),
+            );
+        }
+    };
+    let now = Utc::now();
+    if expires <= now {
+        return HealthPart::new(
+            "https",
+            "HTTPS",
+            PartState::Problem,
+            format!("The certificate for {domain} has expired. TownCompute will try again."),
+            None,
+        );
+    }
+    if let Some(error) = last_error {
+        return HealthPart::new(
+            "https",
+            "HTTPS",
+            PartState::Warning,
+            format!(
+                "The last try to get a certificate failed: {error}. TownCompute will try again."
+            ),
+            None,
+        );
+    }
+    let remaining = expires - now;
+    if remaining < Duration::days(CERT_WARNING_DAYS) {
+        return HealthPart::new(
+            "https",
+            "HTTPS",
+            PartState::Warning,
+            format!(
+                "The certificate for {domain} expires in {} days. TownCompute will renew it.",
+                remaining.num_days().max(1)
+            ),
+            None,
+        );
+    }
+    if staging {
+        return HealthPart::new(
+            "https",
+            "HTTPS",
+            PartState::Warning,
+            "This is a test certificate. Turn off 'test server' in Settings when the test works.",
+            None,
+        );
+    }
+    HealthPart::new(
+        "https",
+        "HTTPS",
+        PartState::Ok,
+        format!(
+            "Certificate for {domain} is valid until {}.",
+            expires.format("%Y-%m-%d")
+        ),
+        None,
+    )
+}
+
 /// Read the saved HTTPS choice the same way the service did at start, then
 /// compare it with the choice the service is actually using.
 async fn https_part(state: &AppState) -> HealthPart {
@@ -679,17 +785,19 @@ async fn https_part(state: &AppState) -> HealthPart {
         Option<String>,
         Option<String>,
         Option<bool>,
+        Option<String>,
     );
     let saved: Option<TlsRow> = sqlx::query_as(
-        "SELECT tls_mode, tls_cert_path, tls_key_path, acme_domain, acme_staging \
+        "SELECT tls_mode, tls_cert_path, tls_key_path, acme_domain, acme_staging, \
+                acme_last_error \
          FROM org_settings WHERE id",
     )
     .fetch_optional(&state.pool)
     .await
     .ok()
     .flatten();
-    let (mode, cert_path, key_path, acme_domain, acme_staging) =
-        saved.unwrap_or((None, None, None, None, None));
+    let (mode, cert_path, key_path, acme_domain, acme_staging, acme_last_error) =
+        saved.unwrap_or((None, None, None, None, None, None));
     let saved_choice = crate::choose_tls(
         None,
         None,
@@ -704,7 +812,13 @@ async fn https_part(state: &AppState) -> HealthPart {
     );
     let (env_cert, env_key) = env_tls_paths();
     let env_wins = env_cert.is_some() && env_key.is_some();
-    https_part_for(&state.tls, &saved_choice, env_wins).await
+    https_part_for(
+        &state.tls,
+        &saved_choice,
+        env_wins,
+        acme_last_error.as_deref(),
+    )
+    .await
 }
 
 async fn providers_part(state: &AppState) -> HealthPart {
@@ -1325,6 +1439,146 @@ mod tests {
         assert_eq!(overall_of(std::slice::from_ref(&ok)), PartState::Ok);
         assert_eq!(overall_of(&[ok.clone(), warn.clone()]), PartState::Warning);
         assert_eq!(overall_of(&[warn, bad]), PartState::Problem);
+    }
+
+    /// A real certificate written to a throwaway file, `days` before/after now.
+    fn automatic_with_cert(days: i64) -> (crate::TlsChoice, std::path::PathBuf) {
+        use chrono::Datelike;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let when = Utc::now() + Duration::days(days);
+        let mut params =
+            rcgen::CertificateParams::new(vec!["hub.example.com".to_string()]).expect("params");
+        params.not_after = rcgen::date_time_ymd(when.year(), when.month() as u8, when.day() as u8);
+        let key = rcgen::KeyPair::generate().expect("key");
+        let cert = params.self_signed(&key).expect("certificate");
+        let dir = std::env::temp_dir().join(format!(
+            "towncompute-health-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("cert.pem");
+        std::fs::write(&path, cert.pem()).expect("cert file");
+        let key_path = dir.join("key.pem");
+        std::fs::write(&key_path, key.serialize_pem()).expect("key file");
+        let choice = crate::TlsChoice::Automatic {
+            domain: "hub.example.com".into(),
+            cert: path.clone(),
+            key: key_path,
+            fallback_cert: dir.join("fallback-cert.pem"),
+            fallback_key: dir.join("fallback-key.pem"),
+            staging: false,
+        };
+        (choice, dir)
+    }
+
+    fn missing_automatic() -> (crate::TlsChoice, std::path::PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("towncompute-health-missing-{}", std::process::id()));
+        let choice = crate::TlsChoice::Automatic {
+            domain: "hub.example.com".into(),
+            cert: dir.join("absent-cert.pem"),
+            key: dir.join("absent-key.pem"),
+            fallback_cert: dir.join("fallback-cert.pem"),
+            fallback_key: dir.join("fallback-key.pem"),
+            staging: false,
+        };
+        (choice, dir)
+    }
+
+    #[tokio::test]
+    async fn automatic_certificate_reports_the_valid_until_date() {
+        let (choice, dir) = automatic_with_cert(90);
+        let part = https_part_for(&choice, &choice, false, None).await;
+        assert_eq!(part.state, PartState::Ok, "{}", part.message);
+        assert!(
+            part.message
+                .starts_with("Certificate for hub.example.com is valid until "),
+            "{}",
+            part.message
+        );
+        assert!(part.message.ends_with('.'), "{}", part.message);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn automatic_certificate_under_two_weeks_warns() {
+        let (choice, dir) = automatic_with_cert(10);
+        let part = https_part_for(&choice, &choice, false, None).await;
+        assert_eq!(part.state, PartState::Warning, "{}", part.message);
+        assert!(
+            part.message
+                .contains("The certificate for hub.example.com expires in 9 days"),
+            "{}",
+            part.message
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn automatic_expired_certificate_is_a_problem() {
+        let (choice, dir) = automatic_with_cert(-2);
+        let part = https_part_for(&choice, &choice, false, None).await;
+        assert_eq!(part.state, PartState::Problem, "{}", part.message);
+        assert!(part.message.contains("has expired"), "{}", part.message);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn automatic_staging_certificate_is_a_test_warning() {
+        let (mut choice, dir) = automatic_with_cert(90);
+        if let crate::TlsChoice::Automatic { staging, .. } = &mut choice {
+            *staging = true;
+        }
+        let part = https_part_for(&choice, &choice, false, None).await;
+        assert_eq!(part.state, PartState::Warning, "{}", part.message);
+        assert_eq!(
+            part.message,
+            "This is a test certificate. Turn off 'test server' in Settings when the test works."
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn automatic_last_failed_try_warns_with_the_reason() {
+        let (choice, dir) = automatic_with_cert(90);
+        let part = https_part_for(&choice, &choice, false, Some("port 80 is closed")).await;
+        assert_eq!(part.state, PartState::Warning, "{}", part.message);
+        assert_eq!(
+            part.message,
+            "The last try to get a certificate failed: port 80 is closed. TownCompute will try again."
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn automatic_missing_certificate_warns() {
+        let (choice, _dir) = missing_automatic();
+        let part = https_part_for(&choice, &choice, false, None).await;
+        assert_eq!(part.state, PartState::Warning, "{}", part.message);
+        assert!(
+            part.message
+                .contains("no certificate for hub.example.com yet"),
+            "{}",
+            part.message
+        );
+
+        let part = https_part_for(
+            &choice,
+            &choice,
+            false,
+            Some("the DNS record was not found"),
+        )
+        .await;
+        assert_eq!(part.state, PartState::Warning, "{}", part.message);
+        assert!(
+            part.message.contains(
+                "The last try to get a certificate failed: the DNS record was not found."
+            ),
+            "{}",
+            part.message
+        );
     }
 
     #[test]

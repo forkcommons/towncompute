@@ -6,6 +6,7 @@ import {
   hostError,
   quickStartUrl,
   WIZARD_STEPS,
+  zoneFromDomain,
 } from './setupSteps'
 
 describe('setup wizard steps', () => {
@@ -20,6 +21,18 @@ describe('setup wizard steps', () => {
     expect(defaultPort('self_signed')).toBe(443)
     expect(defaultPort('none')).toBe(8090)
     expect(defaultPort(null)).toBe(8090)
+  })
+
+  it('suggests the DNS zone from the address', () => {
+    expect(zoneFromDomain('hub.example.org')).toBe('example.org')
+    expect(zoneFromDomain('a.b.example.org')).toBe('b.example.org')
+    expect(zoneFromDomain('https://Example.org/')).toBe('example.org')
+    expect(zoneFromDomain('')).toBe('')
+  })
+
+  it('counts automatic HTTPS as HTTPS on', () => {
+    expect(defaultPort('acme')).toBe(443)
+    expect(quickStartUrl('hub.example.org', 443, 'acme')).toBe('https://hub.example.org')
   })
 
   it('cleans a pasted address', () => {

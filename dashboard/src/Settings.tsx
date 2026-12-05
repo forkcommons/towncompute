@@ -1,7 +1,8 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from './api'
+import { AutomaticHttpsForm } from './AutomaticHttps'
 import { ChatMarkdown } from './ChatMarkdown'
 import { bytes, when } from './format'
 import { deleteWarning, parseDays, retentionSummary } from './records'
@@ -1128,6 +1129,202 @@ function StrataBody({
   )
 }
 
+type HttpsMode = 'acme' | 'cert' | 'self_signed' | 'none'
+
+/** HTTPS: the three ways to secure the address, with Automatic certificates
+ * as the third choice. The Automatic form saves its own settings. */
+function HttpsSection() {
+  const [mode, setMode] = useState<HttpsMode>('none')
+  const [certPath, setCertPath] = useState('')
+  const [keyPath, setKeyPath] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let live = true
+    api
+      .setupWizard()
+      .then((value) => {
+        if (!live) return
+        setMode(value.tls_mode === 'acme' ? 'acme' : (value.tls_mode ?? 'none'))
+        setCertPath(value.tls_cert_path ?? '')
+        setKeyPath(value.tls_key_path ?? '')
+      })
+      .catch(() => {
+        if (live) setFormError('The saved HTTPS setting could not be read.')
+      })
+    return () => {
+      live = false
+    }
+  }, [])
+
+  async function save(choice: 'cert' | 'self_signed' | 'none') {
+    if (busy) return
+    setBusy(true)
+    setFormError(null)
+    setNote(null)
+    try {
+      const saved = await api.saveTls(
+        choice === 'cert'
+          ? { mode: 'cert', cert_path: certPath.trim(), key_path: keyPath.trim() }
+          : { mode: choice },
+      )
+      setNote(saved.message)
+    } catch (cause) {
+      setFormError(
+        cause instanceof Error ? cause.message : 'The setting could not be saved',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="card stack" aria-labelledby="https-heading">
+      <h2 id="https-heading">HTTPS</h2>
+      <p className="muted small">
+        HTTPS keeps what members type private on the way to this computer. A
+        certificate is a file that lets browsers trust it.
+      </p>
+      <fieldset className="field">
+        <legend>How should members reach TownCompute?</legend>
+        <label className="choice choice-block">
+          <span className="choice-line">
+            <input
+              type="radio"
+              name="settings-tls"
+              value="self_signed"
+              checked={mode === 'self_signed'}
+              onChange={() => setMode('self_signed')}
+            />
+            Make a test certificate
+          </span>
+          <span className="choice-note">
+            Works now; browsers show a warning the first time.
+          </span>
+        </label>
+        <label className="choice choice-block">
+          <span className="choice-line">
+            <input
+              type="radio"
+              name="settings-tls"
+              value="cert"
+              checked={mode === 'cert'}
+              onChange={() => setMode('cert')}
+            />
+            I already have a certificate
+          </span>
+          <span className="choice-note">
+            For an organization with its own certificate files.
+          </span>
+        </label>
+        <label className="choice choice-block">
+          <span className="choice-line">
+            <input
+              type="radio"
+              name="settings-tls"
+              value="acme"
+              checked={mode === 'acme'}
+              onChange={() => setMode('acme')}
+            />
+            Automatic certificate (Let&apos;s Encrypt)
+          </span>
+          <span className="choice-note">
+            TownCompute gets and renews a trusted certificate for a public
+            address.
+          </span>
+        </label>
+        <label className="choice choice-block">
+          <span className="choice-line">
+            <input
+              type="radio"
+              name="settings-tls"
+              value="none"
+              checked={mode === 'none'}
+              onChange={() => setMode('none')}
+            />
+            Not now
+          </span>
+          <span className="choice-note">
+            Only this computer can open the chat until you turn this on.
+          </span>
+        </label>
+      </fieldset>
+
+      {mode === 'acme' ? <AutomaticHttpsForm /> : null}
+
+      {mode === 'cert' ? (
+        <div className="stack">
+          <div className="field">
+            <label htmlFor="settings-cert">Certificate file (.pem)</label>
+            <input
+              id="settings-cert"
+              type="text"
+              autoComplete="off"
+              value={certPath}
+              onChange={(event) => setCertPath(event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="settings-key">Private key file (.pem)</label>
+            <input
+              id="settings-key"
+              type="text"
+              autoComplete="off"
+              value={keyPath}
+              onChange={(event) => setKeyPath(event.target.value)}
+            />
+          </div>
+          <div className="btn-row settings-https-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || !certPath.trim() || !keyPath.trim()}
+              onClick={() => void save('cert')}
+            >
+              {busy ? 'Saving…' : 'Save certificate'}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {mode === 'self_signed' ? (
+        <div className="btn-row settings-https-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={busy}
+            onClick={() => void save('self_signed')}
+          >
+            Make a test certificate
+          </button>
+        </div>
+      ) : null}
+
+      {mode === 'none' ? (
+        <div className="btn-row settings-https-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={busy}
+            onClick={() => void save('none')}
+          >
+            Turn HTTPS off
+          </button>
+        </div>
+      ) : null}
+
+      {formError ? <p className="form-error">{formError}</p> : null}
+      {note ? (
+        <p className="small" role="status">
+          {note}
+        </p>
+      ) : null}
+    </section>
+  )
+}
+
 /** One organization-wide switch: every staff member must use two-step sign-in. */
 function StaffSecuritySection() {
   const load = useCallback(() => api.orgSettings(), [])
@@ -1225,6 +1422,7 @@ export function Settings() {
       </section>
       {error ? <p className="error-text">{error}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
+      <HttpsSection />
       <StrataSection />
       <StaffSecuritySection />
       {data ? <EmailSection initial={data} /> : null}

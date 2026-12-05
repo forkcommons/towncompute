@@ -353,6 +353,20 @@ a {
   justify-content: flex-end;
 }
 
+/* Automatic certificates: every button is full size on a phone. */
+@media (max-width: 520px) {
+  .acme-actions,
+  .settings-https-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .acme-actions .btn,
+  .settings-https-actions .btn {
+    width: 100%;
+  }
+}
+
 /* ---- Cards, tables, pills ---- */
 
 .card {

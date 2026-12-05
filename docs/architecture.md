@@ -452,9 +452,17 @@ flowchart TB
 ```
 
 The service serves the built dashboard and the API itself. `BIND_ADDR`,
-`TLS_CERT_PATH` and `TLS_KEY_PATH` put it on the network over HTTPS; automatic
-certificates (ACME) are a later TODO. Cookies are `Secure` when TLS is on, and
-cookie-authenticated POSTs with an `Origin` must match the request's `Host`.
+`TLS_CERT_PATH` and `TLS_KEY_PATH` put it on the network over HTTPS. A hub can
+also use an automatic certificate from Let's Encrypt: the setup wizard's HTTPS
+step and Settings > HTTPS ask for the public web address and a contact email,
+and TownCompute gets the certificate and renews it before it expires. To prove
+the address is yours it either adds a DNS TXT record through a Hostinger API
+token (dns-01; make the token in Hostinger hPanel and keep it secret, since it
+can change DNS records) or answers on port 80 (http-01, which needs port 80 open
+from the internet). Start with the Let's Encrypt test server and turn it off
+when the test works. Cloudflare and other DNS providers are not supported yet.
+Cookies are `Secure` when TLS is on, and cookie-authenticated POSTs with an
+`Origin` must match the request's `Host`.
 With no TLS paths it listens on plain HTTP, as in the developer setup.
 
 ### Later: a circle of machines
@@ -565,6 +573,8 @@ The design follows the plan in
 - Cost figures come from the `prices` table. They are estimates of what a
   provider charges, not an invoice, and the credit unit is still a decision for
   the owner.
-- Automatic HTTPS certificates (ACME) and email delivery are not built yet.
+- Automatic HTTPS certificates work with Let's Encrypt and, for the DNS
+  challenge, only Hostinger. Cloudflare and other DNS providers are not
+  supported yet. Email delivery is not built yet.
 - The current setup is a developer setup. There is no installer, service manager
   or upgrade path for non-technical operators.

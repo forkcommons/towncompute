@@ -18,6 +18,7 @@ import {
   WIZARD_STEPS,
 } from './setupSteps'
 import type { TlsMode } from './setupSteps'
+import { AutomaticHttpsForm } from './AutomaticHttps'
 import type {
   AiModel,
   CertificateInfo,
@@ -246,6 +247,8 @@ export function SetupWizard() {
         } else if (tlsChoice === 'none') {
           const saved = await api.saveTls({ mode: 'none' })
           setTlsMessage(saved.message)
+        } else if (tlsChoice === 'acme') {
+          // The Automatic certificate form saves the ACME settings itself.
         } else if (!generated) {
           setError('Make the test certificate first, or skip this step.')
           return
@@ -559,6 +562,22 @@ export function SetupWizard() {
                     <input
                       type="radio"
                       name="tls-choice"
+                      value="acme"
+                      checked={tlsChoice === 'acme'}
+                      onChange={() => setTlsChoice('acme')}
+                    />
+                    Automatic certificate (Let&apos;s Encrypt)
+                  </span>
+                  <span className="choice-note">
+                    TownCompute gets and renews a trusted certificate for a
+                    public address.
+                  </span>
+                </label>
+                <label className="choice choice-block">
+                  <span className="choice-line">
+                    <input
+                      type="radio"
+                      name="tls-choice"
                       value="none"
                       checked={tlsChoice === 'none'}
                       onChange={() => setTlsChoice('none')}
@@ -635,6 +654,10 @@ export function SetupWizard() {
                     </p>
                   ) : null}
                 </div>
+              ) : null}
+
+              {tlsChoice === 'acme' ? (
+                <AutomaticHttpsForm initialDomain={host} />
               ) : null}
 
               {tlsChoice === 'none' ? (

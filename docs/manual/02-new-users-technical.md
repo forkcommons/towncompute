@@ -95,16 +95,38 @@ The service applies `service/migrations/` at startup.
 `org_settings.tls_mode`, `tls_cert_path` and `tls_key_path`, saved by the setup
 wizard. `cert` means the two saved PEM paths; `self_signed` means
 `<TOWNCOMPUTE_DATA_DIR>/tls/self-signed-cert.pem` and
-`self-signed-key.pem`, made by the wizard for testing; `none` or empty means
-plain HTTP. There is no hot reload: changing the settings says "Restart
-TownCompute to use the new settings." and the next start reads them again.
-Cookies become `Secure` whenever TLS is in use, including a certificate saved by
-the wizard.
+`self-signed-key.pem`, made by the wizard for testing; `acme` means a Let's
+Encrypt certificate kept under `<TOWNCOMPUTE_DATA_DIR>/acme/<staging|production>/`;
+`none` or empty means plain HTTP. There is no hot reload of the saved settings:
+changing them says "Restart TownCompute to use the new settings." and the next
+start reads them again. A new certificate from an automatic order is swapped in
+without a restart. Cookies become `Secure` whenever TLS is in use, including a
+certificate saved by the wizard.
+
+**Automatic certificates.** In the setup wizard's HTTPS step, or Settings >
+HTTPS, choose "Automatic certificate (Let's Encrypt)". Enter the public web
+address (for example `hub.example.org`, which must point to this computer) and
+a contact email. Choose how TownCompute proves the address is yours:
+
+- **DNS record at Hostinger** (the default, called dns-01). Make an API token in
+  Hostinger hPanel and paste it into the token field. The token can change your
+  DNS records, so keep it secret; it is stored encrypted with the service key
+  and is never shown again. The DNS zone is filled in from the address and is
+  usually the domain without the first part (`hub.example.org` uses
+  `example.org`). This works on a private network with no open port.
+- **Open port 80** (http-01). TownCompute answers Let's Encrypt on port 80, so
+  the network must allow port 80 from the internet.
+
+Leave "Use the Let's Encrypt test server" on for the first try: the test
+certificates are not trusted by browsers, but they do not count against the
+real limits. Press "Get certificate now", check the result in plain words, then
+turn the test server off and get a real certificate. TownCompute renews it
+automatically before it expires. Cloudflare is not supported yet.
 
 For a local HTTPS check, `cargo run --example r1_live -- gen-cert` writes a
 self-signed certificate for `localhost`, `halo`, `halo.local` and `127.0.0.1`
 to `C:\dev\phase-logs\r1\certs`. Point `TLS_CERT_PATH` / `TLS_KEY_PATH` at it and
-trust `cert.pem` from the client. Automatic certificates (ACME) are a later TODO.
+trust `cert.pem` from the client.
 
 ### Command-line helpers
 
@@ -694,7 +716,11 @@ cargo run
 ```
 
 Cookies are `Secure` automatically when TLS is configured. With no TLS paths the
-service listens on plain HTTP. Automatic certificates (ACME) are not built yet.
+service listens on plain HTTP. Instead of these files, a hub can get and renew
+its certificate from Let's Encrypt: use the setup wizard's HTTPS step or
+Settings > HTTPS, choose "Automatic certificate (Let's Encrypt)", and follow
+"Automatic certificates" above (Hostinger DNS token or port 80, test server
+first).
 
 ### 6. Dashboard
 
@@ -1051,7 +1077,8 @@ and depended-on third-party parts and their licenses.
   (`deploy\windows\build.ps1`), the Linux package (`deploy/linux/build-deb.sh`)
   and an unsigned macOS test `.pkg` (`deploy/macos/build-pkg.sh`) are built but
   not published yet.
-- Automatic HTTPS certificates (ACME).
+- Automatic HTTPS certificates with a DNS provider other than Hostinger.
+  Cloudflare is not supported yet.
 - Two-factor sign-in and a staff lockout or audit log.
 - Library-card sign-in for the chat page.
 - Updating TownCompute from inside the dashboard.

@@ -651,7 +651,7 @@ export interface SetupWizardState {
   org_name: string
   public_host: string | null
   public_port: number | null
-  tls_mode: 'cert' | 'self_signed' | 'none' | null
+  tls_mode: 'cert' | 'self_signed' | 'none' | 'acme' | null
   tls_cert_path: string | null
   tls_key_path: string | null
   support_contact: string | null
@@ -674,12 +674,43 @@ export interface CertificateInfo {
 }
 
 export interface TlsSaved {
-  tls_mode: 'cert' | 'self_signed' | 'none'
+  tls_mode: 'cert' | 'self_signed' | 'none' | 'acme'
   tls_cert_path: string | null
   tls_key_path: string | null
   restart_required: boolean
   message: string
   certificate?: CertificateInfo
+}
+
+/** `GET/PUT /admin/https/acme/settings`: the saved Automatic certificate
+ * settings. The Hostinger token is never returned, only `dns_token_set`. */
+export interface AcmeSettings {
+  domain: string | null
+  email: string | null
+  challenge: 'http-01' | 'dns-01'
+  staging: boolean
+  dns_provider: 'hostinger' | null
+  dns_zone: string | null
+  dns_token_set: boolean
+  restart_required: boolean
+}
+
+/** `GET /admin/https/acme`: the last try and the saved certificate. */
+export interface AcmeStatus {
+  enabled: boolean
+  message?: string
+  domain?: string
+  staging?: boolean
+  challenge?: string
+  directory?: string
+  email_set?: boolean
+  cert_present?: boolean
+  cert_expires_at?: string | null
+  last_attempt_at?: string | null
+  last_error?: string | null
+  dns_provider?: string | null
+  dns_zone?: string | null
+  dns_token_set?: boolean
 }
 
 /** `GET /admin/records/settings` */

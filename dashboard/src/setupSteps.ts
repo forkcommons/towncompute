@@ -1,7 +1,7 @@
 /** Pure helpers for the setup wizard: step list, address rules and the
  * quick-start sheet. Kept out of the component so they can be tested. */
 
-export type TlsMode = 'cert' | 'self_signed' | 'none'
+export type TlsMode = 'cert' | 'self_signed' | 'none' | 'acme'
 
 export const STEP_COUNT = 7
 
@@ -15,9 +15,9 @@ export const WIZARD_STEPS: { title: string; detail: string }[] = [
   { title: 'Done', detail: 'A quick-start sheet to print for members.' },
 ]
 
-/** HTTPS is on for a real certificate and for the test certificate. */
+/** HTTPS is on for a real certificate, the test certificate and automatic. */
 export function httpsOn(mode: TlsMode | null): boolean {
-  return mode === 'cert' || mode === 'self_signed'
+  return mode === 'cert' || mode === 'self_signed' || mode === 'acme'
 }
 
 /** Step 2's starting port: 443 with HTTPS, otherwise 8090. */
@@ -33,6 +33,14 @@ export function cleanHost(raw: string): string {
     .replace(/\/+$/, '')
     .trim()
     .toLowerCase()
+}
+
+/** The DNS zone for an address: hub.example.org -> example.org. A two-part
+ * address is already a zone. */
+export function zoneFromDomain(raw: string): string {
+  const host = cleanHost(raw)
+  const parts = host.split('.').filter(Boolean)
+  return parts.length > 2 ? parts.slice(1).join('.') : host
 }
 
 /** A plain-language problem with the address, or null when it looks usable. */
