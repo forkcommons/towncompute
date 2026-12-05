@@ -264,9 +264,8 @@ license = \"MIT\"
     app_state.lucid_admin = LucidAdmin::with_token_file(&token_file)
         .with_model_dir(&model_dir)
         .with_lock_file(&lock_file);
-    assert_eq!(
+    assert!(
         app_state.lucid_admin.catalog().get("tiny-model").is_some(),
-        true,
         "the lock file was read"
     );
 

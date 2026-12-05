@@ -118,6 +118,10 @@ struct TestEnv {
 
 static ENV: tokio::sync::OnceCell<TestEnv> = tokio::sync::OnceCell::const_new();
 
+/// Every test here shares one database and truncates `people`, so they run one
+/// at a time even when cargo runs the test binary in parallel.
+static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn test_env() -> &'static TestEnv {
     ENV.get_or_init(|| async {
         common::runtime()
@@ -228,6 +232,7 @@ fn reminder_copy_is_english_by_default_and_spanish_when_known() {
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn reminder_email_is_sent_once_per_period() {
+    let _guard = DB_LOCK.lock().await;
     let env = test_env().await;
     let smtp = fake_smtp().await;
     let (account_id, email) = member(&env.pool, None, Some(&smtp)).await;
@@ -264,6 +269,7 @@ async fn reminder_email_is_sent_once_per_period() {
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn reminder_is_recorded_but_not_emailed_without_email_settings() {
+    let _guard = DB_LOCK.lock().await;
     let env = test_env().await;
     let (account_id, _email) = member(&env.pool, None, None).await;
 
@@ -288,6 +294,7 @@ async fn reminder_is_recorded_but_not_emailed_without_email_settings() {
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn reminder_email_uses_the_members_language() {
+    let _guard = DB_LOCK.lock().await;
     let env = test_env().await;
     let smtp = fake_smtp().await;
     let (account_id, _email) = member(&env.pool, Some("es"), Some(&smtp)).await;
