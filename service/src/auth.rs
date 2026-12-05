@@ -31,6 +31,10 @@ pub enum AuthError {
     /// The person is paused. The text is shown to them as-is.
     #[error("{0}")]
     Paused(String),
+    /// An administrator requires two-step sign-in and this staff member has
+    /// not turned it on yet. Everything except the setup screen is refused.
+    #[error("two-step sign-in must be set up first")]
+    TwoStepSetupRequired,
     #[error("password hashing failed")]
     Hash,
     #[error("database error: {0}")]
@@ -48,6 +52,14 @@ impl IntoResponse for AuthError {
             AuthError::Paused(message) => (
                 StatusCode::FORBIDDEN,
                 Json(serde_json::json!({ "error": message, "code": "account_paused" })),
+            )
+                .into_response(),
+            AuthError::TwoStepSetupRequired => (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error": "Set up two-step sign-in before using the dashboard.",
+                    "code": "two_step_setup_required",
+                })),
             )
                 .into_response(),
             AuthError::Hash => (
@@ -259,6 +271,11 @@ impl FromRequestParts<AppState> for StaffSession {
         let session = Session::from_request_parts(parts, state).await?;
         if session.role != "staff" {
             return Err(AuthError::Unauthorized);
+        }
+        // When an administrator requires two-step sign-in, a staff member who
+        // has not turned it on yet reaches nothing but the setup screen.
+        if crate::two_step::setup_required(&state.pool, session.id).await {
+            return Err(AuthError::TwoStepSetupRequired);
         }
         Ok(StaffSession {
             session_id: session.session_id,

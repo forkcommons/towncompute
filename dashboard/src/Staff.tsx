@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { api } from './api'
 import { useAuth } from './auth'
 import { when } from './format'
+import { lockedUntil } from './securityHelpers'
 import { Drawer, Empty, Modal, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
 import type { StaffInvite, StaffMember } from './types'
@@ -143,6 +144,33 @@ export function Staff() {
   const [pendingRemove, setPendingRemove] = useState<StaffMember | null>(null)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [actionNote, setActionNote] = useState<string | null>(null)
+
+  async function resetTwoStep(member: StaffMember) {
+    setActionError(null)
+    setActionNote(null)
+    try {
+      await api.resetStaffTwoStep(member.id)
+      setActionNote(
+        `Two-step sign-in is off for ${member.display_name}. They will be asked to set it up again if your organization requires it.`,
+      )
+      reload()
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : 'Could not reset two-step sign-in')
+    }
+  }
+
+  async function unlock(member: StaffMember) {
+    setActionError(null)
+    setActionNote(null)
+    try {
+      await api.unlockStaff(member.id)
+      setActionNote(`${member.display_name} can sign in again.`)
+      reload()
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : 'Could not unlock')
+    }
+  }
 
   async function resetPassword(member: StaffMember) {
     setActionError(null)
@@ -196,6 +224,11 @@ export function Staff() {
       />
       {error ? <p className="error-text">{error}</p> : null}
       {actionError ? <p className="error-text">{actionError}</p> : null}
+      {actionNote ? (
+        <p className="small" role="status">
+          {actionNote}
+        </p>
+      ) : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
 
       {data ? (
@@ -212,6 +245,7 @@ export function Staff() {
                     <th>Name</th>
                     <th>Email</th>
                     <th>Role</th>
+                    <th>Two-step</th>
                     <th>Last sign-in</th>
                     <th />
                   </tr>
@@ -233,9 +267,28 @@ export function Staff() {
                             {roleLabel(member.staff_role)}
                           </Pill>
                         </td>
+                        <td data-label="Two-step">
+                          <Pill tone={member.two_step_enabled ? 'ready' : 'off'}>
+                            {member.two_step_enabled ? 'On' : 'Off'}
+                          </Pill>
+                          {member.locked_until ? (
+                            <p className="small" data-testid="staff-locked">
+                              Locked until {lockedUntil(member.locked_until)}
+                            </p>
+                          ) : null}
+                        </td>
                         <td data-label="Last sign-in">{when(member.last_sign_in)}</td>
                         <td className="actions" data-label="">
                           <div className="btn-row">
+                            {member.locked_until ? (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => void unlock(member)}
+                              >
+                                Unlock
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
@@ -243,6 +296,15 @@ export function Staff() {
                             >
                               Reset password
                             </button>
+                            {member.two_step_enabled ? (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => void resetTwoStep(member)}
+                              >
+                                Reset two-step
+                              </button>
+                            ) : null}
                             {self ? null : (
                               <button
                                 type="button"

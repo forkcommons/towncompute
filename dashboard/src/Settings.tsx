@@ -1126,6 +1126,79 @@ function StrataBody({
   )
 }
 
+/** One organization-wide switch: every staff member must use two-step sign-in. */
+function StaffSecuritySection() {
+  const load = useCallback(() => api.orgSettings(), [])
+  const { data, error, loading, reload } = useApiData(load)
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+
+  if (!data) {
+    return (
+      <section className="card stack" aria-labelledby="staff-security-heading">
+        <h2 id="staff-security-heading">Sign-in security</h2>
+        {error ? <p className="error-text">{error}</p> : null}
+        {loading ? <p className="muted">Loading…</p> : null}
+      </section>
+    )
+  }
+
+  async function toggle(required: boolean) {
+    if (busy || !data) return
+    setBusy(true)
+    setFormError(null)
+    setNote(null)
+    try {
+      await api.saveOrgSettings({
+        monthly_allowance_cents: data.monthly_allowance_cents,
+        mode: data.mode,
+        reminder_at_pct: data.reminder_at_pct,
+        grace_days: data.grace_days,
+        local_only: data.local_only,
+        require_two_step: required,
+      })
+      setNote(
+        required
+          ? 'Saved. Every staff member must turn on two-step sign-in at their next sign-in.'
+          : 'Saved. Two-step sign-in is now optional for staff.',
+      )
+      reload()
+    } catch (cause) {
+      setFormError(
+        cause instanceof Error ? cause.message : 'The setting could not be saved',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="card stack" aria-labelledby="staff-security-heading">
+      <h2 id="staff-security-heading">Sign-in security</h2>
+      <p className="muted small">
+        Two-step sign-in asks staff for a code from their phone as well as their
+        password. Each staff member turns it on from &quot;Sign-in security&quot; in the menu.
+      </p>
+      <label className="check-row">
+        <input
+          type="checkbox"
+          checked={data.require_two_step}
+          disabled={busy}
+          onChange={(event) => void toggle(event.target.checked)}
+        />
+        Require two-step sign-in for all staff
+      </label>
+      {formError ? <p className="form-error">{formError}</p> : null}
+      {note ? (
+        <p className="small" role="status">
+          {note}
+        </p>
+      ) : null}
+    </section>
+  )
+}
+
 export function Settings() {
   const load = useCallback(() => api.emailSettings(), [])
   const { data, error, loading } = useApiData(load)
@@ -1151,6 +1224,7 @@ export function Settings() {
       {error ? <p className="error-text">{error}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
       <StrataSection />
+      <StaffSecuritySection />
       {data ? <EmailSection initial={data} /> : null}
       <NoticeLoader />
       <RecordsSection />

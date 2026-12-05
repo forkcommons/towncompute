@@ -149,6 +149,7 @@ function OrgSettingsCard({
         reminder_at_pct: pct,
         grace_days: days,
         local_only: localOnly,
+        require_two_step: initial.require_two_step,
       })
       setSaved(true)
       onSaved()

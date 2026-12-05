@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod admin;
 pub mod allowance;
+pub mod audit;
 pub mod auth;
 pub mod backups;
 pub mod chats;
@@ -13,6 +14,7 @@ pub mod guests;
 pub mod health;
 pub mod join_code;
 pub mod local_only;
+pub mod lockout;
 pub mod lucid_admin;
 pub mod lucid_control;
 pub mod members;
@@ -23,6 +25,8 @@ pub mod records;
 pub mod router;
 pub mod settings;
 pub mod strata;
+pub mod totp;
+pub mod two_step;
 pub mod wizard;
 
 use std::path::PathBuf;
@@ -127,8 +131,13 @@ pub fn build_app(state: AppState) -> Router {
         // installer opens could not load.
         .route("/setup", get(setup_page).post(accounts::setup))
         .route("/auth/login", post(login))
+        .route("/auth/two-step", post(two_step::sign_in))
         .route("/auth/logout", post(logout))
         .route("/auth/me", get(me))
+        .route("/me/two-step", get(two_step::status))
+        .route("/me/two-step/start", post(two_step::start))
+        .route("/me/two-step/confirm", post(two_step::confirm))
+        .route("/me/two-step/disable", post(two_step::disable))
         .route("/auth/accept-invite", post(accounts::accept_invite))
         .route("/auth/accept-member-invite", post(members::accept_invite))
         .route("/auth/forgot-password", post(members::forgot_password))
@@ -144,6 +153,13 @@ pub fn build_app(state: AppState) -> Router {
         .route("/admin/staff", get(accounts::list).post(accounts::invite))
         .route("/admin/staff/{id}", axum::routing::delete(accounts::remove))
         .route("/admin/staff/{id}/reset", post(accounts::reset))
+        .route("/admin/staff/{id}/unlock", post(accounts::unlock))
+        .route(
+            "/admin/staff/{id}/two-step/reset",
+            post(two_step::admin_reset),
+        )
+        .route("/admin/audit", get(audit::list))
+        .route("/admin/audit.csv", get(audit::export_csv))
         .route("/admin/members/invite", post(members::invite))
         .route("/admin/members/invite/email", post(members::email_invite))
         .route("/admin/members/invites", get(members::list_invites))
@@ -426,9 +442,21 @@ type LoginRow = (
 
 async fn login(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> Result<Response, AuthError> {
     let email = body.email.trim();
+    let account_key = lockout::account_key(email);
+    let ip_key = lockout::request_ip(&headers);
+    let now = chrono::Utc::now();
+
+    // A locked account or address is refused before the password is looked at,
+    // so a right password does not help until the lock ends. The words are the
+    // same for an unknown email, which is counted too.
+    if let Some(lock) = lockout::check(&state.pool, &account_key, &ip_key, now).await? {
+        return Ok(two_step::locked_response(lock));
+    }
+
     // Staff passwords first, then member passwords. Guests sign in by
     // redeeming an invite; they have no password.
     let mut row: Option<LoginRow> = sqlx::query_as(
@@ -451,11 +479,21 @@ async fn login(
     }
 
     // Unknown email and wrong password get the same 401. A removed person is
-    // refused exactly like an unknown one.
-    let Some((id, display_name, email, role, staff_role, password_hash, status)) = row else {
+    // refused exactly like an unknown one. Both count toward the lockout, so
+    // a made-up address behaves like a real one.
+    let Some((id, display_name, email, role, _staff_role, password_hash, status)) = row else {
+        record_login_failure(&state, &account_key, &ip_key, email, now).await?;
         return Err(AuthError::Unauthorized);
     };
     if !auth::verify_password(&password_hash, &body.password) {
+        record_login_failure(
+            &state,
+            &account_key,
+            &ip_key,
+            email.as_deref().unwrap_or(""),
+            now,
+        )
+        .await?;
         return Err(AuthError::Unauthorized);
     }
     if status == "removed" {
@@ -465,24 +503,93 @@ async fn login(
         return Err(AuthError::Paused(auth::paused_message(&state.pool).await?));
     }
 
-    let notice_required = notice::required(&state.pool, id, &role)
-        .await
-        .unwrap_or(false);
+    // A right password clears this account's wrong-password counter.
+    lockout::clear(&state.pool, "account", &account_key).await?;
+
+    // Staff with two-step sign-in get a short-lived challenge instead of a
+    // session. The dashboard asks for the six-digit code next.
+    if role == "staff" && two_step::enabled(&state.pool, id).await {
+        let challenge = two_step::create_challenge(&state.pool, id).await?;
+        return Ok(two_step::challenge_response(&challenge));
+    }
+
     let token = auth::create_session(&state.pool, id).await?;
-    let mut response = Json(json!({
-        "id": id,
-        "display_name": display_name,
-        "email": email,
-        "role": role,
-        "staff_role": staff_role,
-        "notice_required": notice_required,
-    }))
-    .into_response();
+    let me = accounts::MeResponse::load(&state.pool, id)
+        .await
+        .map_err(|_| AuthError::Unauthorized)?;
+    audit::record(
+        &state.pool,
+        Some(id),
+        &display_name,
+        audit::SIGN_IN,
+        Some(id),
+        email.as_deref(),
+        json!({ "method": "password" }),
+    )
+    .await;
+    let mut response = Json(me).into_response();
     response.headers_mut().append(
         header::SET_COOKIE,
         auth::session_cookie(&token, state.cookie_secure),
     );
     Ok(response)
+}
+
+/// Count one wrong password for the account and the caller's address, and
+/// write the activity rows. A failure here never changes the answer to the
+/// person.
+async fn record_login_failure(
+    state: &AppState,
+    account_key: &str,
+    ip_key: &str,
+    email: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<(), AuthError> {
+    let (account_failures, account_lock) = lockout::record_failure(
+        &state.pool,
+        "account",
+        account_key,
+        lockout::ACCOUNT_LIMIT,
+        now,
+    )
+    .await?;
+    let (_ip_failures, ip_lock) =
+        lockout::record_failure(&state.pool, "ip", ip_key, lockout::IP_LIMIT, now).await?;
+    audit::record(
+        &state.pool,
+        None,
+        "unknown",
+        audit::SIGN_IN_FAILURE,
+        None,
+        Some(email),
+        json!({ "failures": account_failures }),
+    )
+    .await;
+    if let Some(until) = account_lock {
+        audit::record(
+            &state.pool,
+            None,
+            "unknown",
+            audit::LOCKED_OUT,
+            None,
+            Some(email),
+            json!({ "scope": "account", "until": until }),
+        )
+        .await;
+    }
+    if let Some(until) = ip_lock {
+        audit::record(
+            &state.pool,
+            None,
+            "unknown",
+            audit::LOCKED_OUT,
+            None,
+            Some(email),
+            json!({ "scope": "ip", "until": until }),
+        )
+        .await;
+    }
+    Ok(())
 }
 
 async fn logout(State(state): State<AppState>, session: Session) -> Result<Response, AuthError> {
@@ -596,7 +703,7 @@ pub struct TopupResponse {
 /// `POST /admin/accounts/:id/topup` (staff session): add credit to an account.
 async fn topup_account(
     State(state): State<AppState>,
-    _staff: StaffSession,
+    staff: StaffSession,
     Path(account_id): Path<Uuid>,
     Json(body): Json<TopupRequest>,
 ) -> Result<Json<TopupResponse>, AppError> {
@@ -609,6 +716,15 @@ async fn topup_account(
         chrono::Utc::now().fixed_offset(),
     )
     .await?;
+    audit::record_staff(
+        &state.pool,
+        &staff,
+        audit::ALLOWANCE_CHANGED,
+        None,
+        None,
+        json!({ "account_id": account_id, "added_cents": body.amount_cents, "balance_cents": decision.balance_cents }),
+    )
+    .await;
     Ok(Json(TopupResponse {
         account_id,
         balance_cents: decision.balance_cents,

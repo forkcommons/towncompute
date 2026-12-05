@@ -9,14 +9,19 @@ import {
 } from 'react'
 import type { ReactNode } from 'react'
 import { api } from './api'
-import type { Me, SetupStatus } from './types'
+import { isTwoStepChallenge } from './types'
+import type { LoginResult, Me, SetupStatus } from './types'
 
 interface AuthValue {
   /** `undefined` while the session is being checked, `null` when signed out. */
   me: Me | null | undefined
   setup: SetupStatus | null
   ready: boolean
-  signIn: (email: string, password: string) => Promise<Me>
+  /** Password step. A staff member with two-step sign-in gets a challenge
+   * back instead of a session. */
+  signIn: (email: string, password: string) => Promise<LoginResult>
+  /** Second step: the six-digit code or a recovery code. */
+  finishTwoStep: (challenge: string, code: string) => Promise<Me>
   signOut: () => Promise<void>
   /** Re-read the session after a sign-in performed outside this context. */
   refresh: () => Promise<void>
@@ -81,7 +86,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const signIn = useCallback(async (email: string, password: string) => {
-    const user = await api.login(email, password)
+    const result = await api.login(email, password)
+    if (!isTwoStepChallenge(result)) setMe(result)
+    return result
+  }, [])
+
+  const finishTwoStep = useCallback(async (challenge: string, code: string) => {
+    const user = await api.twoStep(challenge, code)
     setMe(user)
     return user
   }, [])
@@ -146,6 +157,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setup,
       ready,
       signIn,
+      finishTwoStep,
       signOut,
       refresh,
       completeSetup,
@@ -158,6 +170,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setup,
       ready,
       signIn,
+      finishTwoStep,
       signOut,
       refresh,
       completeSetup,

@@ -220,6 +220,16 @@ pub async fn create(
     .await?;
     tx.commit().await?;
 
+    crate::audit::record_staff(
+        &state.pool,
+        &staff,
+        crate::audit::GUEST_INVITE_CREATED,
+        Some(id),
+        None,
+        serde_json::json!({ "code_prefix": hash[..12].to_string() }),
+    )
+    .await;
+
     Ok(Json(CreateGuestResponse {
         id,
         code,

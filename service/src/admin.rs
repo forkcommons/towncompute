@@ -117,9 +117,15 @@ async fn member_target(state: &AppState, person_id: Uuid) -> Result<String, AppE
 
 async fn set_member_status(
     state: &AppState,
+    session: &Session,
     person_id: Uuid,
     status: &str,
 ) -> Result<Json<MemberStatusResponse>, AppError> {
+    let display_name: Option<String> =
+        sqlx::query_scalar("SELECT display_name FROM people WHERE id = $1")
+            .bind(person_id)
+            .fetch_optional(&state.pool)
+            .await?;
     let mut tx = state.pool.begin().await?;
     sqlx::query("UPDATE people SET status = $2 WHERE id = $1")
         .bind(person_id)
@@ -140,6 +146,21 @@ async fn set_member_status(
             .await?;
     }
     tx.commit().await?;
+    let action = match status {
+        "suspended" => crate::audit::MEMBER_PAUSED,
+        "active" => crate::audit::MEMBER_RESTORED,
+        _ => crate::audit::MEMBER_REMOVED,
+    };
+    crate::audit::record(
+        &state.pool,
+        Some(session.id),
+        &session.display_name,
+        action,
+        Some(person_id),
+        display_name.as_deref(),
+        serde_json::json!({ "status": status }),
+    )
+    .await;
     Ok(Json(MemberStatusResponse {
         id: person_id,
         status: status.to_string(),
@@ -159,7 +180,7 @@ pub async fn suspend(
             "this person was removed and cannot be paused".into(),
         ));
     }
-    set_member_status(&state, person_id, "suspended").await
+    set_member_status(&state, &session, person_id, "suspended").await
 }
 
 /// `POST /admin/people/:id/restore` (staff session): let a paused member in.
@@ -175,7 +196,7 @@ pub async fn restore(
             "this person was removed and cannot be restored".into(),
         ));
     }
-    set_member_status(&state, person_id, "active").await
+    set_member_status(&state, &session, person_id, "active").await
 }
 
 /// `POST /admin/people/:id/remove` (staff session): soft delete a member.
@@ -186,7 +207,7 @@ pub async fn remove(
 ) -> Result<Json<MemberStatusResponse>, AppError> {
     require_staff(&session)?;
     member_target(&state, person_id).await?;
-    set_member_status(&state, person_id, "removed").await
+    set_member_status(&state, &session, person_id, "removed").await
 }
 
 #[derive(Debug, Deserialize)]
@@ -266,6 +287,8 @@ pub struct OrgSettingsRow {
     pub reminder_at_pct: i32,
     pub grace_days: i32,
     pub local_only: bool,
+    /// Every staff member must use two-step sign-in.
+    pub require_two_step: bool,
     /// True when `TOWNCOMPUTE_LOCAL_ONLY=1` pins the setting on; the dashboard
     /// then shows it as read-only.
     #[sqlx(default)]
@@ -283,7 +306,8 @@ pub async fn get_org_settings(
 
 async fn load_org_settings(state: &AppState) -> Result<OrgSettingsRow, AppError> {
     let mut row: OrgSettingsRow = sqlx::query_as(
-        "SELECT monthly_allowance_cents, mode, reminder_at_pct, grace_days, local_only \
+        "SELECT monthly_allowance_cents, mode, reminder_at_pct, grace_days, local_only, \
+                require_two_step \
          FROM org_settings WHERE id",
     )
     .fetch_one(&state.pool)
@@ -301,6 +325,8 @@ pub struct OrgSettingsUpdate {
     pub grace_days: i32,
     #[serde(default)]
     pub local_only: bool,
+    #[serde(default)]
+    pub require_two_step: bool,
 }
 
 /// `PUT /admin/org-settings` (admin session).
@@ -333,18 +359,70 @@ pub async fn put_org_settings(
             "local-only mode is fixed by the server configuration".into(),
         ));
     }
+    let before: (i64, String, i32, i32, bool, bool) = sqlx::query_as(
+        "SELECT monthly_allowance_cents, mode, reminder_at_pct, grace_days, local_only, \
+                require_two_step \
+         FROM org_settings WHERE id",
+    )
+    .fetch_one(&state.pool)
+    .await?;
+
     let row: OrgSettingsRow = sqlx::query_as(
         "UPDATE org_settings SET monthly_allowance_cents = $1, mode = $2, \
-             reminder_at_pct = $3, grace_days = $4, local_only = $5, updated_at = now() \
-         WHERE id RETURNING monthly_allowance_cents, mode, reminder_at_pct, grace_days, local_only",
+             reminder_at_pct = $3, grace_days = $4, local_only = $5, \
+             require_two_step = $6, updated_at = now() \
+         WHERE id RETURNING monthly_allowance_cents, mode, reminder_at_pct, grace_days, \
+             local_only, require_two_step",
     )
     .bind(body.monthly_allowance_cents)
     .bind(&body.mode)
     .bind(body.reminder_at_pct)
     .bind(body.grace_days)
     .bind(body.local_only)
+    .bind(body.require_two_step)
     .fetch_one(&state.pool)
     .await?;
+
+    // One activity row naming each setting that changed, old then new. No
+    // secrets live in these settings.
+    let mut changes = serde_json::Map::new();
+    let mut note = |key: &str, old: serde_json::Value, new: serde_json::Value| {
+        if old != new {
+            changes.insert(
+                key.to_string(),
+                serde_json::json!({ "old": old, "new": new }),
+            );
+        }
+    };
+    note(
+        "monthly_allowance_cents",
+        before.0.into(),
+        body.monthly_allowance_cents.into(),
+    );
+    note("mode", before.1.clone().into(), body.mode.clone().into());
+    note(
+        "reminder_at_pct",
+        before.2.into(),
+        body.reminder_at_pct.into(),
+    );
+    note("grace_days", before.3.into(), body.grace_days.into());
+    note("local_only", before.4.into(), body.local_only.into());
+    note(
+        "require_two_step",
+        before.5.into(),
+        body.require_two_step.into(),
+    );
+    if !changes.is_empty() {
+        crate::audit::record_staff(
+            &state.pool,
+            &staff,
+            crate::audit::SETTINGS_CHANGED,
+            None,
+            None,
+            serde_json::json!({ "changes": changes }),
+        )
+        .await;
+    }
 
     // Local-only mode only changes routing: no gateway deployments exist to
     // add or remove.

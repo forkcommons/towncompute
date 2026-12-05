@@ -231,6 +231,49 @@ hour. When email is not set up, there is no member password reset today: the das
 has no button for it. Set up email before the pilot, or decide with staff what to
 do if someone forgets a password.
 
+### Two-step sign-in
+
+Two-step sign-in is for staff. It asks for a code from a phone as well as the
+password, so a stolen password is not enough on its own.
+
+**To turn it on:**
+
+1. Click **Sign-in security** in the menu.
+2. Click **Turn on two-step sign-in**.
+3. Install a free authenticator app on your phone, such as Google
+   Authenticator, Microsoft Authenticator or Authy.
+4. In the app choose **Add account**, then **Enter a setup key**. Type the key
+   the screen shows, in groups of four. The screen also has a link that opens
+   the app directly on a phone.
+5. Type the six-digit code the app shows and click **Turn on two-step sign-in**.
+6. The screen now shows **ten recovery codes**. Print them or save them
+   somewhere safe, then click **I saved my codes**. These codes are shown once.
+   Each one lets you sign in one time if your phone is lost or broken.
+
+**To sign in with it on:** type your email and password as usual. A second
+screen then asks for the six-digit code, or one of your recovery codes. You are
+not signed in until the code is right.
+
+**If you lose your phone**, use a recovery code. If you have none left, ask an
+admin to click **Reset two-step** on the **Staff** screen, then set it up again.
+
+**To turn it off**, open **Sign-in security**, type your password and click
+**Turn off two-step sign-in**. An admin can require two-step sign-in for every
+staff member on the **Settings** screen; while that is on, staff cannot turn it
+off and must set it up before the dashboard opens.
+
+### Locked out?
+
+After five wrong passwords for one account within fifteen minutes, that account
+cannot sign in for fifteen minutes. The page says how many minutes are left.
+Too many failed tries from one computer also pauses sign-in from that computer
+for a while.
+
+- A **password reset link still works** while an account is locked.
+- An admin can open **Staff** and click **Unlock** next to a locked person.
+- The sign-in page never says whether an email address exists. A wrong email and
+  a wrong password get the same words.
+
 ## Chatting as a member
 
 ![The member chat page: an answer with a Copy button and the line "Answered on: this organization's computers"](../img/chat.png)
@@ -563,8 +606,9 @@ This screen lists the people who can sign in to the dashboard.
 | Name | The staff member's name. "(you)" marks your own row. |
 | Email | Their email. |
 | Role | Admin or Staff. |
+| Two-step | **On** or **Off** for two-step sign-in. A locked account also says **Locked until hh:mm**. |
 | Last sign-in | The last time they signed in. |
-| Buttons | **Reset password**, and **Remove** (not on your own row). |
+| Buttons | **Unlock** when the account is locked, **Reset password**, **Reset two-step** when it is on, and **Remove** (not on your own row). |
 
 **To invite a staff member:**
 
@@ -586,6 +630,20 @@ it, chooses a name and password, and joins.
 
 **To remove a staff member:** click **Remove** and confirm. They are signed out
 and cannot sign in again. You cannot remove yourself or the last admin.
+
+### Staff activity (admins only)
+
+**Staff activity** in the menu shows what staff have done in the dashboard,
+newest first. It records sign-ins, wrong passwords, two-step sign-in turned on,
+off or reset, lockouts and unlocks, staff invites, removals and password reset
+links, members paused, restored or removed, guest invites made, allowance
+changes, settings changes (which setting and the old and new value), and backup
+service changes. Passwords, API keys and codes are never written in it.
+
+Each page shows 100 rows. Use **Staff member** and **Action** to narrow the
+list, and **Download CSV** to save the same rows as a spreadsheet. Rows cannot
+be edited or deleted in the app, and the service deletes rows older than one
+year automatically.
 
 ### Your computers: the computers that run AI here
 
@@ -746,6 +804,12 @@ chat history removes the person's chats and messages but keeps usage receipts.
 Every export and deletion is written in the records log.
 
 The **Settings** screen has the organization-wide settings that staff enter.
+
+**Sign-in security** has one switch: **Require two-step sign-in for all staff**.
+It is off by default. When it is on, a staff member who has not set up two-step
+sign-in is taken to the setup screen right after the password step and reaches
+nothing else until it is done. Admins can still reset another person's two-step
+sign-in from the **Staff** screen.
 
 **Email** lets the service send invites and password reset links. Fill in:
 

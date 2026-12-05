@@ -104,6 +104,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(async move {
         towncompute_service::records::run_scheduler(records_state).await;
     });
+    // Staff activity is kept for one year; the cleanup runs now and daily.
+    let audit_state = state.clone();
+    tokio::spawn(async move {
+        towncompute_service::audit::run_scheduler(audit_state).await;
+    });
 
     let app = build_app(state);
     let addr: SocketAddr = towncompute_service::listen_addr(&config.bind_addr, &tls, public_port)?;
@@ -153,7 +158,8 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
          tool_api_keys, usage_receipts, allowance_log, credit_ledger, allowance_decisions, \
          chat_messages, chats, overflow_providers, router_events, daily_metrics, people, \
          backups, alert_events, problem_reports, records_log, lucid_actions, \
-         lucid_peer_names \
+         lucid_peer_names, staff_two_step, staff_recovery_codes, login_challenges, \
+         login_failures, login_lockouts, staff_audit_log \
          RESTART IDENTITY CASCADE",
     )
     .execute(&pool)
@@ -178,6 +184,7 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
              backup_daily_time = '02:30', backup_enabled = true, \
              email_last_ok_at = NULL, email_last_error = NULL, \
              email_last_error_at = NULL, reports_email_at = NULL, \
+             require_two_step = false, \
              updated_at = now()",
     )
     .bind(&lucid_url)

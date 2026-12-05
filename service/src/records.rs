@@ -162,6 +162,11 @@ pub async fn put_settings(
         });
     }
 
+    let before: (bool, Option<i32>) =
+        sqlx::query_as("SELECT keep_chat_history, chat_retention_days FROM org_settings WHERE id")
+            .fetch_one(&state.pool)
+            .await?;
+
     sqlx::query(
         "UPDATE org_settings SET keep_chat_history = $1, chat_retention_days = $2, \
              updated_at = now() WHERE id",
@@ -190,6 +195,21 @@ pub async fn put_settings(
             deleted_chats,
         )
         .await?;
+    }
+
+    if before != (body.keep_chat_history, body.retention_days) {
+        crate::audit::record_staff(
+            &state.pool,
+            &staff,
+            crate::audit::SETTINGS_CHANGED,
+            None,
+            None,
+            serde_json::json!({ "changes": {
+                "keep_chat_history": { "old": before.0, "new": body.keep_chat_history },
+                "chat_retention_days": { "old": before.1, "new": body.retention_days },
+            }}),
+        )
+        .await;
     }
 
     Ok(Json(SettingsSaved {

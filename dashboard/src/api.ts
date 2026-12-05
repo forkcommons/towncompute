@@ -1,6 +1,7 @@
 import type {
   AlertEvent,
   AllowanceRow,
+  AuditPage,
   BackupCheckResult,
   BackupRow,
   BackupSettings,
@@ -12,6 +13,7 @@ import type {
   EmailSettings,
   HealthReport,
   EmailTestResult,
+  LoginResult,
   LucidActionResult,
   LucidInvitation,
   LucidOverview,
@@ -46,11 +48,14 @@ import type {
   StrataSettingsInput,
   StrataStatus,
   TestChatResult,
+  TwoStepStart,
+  TwoStepStatus,
   TlsSaved,
   ToolKey,
   UsageRow,
   CertificateInfo,
 } from './types'
+import { auditFilters } from './securityHelpers'
 
 /** The service answered 401: the session is gone. */
 export class UnauthorizedError extends Error {
@@ -65,12 +70,20 @@ export class ApiError extends Error {
   readonly status: number
   /** A stable code the member pages translate themselves, when the service sends one. */
   readonly code: string | null
+  /** For a lockout: whole minutes left before another try. */
+  readonly minutesLeft: number | null
 
-  constructor(message: string, status: number, code: string | null = null) {
+  constructor(
+    message: string,
+    status: number,
+    code: string | null = null,
+    minutesLeft: number | null = null,
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.minutesLeft = minutesLeft
   }
 }
 
@@ -89,14 +102,20 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!response.ok) {
     let message = response.statusText
     let code: string | null = null
+    let minutesLeft: number | null = null
     try {
-      const body = (await response.json()) as { error?: string; code?: string }
+      const body = (await response.json()) as {
+        error?: string
+        code?: string
+        minutes_left?: number
+      }
       if (body.error) message = body.error
       if (body.code) code = body.code
+      if (typeof body.minutes_left === 'number') minutesLeft = body.minutes_left
     } catch {
       // keep the status text
     }
-    throw new ApiError(message, response.status, code)
+    throw new ApiError(message, response.status, code, minutesLeft)
   }
   if (response.status === 204) {
     return undefined as T
@@ -184,10 +203,60 @@ export const api = {
   removeStaff: (id: string) =>
     request<void>(`/admin/staff/${id}`, { method: 'DELETE' }),
 
+  /**
+   * Staff activity, newest first. `GET /admin/audit` and the CSV download share
+   * the same filters; the CSV address is opened with a plain link so the
+   * browser sends the session cookie.
+   */
+  audit: (filters: { staffId?: string; action?: string; page?: number } = {}) =>
+    request<AuditPage>(`/admin/audit?${auditFilters(filters, true)}`),
+
+  auditCsvUrl: (filters: { staffId?: string; action?: string } = {}) =>
+    `/admin/audit.csv?${auditFilters(filters, false)}`,
+
   login: (email: string, password: string) =>
-    request<Me>('/auth/login', {
+    request<LoginResult>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
+    }),
+
+  /** Finish a sign-in whose password step succeeded. */
+  twoStep: (challenge: string, code: string) =>
+    request<Me>('/auth/two-step', {
+      method: 'POST',
+      body: JSON.stringify({ challenge, code }),
+    }),
+
+  twoStepStatus: () => request<TwoStepStatus>('/me/two-step'),
+
+  startTwoStep: () =>
+    request<TwoStepStart>('/me/two-step/start', {
+      method: 'POST',
+      body: '{}',
+    }),
+
+  confirmTwoStep: (code: string) =>
+    request<{ recovery_codes: string[] }>('/me/two-step/confirm', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+
+  disableTwoStep: (password: string) =>
+    request<{ ok: boolean }>('/me/two-step/disable', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+
+  resetStaffTwoStep: (id: string) =>
+    request<{ ok: boolean }>(`/admin/staff/${id}/two-step/reset`, {
+      method: 'POST',
+      body: '{}',
+    }),
+
+  unlockStaff: (id: string) =>
+    request<void>(`/admin/staff/${id}/unlock`, {
+      method: 'POST',
+      body: '{}',
     }),
 
   logout: () => request<void>('/auth/logout', { method: 'POST' }),

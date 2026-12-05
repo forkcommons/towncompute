@@ -33,6 +33,17 @@ export const en = {
   'signin.forgotNote': 'If that email is on file, a reset link has been sent.',
   'signin.foot':
     'No email set up? Ask a staff member of your organization to reset your password.',
+  'signin.twoStepTitle': 'Enter your sign-in code',
+  'signin.twoStepIntro':
+    'Open your authenticator app and type its 6-digit code. You can also use one of your recovery codes.',
+  'signin.twoStepCode': '6-digit code or recovery code',
+  'signin.twoStepSubmit': 'Continue',
+  'signin.twoStepChecking': 'Checking…',
+  'signin.twoStepBad': 'That code did not match. Try again.',
+  'signin.twoStepExpired': 'That took too long. Please sign in again.',
+  'signin.back': 'Back to sign in',
+  'signin.locked': 'Too many wrong passwords. Please try again in {minutes} minutes.',
+  'signin.lockedOne': 'Too many wrong passwords. Please try again in 1 minute.',
 
   'invite.title': 'Join {org}',
   'invite.intro':
@@ -164,6 +175,9 @@ export const en = {
   'error.ai_not_configured': 'The AI is not set up yet.',
   'error.ai_error': 'The AI is not reachable right now. Please try again in a minute.',
   'error.local_only': 'This organization runs in local-only mode.',
+  'error.locked': 'Too many wrong passwords. Please wait a few minutes, then try again.',
+  'error.two_step_bad_code': 'That code did not match. Try again.',
+  'error.two_step_setup_required': 'Set up two-step sign-in before using the dashboard.',
   'error.generic': 'Something went wrong. Please try again.',
 } as const
 
@@ -196,6 +210,19 @@ export const es: Record<MessageKey, string> = {
     'Si ese correo está registrado, se ha enviado un enlace para restablecer la contraseña.',
   'signin.foot':
     '¿No hay correo configurado? Pide a una persona del personal de tu organización que restablezca tu contraseña.',
+  'signin.twoStepTitle': 'Escribe tu código de inicio de sesión',
+  'signin.twoStepIntro':
+    'Abre tu aplicación de autenticación y escribe el código de 6 dígitos. También puedes usar uno de tus códigos de recuperación.',
+  'signin.twoStepCode': 'Código de 6 dígitos o código de recuperación',
+  'signin.twoStepSubmit': 'Continuar',
+  'signin.twoStepChecking': 'Comprobando…',
+  'signin.twoStepBad': 'El código no coincide. Inténtalo de nuevo.',
+  'signin.twoStepExpired': 'Pasó demasiado tiempo. Vuelve a iniciar sesión.',
+  'signin.back': 'Volver al inicio de sesión',
+  'signin.locked':
+    'Demasiadas contraseñas incorrectas. Inténtalo de nuevo en {minutes} minutos.',
+  'signin.lockedOne':
+    'Demasiadas contraseñas incorrectas. Inténtalo de nuevo en 1 minuto.',
 
   'invite.title': 'Únete a {org}',
   'invite.intro':
@@ -331,6 +358,11 @@ export const es: Record<MessageKey, string> = {
   'error.ai_not_configured': 'La IA aún no está configurada.',
   'error.ai_error': 'La IA no está disponible ahora. Inténtalo de nuevo en un minuto.',
   'error.local_only': 'Esta organización funciona en modo solo local.',
+  'error.locked':
+    'Demasiadas contraseñas incorrectas. Espera unos minutos e inténtalo de nuevo.',
+  'error.two_step_bad_code': 'El código no coincide. Inténtalo de nuevo.',
+  'error.two_step_setup_required':
+    'Configura el inicio de sesión en dos pasos antes de usar el panel.',
   'error.generic': 'Algo salió mal. Inténtalo de nuevo.',
 }
 

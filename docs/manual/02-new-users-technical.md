@@ -551,6 +551,43 @@ invite a member from **People**; the invite link is valid for 7 days and the
 member sets a password on it. Guests redeem a guest invite and are signed in
 with a 200-credit, 60-day window.
 
+### Two-step sign-in, lockout and the staff activity log
+
+**Two-step sign-in (TOTP, RFC 6238).** Staff can turn it on at **Sign-in
+security**. The service generates a 160-bit secret, stores it encrypted with the
+same AES-256-GCM cipher as provider keys (`staff_two_step`; `TOWNCOMPUTE_KEY_ENC_KEY`),
+and confirms it with one 6-digit code. Codes are SHA-1, 6 digits, 30-second
+steps; the service accepts the current step and one step either side. An
+accepted step is written to `last_used_step`, so the same code cannot be replayed
+inside its 30-second window. Ten one-time recovery codes are shown once and
+stored as SHA-256 hashes (`staff_recovery_codes`); using one marks it spent.
+After the password step the service returns a short-lived challenge
+(`login_challenges`, hashed token, 5 minutes) and no session; `/auth/two-step`
+exchanges a right code or recovery code for the session cookie. The organization
+switch `org_settings.require_two_step` makes setup mandatory: until a staff
+member confirms a code, every `/admin` route answers 403
+`two_step_setup_required` and the dashboard sends them to **Sign-in security**.
+An admin can reset another staff member's two-step sign-in from **Staff**; the
+action is recorded.
+
+**Lockout.** Every wrong password inserts a `login_failures` row for the account
+(lowercased email, so unknown addresses are counted too) and for the caller's
+address (`X-Forwarded-For`, then `X-Real-IP`, else `local`). Five account
+failures in 15 minutes, or twenty address failures in 15 minutes, write a
+`login_lockouts` row for 15 minutes. A locked sign-in answers 429 with
+`code: "locked"` and `minutes_left` before the password is checked; the words
+are the same whether or not the email exists. A right password clears the
+account counter; a successful password reset clears it as well, and reset links
+work while an account is locked. Admins unlock from **Staff**.
+
+**Staff activity.** `staff_audit_log` holds one row per action: actor id and name
+snapshot, action name, target, and a JSON detail object. The service writes it;
+no route updates or deletes rows. Passwords, API keys and codes are never
+stored. `GET /admin/audit` (admin only) returns 100 rows per page, newest first,
+filtered by `staff_id` and `action`; `GET /admin/audit.csv` exports the same
+filtered rows. A daily job deletes rows older than 365 days, along with old
+failure, lockout and challenge rows.
+
 ### 4. LUCID
 
 Install LUCID Desktop, or build/run `lucidd` from its repo. Use port 11435 to
@@ -870,6 +907,12 @@ The code default is `127.0.0.1:8080`; the dashboard dev proxy expects 8090. Set
   characters in clear text.
 - **Invite and guest tokens** are 32 random bytes; only their SHA-256 hash is
   stored. Staff invites last 7 days and work once.
+- **Two-step secrets** are encrypted with the same AES-256-GCM key as provider
+  keys. Recovery codes and sign-in challenges are stored as SHA-256 hashes only.
+  A used TOTP step is remembered so a code cannot be replayed in its window.
+- **Wrong-password counters** live in Postgres (`login_failures`,
+  `login_lockouts`), so a restart does not clear them. Locking never answers
+  differently for a real and a made-up email address.
 - **No route returns key material.** The dashboard shows whether a key exists and
   its last four characters, never the key.
 - **The chat path accepts** a signed-in session cookie (staff, member or guest)

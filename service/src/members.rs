@@ -489,6 +489,18 @@ pub async fn reset_password(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+
+    // A right reset link proves control of the mailbox, so it also lifts a
+    // wrong-password lock. The link itself works during a lock.
+    let email: Option<String> = sqlx::query_scalar("SELECT email FROM people WHERE id = $1")
+        .bind(person_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .flatten();
+    if let Some(email) = email {
+        let _ = crate::lockout::clear(&state.pool, "account", &crate::lockout::account_key(&email))
+            .await;
+    }
     Ok(Json(OkResponse { ok: true }))
 }
 

@@ -321,6 +321,15 @@ pub async fn create(
     let saved = load_one(&state.pool, id)
         .await?
         .ok_or(AppError::ProviderNotFound)?;
+    crate::audit::record_staff(
+        &state.pool,
+        &staff,
+        crate::audit::BACKUP_PROVIDER_ADDED,
+        Some(id),
+        Some(&saved.label),
+        serde_json::json!({ "kind": saved.kind.clone(), "base_url": saved.base_url.clone() }),
+    )
+    .await;
     Ok((StatusCode::CREATED, Json(ProviderResponse::from_row(saved))))
 }
 
@@ -390,23 +399,41 @@ pub async fn update(
     let saved = load_one(&state.pool, id)
         .await?
         .ok_or(AppError::ProviderNotFound)?;
+    crate::audit::record_staff(
+        &state.pool,
+        &staff,
+        crate::audit::BACKUP_PROVIDER_EDITED,
+        Some(id),
+        Some(&saved.label),
+        serde_json::json!({ "kind": saved.kind.clone(), "base_url": saved.base_url.clone() }),
+    )
+    .await;
     Ok(Json(ProviderResponse::from_row(saved)))
 }
 
 /// `DELETE /admin/overflow/:id` (staff session).
 pub async fn delete(
     State(state): State<AppState>,
-    _staff: StaffSession,
+    staff: StaffSession,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
     let exists = load_one(&state.pool, id).await?;
-    if exists.is_none() {
+    let Some(exists) = exists else {
         return Err(AppError::ProviderNotFound);
-    }
+    };
     sqlx::query("DELETE FROM overflow_providers WHERE id = $1")
         .bind(id)
         .execute(&state.pool)
         .await?;
+    crate::audit::record_staff(
+        &state.pool,
+        &staff,
+        crate::audit::BACKUP_PROVIDER_REMOVED,
+        Some(id),
+        Some(&exists.label),
+        serde_json::json!({ "kind": exists.kind }),
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 

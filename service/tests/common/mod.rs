@@ -155,7 +155,11 @@ pub async fn fresh_database(test_url: &str) -> (PgPool, String) {
 
     let url = with_database(test_url, &name);
     let pool = PgPoolOptions::new()
-        .max_connections(5)
+        // Keep the test suite's footprint small: this Postgres also serves
+        // other services and has a low number of free connection slots. Tests
+        // issue requests in sequence, so one connection is enough, and sqlx
+        // queues inside a test rather than failing.
+        .max_connections(1)
         .connect(&url)
         .await
         .expect("connect to test database");

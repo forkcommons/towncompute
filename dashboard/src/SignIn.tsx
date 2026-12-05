@@ -4,12 +4,15 @@ import { useNavigate } from 'react-router-dom'
 import { api, ApiError } from './api'
 import { useAuth } from './auth'
 import { LanguageSwitch, serviceError, useT } from './i18n'
+import { validTwoStepCode } from './securityHelpers'
+import { isTwoStepChallenge } from './types'
+import type { Me } from './types'
 
 /** One sign-in form for everyone: staff land on the dashboard, members and
  * guests land on the chat page (or the welcome page until they accept the
  * notice). */
 export function SignIn() {
-  const { signIn, setup } = useAuth()
+  const { signIn, finishTwoStep, setup } = useAuth()
   const { t } = useT()
   const orgTitle = setup?.org_name?.trim() || t('signin.title')
   const navigate = useNavigate()
@@ -17,31 +20,55 @@ export function SignIn() {
   const [password, setPassword] = useState('')
   const [guestOpen, setGuestOpen] = useState(false)
   const [code, setCode] = useState('')
+  const [challenge, setChallenge] = useState<string | null>(null)
+  const [twoStepCode, setTwoStepCode] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [twoStepError, setTwoStepError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [forgotEmail, setForgotEmail] = useState('')
   const [forgotBusy, setForgotBusy] = useState(false)
   const [forgotNote, setForgotNote] = useState<string | null>(null)
+
+  function lockedMessage(cause: ApiError): string {
+    const minutes = cause.minutesLeft ?? 15
+    return minutes <= 1
+      ? t('signin.lockedOne')
+      : t('signin.locked', { minutes })
+  }
+
+  async function afterSignIn(user: Me) {
+    // An admin who has not finished the setup wizard carries on where they
+    // stopped. Members and plain staff go straight to their pages.
+    if (user.role === 'staff' && user.staff_role === 'admin') {
+      const wizard = await api.setupWizard().catch(() => null)
+      if (wizard && !wizard.completed) {
+        navigate('/setup', { replace: true })
+        return
+      }
+    }
+    navigate(user.role === 'staff' ? '/activity' : '/chat', { replace: true })
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
     setError(null)
     try {
-      const user = await signIn(email, password)
-      // An admin who has not finished the setup wizard carries on where they
-      // stopped. Members and plain staff go straight to their pages.
-      if (user.role === 'staff' && user.staff_role === 'admin') {
-        const wizard = await api.setupWizard().catch(() => null)
-        if (wizard && !wizard.completed) {
-          navigate('/setup', { replace: true })
-          return
-        }
+      const result = await signIn(email, password)
+      if (isTwoStepChallenge(result)) {
+        // The password was right but no session exists yet.
+        setChallenge(result.challenge)
+        setPassword('')
+        setTwoStepCode('')
+        setTwoStepError(null)
+        return
       }
-      navigate(user.role === 'staff' ? '/activity' : '/chat', { replace: true })
+      await afterSignIn(result)
     } catch (cause) {
-      // A paused account carries a stable code; the page shows its own words.
-      if (cause instanceof ApiError && cause.status === 403) {
+      if (cause instanceof ApiError && cause.code === 'locked') {
+        setError(lockedMessage(cause))
+      } else if (cause instanceof ApiError && cause.status === 403) {
+        // A paused account carries a stable code; the page shows its own words.
         setError(serviceError(t, cause.code, cause.message))
       } else {
         setError(t('signin.badCredentials'))
@@ -49,6 +76,37 @@ export function SignIn() {
     } finally {
       setBusy(false)
     }
+  }
+
+  async function submitTwoStep(event: FormEvent) {
+    event.preventDefault()
+    if (!challenge || busy) return
+    setBusy(true)
+    setTwoStepError(null)
+    try {
+      const user = await finishTwoStep(challenge, twoStepCode.trim())
+      await afterSignIn(user)
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.code === 'locked') {
+        setTwoStepError(lockedMessage(cause))
+      } else if (cause instanceof ApiError && cause.status === 403) {
+        setTwoStepError(serviceError(t, cause.code, cause.message))
+      } else if (cause instanceof ApiError && cause.status === 401) {
+        setTwoStepError(t('signin.twoStepExpired'))
+        setChallenge(null)
+      } else {
+        setTwoStepError(t('signin.twoStepBad'))
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function backToPassword() {
+    setChallenge(null)
+    setTwoStepCode('')
+    setTwoStepError(null)
+    setError(null)
   }
 
   async function requestReset(event: FormEvent) {
@@ -71,6 +129,62 @@ export function SignIn() {
     event.preventDefault()
     const trimmed = code.trim()
     if (trimmed) navigate(`/guest/${encodeURIComponent(trimmed)}`)
+  }
+
+  if (challenge) {
+    return (
+      <main className="auth-screen">
+        <div className="auth-card">
+          <div className="auth-lang">
+            <LanguageSwitch />
+          </div>
+          <form
+            className="stack"
+            onSubmit={(event) => void submitTwoStep(event)}
+          >
+            <div>
+              <h1>{t('signin.twoStepTitle')}</h1>
+              <p className="intro">{t('signin.twoStepIntro')}</p>
+            </div>
+            <div className="field">
+              <label htmlFor="signin-two-step">
+                {t('signin.twoStepCode')}
+              </label>
+              <input
+                id="signin-two-step"
+                name="two-step-code"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+                value={twoStepCode}
+                onChange={(event) => setTwoStepCode(event.target.value)}
+                required
+              />
+            </div>
+            {twoStepError ? (
+              <p className="form-error" role="alert">
+                {twoStepError}
+              </p>
+            ) : null}
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={busy || !validTwoStepCode(twoStepCode)}
+            >
+              {busy ? t('signin.twoStepChecking') : t('signin.twoStepSubmit')}
+            </button>
+            <button
+              type="button"
+              className="btn-link"
+              onClick={backToPassword}
+            >
+              {t('signin.back')}
+            </button>
+          </form>
+        </div>
+      </main>
+    )
   }
 
   return (

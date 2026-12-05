@@ -6,6 +6,61 @@ export interface Me {
   staff_role?: 'admin' | 'staff' | null
   /** A member or guest who has not accepted the current notice yet. */
   notice_required?: boolean
+  /** Two-step sign-in is turned on for this staff member. */
+  two_step_enabled?: boolean
+  /** An administrator requires two-step sign-in and it is not set up yet. */
+  two_step_required_setup?: boolean
+}
+
+/** The password step is right, but the second step is still needed. */
+export interface TwoStepChallenge {
+  two_step_required: true
+  challenge: string
+}
+
+export type LoginResult = Me | TwoStepChallenge
+
+export function isTwoStepChallenge(
+  result: LoginResult,
+): result is TwoStepChallenge {
+  return (result as TwoStepChallenge).two_step_required === true
+}
+
+/** `GET /me/two-step` */
+export interface TwoStepStatus {
+  enabled: boolean
+  required: boolean
+  setup_pending: boolean
+  recovery_codes_left: number
+}
+
+/** `POST /me/two-step/start` */
+export interface TwoStepStart {
+  secret: string
+  secret_groups: string
+  otpauth_uri: string
+  account: string
+  issuer: string
+  qr_available: boolean
+}
+
+/** Staff activity row. */
+export interface AuditRow {
+  id: number
+  actor_id: string | null
+  actor_name: string
+  action: string
+  target_id: string | null
+  target_name: string | null
+  detail: Record<string, unknown>
+  created_at: string
+}
+
+export interface AuditPage {
+  rows: AuditRow[]
+  page: number
+  pages: number
+  total: number
 }
 
 /** `GET /me/notice` */
@@ -53,6 +108,9 @@ export interface StaffMember {
   email: string | null
   staff_role: 'admin' | 'staff' | null
   last_sign_in: string | null
+  two_step_enabled: boolean
+  /** The account is locked until this moment after wrong passwords. */
+  locked_until: string | null
 }
 
 export interface StaffInvite {
@@ -110,6 +168,8 @@ export interface OrgSettings {
   reminder_at_pct: number
   grace_days: number
   local_only: boolean
+  /** Every staff member must use two-step sign-in. */
+  require_two_step: boolean
   /** Fixed on by the server (TOWNCOMPUTE_LOCAL_ONLY=1); the switch is read-only. */
   local_only_forced: boolean
 }

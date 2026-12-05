@@ -23,7 +23,9 @@ import { RecordsLog } from './RecordsLog'
 import { ReportProblem } from './ReportProblem'
 import { Reports } from './Reports'
 import { ResetPassword } from './ResetPassword'
+import { Security } from './Security'
 import { Settings } from './Settings'
+import { StaffActivity } from './StaffActivity'
 import { Setup } from './Setup'
 import { SetupBanner, SetupWizard } from './SetupWizard'
 import { SignIn } from './SignIn'
@@ -46,6 +48,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { to: '/people', label: 'People' },
       { to: '/guests', label: 'Guest invites' },
       { to: '/reports', label: 'Problem reports' },
+      { to: '/security', label: 'Sign-in security' },
     ],
   },
   {
@@ -64,6 +67,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     items: [
       { to: '/status', label: 'System status' },
       { to: '/staff', label: 'Staff', adminOnly: true },
+      { to: '/staff-activity', label: 'Staff activity', adminOnly: true },
       { to: '/settings', label: 'Settings', adminOnly: true },
     ],
   },
@@ -226,6 +230,12 @@ function SettingsOnly() {
   return <Settings />
 }
 
+function StaffActivityOnly() {
+  const { me } = useAuth()
+  if (me?.staff_role !== 'admin') return <Navigate to="/activity" replace />
+  return <StaffActivity />
+}
+
 function RecordsOnly() {
   const { me } = useAuth()
   if (me?.staff_role !== 'admin') return <Navigate to="/activity" replace />
@@ -346,6 +356,12 @@ export default function App() {
     return <Navigate to="/chat" replace />
   }
 
+  // An admin can require two-step sign-in for every staff member. Until it is
+  // set up, nothing else in the dashboard opens.
+  if (me.two_step_required_setup && location.pathname !== '/security') {
+    return <Navigate to="/security" replace />
+  }
+
   return (
     <Routes>
       {/* Staff can chat too, from the Chat link in the sidebar. */}
@@ -360,7 +376,9 @@ export default function App() {
         <Route path="/machines" element={<MachinesOnly />} />
         <Route path="/status" element={<Status />} />
         <Route path="/reports" element={<Reports />} />
+        <Route path="/security" element={<Security />} />
         <Route path="/staff" element={<StaffOnly />} />
+        <Route path="/staff-activity" element={<StaffActivityOnly />} />
         <Route path="/settings" element={<SettingsOnly />} />
         <Route path="/records" element={<RecordsOnly />} />
         <Route path="/signin" element={<Navigate to="/activity" replace />} />

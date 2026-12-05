@@ -30,6 +30,10 @@ pub struct MeResponse {
     pub staff_role: Option<String>,
     /// True for a member or guest who has not accepted the current notice yet.
     pub notice_required: bool,
+    /// Two-step sign-in is turned on for this staff member.
+    pub two_step_enabled: bool,
+    /// An administrator requires two-step sign-in and it is not set up yet.
+    pub two_step_required_setup: bool,
 }
 
 impl MeResponse {
@@ -42,6 +46,14 @@ impl MeResponse {
         .await?;
         let (display_name, email, role, staff_role) = row.ok_or(AppError::PersonNotFound)?;
         let notice_required = crate::notice::required(pool, person_id, &role).await?;
+        let (two_step_enabled, two_step_required_setup) = if role == "staff" {
+            (
+                crate::two_step::enabled(pool, person_id).await,
+                crate::two_step::setup_required(pool, person_id).await,
+            )
+        } else {
+            (false, false)
+        };
         Ok(Self {
             id: person_id,
             display_name,
@@ -49,6 +61,8 @@ impl MeResponse {
             role,
             staff_role,
             notice_required,
+            two_step_enabled,
+            two_step_required_setup,
         })
     }
 }
@@ -221,6 +235,10 @@ pub struct StaffRow {
     pub email: Option<String>,
     pub staff_role: Option<String>,
     pub last_sign_in: Option<DateTime<Utc>>,
+    /// Two-step sign-in is turned on for this staff member.
+    pub two_step_enabled: bool,
+    /// The account is locked until this moment after repeated wrong passwords.
+    pub locked_until: Option<DateTime<Utc>>,
 }
 
 /// `GET /admin/staff` (admin session): staff members and their last sign-in.
@@ -232,7 +250,13 @@ pub async fn list(
     let rows = sqlx::query_as::<_, StaffRow>(
         "SELECT p.id, p.display_name, p.email, p.staff_role, \
                 (SELECT max(s.created_at) FROM sessions s WHERE s.person_id = p.id) \
-                    AS last_sign_in \
+                    AS last_sign_in, \
+                EXISTS (SELECT 1 FROM staff_two_step t \
+                        WHERE t.person_id = p.id AND t.confirmed_at IS NOT NULL) \
+                    AS two_step_enabled, \
+                (SELECT l.until FROM login_lockouts l \
+                 WHERE l.scope = 'account' AND l.key = lower(p.email) AND l.until > now() \
+                 LIMIT 1) AS locked_until \
          FROM people p JOIN staff_credentials c ON c.person_id = p.id \
          ORDER BY p.display_name, p.email",
     )
@@ -315,6 +339,15 @@ pub async fn invite(
     }
     let role = clean_role(body.role)?;
     let mut invite = insert_invite(&state.pool, &email, &role, staff.id).await?;
+    crate::audit::record_staff(
+        &state.pool,
+        &staff,
+        crate::audit::STAFF_INVITED,
+        None,
+        Some(&email),
+        serde_json::json!({ "role": role }),
+    )
+    .await;
     if body.email_invite {
         let base = body
             .invite_base
@@ -360,7 +393,43 @@ pub async fn reset(
     let email = email.ok_or_else(|| AppError::BadRequest("staff member has no email".into()))?;
     let role = role.unwrap_or_else(|| "staff".into());
     let invite = insert_invite(&state.pool, &email, &role, staff.id).await?;
+    crate::audit::record_staff(
+        &state.pool,
+        &staff,
+        crate::audit::STAFF_PASSWORD_RESET,
+        Some(id),
+        Some(&email),
+        serde_json::json!({}),
+    )
+    .await;
     Ok((axum::http::StatusCode::CREATED, Json(invite)))
+}
+
+/// `POST /admin/staff/:id/unlock` (admin session): clear a password lockout.
+pub async fn unlock(
+    State(state): State<AppState>,
+    staff: StaffSession,
+    Path(id): Path<Uuid>,
+) -> Result<axum::http::StatusCode, AppError> {
+    require_admin(&state.pool, &staff).await?;
+    let target: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT display_name, email FROM people WHERE id = $1 AND role = 'staff'")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let (display_name, email) = target.ok_or(AppError::PersonNotFound)?;
+    let email = email.ok_or_else(|| AppError::BadRequest("staff member has no email".into()))?;
+    crate::lockout::clear(&state.pool, "account", &crate::lockout::account_key(&email)).await?;
+    crate::audit::record_staff(
+        &state.pool,
+        &staff,
+        crate::audit::UNLOCKED,
+        Some(id),
+        Some(&display_name),
+        serde_json::json!({}),
+    )
+    .await;
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 /// `DELETE /admin/staff/:id` (admin session). Refuses to remove you or the
@@ -376,12 +445,12 @@ pub async fn remove(
             "you cannot remove your own account".into(),
         ));
     }
-    let target: Option<Option<String>> =
-        sqlx::query_scalar("SELECT staff_role FROM people WHERE id = $1")
+    let target: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT display_name, staff_role FROM people WHERE id = $1")
             .bind(id)
             .fetch_optional(&state.pool)
             .await?;
-    let target_role = target.ok_or(AppError::PersonNotFound)?;
+    let (target_name, target_role) = target.ok_or(AppError::PersonNotFound)?;
     if target_role.as_deref() == Some("admin") {
         let admins: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM people p JOIN staff_credentials c ON c.person_id = p.id \
@@ -426,6 +495,15 @@ pub async fn remove(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    crate::audit::record_staff(
+        &state.pool,
+        &staff,
+        crate::audit::STAFF_REMOVED,
+        Some(id),
+        Some(&target_name),
+        serde_json::json!({}),
+    )
+    .await;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
