@@ -25,6 +25,49 @@ on:
       - 'website/**'
 
 jobs:
+  # Dependency scan. Report-only for now: the job fails only on HIGH or
+  # CRITICAL advisories, so medium findings still show in the log.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: Rust advisories (service)
+        working-directory: service
+        run: |
+          set +e
+          cargo audit > audit.txt 2>&1
+          status=$?
+          set -e
+          cat audit.txt
+          if ! grep -qE 'vulnerabilities found|No vulnerabilities found' audit.txt; then
+            echo "::error::cargo audit did not produce a report (status $status)"
+            exit 1
+          fi
+          if grep -Eq '^Severity: +[0-9.]+ \((high|critical)\)' audit.txt; then
+            echo "::error::cargo audit found HIGH or CRITICAL advisories"
+            exit 1
+          fi
+          echo "No HIGH or CRITICAL Rust advisories (any lower findings are listed above)."
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: dashboard/pnpm-lock.yaml
+      - name: Install dashboard dependencies
+        working-directory: dashboard
+        run: pnpm install --frozen-lockfile
+      - name: Node advisories (dashboard, production)
+        working-directory: dashboard
+        run: pnpm audit --prod --audit-level high
+
   service:
     runs-on: ubuntu-latest
     defaults:
