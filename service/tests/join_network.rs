@@ -125,14 +125,24 @@ async fn init() -> TestEnv {
     std::env::set_var("LUCIDD_P2P_PORT", "4002");
     std::env::set_var("BIND_ADDR", "0.0.0.0:8090");
 
-    let mut app_state = state(&pool, &format!("http://{stub_addr}/v1"));
+    // The control routes prefer the saved staff setting over the state's
+    // default. Point the shared database at this test's stub up front, so no
+    // test depends on which test ran first (or on a later test restoring it).
+    let stub_url = format!("http://{stub_addr}/v1");
+    sqlx::query("UPDATE org_settings SET lucid_base_url = $1 WHERE id")
+        .bind(&stub_url)
+        .execute(&pool)
+        .await
+        .expect("point the saved engine URL at the stub");
+
+    let mut app_state = state(&pool, &stub_url);
     app_state.lucid_admin = LucidAdmin::with_token_file(&token_file);
     let addr = serve(app_state).await;
     TestEnv {
         addr,
         db_url,
         stub,
-        stub_url: format!("http://{stub_addr}/v1"),
+        stub_url,
         _token_dir: token_dir,
     }
 }
