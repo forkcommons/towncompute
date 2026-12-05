@@ -4,7 +4,7 @@ TownCompute itself is AGPL-3.0-or-later; see `LICENSE` and `NOTICE`.
 
 | Component | Version | License | Where |
 |---|---|---|---|
-| LUCID (`lucidd`) | fork of `scottconverse/phase`, branch `fix/registry-catalog-refresh`, commit b30b2d0; built and published by `forkcommons/towncompute-third-party` release `deps-b30b2d0-llama-b12651` | AGPL-3.0-or-later | `lucid\lucidd.exe` |
+| LUCID (`lucidd`) | fork of `scottconverse/phase`, tag `towncompute-pin-4b81754`, commit 4b817544274b; built and published by `forkcommons/towncompute-third-party` release `deps-4b81754-llama-b12651` | AGPL-3.0-or-later | `lucid\lucidd.exe` |
 | llama.cpp runtime (`llama-server` and DLLs) | release b12651, republished from `ggml-org/llama.cpp` by `forkcommons/towncompute-third-party` | MIT | `lucid\runtime\` |
 | PostgreSQL | 17.6 | PostgreSQL License | `postgres\` |
 | LLVM OpenMP runtime | bundled with llama.cpp | Apache-2.0 WITH LLVM-exception | `licenses\LICENSE-LLVM-OpenMP.txt` |
