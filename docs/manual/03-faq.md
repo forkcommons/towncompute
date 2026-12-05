@@ -136,7 +136,7 @@ copy of `TOWNCOMPUTE_KEY_ENC_KEY` and the `.env` file separately. See the
 technical guide to restore.
 
 **Why does the developer start script hang when I pipe it?**
-Redirect its output to a file instead. The old LiteLLM gateway it still starts
+Redirect its output to a file instead. An extra gateway process it starts
 prints a Unicode banner and needs UTF-8, and piping can lose that setup.
 
 **Can I run two dashboard dev servers?**

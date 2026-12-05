@@ -23,8 +23,8 @@ installer.
 | Postgres | 18.6 in the dev setup; 17.6 in the Windows installer; the distribution's package on Linux | Stores all service data. |
 | LUCID | separate project | Installed or built as-is; AGPL-3.0-or-later. |
 
-The service now includes its own chat router and member sign-in. LiteLLM,
-LibreChat, MongoDB and `uv` are no longer part of the stack.
+The service includes its own chat router and member sign-in; no external AI
+gateway is needed.
 
 You also need a base64-encoded 32-byte encryption key. Generate one without
 printing it into shell history if you can:
@@ -168,7 +168,7 @@ computer has not joined a hub.
 Windows computer. The installer is built and Sandbox-tested but is unsigned and
 **not published**; distribute it only as a pre-release file with its checksum.
 It installs PostgreSQL, the TownCompute service with the built dashboard,
-and LUCID with its llama.cpp runtime. No Python, Node, LiteLLM or Prisma is
+and LUCID with its llama.cpp runtime. No Python, Node or Prisma is
 installed. No AI model is bundled; the setup wizard downloads a pinned starter
 model (`deploy/models.lock`: GGUF file URL, size and SHA-256) into the model
 folder and asks LUCID to import it, so a new hub with no group peers still
@@ -667,9 +667,9 @@ The built files can be served by the service with `TOWNCOMPUTE_DASHBOARD_DIR`
 ```
 
 The start script is idempotent: a port already listening is left alone. It
-records PIDs under `<hub root>\run`. It also still starts the old LiteLLM gateway
-on `127.0.0.1:4100`; the service no longer uses it, so it can be ignored or
-removed from the script. The stop script also stops LUCID's child `llama-server`,
+records PIDs under `<hub root>\run`. It also starts an extra gateway process on
+`127.0.0.1:4100`; the service does not use it, so it can be ignored or removed
+from the script. The stop script also stops LUCID's child `llama-server`,
 which otherwise keeps the port bound.
 
 ## How a request flows

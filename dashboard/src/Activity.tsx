@@ -238,7 +238,7 @@ export function Activity() {
                             <td>{row.x_lucid_trust_label ?? '—'}</td>
                             <td>{row.x_lucid_receipt_verified ?? '—'}</td>
                             <td className="mono">{row.x_phase_receipt ?? '—'}</td>
-                            <td className="mono">{row.litellm_request_id}</td>
+                            <td className="mono">{row.request_id}</td>
                           </tr>
                         ))}
                       </tbody>

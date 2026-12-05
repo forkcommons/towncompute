@@ -19,7 +19,7 @@ const provider: OverflowProvider = {
   priority: 1,
   key_set: true,
   key_last4: '9876',
-  litellm_model_name: 'coop-overflow',
+  model_name: 'coop-overflow',
   updated_at: null,
 }
 

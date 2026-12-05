@@ -89,9 +89,9 @@ with pnpm, Postgres 18 and LUCID already installed.
    ```
 
    This starts Postgres on `127.0.0.1:5544` and LUCID on `127.0.0.1:11435`. The
-   script is idempotent: a port already listening is left alone. It also still
-   starts the old LiteLLM gateway on `127.0.0.1:4100`, which the service no
-   longer uses. `deploy/dev/README.md` explains the layout. The `-Root` default
+   script is idempotent: a port already listening is left alone. It also
+   starts an extra gateway process on `127.0.0.1:4100` that the service does
+   not use. `deploy/dev/README.md` explains the layout. The `-Root` default
    keeps an existing beside-the-repo copy working.
 
 2. **Configure the service.** Create `.env` in the repo root. Variable names:

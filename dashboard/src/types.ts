@@ -177,7 +177,7 @@ export interface OrgSettings {
 export interface UsageRow {
   id: string
   account_id: string
-  litellm_request_id: string
+  request_id: string
   model: string
   tokens_in: number
   tokens_out: number
@@ -207,7 +207,7 @@ export interface OverflowProvider {
   priority: number
   key_set: boolean
   key_last4: string | null
-  litellm_model_name: string
+  model_name: string
   updated_at: string | null
 }
 
