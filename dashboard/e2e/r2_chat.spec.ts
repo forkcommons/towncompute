@@ -1,8 +1,9 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { acceptNotice, freshStaff } from './helpers'
+import { screens } from './screens'
 
-const SCREENS = 'C:/dev/phase-logs/r2/screens'
+const SCREENS = screens('r2/screens')
 
 test.describe.configure({ mode: 'serial' })
 test.setTimeout(180_000)

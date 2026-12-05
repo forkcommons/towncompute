@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { expect, test, type Page } from '@playwright/test'
 import { freshStaff } from './helpers'
+import { screens } from './screens'
 
 /**
  * Plan step 5 operator tools: Settings > Updates, Settings > Support and the
@@ -18,7 +19,7 @@ import { freshStaff } from './helpers'
  * database at a fake release server it starts itself.
  */
 
-const LOG_DIR = 'C:/dev/phase-logs/e2e'
+const LOG_DIR = screens('e2e')
 const SCREENSHOT_DIR = `${LOG_DIR}/screens`
 const DASHBOARD_DATA_DIR = fileURLToPath(new URL('../data', import.meta.url))
 const HARDWARE_FILE = join(DASHBOARD_DATA_DIR, 'hardware-check.json')

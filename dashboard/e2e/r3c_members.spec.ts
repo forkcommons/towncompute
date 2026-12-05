@@ -2,8 +2,9 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { createServer, type Server } from 'node:net'
 import { acceptNotice, ADMIN } from './helpers'
+import { screens } from './screens'
 
-const SCREENS = 'C:/dev/phase-logs/r3c/screens'
+const SCREENS = screens('r3c/screens')
 
 test.describe.configure({ mode: 'serial' })
 test.setTimeout(240_000)

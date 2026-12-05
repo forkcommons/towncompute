@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptNotice } from './helpers'
+import { screens } from './screens'
 
-const SCREENSHOT_DIR = 'C:/dev/phase-logs/ux3'
+const SCREENSHOT_DIR = screens('ux3')
 // Invite links may carry the saved public address; open them on this run.
 const TEST_ORIGIN = process.env.TC_E2E_DASHBOARD_URL ?? 'http://127.0.0.1:5176'
 

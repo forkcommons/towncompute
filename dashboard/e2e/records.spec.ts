@@ -1,7 +1,8 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Page } from '@playwright/test'
+import { screens } from './screens'
 
-const SCREENS = 'C:/dev/phase-logs/records/screens'
+const SCREENS = screens('records/screens')
 const PASSWORD = 'records-e2e-password-123'
 // The suite serves the dashboard on its own origin; an invite link may carry
 // the saved public address instead.

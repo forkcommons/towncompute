@@ -1,7 +1,8 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Page } from '@playwright/test'
+import { screens } from './screens'
 
-const SCREENS = 'C:/dev/phase-logs/extras/screens'
+const SCREENS = screens('extras/screens')
 const PASSWORD = 'member-extras-password-123'
 
 test.describe.configure({ mode: 'serial' })

@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:net'
+import { join } from 'node:path'
 import type { APIRequestContext } from '@playwright/test'
 
 export const ADMIN = {
@@ -50,13 +51,16 @@ export const GUESTS = [
   { name: 'Pavel Novak', email: 'pavel.novak@example.test' },
 ]
 
-export const POSTGRES_BIN = 'C:/Users/scott/scoop/apps/postgresql/current/bin'
+export const POSTGRES_BIN =
+  process.env.TOWNCOMPUTE_PG_BIN_DIR ??
+  'C:/Users/scott/scoop/apps/postgresql/current/bin'
+const PSQL = join(POSTGRES_BIN, process.platform === 'win32' ? 'psql.exe' : 'psql')
 
 /** Run one SQL statement against the throwaway UX database. */
 export function runSql(sql: string, databaseUrl: string): string {
   const url = new URL(databaseUrl)
   return execFileSync(
-    `${POSTGRES_BIN}/psql.exe`,
+    PSQL,
     [
       '-h',
       url.hostname,

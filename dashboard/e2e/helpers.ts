@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { expect } from '@playwright/test'
 import type { Browser, Page } from '@playwright/test'
+import { screens } from './screens'
 
 /** The first admin created by the setup spec. */
 export const ADMIN = {
@@ -11,7 +12,7 @@ export const ADMIN = {
   password: 'ux-redesign-password-123',
 }
 
-export const SCREENSHOT_DIR = 'C:/dev/phase-logs/ux2'
+export const SCREENSHOT_DIR = screens('ux2')
 
 /** Empty towncompute_test so every run starts from a brand-new database. */
 export function resetTestDatabase(): void {

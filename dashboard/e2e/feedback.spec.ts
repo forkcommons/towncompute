@@ -1,8 +1,10 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Page } from '@playwright/test'
 
-const SCREENS = 'C:/dev/phase-logs/feedback/screens'
-const A11Y_SCREENS = 'C:/dev/phase-logs/a11y/screens'
+import { screens } from './screens'
+
+const SCREENS = screens('feedback/screens')
+const A11Y_SCREENS = screens('a11y/screens')
 const MEMBER_PASSWORD = 'feedback-member-password-123'
 const PROBLEM = 'The Send button did nothing after I typed a question.'
 

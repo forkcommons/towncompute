@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { screens } from './screens'
 
-const SCREENS = 'C:/dev/phase-logs/r3b/screens'
+const SCREENS = screens('r3b/screens')
 
 test.describe.configure({ mode: 'serial' })
 test.setTimeout(240_000)
@@ -12,14 +14,16 @@ test.beforeAll(() => {
   mkdirSync(SCREENS, { recursive: true })
 })
 
-const PG_BIN =
-  process.env.TOWNCOMPUTE_PG_BIN_DIR ?? 'C:/dev/tc-build/pgtest/pkg/bin'
+const PG_BIN = process.env.TOWNCOMPUTE_PG_BIN_DIR
+const PSQL = PG_BIN
+  ? join(PG_BIN, process.platform === 'win32' ? 'psql.exe' : 'psql')
+  : 'psql'
 
 /** Run one statement against the throwaway test database. */
 function sql(statement: string): void {
   const databaseUrl = process.env.TC_TEST_DATABASE_URL
   if (!databaseUrl) throw new Error('TC_TEST_DATABASE_URL is not set')
-  execFileSync(`${PG_BIN}/psql.exe`, ['-v', 'ON_ERROR_STOP=1', '-d', databaseUrl, '-c', statement], {
+  execFileSync(PSQL, ['-v', 'ON_ERROR_STOP=1', '-d', databaseUrl, '-c', statement], {
     stdio: 'pipe',
   })
 }
@@ -135,7 +139,7 @@ test('backup_now_and_check', async ({ page }) => {
   })
   page.on('pageerror', (error) => consoleErrors.push(error.message))
 
-  const folder = `C:/dev/phase-logs/r3b/backups/e2e-${Date.now()}`
+  const folder = join(SCREENS, '..', 'backups', `e2e-${Date.now()}`)
   await page.goto('/settings')
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
   await expect(

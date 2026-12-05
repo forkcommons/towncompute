@@ -1,8 +1,12 @@
+import { join } from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { freshStaff } from './helpers'
+import { screens } from './screens'
 
-const SCREENS = 'C:/dev/phase-logs/lucidint/screens'
+const SCREENS = screens('lucidint/screens')
+// A normal folder path on whatever platform the suite runs on.
+const MODEL_FOLDER = join('e2e', 'models')
 const REAL_LUCID = process.env.TC_REAL_LUCID === '1'
 
 test.skip(REAL_LUCID, 'change flows run against the stub LUCID only')
@@ -75,9 +79,9 @@ test('admin_joins_with_a_code', async ({ page }) => {
 test('admin_adds_a_model_folder', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/machines')
-  await page.getByTestId('folder-path').fill('D:\\e2e-models')
+  await page.getByTestId('folder-path').fill(MODEL_FOLDER)
   await page.getByTestId('add-folder').click()
-  await expect(page.getByTestId('model-folders')).toContainText('D:\\e2e-models')
+  await expect(page.getByTestId('model-folders')).toContainText(MODEL_FOLDER)
   await page.screenshot({ path: `${SCREENS}/admin_adds_a_model_folder.png`, fullPage: true })
   expect(errors).toEqual([])
 })

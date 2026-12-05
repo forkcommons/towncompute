@@ -1,7 +1,8 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
+import { screens } from './screens'
 
-const SCREENS = 'C:/dev/phase-logs/lucidint/screens'
+const SCREENS = screens('lucidint/screens')
 const REAL = process.env.TC_REAL_LUCID === '1'
 
 /**
