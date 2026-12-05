@@ -27,6 +27,10 @@ const DISK_PROBLEM_RATIO: f64 = 0.03;
 /// Free space below this share, or below the floor, is a warning.
 const DISK_WARNING_RATIO: f64 = 0.10;
 const DISK_WARNING_FLOOR_BYTES: u64 = 10 * 1024 * 1024 * 1024;
+/// A disk that is warning or problem goes back to ok only when free space is
+/// this clearly above the line, so a disk sitting near the line does not flap.
+const DISK_CLEAR_RATIO_MARGIN: f64 = 0.02;
+const DISK_CLEAR_FLOOR_MARGIN_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 /// A backup older than this many hours is a warning.
 const BACKUP_STALE_HOURS: i64 = 36;
 /// A certificate expiring within this many days is a warning.
@@ -271,18 +275,50 @@ async fn email_part(state: &AppState) -> HealthPart {
 }
 
 /// The disk rule, kept separate so it can be unit tested.
-pub fn disk_state(free: u64, total: u64) -> PartState {
+///
+/// A disk that was ok switches on the plain thresholds. One that is already
+/// warning or problem needs clearly more free space (two percentage points and
+/// five more GB than the line) before it is called ok again, so a disk that
+/// hovers near the line does not flip back and forth every check.
+pub fn disk_state_with_previous(free: u64, total: u64, previous: PartState) -> PartState {
     if total == 0 {
         return PartState::Ok;
     }
     let ratio = free as f64 / total as f64;
-    if ratio < DISK_PROBLEM_RATIO {
+    let raw = if ratio < DISK_PROBLEM_RATIO {
         PartState::Problem
     } else if ratio < DISK_WARNING_RATIO || free < DISK_WARNING_FLOOR_BYTES {
         PartState::Warning
     } else {
         PartState::Ok
+    };
+    let warning_clear = ratio >= DISK_WARNING_RATIO + DISK_CLEAR_RATIO_MARGIN
+        && free >= DISK_WARNING_FLOOR_BYTES + DISK_CLEAR_FLOOR_MARGIN_BYTES;
+    let problem_clear = ratio >= DISK_PROBLEM_RATIO + DISK_CLEAR_RATIO_MARGIN;
+    match previous {
+        PartState::Ok => raw,
+        PartState::Warning => {
+            if raw == PartState::Ok && !warning_clear {
+                PartState::Warning
+            } else {
+                raw
+            }
+        }
+        PartState::Problem => {
+            if !problem_clear {
+                PartState::Problem
+            } else if raw == PartState::Ok && !warning_clear {
+                PartState::Warning
+            } else {
+                raw
+            }
+        }
     }
+}
+
+/// The disk rule with no history: the same state a fresh install starts from.
+pub fn disk_state(free: u64, total: u64) -> PartState {
+    disk_state_with_previous(free, total, PartState::Ok)
 }
 
 fn human_bytes(value: u64) -> String {
@@ -348,9 +384,12 @@ async fn disk_part(state: &AppState) -> HealthPart {
         );
     }
 
+    // Hysteresis needs the state last reported, not a fresh look at the
+    // thresholds, so a disk near the line does not flap.
+    let previous = previous_disk_state(&state.pool).await;
     let worst = checked
         .iter()
-        .map(|(_, free, total)| disk_state(*free, *total))
+        .map(|(_, free, total)| disk_state_with_previous(*free, *total, previous))
         .fold(PartState::Ok, |acc, state| match (acc, state) {
             (PartState::Problem, _) | (_, PartState::Problem) => PartState::Problem,
             (PartState::Warning, _) | (_, PartState::Warning) => PartState::Warning,
@@ -375,6 +414,22 @@ async fn disk_part(state: &AppState) -> HealthPart {
         .collect::<Vec<_>>()
         .join("\n");
     HealthPart::new("disk", "Disk space", worst, message, Some(detail))
+}
+
+/// The state the disk part last recorded, or ok when it has no history.
+async fn previous_disk_state(pool: &PgPool) -> PartState {
+    let previous: Option<String> = sqlx::query_scalar(
+        "SELECT state FROM alert_events WHERE part = 'disk' ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    match previous.as_deref() {
+        Some("problem") => PartState::Problem,
+        Some("warning") => PartState::Warning,
+        _ => PartState::Ok,
+    }
 }
 
 async fn backups_part(state: &AppState) -> HealthPart {
@@ -809,6 +864,80 @@ fn was_bad(key: &str, state: &str) -> bool {
     }
 }
 
+/// The last recorded event for a part, as the alert decision needs it.
+#[derive(Debug, Clone, Copy)]
+struct PreviousAlert<'a> {
+    state: &'a str,
+    created_at: DateTime<Utc>,
+    emailed: bool,
+}
+
+/// What to do with one part's current state.
+#[derive(Debug, PartialEq, Eq)]
+struct AlertDecision {
+    /// Record an `alert_events` row.
+    record: bool,
+    /// Email staff admins.
+    notify: bool,
+    /// The mail is a "working again" one.
+    fixed: bool,
+}
+
+/// Decide whether a part's state is worth recording and emailing, without a
+/// database, so the rules can be unit tested.
+///
+/// `last_fixed_at` is when the most recent "working again" email for this part
+/// went out. A new warning for the same part within `REPEAT_EMAIL_HOURS` of it
+/// is recorded but not mailed, so a disk that flips back and forth does not
+/// mail staff on every flip. A new problem always mails at once.
+fn decide_alert(
+    key: &str,
+    state: PartState,
+    previous: Option<PreviousAlert<'_>>,
+    last_fixed_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> AlertDecision {
+    let Some(previous) = previous else {
+        return AlertDecision {
+            record: true,
+            notify: notifies(key, state),
+            fixed: false,
+        };
+    };
+    if previous.state != state.as_str() {
+        if state == PartState::Ok {
+            // Only say "fixed" when staff were told it broke.
+            let fixed = was_bad(key, previous.state) && previous.emailed;
+            return AlertDecision {
+                record: true,
+                notify: fixed,
+                fixed,
+            };
+        }
+        let mut notify = notifies(key, state);
+        if notify && state == PartState::Warning {
+            if let Some(at) = last_fixed_at {
+                if now - at < Duration::hours(REPEAT_EMAIL_HOURS) {
+                    notify = false;
+                }
+            }
+        }
+        return AlertDecision {
+            record: true,
+            notify,
+            fixed: false,
+        };
+    }
+    // Same state, still bad: remind at most every six hours.
+    let due =
+        notifies(key, state) && now - previous.created_at >= Duration::hours(REPEAT_EMAIL_HOURS);
+    AlertDecision {
+        record: due,
+        notify: due,
+        fixed: false,
+    }
+}
+
 /// Compare this report with the last recorded state of every part and email
 /// staff admins when something breaks or is fixed. Returns the rows recorded.
 pub async fn process_alerts(state: &AppState, report: &HealthReport) -> Vec<AlertEventRow> {
@@ -823,28 +952,33 @@ pub async fn process_alerts(state: &AppState, report: &HealthReport) -> Vec<Aler
         .await
         .ok()
         .flatten();
+        let last_fixed_at: Option<DateTime<Utc>> = sqlx::query_scalar(
+            "SELECT created_at FROM alert_events \
+             WHERE part = $1 AND state = 'ok' AND emailed \
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(&part.key)
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten();
 
         let now = Utc::now();
         let current = part.state.as_str();
-        let (record, notify, fixed) = match &previous {
-            None => (true, notifies(&part.key, part.state), false),
-            Some((last, _, was_emailed)) if last != current => (
-                true,
-                if part.state == PartState::Ok {
-                    // Only say "fixed" when staff were told it broke.
-                    was_bad(&part.key, last) && *was_emailed
-                } else {
-                    notifies(&part.key, part.state)
-                },
-                part.state == PartState::Ok,
-            ),
-            Some((_, created_at, _)) => {
-                // Same state, still bad: remind at most every six hours.
-                let due = notifies(&part.key, part.state)
-                    && now - *created_at >= Duration::hours(REPEAT_EMAIL_HOURS);
-                (due, due, false)
-            }
-        };
+        let decision = decide_alert(
+            &part.key,
+            part.state,
+            previous
+                .as_ref()
+                .map(|(last, created_at, emailed)| PreviousAlert {
+                    state: last,
+                    created_at: *created_at,
+                    emailed: *emailed,
+                }),
+            last_fixed_at,
+            now,
+        );
+        let (record, notify, fixed) = (decision.record, decision.notify, decision.fixed);
         if !record {
             continue;
         }
@@ -888,6 +1022,21 @@ pub async fn process_alerts(state: &AppState, report: &HealthReport) -> Vec<Aler
     recorded
 }
 
+/// True for an address on a domain reserved for testing (RFC 2606 / 6761).
+/// These can never receive mail, so alert mail to them only bounces back.
+pub fn is_reserved_test_address(address: &str) -> bool {
+    let Some((_, domain)) = address.trim().rsplit_once('@') else {
+        return false;
+    };
+    let domain = domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    matches!(
+        domain.as_str(),
+        "localhost" | "example.com" | "example.org" | "example.net"
+    ) || [".test", ".local", ".localhost", ".invalid", ".example"]
+        .iter()
+        .any(|suffix| domain.ends_with(suffix))
+}
+
 async fn email_staff_admins(state: &AppState, part: &HealthPart, fixed: bool) -> bool {
     let admins: Vec<String> = sqlx::query_scalar(
         "SELECT email FROM people \
@@ -898,6 +1047,17 @@ async fn email_staff_admins(state: &AppState, part: &HealthPart, fixed: bool) ->
     .fetch_all(&state.pool)
     .await
     .unwrap_or_default();
+    let admins: Vec<String> = admins
+        .into_iter()
+        .filter(|address| {
+            if is_reserved_test_address(address) {
+                tracing::info!(%address, "skipping alert email to a reserved test address");
+                false
+            } else {
+                true
+            }
+        })
+        .collect();
     if admins.is_empty() {
         return false;
     }
@@ -999,6 +1159,149 @@ mod tests {
         // A tiny disk with 20% free is still a warning: under the 10 GB floor.
         assert_eq!(disk_state(8 * gb, 40 * gb), PartState::Warning);
         assert_eq!(disk_state(0, 0), PartState::Ok);
+    }
+
+    #[test]
+    fn disk_stays_warning_until_clearly_above_the_line() {
+        let gb = 1024u64 * 1024 * 1024;
+        // 11% free is above the warning line but not the extra margin, so a
+        // disk that was warning stays warning while one that was ok is ok.
+        assert_eq!(
+            disk_state_with_previous(110 * gb, 1000 * gb, PartState::Warning),
+            PartState::Warning
+        );
+        assert_eq!(
+            disk_state_with_previous(110 * gb, 1000 * gb, PartState::Ok),
+            PartState::Ok
+        );
+        // 12.5% free is clearly above the line: it goes back to ok.
+        assert_eq!(
+            disk_state_with_previous(125 * gb, 1000 * gb, PartState::Warning),
+            PartState::Ok
+        );
+        // The floor gets its own margin: 12 GB free on a 100 GB disk is above
+        // the 10 GB floor but not the extra 5 GB.
+        assert_eq!(
+            disk_state_with_previous(12 * gb, 100 * gb, PartState::Warning),
+            PartState::Warning
+        );
+        assert_eq!(
+            disk_state_with_previous(12 * gb, 100 * gb, PartState::Ok),
+            PartState::Ok
+        );
+        assert_eq!(
+            disk_state_with_previous(16 * gb, 100 * gb, PartState::Warning),
+            PartState::Ok
+        );
+    }
+
+    #[test]
+    fn disk_leaves_problem_the_same_way() {
+        let gb = 1024u64 * 1024 * 1024;
+        // Under the problem line stays problem even at 4.5%, above it at 5.5%
+        // the disk is a warning, not ok.
+        assert_eq!(
+            disk_state_with_previous(45 * gb, 1000 * gb, PartState::Problem),
+            PartState::Problem
+        );
+        assert_eq!(
+            disk_state_with_previous(55 * gb, 1000 * gb, PartState::Problem),
+            PartState::Warning
+        );
+        assert_eq!(
+            disk_state_with_previous(130 * gb, 1000 * gb, PartState::Problem),
+            PartState::Ok
+        );
+    }
+
+    #[test]
+    fn a_warning_right_after_a_fix_is_recorded_but_not_mailed() {
+        let now = Utc::now();
+        let fixed_at = now - Duration::minutes(10);
+        let previous = PreviousAlert {
+            state: "ok",
+            created_at: fixed_at,
+            emailed: true,
+        };
+        let decision = decide_alert(
+            "disk",
+            PartState::Warning,
+            Some(previous),
+            Some(fixed_at),
+            now,
+        );
+        assert!(decision.record, "the flip is still recorded");
+        assert!(!decision.notify, "but it is not mailed again");
+        assert!(!decision.fixed);
+
+        // The same warning after the window is mailed.
+        let later = now + Duration::hours(REPEAT_EMAIL_HOURS + 1);
+        let decision = decide_alert(
+            "disk",
+            PartState::Warning,
+            Some(previous),
+            Some(fixed_at),
+            later,
+        );
+        assert!(decision.notify, "outside the window it mails");
+
+        // A problem always mails at once, even inside the window.
+        let decision = decide_alert(
+            "disk",
+            PartState::Problem,
+            Some(previous),
+            Some(fixed_at),
+            now,
+        );
+        assert!(decision.notify, "a problem is not held back");
+        assert!(!decision.fixed);
+    }
+
+    #[test]
+    fn a_fix_is_mailed_only_when_the_break_was_mailed() {
+        let now = Utc::now();
+        let mailed_break = PreviousAlert {
+            state: "problem",
+            created_at: now - Duration::minutes(5),
+            emailed: true,
+        };
+        let quiet_break = PreviousAlert {
+            emailed: false,
+            ..mailed_break
+        };
+        let decision = decide_alert("database", PartState::Ok, Some(mailed_break), None, now);
+        assert!(decision.record && decision.notify && decision.fixed);
+
+        let decision = decide_alert("database", PartState::Ok, Some(quiet_break), None, now);
+        assert!(decision.record);
+        assert!(!decision.notify, "no fix mail for a break nobody heard");
+    }
+
+    #[test]
+    fn test_domains_are_never_emailed() {
+        for address in [
+            "admin@towncompute.test",
+            "walk-admin@towncompute.local",
+            "s7-staff@example.test",
+            "someone@example.com",
+            "someone@example.org",
+            "someone@example.net",
+            "someone@localhost",
+            "someone@host.localhost",
+            "someone@host.invalid",
+            "someone@host.example",
+            "someone@EXAMPLE.TEST",
+        ] {
+            assert!(is_reserved_test_address(address), "{address}");
+        }
+        for address in [
+            "admin@towncompute.org",
+            "staff@towncomputer.com",
+            "someone@example.community",
+            "not-an-address",
+        ] {
+            assert!(!is_reserved_test_address(address), "{address}");
+        }
     }
 
     #[test]

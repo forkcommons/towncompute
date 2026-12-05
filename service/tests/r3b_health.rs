@@ -335,8 +335,12 @@ async fn reset(env: &TestEnv, pool: &PgPool) {
     .expect("reset settings");
 }
 
+/// A domain no rule treats as a test domain, so alert mail is not skipped.
+/// Nothing leaves the machine: every mail goes to the in-process fake SMTP.
+const ALERT_TEST_DOMAIN: &str = "alerttest.towncompute.dev";
+
 async fn seed_admin(env: &TestEnv, pool: &PgPool) -> String {
-    let email = format!("admin-{}@example.test", Uuid::new_v4());
+    let email = format!("admin-{}@{ALERT_TEST_DOMAIN}", Uuid::new_v4());
     let password = "correct horse battery staple";
     create_staff(pool, &email, "Test Admin", password)
         .await
@@ -648,6 +652,83 @@ async fn an_alert_is_emailed_once_when_it_breaks_and_once_when_it_is_fixed() {
     let messages = smtp.messages();
     assert_eq!(messages.len(), 2, "one fixed email");
     assert!(messages[1].contains("working again"), "got {}", messages[1]);
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn a_warning_after_a_fix_is_recorded_but_not_emailed() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset(env, &pool).await;
+    let smtp = fake_smtp().await;
+    let admin = seed_admin(env, &pool).await;
+    configure_email(env, &admin, &smtp).await;
+
+    let warning = report_with(
+        "disk",
+        "Disk space",
+        PartState::Warning,
+        "Free space is getting low.",
+    );
+    let fixed = report_with("disk", "Disk space", PartState::Ok, "Plenty of free space.");
+    health::process_alerts(&env.app_state, &warning).await;
+    health::process_alerts(&env.app_state, &fixed).await;
+    assert_eq!(smtp.messages().len(), 2, "one warning and one fixed mail");
+
+    // It flips back to warning soon after: recorded, not mailed.
+    let events = health::process_alerts(&env.app_state, &warning).await;
+    assert_eq!(events.len(), 1, "the flip is recorded");
+    assert_eq!(events[0].state, "warning");
+    assert!(!events[0].emailed, "but no second warning mail");
+    assert_eq!(smtp.messages().len(), 2, "still two mails");
+
+    // A problem still mails at once.
+    let problem = report_with(
+        "disk",
+        "Disk space",
+        PartState::Problem,
+        "There is very little free space left.",
+    );
+    let events = health::process_alerts(&env.app_state, &problem).await;
+    assert!(events[0].emailed, "a problem is never held back");
+    assert_eq!(smtp.messages().len(), 3);
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn alert_mail_skips_reserved_test_addresses() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset(env, &pool).await;
+    let smtp = fake_smtp().await;
+    let admin = seed_admin(env, &pool).await;
+    configure_email(env, &admin, &smtp).await;
+
+    // A second admin whose address can never receive mail.
+    let reserved = format!("reserved-{}@example.test", Uuid::new_v4());
+    create_staff(&pool, &reserved, "Reserved", "correct horse battery staple")
+        .await
+        .expect("create reserved admin");
+
+    let broken = report_with(
+        "database",
+        "Database",
+        PartState::Problem,
+        "The database is not answering.",
+    );
+    let events = health::process_alerts(&env.app_state, &broken).await;
+    assert_eq!(events.len(), 1);
+    assert!(events[0].emailed, "the real admin is still mailed");
+
+    let messages = smtp.messages();
+    assert_eq!(messages.len(), 1, "exactly one mail, not one per admin");
+    assert!(
+        !messages[0].contains(&reserved),
+        "the reserved test address is skipped: {}",
+        messages[0]
+    );
 }
 
 #[tokio::test]
