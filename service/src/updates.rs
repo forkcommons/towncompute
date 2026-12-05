@@ -602,6 +602,12 @@ pub fn install_task_args(path: &Path, time: &str) -> (Vec<String>, Vec<String>) 
         time.to_string(),
         "/RL".to_string(),
         "HIGHEST".to_string(),
+        // Without `/RU`, schtasks resolves the account itself; run as SYSTEM
+        // it fails with "No mapping between account names and security IDs".
+        // Naming SYSTEM also gives the silent installer the same account as
+        // the service.
+        "/RU".to_string(),
+        "SYSTEM".to_string(),
         "/F".to_string(),
     ];
     let run = vec![
@@ -610,6 +616,38 @@ pub fn install_task_args(path: &Path, time: &str) -> (Vec<String>, Vec<String>) 
         "TownComputeUpdate".to_string(),
     ];
     (create, run)
+}
+
+/// The first non-empty line of schtasks' own message, for the staff error.
+/// stderr first because that is where schtasks puts its errors.
+fn first_error_line<'a>(stdout: &'a str, stderr: &'a str) -> Option<&'a str> {
+    stderr
+        .lines()
+        .chain(stdout.lines())
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+}
+
+/// One short phrase for the staff-facing error, or nothing if Windows gave
+/// no message. Long raw output stays in the log, not on screen.
+fn windows_said(out: &std::process::Output) -> String {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    match first_error_line(&stdout, &stderr) {
+        Some(line) => format!(" Windows said: {line}"),
+        None => String::new(),
+    }
+}
+
+/// Log a failed schtasks call with everything needed to diagnose it.
+fn log_schtasks_failure(action: &str, out: &std::process::Output) {
+    tracing::warn!(
+        action,
+        code = out.status.code(),
+        stdout = %String::from_utf8_lossy(&out.stdout).trim(),
+        stderr = %String::from_utf8_lossy(&out.stderr).trim(),
+        "schtasks failed"
+    );
 }
 
 /// How long to wait for Task Scheduler to show the task running.
@@ -649,15 +687,30 @@ pub fn task_started(status: Option<&str>) -> bool {
 /// for the task to start, so poll until it shows a running status.
 fn wait_for_task_start() -> bool {
     let deadline = std::time::Instant::now() + START_WAIT;
+    // The loop asks again every half second; log the first failure only so a
+    // persistent error does not flood the log.
+    let mut logged_failure = false;
     loop {
         let query = std::process::Command::new("schtasks")
             .args(["/Query", "/TN", "TownComputeUpdate", "/FO", "CSV", "/NH"])
             .output();
-        if let Ok(out) = query {
-            if out.status.success() {
+        match query {
+            Ok(out) if out.status.success() => {
                 let text = String::from_utf8_lossy(&out.stdout);
                 if task_started(task_status(&text)) {
                     return true;
+                }
+            }
+            Ok(out) => {
+                if !logged_failure {
+                    log_schtasks_failure("query", &out);
+                    logged_failure = true;
+                }
+            }
+            Err(err) => {
+                if !logged_failure {
+                    tracing::warn!(action = "query", error = %err, "schtasks could not run");
+                    logged_failure = true;
                 }
             }
         }
@@ -689,13 +742,37 @@ pub async fn install(
         let created = std::process::Command::new("schtasks")
             .args(&create)
             .output();
-        if !created.map(|out| out.status.success()).unwrap_or(false) {
-            return Err(AppError::PlainBadRequest(
-                "Windows could not schedule the update. Open the downloaded file by hand.".into(),
-            ));
+        match created {
+            Ok(out) if out.status.success() => {}
+            Ok(out) => {
+                log_schtasks_failure("create", &out);
+                return Err(AppError::PlainBadRequest(format!(
+                    "Windows could not schedule the update. Open the downloaded file by hand.{}",
+                    windows_said(&out)
+                )));
+            }
+            Err(err) => {
+                tracing::warn!(action = "create", error = %err, "schtasks could not run");
+                return Err(AppError::PlainBadRequest(
+                    "Windows could not schedule the update. Open the downloaded file by hand."
+                        .into(),
+                ));
+            }
         }
         let started = std::process::Command::new("schtasks").args(&run).output();
-        let start_ok = started.map(|out| out.status.success()).unwrap_or(false);
+        let mut said = String::new();
+        let start_ok = match started {
+            Ok(out) if out.status.success() => true,
+            Ok(out) => {
+                log_schtasks_failure("run", &out);
+                said = windows_said(&out);
+                false
+            }
+            Err(err) => {
+                tracing::warn!(action = "run", error = %err, "schtasks could not run");
+                false
+            }
+        };
         // `/Run` only asks Task Scheduler to start the task. Wait until it
         // reports the task running; deleting it too soon stops the installer
         // before it ever starts.
@@ -705,9 +782,9 @@ pub async fn install(
             .args(["/Delete", "/TN", "TownComputeUpdate", "/F"])
             .output();
         if !running {
-            return Err(AppError::PlainBadRequest(
-                "Windows could not start the update. Open the downloaded file by hand.".into(),
-            ));
+            return Err(AppError::PlainBadRequest(format!(
+                "Windows could not start the update. Open the downloaded file by hand.{said}"
+            )));
         }
         return Ok(Json(InstallResult {
             state: "starting".into(),
@@ -766,7 +843,37 @@ pub fn outcome_json(outcome: &CheckOutcome) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{task_started, task_status};
+    use super::{first_error_line, install_task_args, task_started, task_status};
+    use std::path::Path;
+
+    #[test]
+    fn create_task_names_system_as_the_account() {
+        let (create, run) = install_task_args(Path::new(r"C:\Updates\TownCompute.exe"), "14:05");
+        let ru = create
+            .iter()
+            .position(|arg| arg == "/RU")
+            .expect("/RU in the create arguments");
+        assert_eq!(create[ru + 1], "SYSTEM", "the task must run as SYSTEM");
+        assert!(create.iter().any(|arg| arg == "/RL"));
+        assert!(
+            create.windows(2).any(|pair| pair == ["/RL", "HIGHEST"]),
+            "/RL HIGHEST must stay"
+        );
+        assert_eq!(run, vec!["/Run", "/TN", "TownComputeUpdate"]);
+    }
+
+    #[test]
+    fn error_line_prefers_stderr_and_skips_blank_lines() {
+        assert_eq!(
+            first_error_line("on stdout", "\r\nERROR: No mapping\r\n(16,8):UserId:\r\n"),
+            Some("ERROR: No mapping")
+        );
+        assert_eq!(
+            first_error_line("\r\nERROR: on stdout\r\n", ""),
+            Some("ERROR: on stdout")
+        );
+        assert_eq!(first_error_line("", ""), None);
+    }
 
     const RUNNING: &str = "\"TownComputeUpdate\",\"N/A\",\"Running\"\r\n";
     const READY: &str = "\"TownComputeUpdate\",\"21/12/2026 14:05:00\",\"Ready\"\r\n";
