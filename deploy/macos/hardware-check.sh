@@ -80,16 +80,24 @@ if [ -n "$LLAMA_SERVER" ] && [ -x "$LLAMA_SERVER" ]; then
     fi
     # llama.cpp b12651 and later list one line per device, for every backend:
     # "  Vulkan0: NVIDIA GeForce RTX 5070 Ti (15995 MiB, 15227 MiB free)".
+    # A CPU math library is not a graphics card: skip BLAS/CPU backends and
+    # devices that report 0 MiB (e.g. "  BLAS: Accelerate (0 MiB, 0 MiB free)").
     # Output: kind <TAB> total MiB <TAB> description (N = the new form, O = old).
     DEVICE_LINES=$(printf '%s\n' "$GRAPHICS_TEXT" | tr -d '\r' | awk '
         {
             line = $0
             if (line ~ /^[ \t]*[A-Za-z][A-Za-z0-9]*:[ \t]*.+\([0-9]+ MiB, [0-9]+ MiB free\)[ \t]*$/) {
-                desc = line
-                sub(/^[ \t]*[A-Za-z][A-Za-z0-9]*:[ \t]*/, "", desc)
-                mem = desc
+                backend = line
+                sub(/^[ \t]*/, "", backend)
+                sub(/:.*$/, "", backend)
+                sub(/[0-9]+$/, "", backend)
+                backend = toupper(backend)
+                mem = line
                 sub(/.*\(/, "", mem)
                 sub(/ MiB,.*/, "", mem)
+                if (backend == "BLAS" || backend == "CPU" || mem + 0 == 0) next
+                desc = line
+                sub(/^[ \t]*[A-Za-z][A-Za-z0-9]*:[ \t]*/, "", desc)
                 sub(/[ \t]*\([0-9]+ MiB, [0-9]+ MiB free\)[ \t]*$/, "", desc)
                 print "N\t" mem "\t" desc
                 next

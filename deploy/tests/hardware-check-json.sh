@@ -190,11 +190,33 @@ cat >"$tmp/no-device" <<'EOF'
 #!/bin/sh
 printf 'Available devices:\r\n'
 EOF
-chmod +x "$tmp/rtx5070ti" "$tmp/two-devices" "$tmp/mtl0" "$tmp/no-device"
+# The real Mac mini M4 output: a Metal GPU and the Accelerate CPU math library.
+cat >"$tmp/m4-blas" <<'EOF'
+#!/bin/sh
+printf '%s\n' 'Available devices:'
+printf '  MTL0: Apple M4 (12124 MiB, 12123 MiB free)\n'
+printf '  BLAS: Accelerate (0 MiB, 0 MiB free)\n'
+EOF
+# A computer with no graphics card at all: only the CPU math library.
+cat >"$tmp/blas-only" <<'EOF'
+#!/bin/sh
+printf '%s\n' 'Available devices:'
+printf '  BLAS: Accelerate (0 MiB, 0 MiB free)\n'
+EOF
+# The device name itself has parentheses (AMD RADV).
+cat >"$tmp/radeon780m" <<'EOF'
+#!/bin/sh
+printf '%s\n' 'Available devices:'
+printf '  Vulkan0: AMD Radeon 780M Graphics (RADV PHOENIX) (17999 MiB, 17662 MiB free)\n'
+EOF
+chmod +x "$tmp/rtx5070ti" "$tmp/two-devices" "$tmp/mtl0" "$tmp/no-device" \
+    "$tmp/m4-blas" "$tmp/blas-only" "$tmp/radeon780m"
 
 rtx_memory=$((15995 * 1048576))
 two_memory=$((24576 * 1048576))
 mtl_memory=$((10922 * 1048576))
+m4_memory=$((12124 * 1048576))
+radeon780m_memory=$((17999 * 1048576))
 
 check_script linux "$root/deploy/linux/hardware-check.sh"
 check_script macos "$root/deploy/macos/hardware-check.sh"
@@ -212,6 +234,15 @@ for script_name in linux macos; do
         'Graphics card found: Apple M4 (10.7 GB).'
     check_case "$script_name-no-device" "$script" "$tmp/no-device" \
         '' 0 'No graphics card found: answers will be slow.'
+    # BLAS is a CPU math library, not a graphics card.
+    check_case "$script_name-m4-blas" "$script" "$tmp/m4-blas" \
+        'Apple M4' "$m4_memory" \
+        'Graphics card found: Apple M4 (11.8 GB).'
+    check_case "$script_name-blas-only" "$script" "$tmp/blas-only" \
+        '' 0 'No graphics card found: answers will be slow.'
+    check_case "$script_name-radeon780m" "$script" "$tmp/radeon780m" \
+        'AMD Radeon 780M Graphics (RADV PHOENIX)' "$radeon780m_memory" \
+        'Graphics card found: AMD Radeon 780M Graphics (RADV PHOENIX) (17.6 GB).'
 done
 
 exit "$failures"

@@ -126,7 +126,9 @@ The check reads:
 - free disk space on the drive that holds the data folder,
 - the operating system version, and
 - the graphics devices the bundled `llama-server --list-devices` reports
-  (Vulkan on Windows and Linux, Metal on macOS).
+  (Vulkan on Windows and Linux, Metal on macOS). CPU math-library backends
+  (`BLAS`, `CPU`) and devices that report 0 MiB are not counted as graphics
+  cards.
 
 It prints plain advice, for example:
 

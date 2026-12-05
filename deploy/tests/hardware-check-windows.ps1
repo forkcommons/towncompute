@@ -91,6 +91,22 @@ try {
         '  MTL0: Apple M4 (10922 MiB, 10922 MiB free)'
     )
     $none = New-FakeServer 'no-device' @('Available devices:')
+    # The real Mac mini M4 output: a Metal GPU and the Accelerate CPU math library.
+    $m4blas = New-FakeServer 'm4-blas' @(
+        'Available devices:',
+        '  MTL0: Apple M4 (12124 MiB, 12123 MiB free)',
+        '  BLAS: Accelerate (0 MiB, 0 MiB free)'
+    )
+    # A computer with no graphics card at all: only the CPU math library.
+    $blasOnly = New-FakeServer 'blas-only' @(
+        'Available devices:',
+        '  BLAS: Accelerate (0 MiB, 0 MiB free)'
+    )
+    # The device name itself has parentheses (AMD RADV).
+    $radeon780m = New-FakeServer 'radeon780m' @(
+        'Available devices:',
+        '  Vulkan0: AMD Radeon 780M Graphics (RADV PHOENIX) (17999 MiB, 17662 MiB free)'
+    )
 
     Test-Case 'rtx5070ti' $rtx 'NVIDIA GeForce RTX 5070 Ti' (15995 * 1048576) `
         'Graphics card found: NVIDIA GeForce RTX 5070 Ti (15.6 GB).'
@@ -99,6 +115,12 @@ try {
     Test-Case 'mtl0' $mtl 'Apple M4' (10922 * 1048576) `
         'Graphics card found: Apple M4 (10.7 GB).'
     Test-Case 'no-device' $none '' 0 'No graphics card found: answers will be slow.'
+    # BLAS is a CPU math library, not a graphics card.
+    Test-Case 'm4-blas' $m4blas 'Apple M4' (12124 * 1048576) `
+        'Graphics card found: Apple M4 (11.8 GB).'
+    Test-Case 'blas-only' $blasOnly '' 0 'No graphics card found: answers will be slow.'
+    Test-Case 'radeon780m' $radeon780m 'AMD Radeon 780M Graphics (RADV PHOENIX)' `
+        (17999 * 1048576) 'Graphics card found: AMD Radeon 780M Graphics (RADV PHOENIX) (17.6 GB).'
 }
 finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

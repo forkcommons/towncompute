@@ -79,9 +79,14 @@ function Get-Graphics([string]$Exe) {
         $line = $line.Trim()
         # llama.cpp b12651 and later list one line per device, for every
         # backend: "  Vulkan0: NVIDIA GeForce RTX 5070 Ti (15995 MiB, 15227 MiB free)".
-        if ($line -match '^[A-Za-z][A-Za-z0-9]*:\s*(.+?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)$') {
-            $description = $Matches[1].Trim()
-            $bytes = [int64]$Matches[2] * 1MB
+        # A CPU math library is not a graphics card: skip BLAS/CPU backends and
+        # devices that report 0 MiB (e.g. "  BLAS: Accelerate (0 MiB, 0 MiB free)").
+        if ($line -match '^([A-Za-z][A-Za-z0-9]*):\s*(.+?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)$') {
+            $backend = ($Matches[1] -replace '\d+$', '').ToUpperInvariant()
+            $description = $Matches[2].Trim()
+            $mib = [int64]$Matches[3]
+            if ($backend -eq 'BLAS' -or $backend -eq 'CPU' -or $mib -eq 0) { continue }
+            $bytes = $mib * 1MB
             $devices += $description
             if ($bytes -gt $memory) {
                 $memory = $bytes
