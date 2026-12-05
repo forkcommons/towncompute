@@ -612,6 +612,62 @@ pub fn install_task_args(path: &Path, time: &str) -> (Vec<String>, Vec<String>) 
     (create, run)
 }
 
+/// How long to wait for Task Scheduler to show the task running.
+const START_WAIT: Duration = Duration::from_secs(15);
+/// How often to ask while waiting.
+const START_POLL: Duration = Duration::from_millis(500);
+
+/// The task state in one `schtasks /Query /FO CSV /NH` row: the last field,
+/// which is the Status column on Windows. `None` for empty, header, or
+/// garbled output that does not look like a task row.
+pub fn task_status(output: &str) -> Option<&str> {
+    let line = output.lines().find(|line| !line.trim().is_empty())?;
+    let fields: Vec<&str> = line
+        .split(',')
+        .map(|field| field.trim().trim_matches('"'))
+        .collect();
+    if fields.len() < 3 {
+        return None;
+    }
+    let status = fields.last()?.trim();
+    if status.is_empty() {
+        return None;
+    }
+    Some(status)
+}
+
+/// True once Task Scheduler reports the task doing something: "Running", or
+/// any status other than the idle "Ready" it shows before `/Run`.
+pub fn task_started(status: Option<&str>) -> bool {
+    match status {
+        Some(status) => !status.is_empty() && !status.eq_ignore_ascii_case("Ready"),
+        None => false,
+    }
+}
+
+/// Ask Task Scheduler whether the update task has started. `/Run` only asks
+/// for the task to start, so poll until it shows a running status.
+fn wait_for_task_start() -> bool {
+    let deadline = std::time::Instant::now() + START_WAIT;
+    loop {
+        let query = std::process::Command::new("schtasks")
+            .args(["/Query", "/TN", "TownComputeUpdate", "/FO", "CSV", "/NH"])
+            .output();
+        if let Ok(out) = query {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                if task_started(task_status(&text)) {
+                    return true;
+                }
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(START_POLL);
+    }
+}
+
 /// `POST /admin/updates/install` (admin session): start the downloaded
 /// installer. Windows only; Linux and macOS get the one command to run.
 pub async fn install(
@@ -639,11 +695,16 @@ pub async fn install(
             ));
         }
         let started = std::process::Command::new("schtasks").args(&run).output();
+        let start_ok = started.map(|out| out.status.success()).unwrap_or(false);
+        // `/Run` only asks Task Scheduler to start the task. Wait until it
+        // reports the task running; deleting it too soon stops the installer
+        // before it ever starts.
+        let running = start_ok && wait_for_task_start();
         // The task is one-time; remove it so it cannot run again later.
         let _ = std::process::Command::new("schtasks")
             .args(["/Delete", "/TN", "TownComputeUpdate", "/F"])
             .output();
-        if !started.map(|out| out.status.success()).unwrap_or(false) {
+        if !running {
             return Err(AppError::PlainBadRequest(
                 "Windows could not start the update. Open the downloaded file by hand.".into(),
             ));
@@ -701,4 +762,45 @@ pub fn outcome_json(outcome: &CheckOutcome) -> Value {
         "notes_url": outcome.notes_url,
         "message": outcome.message,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{task_started, task_status};
+
+    const RUNNING: &str = "\"TownComputeUpdate\",\"N/A\",\"Running\"\r\n";
+    const READY: &str = "\"TownComputeUpdate\",\"21/12/2026 14:05:00\",\"Ready\"\r\n";
+
+    #[test]
+    fn running_output_means_started() {
+        assert_eq!(task_status(RUNNING), Some("Running"));
+        assert!(task_started(task_status(RUNNING)));
+    }
+
+    #[test]
+    fn ready_output_has_not_started() {
+        assert_eq!(task_status(READY), Some("Ready"));
+        assert!(!task_started(task_status(READY)));
+    }
+
+    #[test]
+    fn garbage_output_is_not_started() {
+        for output in [
+            "",
+            "\r\n",
+            "ERROR: The system cannot find the file specified.\r\n",
+            "\"TownComputeUpdate\"\r\n",
+            "\"TownComputeUpdate\",\"N/A\",\r\n",
+        ] {
+            assert!(
+                !task_started(task_status(output)),
+                "expected not started for {output:?}"
+            );
+        }
+        assert_eq!(
+            task_status("ERROR: The system cannot find the file specified."),
+            None
+        );
+        assert_eq!(task_status(""), None);
+    }
 }
