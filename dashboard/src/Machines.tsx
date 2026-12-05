@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
 import { useAuth } from './auth'
-import { bytes } from './format'
+import { bytes, when } from './format'
 import {
   bytesToGb,
   expiryText,
@@ -20,6 +20,7 @@ import { downloadPercent, starterModels } from './models'
 import { bigModels as bigModelRows, engineHelp, engineLine } from './strata'
 import type {
   DownloadProgress,
+  HardwareCheck,
   LucidCluster,
   LucidInvitation,
   LucidModel,
@@ -135,6 +136,23 @@ export function Machines() {
   const cluster: LucidCluster | null = ok?.cluster ?? null
   const progress = data?.progress
   const strata = data?.strata ?? null
+  // The installer's hardware check is read once; it does not change while the
+  // page is open, so it stays out of the page's reload path.
+  const [hardware, setHardware] = useState<HardwareCheck | null>(null)
+  useEffect(() => {
+    let live = true
+    api
+      .hardwareCheck()
+      .then((value) => {
+        if (live) setHardware(value)
+      })
+      .catch(() => {
+        // An older service has no hardware-check route yet.
+      })
+    return () => {
+      live = false
+    }
+  }, [])
   // "Check again" replaces the status from the last page load.
   const [checkedStatus, setCheckedStatus] = useState<StrataStatus | null>(null)
   const strataStatus = checkedStatus ?? strata?.status ?? null
@@ -160,7 +178,8 @@ export function Machines() {
   const saveSettings = (input: Record<string, unknown>, label: string) =>
     act(label, async () => {
       const result = await api.saveLucidSettings(input)
-      setPauseDraft(null)
+      // Keep the switch where the person put it: the reload that follows can
+      // take a moment, and clearing this first would flip it back briefly.
       setThermalDraft(null)
       setAutoBattery(null)
       setServeContent(null)
@@ -429,6 +448,24 @@ export function Machines() {
             </dl>
             {ok.this_machine.paused_reason ? (
               <p className="small muted">Paused: {ok.this_machine.paused_reason}</p>
+            ) : null}
+            {hardware?.present && hardware.check ? (
+              <div className="hardware-check" data-testid="hardware-check">
+                <h3>Installer hardware check</h3>
+                <p className="small muted">
+                  {hardware.check.role ? `${hardware.check.role}. ` : ''}
+                  {hardware.check.generated_at
+                    ? `Checked ${when(hardware.check.generated_at)}.`
+                    : ''}
+                </p>
+                {hardware.check.advice && hardware.check.advice.length > 0 ? (
+                  <ul className="small">
+                    {hardware.check.advice.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
             ) : null}
           </div>
 

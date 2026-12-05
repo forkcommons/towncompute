@@ -54,8 +54,14 @@ import type {
   ToolKey,
   UsageRow,
   CertificateInfo,
+  HardwareCheck,
+  UpdateCheck,
+  UpdateDownload,
+  UpdateInstall,
+  UpdateStatus,
 } from './types'
 import { auditFilters } from './securityHelpers'
+import { bundleFileName } from './supportHelpers'
 
 /** The service answered 401: the session is gone. */
 export class UnauthorizedError extends Error {
@@ -712,6 +718,48 @@ export const api = {
     }),
   checkStrata: () =>
     request<StrataStatus>('/admin/settings/strata/check', { method: 'POST' }),
+
+  updateStatus: () => request<UpdateStatus>('/admin/updates'),
+  saveUpdateSettings: (check_enabled: boolean) =>
+    request<UpdateStatus>('/admin/updates', {
+      method: 'PUT',
+      body: JSON.stringify({ check_enabled }),
+    }),
+  checkUpdates: () =>
+    request<UpdateCheck>('/admin/updates/check', { method: 'POST', body: '{}' }),
+  downloadUpdate: () =>
+    request<UpdateDownload>('/admin/updates/download', {
+      method: 'POST',
+      body: '{}',
+    }),
+  installUpdate: () =>
+    request<UpdateInstall>('/admin/updates/install', {
+      method: 'POST',
+      body: '{}',
+    }),
+  hardwareCheck: () => request<HardwareCheck>('/admin/hardware-check'),
+
+  /** The support bundle is a file, not JSON. */
+  supportBundle: async (): Promise<{ blob: Blob; filename: string }> => {
+    const response = await fetch('/admin/support/bundle', {
+      credentials: 'same-origin',
+    })
+    if (response.status === 401) throw new UnauthorizedError()
+    if (!response.ok) {
+      let message = response.statusText
+      try {
+        const body = (await response.json()) as { error?: string }
+        if (body.error) message = body.error
+      } catch {
+        // keep the status text
+      }
+      throw new ApiError(message, response.status)
+    }
+    return {
+      blob: await response.blob(),
+      filename: bundleFileName(response.headers.get('Content-Disposition')),
+    }
+  },
 
   /** Streaming answers: the caller reads the SSE body itself. */
   sendMessage: (

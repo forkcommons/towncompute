@@ -42,6 +42,7 @@ pub const ACTIONS: &[&str] = &[
     "backup_provider_added",
     "backup_provider_edited",
     "backup_provider_removed",
+    "support_bundle",
 ];
 
 pub const SIGN_IN: &str = "sign_in";
@@ -63,6 +64,7 @@ pub const SETTINGS_CHANGED: &str = "settings_changed";
 pub const BACKUP_PROVIDER_ADDED: &str = "backup_provider_added";
 pub const BACKUP_PROVIDER_EDITED: &str = "backup_provider_edited";
 pub const BACKUP_PROVIDER_REMOVED: &str = "backup_provider_removed";
+pub const SUPPORT_BUNDLE: &str = "support_bundle";
 
 /// How long rows are kept.
 const KEEP_DAYS: i32 = 365;

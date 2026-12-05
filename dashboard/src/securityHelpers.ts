@@ -21,6 +21,7 @@ export const AUDIT_ACTIONS: { value: string; label: string }[] = [
   { value: 'backup_provider_added', label: 'Backup service added' },
   { value: 'backup_provider_edited', label: 'Backup service edited' },
   { value: 'backup_provider_removed', label: 'Backup service removed' },
+  { value: 'support_bundle', label: 'Support bundle downloaded' },
 ]
 
 export function auditActionLabel(action: string): string {

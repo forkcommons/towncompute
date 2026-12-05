@@ -11,6 +11,7 @@ pub mod crypto;
 pub mod email;
 pub mod feedback;
 pub mod guests;
+pub mod hardware;
 pub mod health;
 pub mod join_code;
 pub mod local_only;
@@ -25,8 +26,10 @@ pub mod records;
 pub mod router;
 pub mod settings;
 pub mod strata;
+pub mod support;
 pub mod totp;
 pub mod two_step;
+pub mod updates;
 pub mod wizard;
 
 use std::path::PathBuf;
@@ -312,6 +315,17 @@ pub fn build_app(state: AppState) -> Router {
             get(strata::get_settings).put(strata::put_settings),
         )
         .route("/admin/settings/strata/check", post(strata::check))
+        // Plan step 5: hardware check, updates from the dashboard, support
+        // bundle. Each handler checks that the caller is a staff admin.
+        .route(
+            "/admin/updates",
+            get(updates::status).put(updates::put_settings),
+        )
+        .route("/admin/updates/check", post(updates::check))
+        .route("/admin/updates/download", post(updates::download))
+        .route("/admin/updates/install", post(updates::install))
+        .route("/admin/support/bundle", get(support::bundle))
+        .route("/admin/hardware-check", get(hardware::get))
         .route("/v1/chat/completions", post(injector_chat))
         .route("/v1/models", get(injector_models));
 

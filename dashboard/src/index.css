@@ -2074,3 +2074,38 @@ td.actions .btn + .btn {
   text-align: left;
   font-size: var(--text-sm);
 }
+
+/* ---- Operator tools: updates and support (step 5) ---- */
+.update-notice {
+  display: block;
+  padding: 0.5rem 1rem;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--tone-warn-bg);
+  color: var(--tone-warn-text);
+}
+
+.hardware-check {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.hardware-check h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.support-lists {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-4);
+}
+
+@media (max-width: 700px) {
+  .support-lists {
+    grid-template-columns: 1fr;
+  }
+}

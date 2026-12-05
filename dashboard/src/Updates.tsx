@@ -1,0 +1,234 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { api } from './api'
+import { useAuth } from './auth'
+import { installWarning, lastCheckedText, updateNotice, updateStateText } from './updateHelpers'
+import { Modal } from './ui'
+import { useApiData } from './useApiData'
+import type { UpdateStatus } from './types'
+
+/** Settings > Updates. Admin-only screen (Settings is admin-only). */
+export function UpdatesSection() {
+  const load = useCallback(() => api.updateStatus(), [])
+  const { data, error, loading } = useApiData(load)
+  if (!data) {
+    return (
+      <section className="card stack" aria-labelledby="updates-heading">
+        <h2 id="updates-heading">Updates</h2>
+        {error ? <p className="error-text">{error}</p> : null}
+        {loading ? <p className="muted">Loading…</p> : null}
+      </section>
+    )
+  }
+  return <UpdatesBody initial={data} />
+}
+
+function UpdatesBody({ initial }: { initial: UpdateStatus }) {
+  const [status, setStatus] = useState(initial)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [downloaded, setDownloaded] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [command, setCommand] = useState<string | null>(null)
+
+  async function toggle(enabled: boolean) {
+    if (busy) return
+    setBusy('toggle')
+    setFormError(null)
+    try {
+      setStatus(await api.saveUpdateSettings(enabled))
+      setNote(enabled ? 'TownCompute will check for updates once a day.' : 'The daily update check is off.')
+    } catch (cause) {
+      setFormError(cause instanceof Error ? cause.message : 'The setting could not be saved')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function check() {
+    if (busy) return
+    setBusy('check')
+    setFormError(null)
+    setNote(null)
+    try {
+      const outcome = await api.checkUpdates()
+      const fresh = await api.updateStatus()
+      setStatus(fresh)
+      setNote(updateStateText({ ...fresh, state: outcome.state as UpdateStatus['state'] }))
+    } catch (cause) {
+      setFormError(cause instanceof Error ? cause.message : 'The update check did not finish')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function download() {
+    if (busy) return
+    setBusy('download')
+    setFormError(null)
+    setNote(null)
+    setCommand(null)
+    try {
+      const result = await api.downloadUpdate()
+      setDownloaded(true)
+      setNote(result.message)
+    } catch (cause) {
+      setFormError(cause instanceof Error ? cause.message : 'The download did not finish')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function install() {
+    if (busy) return
+    setBusy('install')
+    setFormError(null)
+    setConfirming(false)
+    try {
+      const result = await api.installUpdate()
+      setNote(result.message)
+      setCommand(result.command)
+    } catch (cause) {
+      setFormError(cause instanceof Error ? cause.message : 'The update could not be started')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <section className="card stack" aria-labelledby="updates-heading" data-testid="updates-settings">
+      <div>
+        <h2 id="updates-heading">Updates</h2>
+        <p className="muted small">
+          TownCompute checks the project&apos;s release page. It never downloads
+          or installs anything unless a staff admin presses the button.
+        </p>
+      </div>
+
+      <p className="small" data-testid="update-state">
+        <strong>{updateStateText(status)}</strong>
+        {status.state === 'available' && status.notes_url ? (
+          <>
+            {' '}
+            <a href={status.notes_url} target="_blank" rel="noreferrer">
+              Release notes
+            </a>
+          </>
+        ) : null}
+        <br />
+        <span className="muted">
+          TownCompute {status.current_version} · {lastCheckedText(status.last_checked_at)}
+        </span>
+      </p>
+      {status.message && status.state !== 'available' ? (
+        <p className="muted small">{status.message}</p>
+      ) : null}
+
+      <label className="check-row">
+        <input
+          type="checkbox"
+          checked={status.check_enabled}
+          disabled={busy !== null}
+          onChange={(event) => void toggle(event.target.checked)}
+          data-testid="update-toggle"
+        />
+        <span>Check for updates once a day</span>
+      </label>
+
+      {formError ? <p className="form-error">{formError}</p> : null}
+      {note ? (
+        <p className="small" role="status" data-testid="update-note">
+          {note}
+        </p>
+      ) : null}
+      {command ? (
+        <pre className="code-block" data-testid="update-command">{command}</pre>
+      ) : null}
+
+      <div className="btn-row">
+        <button
+          type="button"
+          className="btn btn-secondary"
+          disabled={busy !== null}
+          onClick={() => void check()}
+          data-testid="update-check"
+        >
+          {busy === 'check' ? 'Checking…' : 'Check for updates'}
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          disabled={busy !== null || status.state !== 'available'}
+          onClick={() => void download()}
+          data-testid="update-download"
+        >
+          {busy === 'download' ? 'Downloading…' : 'Download'}
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={busy !== null}
+          onClick={() => setConfirming(true)}
+          data-testid="update-install"
+        >
+          Install update
+        </button>
+      </div>
+      {!downloaded ? (
+        <p className="muted small">Press Download first. The installer is checked before it is kept.</p>
+      ) : null}
+
+      {confirming ? (
+        <Modal
+          title="Install the update?"
+          onClose={() => setConfirming(false)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setConfirming(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void install()}
+                data-testid="update-install-confirm"
+              >
+                Install now
+              </button>
+            </>
+          }
+        >
+          <p>{installWarning()}</p>
+        </Modal>
+      ) : null}
+    </section>
+  )
+}
+
+/** The small "Update available" line, shown to admins only. */
+export function UpdateNotice() {
+  const { me } = useAuth()
+  const admin = me?.staff_role === 'admin'
+  const load = useCallback(
+    () => (admin ? api.updateStatus() : Promise.resolve(null)),
+    [admin],
+  )
+  const { data, reload } = useApiData(load)
+  useEffect(() => {
+    if (!admin) return
+    const timer = setInterval(() => reload(), 60 * 60 * 1000)
+    return () => clearInterval(timer)
+  }, [admin, reload])
+  const notice = data ? updateNotice(data) : null
+  if (!notice) return null
+  return (
+    <Link className="update-notice" to="/settings" data-testid="update-notice">
+      {notice}
+    </Link>
+  )
+}

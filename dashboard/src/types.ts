@@ -720,3 +720,56 @@ export interface TestChatResult {
   phase_receipt: string | null
   receipt_line: string
 }
+
+export interface UpdateStatus {
+  check_enabled: boolean
+  current_version: string
+  source_url: string
+  last_checked_at: string | null
+  state: 'never' | 'up_to_date' | 'available' | 'no_releases' | 'error'
+  latest_version: string | null
+  notes_url: string | null
+  message: string | null
+}
+
+export interface UpdateCheck {
+  state: string
+  current: string
+  latest: string | null
+  notes_url: string | null
+  message: string | null
+}
+
+export interface UpdateDownload {
+  state: string
+  file: string
+  bytes: number
+  sha256: string
+  message: string
+}
+
+export interface UpdateInstall {
+  state: string
+  message: string
+  command: string | null
+}
+
+export interface HardwareCheckFacts {
+  generated_at?: string
+  os?: string
+  data_dir?: string
+  total_memory_bytes?: number
+  free_disk_bytes?: number
+  graphics_devices?: string[]
+  graphics_text?: string
+  advice?: string[]
+  role?: string
+  fits_models?: { name: string; label: string; size_bytes: number }[]
+  models?: { name: string; label: string; size_bytes: number }[]
+}
+
+export interface HardwareCheck {
+  present: boolean
+  message?: string
+  check?: HardwareCheckFacts
+}

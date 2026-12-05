@@ -109,6 +109,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(async move {
         towncompute_service::audit::run_scheduler(audit_state).await;
     });
+    // Read the release page once a day. It never downloads or installs.
+    let update_state = state.clone();
+    tokio::spawn(async move {
+        towncompute_service::updates::run_scheduler(update_state).await;
+    });
 
     let app = build_app(state);
     let addr: SocketAddr = towncompute_service::listen_addr(&config.bind_addr, &tls, public_port)?;

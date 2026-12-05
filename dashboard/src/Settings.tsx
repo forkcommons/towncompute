@@ -7,6 +7,8 @@ import { bytes, when } from './format'
 import { deleteWarning, parseDays, retentionSummary } from './records'
 import { strataFormValid } from './strata'
 import { Modal, PageHead, Pill } from './ui'
+import { SupportSection } from './Support'
+import { UpdatesSection } from './Updates'
 import { useApiData } from './useApiData'
 import type {
   AdminNotice,
@@ -1229,6 +1231,8 @@ export function Settings() {
       <NoticeLoader />
       <RecordsSection />
       <BackupsSection />
+      <UpdatesSection />
+      <SupportSection />
     </section>
   )
 }

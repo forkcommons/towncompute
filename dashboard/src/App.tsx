@@ -32,6 +32,7 @@ import { SignIn } from './SignIn'
 import { Staff } from './Staff'
 import { TOWNCOMPUTE_SOURCE } from './sourceLinks'
 import { Status } from './Status'
+import { UpdateNotice } from './Updates'
 import { useApiData } from './useApiData'
 import { Welcome } from './Welcome'
 
@@ -213,6 +214,7 @@ function Layout() {
           </span>
         </header>
         <main className="page">
+          <UpdateNotice />
           <SetupBanner />
           <Outlet />
         </main>

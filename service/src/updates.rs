@@ -1,0 +1,704 @@
+//! Updates from the dashboard (plan step 5).
+//!
+//! Staff admins can ask this hub to look at the project's published releases,
+//! download the installer for this computer, check its SHA-256, and (on
+//! Windows) start it. Nothing is ever downloaded or installed without a staff
+//! member pressing a button; the daily check only reads the release page.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::Json;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use tokio::io::AsyncWriteExt;
+
+use crate::accounts::require_admin;
+use crate::auth::StaffSession;
+use crate::{AppError, AppState};
+
+/// Where the project publishes its releases unless a setting or environment
+/// variable points somewhere else.
+pub const DEFAULT_RELEASES_URL: &str =
+    "https://api.github.com/repos/forkcommons/towncompute/releases/latest";
+
+/// The version this service is running. The installer may set
+/// `TOWNCOMPUTE_VERSION`; otherwise the version compiled into the binary.
+pub fn current_version() -> String {
+    std::env::var("TOWNCOMPUTE_VERSION")
+        .ok()
+        .map(|value| value.trim().trim_start_matches(['v', 'V']).to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+}
+
+/// The state values the dashboard understands.
+pub const STATE_NEVER: &str = "never";
+pub const STATE_UP_TO_DATE: &str = "up_to_date";
+pub const STATE_AVAILABLE: &str = "available";
+pub const STATE_NO_RELEASES: &str = "no_releases";
+pub const STATE_ERROR: &str = "error";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CheckOutcome {
+    pub state: String,
+    pub current: String,
+    pub latest: Option<String>,
+    pub notes_url: Option<String>,
+    pub message: Option<String>,
+}
+
+impl CheckOutcome {
+    fn error(current: &str, message: impl Into<String>) -> Self {
+        Self {
+            state: STATE_ERROR.into(),
+            current: current.to_string(),
+            latest: None,
+            notes_url: None,
+            message: Some(message.into()),
+        }
+    }
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct StatusRow {
+    update_check_enabled: bool,
+    update_last_checked_at: Option<DateTime<Utc>>,
+    update_last_state: Option<String>,
+    update_latest_version: Option<String>,
+    update_notes_url: Option<String>,
+    update_last_message: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UpdateStatus {
+    pub check_enabled: bool,
+    pub current_version: String,
+    pub source_url: String,
+    pub last_checked_at: Option<DateTime<Utc>>,
+    pub state: String,
+    pub latest_version: Option<String>,
+    pub notes_url: Option<String>,
+    pub message: Option<String>,
+}
+
+/// Read the release address: the saved setting, then the environment, then the
+/// shipped default. Tests and forks point the setting at their own server.
+pub async fn source_url(pool: &PgPool) -> String {
+    let saved: Option<Option<String>> =
+        sqlx::query_scalar("SELECT updates_source_url FROM org_settings WHERE id")
+            .fetch_optional(pool)
+            .await
+            .unwrap_or(None);
+    if let Some(Some(url)) = saved {
+        let url = url.trim().to_string();
+        if !url.is_empty() {
+            return url;
+        }
+    }
+    std::env::var("TOWNCOMPUTE_RELEASES_URL")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| DEFAULT_RELEASES_URL.to_string())
+}
+
+/// `GET /admin/updates` (admin session): the saved setting and the last check.
+pub async fn status(
+    State(state): State<AppState>,
+    staff: StaffSession,
+) -> Result<Json<UpdateStatus>, AppError> {
+    require_admin(&state.pool, &staff).await?;
+    let row: Option<StatusRow> = sqlx::query_as(
+        "SELECT update_check_enabled, update_last_checked_at, update_last_state, \
+                    update_latest_version, update_notes_url, update_last_message \
+             FROM org_settings WHERE id",
+    )
+    .fetch_optional(&state.pool)
+    .await?;
+    let row = row.unwrap_or(StatusRow {
+        update_check_enabled: true,
+        update_last_checked_at: None,
+        update_last_state: None,
+        update_latest_version: None,
+        update_notes_url: None,
+        update_last_message: None,
+    });
+    Ok(Json(UpdateStatus {
+        check_enabled: row.update_check_enabled,
+        current_version: current_version(),
+        source_url: source_url(&state.pool).await,
+        last_checked_at: row.update_last_checked_at,
+        state: row
+            .update_last_state
+            .unwrap_or_else(|| STATE_NEVER.to_string()),
+        latest_version: row.update_latest_version,
+        notes_url: row.update_notes_url,
+        message: row.update_last_message,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SettingsUpdate {
+    pub check_enabled: bool,
+}
+
+/// `PUT /admin/updates` (admin session): turn the daily check on or off.
+pub async fn put_settings(
+    State(state): State<AppState>,
+    staff: StaffSession,
+    Json(body): Json<SettingsUpdate>,
+) -> Result<Json<UpdateStatus>, AppError> {
+    require_admin(&state.pool, &staff).await?;
+    sqlx::query("UPDATE org_settings SET update_check_enabled = $1, updated_at = now() WHERE id")
+        .bind(body.check_enabled)
+        .execute(&state.pool)
+        .await?;
+    crate::audit::record_staff(
+        &state.pool,
+        &staff,
+        crate::audit::SETTINGS_CHANGED,
+        None,
+        None,
+        crate::audit::setting_change(
+            "update_check_enabled",
+            !body.check_enabled,
+            body.check_enabled,
+        ),
+    )
+    .await;
+    status(State(state), staff).await
+}
+
+/// One release as GitHub's API describes it (only the fields we use).
+#[derive(Debug, Deserialize)]
+pub struct Release {
+    tag_name: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    html_url: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    assets: Vec<Asset>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Asset {
+    name: String,
+    #[serde(default)]
+    browser_download_url: Option<String>,
+}
+
+/// The API answers 404 when a repository has no published releases (it still
+/// has tags). That is not an error for staff: it is simply "nothing yet".
+pub async fn fetch_latest(http: &reqwest::Client, url: &str) -> Result<Option<Release>, String> {
+    let response = http
+        .get(url)
+        .header(reqwest::header::USER_AGENT, "TownCompute")
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|_| "TownCompute could not reach the update server. Check this computer's internet connection.".to_string())?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !response.status().is_success() {
+        return Err(format!(
+            "The update server answered with an error ({}). Try again later.",
+            response.status().as_u16()
+        ));
+    }
+    response
+        .json::<Release>()
+        .await
+        .map(Some)
+        .map_err(|_| "The update server sent something TownCompute did not understand.".to_string())
+}
+
+/// Compare dotted numeric versions ("0.10.2" is newer than "0.9.9").
+pub fn is_newer(latest: &str, current: &str) -> bool {
+    let a = version_parts(latest);
+    let b = version_parts(current);
+    a > b
+}
+
+fn version_parts(value: &str) -> Vec<u64> {
+    let value = value.trim().trim_start_matches(['v', 'V']);
+    let core = value.split(['-', '+']).next().unwrap_or(value);
+    let mut parts: Vec<u64> = core
+        .split('.')
+        .map(|part| {
+            let digits: String = part.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+            digits.parse().unwrap_or(0)
+        })
+        .collect();
+    while parts.len() < 3 {
+        parts.push(0);
+    }
+    parts
+}
+
+/// Turn one release into the answer staff see.
+pub fn outcome_for(release: Option<&Release>, current: &str) -> CheckOutcome {
+    let Some(release) = release else {
+        return CheckOutcome {
+            state: STATE_NO_RELEASES.into(),
+            current: current.to_string(),
+            latest: None,
+            notes_url: None,
+            message: Some("No releases are published yet. There is nothing to update to.".into()),
+        };
+    };
+    let latest = release
+        .tag_name
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .to_string();
+    if is_newer(&latest, current) {
+        CheckOutcome {
+            state: STATE_AVAILABLE.into(),
+            current: current.to_string(),
+            latest: Some(latest),
+            notes_url: release.html_url.clone(),
+            message: release
+                .name
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .or_else(|| release.body.clone()),
+        }
+    } else {
+        CheckOutcome {
+            state: STATE_UP_TO_DATE.into(),
+            current: current.to_string(),
+            latest: Some(latest),
+            notes_url: release.html_url.clone(),
+            message: None,
+        }
+    }
+}
+
+/// Check now, then remember the answer for the sidebar notice and the daily run.
+pub async fn check_now(state: &AppState) -> CheckOutcome {
+    let current = current_version();
+    let url = source_url(&state.pool).await;
+    let outcome = match fetch_latest(&state.http, &url).await {
+        Ok(release) => outcome_for(release.as_ref(), &current),
+        Err(message) => CheckOutcome::error(&current, message),
+    };
+    let _ = sqlx::query(
+        "UPDATE org_settings SET update_last_checked_at = now(), update_last_state = $1, \
+             update_latest_version = $2, update_notes_url = $3, update_last_message = $4, \
+             updated_at = now() WHERE id",
+    )
+    .bind(&outcome.state)
+    .bind(&outcome.latest)
+    .bind(&outcome.notes_url)
+    .bind(&outcome.message)
+    .execute(&state.pool)
+    .await;
+    outcome
+}
+
+/// `POST /admin/updates/check` (admin session): look now.
+pub async fn check(
+    State(state): State<AppState>,
+    staff: StaffSession,
+) -> Result<Json<CheckOutcome>, AppError> {
+    require_admin(&state.pool, &staff).await?;
+    Ok(Json(check_now(&state).await))
+}
+
+/// The asset name pattern for this computer.
+pub fn asset_matches(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if is_checksums_name(&lower) {
+        return false;
+    }
+    if cfg!(windows) {
+        lower.ends_with(".exe")
+    } else if cfg!(target_os = "macos") {
+        lower.ends_with(".pkg")
+    } else {
+        lower.ends_with(".deb")
+    }
+}
+
+fn is_checksums_name(lower: &str) -> bool {
+    lower == "sha256sums" || lower == "sha256sums.txt" || lower == "sha256sums.txt.sig"
+}
+
+/// Pick the installer and the checksum list from a release.
+pub fn pick_assets(release: &Release) -> Result<(Asset, Asset), String> {
+    let installer = release
+        .assets
+        .iter()
+        .find(|asset| asset_matches(&asset.name))
+        .cloned();
+    let Some(installer) = installer else {
+        return Err(format!(
+            "This release has no installer for {}. Nothing was downloaded.",
+            this_system()
+        ));
+    };
+    let checksums = release
+        .assets
+        .iter()
+        .find(|asset| is_checksums_name(&asset.name.to_ascii_lowercase()))
+        .cloned();
+    let Some(checksums) = checksums else {
+        return Err(
+            "This release has no SHA256SUMS file, so the download could not be checked. Nothing was downloaded."
+                .into(),
+        );
+    };
+    Ok((installer, checksums))
+}
+
+pub fn this_system() -> &'static str {
+    if cfg!(windows) {
+        "Windows"
+    } else if cfg!(target_os = "macos") {
+        "macOS"
+    } else {
+        "Linux"
+    }
+}
+
+/// Find the expected hash for a file name in a SHA256SUMS file. Accepts the
+/// usual `hash  name` and `hash *name` forms.
+pub fn expected_hash(sums: &str, file_name: &str) -> Option<String> {
+    for line in sums.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let hash = parts.next()?;
+        let name = parts.next()?.trim_start_matches('*');
+        if hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) && name == file_name {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+fn safe_file_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+        return Err("The update server sent a file name TownCompute will not use.".into());
+    }
+    Ok(name.to_string())
+}
+
+fn updates_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("updates")
+}
+
+/// The file already downloaded for this system, if any.
+pub fn downloaded_installer(data_dir: &Path) -> Option<PathBuf> {
+    let dir = updates_dir(data_dir);
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if name.ends_with(".part") || !asset_matches(name) {
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        if newest
+            .as_ref()
+            .map(|(time, _)| modified > *time)
+            .unwrap_or(true)
+        {
+            newest = Some((modified, path));
+        }
+    }
+    newest.map(|(_, path)| path)
+}
+
+async fn download_to(
+    http: &reqwest::Client,
+    url: &str,
+    path: &Path,
+) -> Result<(u64, String), String> {
+    let response = http
+        .get(url)
+        .header(reqwest::header::USER_AGENT, "TownCompute")
+        .timeout(Duration::from_secs(1800))
+        .send()
+        .await
+        .map_err(|_| {
+            "The download could not be started. Check this computer's internet connection."
+                .to_string()
+        })?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "The download failed ({}). Nothing was saved.",
+            response.status().as_u16()
+        ));
+    }
+    let mut file = tokio::fs::File::create(path).await.map_err(|_| {
+        "TownCompute could not write the download. Check the data folder.".to_string()
+    })?;
+    let mut hasher = Sha256::new();
+    let mut written: u64 = 0;
+    let mut stream = response.bytes_stream();
+    use futures_util::StreamExt;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|_| {
+            "The download stopped before it finished. Nothing was kept; try again.".to_string()
+        })?;
+        hasher.update(&chunk);
+        file.write_all(&chunk).await.map_err(|_| {
+            "TownCompute could not write the download. Check the data folder.".to_string()
+        })?;
+        written += chunk.len() as u64;
+    }
+    file.flush().await.ok();
+    let mut out = String::with_capacity(64);
+    for byte in hasher.finalize() {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    Ok((written, out))
+}
+
+async fn fetch_text(http: &reqwest::Client, url: &str) -> Result<String, String> {
+    let response = http
+        .get(url)
+        .header(reqwest::header::USER_AGENT, "TownCompute")
+        .timeout(Duration::from_secs(60))
+        .send()
+        .await
+        .map_err(|_| "The SHA256SUMS file could not be downloaded.".to_string())?;
+    if !response.status().is_success() {
+        return Err("The SHA256SUMS file could not be downloaded.".into());
+    }
+    response
+        .text()
+        .await
+        .map_err(|_| "The SHA256SUMS file could not be read.".to_string())
+}
+
+#[derive(Debug, Serialize)]
+pub struct DownloadResult {
+    pub state: String,
+    pub file: String,
+    pub bytes: u64,
+    pub sha256: String,
+    pub message: String,
+}
+
+/// `POST /admin/updates/download` (admin session): fetch this system's
+/// installer, verify it, and keep it under `<data dir>/updates`.
+pub async fn download(
+    State(state): State<AppState>,
+    staff: StaffSession,
+) -> Result<Json<DownloadResult>, AppError> {
+    require_admin(&state.pool, &staff).await?;
+    let url = source_url(&state.pool).await;
+    let release = fetch_latest(&state.http, &url)
+        .await
+        .map_err(AppError::PlainBadRequest)?
+        .ok_or_else(|| {
+            AppError::PlainBadRequest(
+                "No releases are published yet. There is nothing to download.".into(),
+            )
+        })?;
+    let (installer, checksums) = pick_assets(&release).map_err(AppError::PlainBadRequest)?;
+    let installer_url = installer
+        .browser_download_url
+        .clone()
+        .ok_or_else(|| AppError::PlainBadRequest("The release has no download address.".into()))?;
+    let checksums_url = checksums
+        .browser_download_url
+        .clone()
+        .ok_or_else(|| AppError::PlainBadRequest("The release has no checksum address.".into()))?;
+    let file_name = safe_file_name(&installer.name).map_err(AppError::PlainBadRequest)?;
+
+    let sums = fetch_text(&state.http, &checksums_url)
+        .await
+        .map_err(AppError::PlainBadRequest)?;
+    let Some(expected) = expected_hash(&sums, &file_name) else {
+        return Err(AppError::PlainBadRequest(format!(
+            "SHA256SUMS does not list {file_name}, so the download could not be checked."
+        )));
+    };
+
+    let dir = updates_dir(&state.data_dir);
+    tokio::fs::create_dir_all(&dir).await.map_err(|_| {
+        AppError::PlainBadRequest("TownCompute could not create the updates folder.".into())
+    })?;
+    let final_path = dir.join(&file_name);
+    let part_path = dir.join(format!("{file_name}.part"));
+    let (bytes, actual) = download_to(&state.http, &installer_url, &part_path)
+        .await
+        .map_err(AppError::PlainBadRequest)?;
+
+    if actual != expected {
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(AppError::PlainBadRequest(
+            "The download did not match its checksum, so it was deleted. Try again.".into(),
+        ));
+    }
+    tokio::fs::rename(&part_path, &final_path)
+        .await
+        .map_err(|_| AppError::PlainBadRequest("The download could not be saved.".into()))?;
+
+    Ok(Json(DownloadResult {
+        state: "downloaded".into(),
+        file: final_path.to_string_lossy().to_string(),
+        bytes,
+        sha256: actual,
+        message: format!("{file_name} is downloaded and checked."),
+    }))
+}
+
+#[derive(Debug, Serialize)]
+pub struct InstallResult {
+    pub state: String,
+    pub message: String,
+    pub command: Option<String>,
+}
+
+/// The silent-install arguments. Keeping the mode empty makes the installer
+/// keep the mode already installed (hub or helper).
+pub const SILENT_ARGS: &str = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART";
+
+/// The scheduled-task arguments that start an installer outside this service,
+/// so the update survives the service stopping. `time` is the harmless
+/// one-time schedule; the task is started right away and then removed.
+pub fn install_task_args(path: &Path, time: &str) -> (Vec<String>, Vec<String>) {
+    let create = vec![
+        "/Create".to_string(),
+        "/TN".to_string(),
+        "TownComputeUpdate".to_string(),
+        "/TR".to_string(),
+        format!("\"{}\" {SILENT_ARGS}", path.display()),
+        "/SC".to_string(),
+        "ONCE".to_string(),
+        "/ST".to_string(),
+        time.to_string(),
+        "/RL".to_string(),
+        "HIGHEST".to_string(),
+        "/F".to_string(),
+    ];
+    let run = vec![
+        "/Run".to_string(),
+        "/TN".to_string(),
+        "TownComputeUpdate".to_string(),
+    ];
+    (create, run)
+}
+
+/// `POST /admin/updates/install` (admin session): start the downloaded
+/// installer. Windows only; Linux and macOS get the one command to run.
+pub async fn install(
+    State(state): State<AppState>,
+    staff: StaffSession,
+) -> Result<Json<InstallResult>, AppError> {
+    require_admin(&state.pool, &staff).await?;
+    let Some(path) = downloaded_installer(&state.data_dir) else {
+        return Err(AppError::PlainBadRequest(
+            "No update is downloaded yet. Press Download first.".into(),
+        ));
+    };
+
+    if cfg!(windows) {
+        let time = (chrono::Local::now() + chrono::Duration::minutes(5))
+            .format("%H:%M")
+            .to_string();
+        let (create, run) = install_task_args(&path, &time);
+        let created = std::process::Command::new("schtasks")
+            .args(&create)
+            .output();
+        if !created.map(|out| out.status.success()).unwrap_or(false) {
+            return Err(AppError::PlainBadRequest(
+                "Windows could not schedule the update. Open the downloaded file by hand.".into(),
+            ));
+        }
+        let started = std::process::Command::new("schtasks").args(&run).output();
+        // The task is one-time; remove it so it cannot run again later.
+        let _ = std::process::Command::new("schtasks")
+            .args(["/Delete", "/TN", "TownComputeUpdate", "/F"])
+            .output();
+        if !started.map(|out| out.status.success()).unwrap_or(false) {
+            return Err(AppError::PlainBadRequest(
+                "Windows could not start the update. Open the downloaded file by hand.".into(),
+            ));
+        }
+        return Ok(Json(InstallResult {
+            state: "starting".into(),
+            message: "TownCompute will stop for about a minute while it updates. Members' chats in progress will stop.".into(),
+            command: None,
+        }));
+    }
+
+    let command = if cfg!(target_os = "macos") {
+        format!("sudo installer -pkg \"{}\" -target /", path.display())
+    } else {
+        format!("sudo dpkg -i \"{}\"", path.display())
+    };
+    Ok(Json(InstallResult {
+        state: "manual".into(),
+        message: "Run this command in a terminal to install the update.".into(),
+        command: Some(command),
+    }))
+}
+
+/// Check once, after the service has settled, then once a day. Never downloads
+/// or installs anything.
+pub async fn run_scheduler(state: AppState) {
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    loop {
+        let row: Option<(bool, Option<DateTime<Utc>>)> = sqlx::query_as(
+            "SELECT update_check_enabled, update_last_checked_at FROM org_settings WHERE id",
+        )
+        .fetch_optional(&state.pool)
+        .await
+        .unwrap_or(None);
+        let (enabled, last_checked) = row.unwrap_or((true, None));
+        // A restart does not cause an extra check: once a day means once in
+        // any 24 hours, however often the service starts.
+        let due = last_checked
+            .map(|last| (Utc::now() - last).num_seconds() >= 24 * 3600)
+            .unwrap_or(true);
+        if enabled && due {
+            let last = check_now(&state).await;
+            tracing::info!(state = %last.state, "update check finished");
+        }
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+    }
+}
+
+/// A small JSON row the tests use to confirm what was saved.
+pub fn outcome_json(outcome: &CheckOutcome) -> Value {
+    json!({
+        "state": outcome.state,
+        "current": outcome.current,
+        "latest": outcome.latest,
+        "notes_url": outcome.notes_url,
+        "message": outcome.message,
+    })
+}
