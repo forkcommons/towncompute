@@ -80,7 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Automatic HTTPS (ACME): one manager serves the http-01 challenges, the
     // admin routes and the renewal task.
-    let acme = match towncompute_service::acme::AcmeSettings::load(&pool).await? {
+    let acme = match towncompute_service::acme::AcmeSettings::load(&pool, &crypto).await? {
         Some(settings) if matches!(tls, towncompute_service::TlsChoice::Automatic { .. }) => {
             let manager = towncompute_service::acme::AcmeManager::new(
                 pool.clone(),

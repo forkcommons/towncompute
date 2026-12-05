@@ -6,8 +6,8 @@
 //! `<data dir>/acme/<staging|production>/`; they are never stored in the
 //! database and never included in the support bundle.
 //!
-//! Part A only: the http-01 challenge. dns-01 is reserved for part B and
-//! `acme_challenge` accepts it for later, but no DNS provider is built here.
+//! Part A built the http-01 challenge. Part B adds dns-01 with a DNS provider
+//! (Hostinger), for a hub on a private network with no open port.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -24,12 +24,15 @@ use instant_acme::{
     Account, AccountCredentials, AuthorizationStatus, ChallengeType, Identifier, NewAccount,
     NewOrder, Order, OrderStatus, RetryPolicy,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 
 use crate::accounts::require_admin;
+use crate::acme_dns::{self, ApiToken, DnsProvider, HostingerProvider};
 use crate::auth::StaffSession;
+use crate::crypto::Crypto;
 use crate::{AppError, AppState};
 
 /// Let's Encrypt production directory.
@@ -44,6 +47,32 @@ pub const MIN_ATTEMPT_GAP_MINUTES: i64 = 60;
 /// How often the renewal task looks at the saved certificate.
 pub const RENEWAL_CHECK_HOURS: u64 = 12;
 
+/// The DNS provider settings a dns-01 order needs. `Debug` redacts the token so
+/// it can never be printed by a log line or an error dump.
+#[derive(Clone)]
+pub struct DnsSettings {
+    pub provider: String,
+    pub zone: Option<String>,
+    pub token: Option<String>,
+}
+
+impl std::fmt::Debug for DnsSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DnsSettings")
+            .field("provider", &self.provider)
+            .field("zone", &self.zone)
+            .field(
+                "token",
+                &if self.token.is_some() {
+                    "<redacted>"
+                } else {
+                    "<none>"
+                },
+            )
+            .finish()
+    }
+}
+
 /// The settings a running automatic-HTTPS manager needs.
 #[derive(Debug, Clone)]
 pub struct AcmeSettings {
@@ -51,25 +80,35 @@ pub struct AcmeSettings {
     pub email: Option<String>,
     pub staging: bool,
     pub challenge: String,
+    pub dns: Option<DnsSettings>,
 }
 
 impl AcmeSettings {
-    /// Read the ACME columns from `org_settings`.
-    pub async fn load(pool: &PgPool) -> Result<Option<Self>, sqlx::Error> {
+    /// Read the ACME columns from `org_settings`. The DNS token is decrypted
+    /// here and kept only in memory; it is never written back or logged.
+    pub async fn load(pool: &PgPool, crypto: &Crypto) -> Result<Option<Self>, sqlx::Error> {
         type Row = (
             Option<String>,
             Option<String>,
             Option<String>,
             Option<bool>,
             Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<Vec<u8>>,
+            Option<Vec<u8>>,
         );
         let row: Option<Row> = sqlx::query_as(
-            "SELECT acme_domain, acme_email, acme_challenge, acme_staging, tls_mode \
+            "SELECT acme_domain, acme_email, acme_challenge, acme_staging, tls_mode, \
+                    acme_dns_provider, acme_dns_zone, acme_dns_token_ciphertext, \
+                    acme_dns_token_nonce \
              FROM org_settings WHERE id",
         )
         .fetch_optional(pool)
         .await?;
-        let Some((domain, email, challenge, staging, mode)) = row else {
+        let Some((domain, email, challenge, staging, mode, provider, zone, ciphertext, nonce)) =
+            row
+        else {
             return Ok(None);
         };
         if mode.as_deref() != Some("acme") {
@@ -81,14 +120,42 @@ impl AcmeSettings {
         else {
             return Ok(None);
         };
+        let dns = provider
+            .map(|provider| provider.trim().to_string())
+            .filter(|provider| !provider.is_empty())
+            .map(|provider| DnsSettings {
+                provider,
+                zone: zone
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty()),
+                token: decrypt_dns_token(crypto, ciphertext.as_deref(), nonce.as_deref()),
+            });
         Ok(Some(Self {
             domain,
             email: email
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty()),
             staging: staging.unwrap_or(true),
-            challenge: challenge.unwrap_or_else(|| "http-01".into()),
+            challenge: challenge.unwrap_or_else(|| "dns-01".into()),
+            dns,
         }))
+    }
+}
+
+/// Decrypt a saved token. A damaged value is logged without the ciphertext and
+/// treated as missing, so the order fails with a clear "set the token" error.
+fn decrypt_dns_token(
+    crypto: &Crypto,
+    ciphertext: Option<&[u8]>,
+    nonce: Option<&[u8]>,
+) -> Option<String> {
+    let (ciphertext, nonce) = (ciphertext?, nonce?);
+    match crypto.decrypt(ciphertext, nonce) {
+        Ok(plaintext) => String::from_utf8(plaintext).ok(),
+        Err(error) => {
+            tracing::warn!(%error, "the saved Hostinger DNS token could not be decrypted");
+            None
+        }
     }
 }
 
@@ -165,6 +232,35 @@ pub fn retry_backoff(failures: u32) -> Duration {
         3 => Duration::hours(4),
         _ => Duration::hours(6),
     }
+}
+
+/// Which ACME challenge an order uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChallengeKind {
+    Http,
+    Dns,
+}
+
+/// Remove every TXT record an order created. A delete failure is logged and
+/// never replaces the order's own result: the order already succeeded or
+/// failed for its own reason.
+async fn cleanup_txt_records(provider: &dyn DnsProvider, created: &[String]) {
+    for fqdn in created {
+        if let Err(error) = provider.delete_txt(fqdn).await {
+            tracing::warn!(%fqdn, %error, "could not delete the ACME TXT record");
+        }
+    }
+}
+
+/// The TXT record name for an identifier: `_acme-challenge.hub.example`.
+/// A wildcard authorization (`*.example`) uses the same name as the apex.
+fn dns_record_name(identifier: &str) -> Result<String, String> {
+    let domain = identifier.trim().trim_end_matches('.');
+    let domain = domain.strip_prefix("*.").unwrap_or(domain);
+    if domain.is_empty() {
+        return Err("the certificate authority gave an empty identifier".to_string());
+    }
+    Ok(format!("_acme-challenge.{domain}"))
 }
 
 type TokenMap = Arc<Mutex<HashMap<String, String>>>;
@@ -404,12 +500,21 @@ impl AcmeManager {
     }
 
     async fn run_order(&self) -> Result<(String, String, DateTime<Utc>), String> {
-        if self.inner.settings.challenge != "http-01" {
-            return Err(format!(
-                "challenge {} is not supported yet; use http-01",
-                self.inner.settings.challenge
-            ));
-        }
+        let kind = match self.inner.settings.challenge.as_str() {
+            "http-01" => ChallengeKind::Http,
+            "dns-01" => ChallengeKind::Dns,
+            other => {
+                return Err(format!(
+                    "challenge {other} is not supported; use http-01 or dns-01"
+                ))
+            }
+        };
+        // Build the provider before the order starts, so a missing token fails
+        // without leaving a half-finished order at the certificate authority.
+        let provider = match kind {
+            ChallengeKind::Http => None,
+            ChallengeKind::Dns => Some(self.dns_provider()?),
+        };
         let account = self.account().await?;
         let identifiers = vec![Identifier::Dns(self.inner.settings.domain.clone())];
         let mut order = account
@@ -418,19 +523,63 @@ impl AcmeManager {
             .map_err(|error| format!("ACME order could not start: {error}"))?;
 
         let mut tokens: Vec<String> = Vec::new();
-        let result = self.complete_order(&mut order, &mut tokens).await;
+        let mut created: Vec<String> = Vec::new();
+        let result = self
+            .complete_order(
+                &mut order,
+                kind,
+                provider
+                    .as_ref()
+                    .map(|provider| provider as &dyn DnsProvider),
+                &mut tokens,
+                &mut created,
+            )
+            .await;
         if let Ok(mut guard) = self.inner.tokens.lock() {
             for token in tokens {
                 guard.remove(&token);
             }
         }
+        // Always remove the TXT records, whether the order worked or not.
+        if let Some(provider) = &provider {
+            cleanup_txt_records(provider, &created).await;
+        }
         result
+    }
+
+    /// The Hostinger provider for a dns-01 order, from the saved settings.
+    fn dns_provider(&self) -> Result<HostingerProvider, String> {
+        let dns = self
+            .inner
+            .settings
+            .dns
+            .as_ref()
+            .ok_or_else(|| "DNS-01 needs a DNS provider in Settings".to_string())?;
+        if dns.provider != "hostinger" {
+            return Err(format!(
+                "DNS provider {:?} is not supported; use Hostinger",
+                dns.provider
+            ));
+        }
+        let token = dns
+            .token
+            .as_deref()
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .ok_or_else(|| "the Hostinger API token is not set in Settings".to_string())?;
+        Ok(HostingerProvider::new(
+            ApiToken::new(token.to_string()),
+            dns.zone.clone(),
+        ))
     }
 
     async fn complete_order(
         &self,
         order: &mut Order,
+        kind: ChallengeKind,
+        provider: Option<&dyn DnsProvider>,
         tokens: &mut Vec<String>,
+        created: &mut Vec<String>,
     ) -> Result<(String, String, DateTime<Utc>), String> {
         let mut authorizations = order.authorizations();
         while let Some(result) = authorizations.next().await {
@@ -443,21 +592,51 @@ impl AcmeManager {
                     return Err(format!("ACME authorization ended {other:?}"));
                 }
             }
-            let mut challenge = authorization
-                .challenge(ChallengeType::Http01)
-                .ok_or_else(|| "the certificate authority did not offer http-01".to_string())?;
-            let token = challenge.token.clone();
-            let key_authorization = challenge.key_authorization().as_str().to_string();
-            self.inner
-                .tokens
-                .lock()
-                .map_err(|_| "the ACME challenge table is poisoned".to_string())?
-                .insert(token.clone(), key_authorization);
-            tokens.push(token);
-            challenge
-                .set_ready()
-                .await
-                .map_err(|error| format!("ACME challenge: {error}"))?;
+            match kind {
+                ChallengeKind::Http => {
+                    let mut challenge =
+                        authorization
+                            .challenge(ChallengeType::Http01)
+                            .ok_or_else(|| {
+                                "the certificate authority did not offer http-01".to_string()
+                            })?;
+                    let token = challenge.token.clone();
+                    let key_authorization = challenge.key_authorization().as_str().to_string();
+                    self.inner
+                        .tokens
+                        .lock()
+                        .map_err(|_| "the ACME challenge table is poisoned".to_string())?
+                        .insert(token.clone(), key_authorization);
+                    tokens.push(token);
+                    challenge
+                        .set_ready()
+                        .await
+                        .map_err(|error| format!("ACME challenge: {error}"))?;
+                }
+                ChallengeKind::Dns => {
+                    let provider =
+                        provider.ok_or_else(|| "DNS-01 needs a DNS provider".to_string())?;
+                    let fqdn = dns_record_name(&authorization.identifier().to_string())?;
+                    let mut challenge =
+                        authorization
+                            .challenge(ChallengeType::Dns01)
+                            .ok_or_else(|| {
+                                "the certificate authority did not offer dns-01".to_string()
+                            })?;
+                    let value = challenge.key_authorization().dns_value();
+                    provider.create_txt(&fqdn, &value).await.map_err(|error| {
+                        format!("could not create the DNS TXT record at {fqdn}: {error}")
+                    })?;
+                    created.push(fqdn.clone());
+                    acme_dns::wait_for_txt(&fqdn, &value)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    challenge
+                        .set_ready()
+                        .await
+                        .map_err(|error| format!("ACME challenge: {error}"))?;
+                }
+            }
         }
 
         let retry = RetryPolicy::default().timeout(std::time::Duration::from_secs(120));
@@ -520,6 +699,16 @@ impl AcmeManager {
             "cert_expires_at": cert_expires_at,
             "last_attempt_at": last_attempt_at,
             "last_error": last_error,
+            // The DNS token itself is never included.
+            "dns_provider": self.inner.settings.dns.as_ref().map(|dns| dns.provider.clone()),
+            "dns_zone": self.inner.settings.dns.as_ref().and_then(|dns| dns.zone.clone()),
+            "dns_token_set": self
+                .inner
+                .settings
+                .dns
+                .as_ref()
+                .and_then(|dns| dns.token.as_ref())
+                .is_some(),
         })
     }
 }
@@ -574,6 +763,219 @@ pub async fn issue(
     }
 }
 
+/// The saved Automatic-HTTPS settings, as the dashboard may see them. The DNS
+/// token is only ever reported as `dns_token_set`; it is never returned.
+#[derive(Debug, Serialize)]
+pub struct AcmeSettingsResponse {
+    pub domain: Option<String>,
+    pub email: Option<String>,
+    pub challenge: String,
+    pub staging: bool,
+    pub dns_provider: Option<String>,
+    pub dns_zone: Option<String>,
+    pub dns_token_set: bool,
+    pub restart_required: bool,
+}
+
+type SettingsRow = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<bool>,
+    Option<String>,
+    Option<String>,
+    Option<Vec<u8>>,
+);
+
+const SETTINGS_SELECT: &str = "SELECT acme_domain, acme_email, acme_challenge, acme_staging, \
+     acme_dns_provider, acme_dns_zone, acme_dns_token_ciphertext \
+     FROM org_settings WHERE id";
+
+impl AcmeSettingsResponse {
+    fn from_row(row: SettingsRow) -> Self {
+        let (domain, email, challenge, staging, provider, zone, token) = row;
+        Self {
+            domain: domain.filter(|value| !value.trim().is_empty()),
+            email: email.filter(|value| !value.trim().is_empty()),
+            challenge: challenge.unwrap_or_else(|| "dns-01".into()),
+            staging: staging.unwrap_or(true),
+            dns_provider: provider,
+            dns_zone: zone,
+            dns_token_set: token.is_some_and(|value| !value.is_empty()),
+            restart_required: true,
+        }
+    }
+}
+
+/// `GET /admin/https/acme/settings` (staff admin): saved settings, no token.
+pub async fn get_settings(
+    State(state): State<AppState>,
+    staff: StaffSession,
+) -> Result<Json<AcmeSettingsResponse>, AppError> {
+    require_admin(&state.pool, &staff).await?;
+    let row: Option<SettingsRow> = sqlx::query_as(SETTINGS_SELECT)
+        .fetch_optional(&state.pool)
+        .await?;
+    let row = row.unwrap_or((None, None, None, None, None, None, None));
+    Ok(Json(AcmeSettingsResponse::from_row(row)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AcmeSettingsUpdate {
+    pub domain: String,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub challenge: Option<String>,
+    /// Omitted keeps the saved value.
+    #[serde(default)]
+    pub staging: Option<bool>,
+    #[serde(default)]
+    pub dns_provider: Option<String>,
+    #[serde(default)]
+    pub dns_zone: Option<String>,
+    /// Write-only. Omitted or empty keeps the saved token.
+    #[serde(default)]
+    pub dns_token: Option<String>,
+}
+
+/// A plain hostname: at least two labels, letters/digits/hyphens, no spaces.
+fn valid_domain(domain: &str) -> bool {
+    let mut labels = domain.split('.');
+    if domain.split('.').count() < 2 {
+        return false;
+    }
+    labels.all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
+}
+
+/// `PUT /admin/https/acme/settings` (staff admin): save the Automatic HTTPS
+/// settings and turn on `tls_mode = 'acme'`. The token is sealed with the
+/// service key and never read back.
+pub async fn put_settings(
+    State(state): State<AppState>,
+    staff: StaffSession,
+    Json(body): Json<AcmeSettingsUpdate>,
+) -> Result<Json<AcmeSettingsResponse>, AppError> {
+    require_admin(&state.pool, &staff).await?;
+
+    let domain = body
+        .domain
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if !valid_domain(&domain) {
+        return Err(AppError::BadRequest(
+            "Enter the hub's public domain, such as hub.example.com.".into(),
+        ));
+    }
+    let challenge = body
+        .challenge
+        .as_deref()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "dns-01".to_string());
+    if !matches!(challenge.as_str(), "http-01" | "dns-01") {
+        return Err(AppError::BadRequest(
+            "The challenge must be http-01 or dns-01.".into(),
+        ));
+    }
+    let email = body
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let provider = body
+        .dns_provider
+        .as_deref()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty());
+    if let Some(provider) = &provider {
+        if provider != "hostinger" {
+            return Err(AppError::BadRequest(
+                "Only Hostinger is supported as the DNS provider.".into(),
+            ));
+        }
+    }
+    if challenge == "dns-01" && provider.is_none() {
+        return Err(AppError::BadRequest(
+            "DNS-01 needs a DNS provider; choose Hostinger.".into(),
+        ));
+    }
+    let zone = body
+        .dns_zone
+        .as_deref()
+        .map(|value| value.trim().trim_end_matches('.').to_ascii_lowercase())
+        .filter(|value| !value.is_empty());
+    if let Some(zone) = &zone {
+        acme_dns::zone_and_name(&domain, Some(zone))
+            .map_err(|error| AppError::BadRequest(error.to_string()))?;
+    }
+
+    let token = body
+        .dns_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let (ciphertext, nonce) = match token {
+        Some(token) => {
+            let (ciphertext, nonce) = state
+                .crypto
+                .encrypt(token.as_bytes())
+                .map_err(|_| AppError::BadRequest("the DNS token could not be saved".into()))?;
+            (Some(ciphertext), Some(nonce))
+        }
+        None => (None, None),
+    };
+
+    let result = sqlx::query(
+        "UPDATE org_settings SET tls_mode = 'acme', acme_domain = $1, acme_email = $2, \
+             acme_challenge = $3, acme_staging = COALESCE($4, acme_staging), \
+             acme_dns_provider = $5, acme_dns_zone = $6, \
+             acme_dns_token_ciphertext = CASE WHEN $5 IS NULL THEN NULL \
+                 ELSE COALESCE($7, acme_dns_token_ciphertext) END, \
+             acme_dns_token_nonce = CASE WHEN $5 IS NULL THEN NULL \
+                 ELSE COALESCE($8, acme_dns_token_nonce) END, \
+             updated_at = now() \
+         WHERE id",
+    )
+    .bind(&domain)
+    .bind(&email)
+    .bind(&challenge)
+    .bind(body.staging)
+    .bind(&provider)
+    .bind(&zone)
+    .bind(&ciphertext)
+    .bind(&nonce)
+    .execute(&state.pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(AppError::NotFound(
+            "the organization settings have not been set up yet".into(),
+        ));
+    }
+
+    let row: Option<SettingsRow> = sqlx::query_as(SETTINGS_SELECT)
+        .fetch_optional(&state.pool)
+        .await?;
+    let row = row.unwrap_or((
+        Some(domain),
+        email,
+        Some(challenge),
+        body.staging,
+        provider,
+        zone,
+        ciphertext,
+    ));
+    Ok(Json(AcmeSettingsResponse::from_row(row)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -625,6 +1027,105 @@ mod tests {
         if std::env::var("TOWNCOMPUTE_ACME_DIRECTORY").is_err() {
             assert_eq!(directory_url(true), DIRECTORY_STAGING);
             assert_eq!(directory_url(false), DIRECTORY_PRODUCTION);
+        }
+    }
+
+    struct FakeProvider {
+        deleted: std::sync::Mutex<Vec<String>>,
+        fail_delete: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl DnsProvider for FakeProvider {
+        async fn create_txt(&self, _fqdn: &str, _value: &str) -> Result<(), acme_dns::DnsError> {
+            Ok(())
+        }
+
+        async fn delete_txt(&self, fqdn: &str) -> Result<(), acme_dns::DnsError> {
+            self.deleted.lock().unwrap().push(fqdn.to_string());
+            if self.fail_delete {
+                return Err(acme_dns::DnsError::Provider("mock delete failed".into()));
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn every_created_txt_record_is_deleted_after_an_order() {
+        let provider = FakeProvider {
+            deleted: std::sync::Mutex::new(Vec::new()),
+            fail_delete: false,
+        };
+        let created = vec![
+            "_acme-challenge.a.example".to_string(),
+            "_acme-challenge.b.example".to_string(),
+        ];
+        cleanup_txt_records(&provider, &created).await;
+        assert_eq!(*provider.deleted.lock().unwrap(), created);
+    }
+
+    #[tokio::test]
+    async fn a_failed_delete_does_not_stop_the_other_cleanups() {
+        let provider = FakeProvider {
+            deleted: std::sync::Mutex::new(Vec::new()),
+            fail_delete: true,
+        };
+        let created = vec![
+            "_acme-challenge.a.example".to_string(),
+            "_acme-challenge.b.example".to_string(),
+        ];
+        cleanup_txt_records(&provider, &created).await;
+        assert_eq!(provider.deleted.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn dns_record_names_follow_the_identifier() {
+        assert_eq!(
+            dns_record_name("hub.towncompute.net").unwrap(),
+            "_acme-challenge.hub.towncompute.net"
+        );
+        assert_eq!(
+            dns_record_name("towncompute.net.").unwrap(),
+            "_acme-challenge.towncompute.net"
+        );
+        assert_eq!(
+            dns_record_name("*.towncompute.net").unwrap(),
+            "_acme-challenge.towncompute.net"
+        );
+        assert!(dns_record_name("  ").is_err());
+    }
+
+    #[test]
+    fn the_dns_token_is_redacted_from_debug() {
+        let settings = DnsSettings {
+            provider: "hostinger".into(),
+            zone: Some("towncompute.net".into()),
+            token: Some("hostinger-secret-token".into()),
+        };
+        let printed = format!("{settings:?}");
+        assert!(!printed.contains("hostinger-secret-token"), "{printed}");
+        assert!(printed.contains("redacted"), "{printed}");
+    }
+
+    #[test]
+    fn only_plain_domains_are_accepted() {
+        for good in [
+            "hub.example.com",
+            "a.b.towncompute.net",
+            "hub-1.towncompute.net",
+        ] {
+            assert!(valid_domain(good), "{good}");
+        }
+        for bad in [
+            "",
+            "hub",
+            "hub..example.com",
+            "-hub.example.com",
+            "hub-.example.com",
+            "hub example.com",
+            "https://hub.example.com",
+        ] {
+            assert!(!valid_domain(bad), "{bad}");
         }
     }
 

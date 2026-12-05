@@ -63,6 +63,7 @@ fn manager(pool: &PgPool, dir: &std::path::Path, domain: &str) -> AcmeManager {
             email: Some("admin@example.test".into()),
             staging: true,
             challenge: "http-01".into(),
+            dns: None,
         },
     )
 }
@@ -142,6 +143,105 @@ async fn acme_admin_routes_require_admin_and_never_return_keys() {
     assert!(!body.contains("PRIVATE KEY"), "no key material: {body}");
     assert!(!body.contains("KEY-CANARY-do-not-share"));
     assert!(!body.contains("account.json"));
+
+    pool.close().await;
+}
+
+/// The settings API saves the Hostinger token write-only: it never comes back
+/// in a response or in `Debug`, and it is sealed in the database.
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn acme_settings_keep_the_dns_token_write_only() {
+    dotenvy::dotenv().ok();
+    let test_url = common::env_var("TEST_DATABASE_URL");
+    let (pool, _db_url) = common::fresh_database(&test_url).await;
+    let dir = data_dir("dns-settings");
+    let manager = manager(&pool, &dir, "hub.example.test");
+    let mut state = common::state(&pool, "http://127.0.0.1:1/v1");
+    state.data_dir = dir.clone();
+    state.acme = Some(manager);
+    let addr = common::serve(state).await;
+
+    let email = "boss-dns@example.test";
+    create_staff(&pool, email, "Boss", PASSWORD)
+        .await
+        .expect("create staff");
+    let cookie = login_cookie(addr, email).await;
+
+    let token = "hostinger-canary-TOKEN-do-not-return";
+    let response = Client::new()
+        .put(format!("http://{addr}/admin/https/acme/settings"))
+        .header(reqwest::header::COOKIE, &cookie)
+        .json(&json!({
+            "domain": "hub.example.test",
+            "email": "admin@example.test",
+            "challenge": "dns-01",
+            "staging": true,
+            "dns_provider": "hostinger",
+            "dns_zone": "example.test",
+            "dns_token": token,
+        }))
+        .send()
+        .await
+        .expect("PUT settings");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.text().await.expect("settings text");
+    assert!(
+        !body.contains(token),
+        "the token must never be returned: {body}"
+    );
+    assert!(body.contains("\"dns_token_set\":true"), "{body}");
+    assert!(body.contains("\"challenge\":\"dns-01\""), "{body}");
+
+    // A plain read is just as quiet.
+    let response = Client::new()
+        .get(format!("http://{addr}/admin/https/acme/settings"))
+        .header(reqwest::header::COOKIE, &cookie)
+        .send()
+        .await
+        .expect("GET settings");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.text().await.expect("settings text");
+    assert!(!body.contains(token), "{body}");
+
+    // Sealed at rest, not plain text.
+    let ciphertext: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT acme_dns_token_ciphertext FROM org_settings WHERE id")
+            .fetch_one(&pool)
+            .await
+            .expect("ciphertext column");
+    let ciphertext = ciphertext.expect("saved token");
+    assert!(
+        !ciphertext
+            .windows(token.len())
+            .any(|window| window == token.as_bytes()),
+        "the token must not be stored in plain text"
+    );
+
+    // The in-memory settings decrypt it, and `Debug` still hides it.
+    let settings = AcmeSettings::load(&pool, &common::crypto())
+        .await
+        .expect("load settings")
+        .expect("automatic HTTPS is on");
+    assert_eq!(settings.challenge, "dns-01");
+    let dns = settings.dns.as_ref().expect("dns settings");
+    assert_eq!(dns.provider, "hostinger");
+    assert_eq!(dns.token.as_deref(), Some(token));
+    let printed = format!("{settings:?}");
+    assert!(!printed.contains(token), "{printed}");
+
+    // dns-01 without a provider is refused before anything is saved.
+    let response = Client::new()
+        .put(format!("http://{addr}/admin/https/acme/settings"))
+        .header(reqwest::header::COOKIE, &cookie)
+        .json(&json!({
+            "domain": "hub.example.test",
+            "challenge": "dns-01",
+        }))
+        .send()
+        .await
+        .expect("PUT without provider");
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 
     pool.close().await;
 }

@@ -2,6 +2,7 @@
 
 pub mod accounts;
 pub mod acme;
+pub mod acme_dns;
 pub mod admin;
 pub mod allowance;
 pub mod audit;
@@ -330,9 +331,13 @@ pub fn build_app(state: AppState) -> Router {
         .route("/admin/updates/install", post(updates::install))
         .route("/admin/support/bundle", get(support::bundle))
         .route("/admin/hardware-check", get(hardware::get))
-        // Plan step 7, part A: automatic HTTPS (ACME, http-01).
+        // Plan step 7: automatic HTTPS (ACME, http-01 or dns-01).
         .route("/admin/https/acme", get(acme::get_status))
         .route("/admin/https/acme/issue", post(acme::issue))
+        .route(
+            "/admin/https/acme/settings",
+            get(acme::get_settings).put(acme::put_settings),
+        )
         .route("/v1/chat/completions", post(injector_chat))
         .route("/v1/models", get(injector_models));
 
