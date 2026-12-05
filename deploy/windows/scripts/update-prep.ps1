@@ -73,10 +73,20 @@ function Test-Listening([int]$Port) {
     return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
 }
 
-# Stop a process and everything it started.
+# Stop a process and everything it started. A child counts only when it names
+# this process as its parent AND started at or after it did: Windows keeps a
+# dead parent's PID in ParentProcessId and PIDs are reused, so the timestamp is
+# what keeps an unrelated process (whose old parent had the same PID) safe. If
+# the parent is already gone we cannot know when it started, so nothing below it
+# is ours to stop.
 function Stop-ProcessTree([int]$ProcessId) {
-    $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $ProcessId" -ErrorAction SilentlyContinue)
-    foreach ($child in $children) { Stop-ProcessTree ([int]$child.ProcessId) }
+    $parent = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction SilentlyContinue
+    if ($parent -and $parent.CreationDate) {
+        $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $ProcessId" -ErrorAction SilentlyContinue | Where-Object {
+                $_.CreationDate -and $_.CreationDate -ge $parent.CreationDate
+            })
+        foreach ($child in $children) { Stop-ProcessTree ([int]$child.ProcessId) }
+    }
     Stop-Process -Id $ProcessId -Force -ErrorAction SilentlyContinue
 }
 

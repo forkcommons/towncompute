@@ -58,10 +58,19 @@ function Test-Listening([int]$Port) {
 
 # Stop a process and everything it started. A child (llama-server,
 # ggml-rpc-server) can inherit its parent's listening socket, so stopping only
-# the parent leaves the port taken.
+# the parent leaves the port taken. A child counts only when it names this
+# process as its parent AND started at or after it did: Windows keeps a dead
+# parent's PID in ParentProcessId and PIDs are reused, so the timestamp keeps an
+# unrelated process safe. If the parent is already gone, nothing below it is
+# ours to stop.
 function Stop-ProcessTree([int]$ProcessId) {
-    $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $ProcessId" -ErrorAction SilentlyContinue)
-    foreach ($child in $children) { Stop-ProcessTree ([int]$child.ProcessId) }
+    $parent = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction SilentlyContinue
+    if ($parent -and $parent.CreationDate) {
+        $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $ProcessId" -ErrorAction SilentlyContinue | Where-Object {
+                $_.CreationDate -and $_.CreationDate -ge $parent.CreationDate
+            })
+        foreach ($child in $children) { Stop-ProcessTree ([int]$child.ProcessId) }
+    }
     Stop-Process -Id $ProcessId -Force -ErrorAction SilentlyContinue
 }
 
