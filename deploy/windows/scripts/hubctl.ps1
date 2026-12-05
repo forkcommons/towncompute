@@ -1,5 +1,6 @@
 # Start, stop, inspect or join a TownCompute install.
 #   powershell -File hubctl.ps1 start|stop|status|url
+#   powershell -File hubctl.ps1 update-prep
 #   powershell -File hubctl.ps1 join <tcjoin1...>
 #   powershell -File hubctl.ps1 models
 #   powershell -File hubctl.ps1 get-model [name]
@@ -25,7 +26,7 @@
 #        helper and offering is not turned off with TOWNCOMPUTE_OFFER_MODELS=0.
 
 param(
-    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'url', 'join', 'models', 'get-model', 'offer')][string]$Action = 'status',
+    [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'url', 'join', 'models', 'get-model', 'offer', 'update-prep')][string]$Action = 'status',
     [Parameter(Position = 1)][string]$Target = '',
     [switch]$Auto,
     [string]$Root = (Join-Path $env:ProgramData 'TownCompute'),
@@ -743,8 +744,32 @@ switch ($Action) {
         $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
         Write-Output ("mode:      " + $Mode)
 
-        $lucidUp = Test-Listening $LucidPort
-        Write-Output ("lucid:     " + $(if ($lucidUp) { 'running' } else { 'down' }) + " on 127.0.0.1:$LucidPort")
+        # "running" means this install's own lucidd exists. A port that answers
+        # with no lucidd behind it is an orphaned child (usually llama-server)
+        # holding the socket; say who holds it instead of calling that running.
+        $lucidProcess = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object {
+                $_.Name -eq 'lucidd.exe' -and $_.ExecutablePath -and
+                $_.ExecutablePath.StartsWith((Join-Path $InstallDir 'lucid'), [StringComparison]::OrdinalIgnoreCase)
+            } |
+            Select-Object -First 1
+        $lucidUp = $null -ne $lucidProcess
+        $lucidLine = "lucid:     " + $(if ($lucidUp) { 'running' } else { 'down' }) + " on 127.0.0.1:$LucidPort"
+        if (-not $lucidUp) {
+            $holder = Get-NetTCPConnection -LocalPort $LucidPort -State Listen -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if ($holder) {
+                $owner = Get-CimInstance Win32_Process -Filter "ProcessId = $($holder.OwningProcess)" -ErrorAction SilentlyContinue
+                if ($owner -and $owner.Name) {
+                    $ownerPath = if ($owner.ExecutablePath) { " (" + [string]$owner.ExecutablePath + ")" } else { '' }
+                    $lucidLine += "; port held by $([string]$owner.Name) process $($holder.OwningProcess)$ownerPath"
+                }
+                else {
+                    $lucidLine += "; port held by process $($holder.OwningProcess)"
+                }
+            }
+        }
+        Write-Output $lucidLine
 
         $runtime = Get-LucidControl '/runtime'
         $engine = 'unknown'
@@ -781,6 +806,12 @@ switch ($Action) {
         $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 
         if ($Mode -eq 'hub') {
+            # The supervisor starts Postgres at boot; start the service here too
+            # so a restart after an update does not depend on that ordering.
+            $pgService = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+            if ($pgService -and $pgService.Status -ne 'Running') {
+                Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
+            }
             while (-not (Test-Listening $PgPort)) {
                 if ((Get-Date) -gt $deadline) {
                     throw "Postgres did not open 127.0.0.1:$PgPort within $TimeoutSeconds s; see $Root\logs"
@@ -905,6 +936,13 @@ switch ($Action) {
         }
         $path = if (Test-Listening $endpointPort) { Get-DashboardPath $scheme $endpointPort } else { '/setup' }
         Write-Output ("{0}://localhost:{1}{2}" -f $scheme, $endpointPort, $path)
+    }
+    'update-prep' {
+        # The same stop sequence the installer runs before it replaces files;
+        # kept in a script so the hand upgrade and the dashboard path share it.
+        $prep = Join-Path $InstallDir 'scripts\update-prep.ps1'
+        if (-not (Test-Path $prep)) { throw 'update-prep.ps1 is missing; reinstall TownCompute.' }
+        & $prep -InstallDir $InstallDir -Root $Root
     }
     'stop' {
         New-Item -ItemType Directory -Force $RunDir | Out-Null

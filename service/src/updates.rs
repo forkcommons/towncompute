@@ -36,6 +36,20 @@ pub fn current_version() -> String {
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
 }
 
+/// The version the last check found, when there is one. Used only to name the
+/// installer log; a missing row falls back to the running version.
+async fn latest_version(pool: &PgPool) -> Option<String> {
+    let saved: Option<Option<String>> =
+        sqlx::query_scalar("SELECT update_latest_version FROM org_settings WHERE id")
+            .fetch_optional(pool)
+            .await
+            .ok()?;
+    saved
+        .flatten()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
 /// The state values the dashboard understands.
 pub const STATE_NEVER: &str = "never";
 pub const STATE_UP_TO_DATE: &str = "up_to_date";
@@ -586,16 +600,43 @@ pub struct InstallResult {
 /// keep the mode already installed (hub or helper).
 pub const SILENT_ARGS: &str = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART";
 
+/// A version made safe for a file name (`0.1.4`, `0.1.4-rc1`).
+pub fn version_for_file(version: &str) -> String {
+    let cleaned: String = version
+        .trim()
+        .trim_start_matches(['v', 'V'])
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if cleaned.is_empty() {
+        "update".to_string()
+    } else {
+        cleaned
+    }
+}
+
 /// The scheduled-task arguments that start an installer outside this service,
 /// so the update survives the service stopping. `time` is the harmless
-/// one-time schedule; the task is started right away and then removed.
-pub fn install_task_args(path: &Path, time: &str) -> (Vec<String>, Vec<String>) {
+/// one-time schedule; the task is started right away and then removed. The
+/// installer writes its own log beside the downloaded file, so a silent
+/// install can be read afterwards.
+pub fn install_task_args(path: &Path, time: &str, log_path: &Path) -> (Vec<String>, Vec<String>) {
     let create = vec![
         "/Create".to_string(),
         "/TN".to_string(),
         "TownComputeUpdate".to_string(),
         "/TR".to_string(),
-        format!("\"{}\" {SILENT_ARGS}", path.display()),
+        format!(
+            "\"{}\" {SILENT_ARGS} /LOG=\"{}\"",
+            path.display(),
+            log_path.display()
+        ),
         "/SC".to_string(),
         "ONCE".to_string(),
         "/ST".to_string(),
@@ -738,7 +779,14 @@ pub async fn install(
         let time = (chrono::Local::now() + chrono::Duration::minutes(5))
             .format("%H:%M")
             .to_string();
-        let (create, run) = install_task_args(&path, &time);
+        // Name the installer log after the version being installed, so two
+        // updates on the same day leave two logs.
+        let version = latest_version(&state.pool)
+            .await
+            .unwrap_or_else(current_version);
+        let log_path = updates_dir(&state.data_dir)
+            .join(format!("install-{}.log", version_for_file(&version)));
+        let (create, run) = install_task_args(&path, &time, &log_path);
         let created = std::process::Command::new("schtasks")
             .args(&create)
             .output();
@@ -843,12 +891,16 @@ pub fn outcome_json(outcome: &CheckOutcome) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{first_error_line, install_task_args, task_started, task_status};
+    use super::{first_error_line, install_task_args, task_started, task_status, version_for_file};
     use std::path::Path;
 
     #[test]
     fn create_task_names_system_as_the_account() {
-        let (create, run) = install_task_args(Path::new(r"C:\Updates\TownCompute.exe"), "14:05");
+        let (create, run) = install_task_args(
+            Path::new(r"C:\Updates\TownCompute.exe"),
+            "14:05",
+            Path::new(r"C:\ProgramData\TownCompute\data\updates\install-0.1.4.log"),
+        );
         let ru = create
             .iter()
             .position(|arg| arg == "/RU")
@@ -860,6 +912,37 @@ mod tests {
             "/RL HIGHEST must stay"
         );
         assert_eq!(run, vec!["/Run", "/TN", "TownComputeUpdate"]);
+    }
+
+    #[test]
+    fn create_task_writes_the_installer_log() {
+        let (create, _) = install_task_args(
+            Path::new(r"C:\Updates\TownCompute.exe"),
+            "14:05",
+            Path::new(r"C:\ProgramData\TownCompute\data\updates\install-0.1.4.log"),
+        );
+        let tr = create
+            .iter()
+            .position(|arg| arg == "/TR")
+            .expect("/TR in the create arguments");
+        let command = &create[tr + 1];
+        assert!(
+            command
+                .ends_with(r#"/LOG="C:\ProgramData\TownCompute\data\updates\install-0.1.4.log""#),
+            "/LOG with the quoted data-dir path must be in the task command: {command}"
+        );
+        assert!(
+            command.contains("/VERYSILENT"),
+            "the silent flags must stay: {command}"
+        );
+    }
+
+    #[test]
+    fn version_names_a_log_without_path_characters() {
+        assert_eq!(version_for_file("0.1.4"), "0.1.4");
+        assert_eq!(version_for_file("v0.1.4-rc1"), "0.1.4-rc1");
+        assert_eq!(version_for_file("1.2/../../x"), "1.2_.._.._x");
+        assert_eq!(version_for_file(""), "update");
     }
 
     #[test]
