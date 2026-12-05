@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Shared helpers for towncompute-models, towncompute-get-model and
 # towncompute-offer. Not run directly: each command sets the paths for its
 # system (TC_ENV_FILE, TC_BIN_DIR, TC_DEFAULT_MODEL_DIR, TC_MODEL_OWNER,
@@ -145,8 +146,40 @@ tc_safe_name() {
 }
 
 # --- LUCID model state ------------------------------------------------------
+# Models LUCID has available locally (what `offer` works from).
 tc_local_models() {
     tc_get /models | tr '}' '\n' | grep '"available_locally":true' | while read -r row; do
+        name=$(printf '%s' "$row" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p' | head -n 1)
+        [ -n "$name" ] || name=$(printf '%s' "$row" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | head -n 1)
+        [ -n "$name" ] && printf '%s\n' "$name"
+    done
+}
+
+# Models whose files are on this computer. `on_device` is the honest signal;
+# `available_locally` is also true for a network model that another computer
+# can serve, which used to make an empty computer look full.
+tc_on_device_models() {
+    tc_get /models | tc_on_device_models_from
+}
+
+tc_on_device_models_from() {
+    tr '}' '\n' | grep -E '"on_device":[[:space:]]*true' | while read -r row; do
+        case "$row" in
+        *'"source":"network"'*) continue ;;
+        esac
+        name=$(printf '%s' "$row" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p' | head -n 1)
+        [ -n "$name" ] || name=$(printf '%s' "$row" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | head -n 1)
+        [ -n "$name" ] && printf '%s\n' "$name"
+    done
+}
+
+# Models another computer offers to this one (files are not here).
+tc_network_models() {
+    tc_get /models | tc_network_models_from
+}
+
+tc_network_models_from() {
+    tr '}' '\n' | grep '"source":"network"' | grep '"can_request":true' | while read -r row; do
         name=$(printf '%s' "$row" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p' | head -n 1)
         [ -n "$name" ] || name=$(printf '%s' "$row" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | head -n 1)
         [ -n "$name" ] && printf '%s\n' "$name"

@@ -25,19 +25,27 @@ if ! tc_api_up; then
     tc_die "LUCID is not running on this computer. Start TownCompute first."
 fi
 
-names=$(tc_local_models)
+names=$(tc_on_device_models)
 if [ -z "$names" ]; then
     tc_msg "This computer has no models yet."
     tc_msg "Download one with: towncompute-get-model"
-    exit 0
+else
+    tc_msg "Models on this computer:"
+    printf '%s\n' "$names" | while read -r name; do
+        if tc_is_providing "$name"; then
+            state="offered to the circle"
+        else
+            state="not offered"
+        fi
+        printf '  %-32s %s\n' "$name" "$state"
+    done
 fi
 
-tc_msg "Models on this computer:"
-printf '%s\n' "$names" | while read -r name; do
-    if tc_is_providing "$name"; then
-        state="offered to the circle"
-    else
-        state="not offered"
-    fi
-    printf '  %-32s %s\n' "$name" "$state"
-done
+network=$(tc_network_models)
+if [ -n "$network" ]; then
+    tc_msg ""
+    tc_msg "Offered by other computers:"
+    printf '%s\n' "$network" | while read -r name; do
+        printf '  %s\n' "$name"
+    done
+fi

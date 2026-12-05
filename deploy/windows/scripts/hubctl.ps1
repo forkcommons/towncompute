@@ -824,9 +824,14 @@ switch ($Action) {
         try {
             if (-not (Test-LucidApi)) { throw 'LUCID is not running on this computer. Start TownCompute first.' }
             $models = Get-LucidControl '/models'
+            # `on_device` is true only when the files are on this computer.
+            # `available_locally` is also true for a network model another
+            # computer can serve, so it must not list an empty computer.
             $rows = @()
+            $network = @()
             if ($models -and $models.models) {
-                $rows = @($models.models | Where-Object { $_.available_locally })
+                $rows = @($models.models | Where-Object { $_.on_device -eq $true -and $_.source -ne 'network' })
+                $network = @($models.models | Where-Object { $_.source -eq 'network' -and $_.can_request -eq $true })
             }
             if ($rows.Count -eq 0) {
                 Write-Output 'This computer has no models yet.'
@@ -840,6 +845,14 @@ switch ($Action) {
                     if (-not $name) { continue }
                     $state = if ($providing -contains $name) { 'offered to the circle' } else { 'not offered' }
                     Write-Output ("  {0,-32} {1}" -f $name, $state)
+                }
+            }
+            if ($network.Count -gt 0) {
+                Write-Output ''
+                Write-Output 'Offered by other computers:'
+                foreach ($row in $network) {
+                    $name = if ($row.name) { [string]$row.name } else { [string]$row.id }
+                    if ($name) { Write-Output ("  {0}" -f $name) }
                 }
             }
         }

@@ -1,0 +1,6 @@
+{"models":[
+ {"name":"local-model","id":"local-model","source":"local","on_device":true,"available_locally":true,"can_request":true},
+ {"name":"ollama-model","id":"ollama-model","source":"ollama","on_device":true,"available_locally":false,"can_request":false},
+ {"name":"peer-model","id":"peer-model","source":"network","on_device":false,"available_locally":true,"can_request":true},
+ {"name":"far-model","id":"far-model","source":"network","on_device":false,"available_locally":false,"can_request":false}
+]}
