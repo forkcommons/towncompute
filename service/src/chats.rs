@@ -341,15 +341,67 @@ pub async fn post_message(
     let phase_receipt = started.phase_receipt.clone();
     let response_served_by = served_by.clone();
     let mut upstream = started.response.bytes_stream();
+    let first_chunk = started.first_chunk;
+    let strip_thinking = started.strip_thinking;
+    let stall = started.stall;
+    let notice = started.notice;
 
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(32);
     tokio::spawn(async move {
         let mut accumulated: Vec<u8> = Vec::new();
-        while let Some(item) = upstream.next().await {
+        let mut filter = crate::strata::LiveFilter::default();
+
+        // A plain line before the answer (waiting for a slot, or a fallback).
+        // It is shown to the member but not stored with the answer.
+        if let Some(notice) = notice {
+            let line = json!({
+                "id": "towncompute-notice",
+                "object": "chat.completion.chunk",
+                "model": model,
+                "choices": [{ "index": 0, "delta": { "content": notice } }],
+            });
+            let _ = tx.send(Ok(sse(line))).await;
+        }
+
+        let mut stalled = false;
+        if let Some(chunk) = first_chunk {
+            let out = if strip_thinking {
+                filter.push(&chunk)
+            } else {
+                chunk
+            };
+            if !out.is_empty() {
+                accumulated.extend_from_slice(&out);
+                if tx.send(Ok(Bytes::from(out))).await.is_err() {
+                    return;
+                }
+            }
+        }
+
+        loop {
+            let next = match stall {
+                Some(stall) => match tokio::time::timeout(stall, upstream.next()).await {
+                    Ok(next) => next,
+                    Err(_) => {
+                        stalled = true;
+                        break;
+                    }
+                },
+                None => upstream.next().await,
+            };
+            let Some(item) = next else { break };
             match item {
                 Ok(chunk) => {
-                    accumulated.extend_from_slice(&chunk);
-                    if tx.send(Ok(chunk)).await.is_err() {
+                    let out = if strip_thinking {
+                        filter.push(&chunk)
+                    } else {
+                        chunk.to_vec()
+                    };
+                    if out.is_empty() {
+                        continue;
+                    }
+                    accumulated.extend_from_slice(&out);
+                    if tx.send(Ok(Bytes::from(out))).await.is_err() {
                         break;
                     }
                 }
@@ -364,6 +416,20 @@ pub async fn post_message(
                 }
             }
         }
+        if strip_thinking && !stalled {
+            let tail = filter.finish();
+            if !tail.is_empty() {
+                accumulated.extend_from_slice(&tail);
+                let _ = tx.send(Ok(Bytes::from(tail))).await;
+            }
+        }
+        if stalled {
+            let _ = tx
+                .send(Ok(sse(json!({
+                    "error": "That took too long. Please try again."
+                }))))
+                .await;
+        }
 
         let facts = router::read_stream_facts(&accumulated);
         let answer_model = facts.model.clone().unwrap_or_else(|| model.clone());
@@ -371,9 +437,15 @@ pub async fn post_message(
             .request_id
             .clone()
             .unwrap_or_else(|| Uuid::new_v4().to_string());
-        let (in_price, out_price) = router::price_for(&pool, &provider_kind, &answer_model).await;
-        let cost_cents = (facts.tokens_in as f64 / 1000.0) * in_price
-            + (facts.tokens_out as f64 / 1000.0) * out_price;
+        // Strata runs on the organization's own computers: it costs nothing.
+        let cost_cents = if provider_kind == "strata" {
+            0.0
+        } else {
+            let (in_price, out_price) =
+                router::price_for(&pool, &provider_kind, &answer_model).await;
+            (facts.tokens_in as f64 / 1000.0) * in_price
+                + (facts.tokens_out as f64 / 1000.0) * out_price
+        };
 
         let mut receipt_id: Option<Uuid> = sqlx::query_scalar(
             "INSERT INTO usage_receipts \

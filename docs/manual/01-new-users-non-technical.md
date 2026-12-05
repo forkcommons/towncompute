@@ -491,6 +491,67 @@ machine. Backup providers are turned off."
 An operator can also pin the mode on with `TOWNCOMPUTE_LOCAL_ONLY=1`. The
 switch then appears on but cannot be changed in the dashboard.
 
+### Big models with Strata
+
+LUCID splits a model that does not fit on one graphics card across several
+computers. **Strata** is a second engine for very large "mixture of experts"
+models: the kind that is mostly unused at any moment. Strata keeps the parts a
+conversation uses most on the graphics card, other parts in memory, and the rest
+on the disk. On one ordinary PC it answered much faster than splitting the same
+model over the network.
+
+Strata is free software under the MIT license. It is a separate program:
+TownCompute does not install it, download models for it, or start it.
+
+**What you need**
+
+- Start Strata yourself on the computer that holds the big model.
+- A big model is big. The 78 GB model used in testing filled a computer with
+  32 GB of memory: about 0.2 GB of memory and 0.4 GB of graphics memory were
+  left free while it ran.
+- Keep one big model per computer. While Strata runs a big model, do not ask
+  LUCID on the same computer to run big models too: there is not enough memory
+  for both.
+
+**Turning it on**
+
+1. Open **Settings**, then **AI engines**.
+2. Turn on **Use Strata for big models**.
+3. Enter the address Strata shows. It is usually `http://127.0.0.1:18191` on
+   the same computer. Only this computer (127.0.0.1 or localhost) or a private
+   address on your own network is accepted.
+4. If Strata was started with an API key, paste it. It is stored encrypted and
+   never shown again.
+5. Click **Save Strata settings**, then **Check again**.
+
+**Your computers** shows an **AI engines** card with LUCID and Strata. When
+Strata is not running it says so in plain words: "Start Strata on this computer,
+then press Check again."
+
+**Big models think before they answer.** Strata needs a thinking budget (512
+tokens by default) and leaves extra room for the visible answer on top. The
+thinking text is removed: members see only the answer.
+
+**When Strata is busy or slow**
+
+- Strata answers one chat at a time. A few chats may wait for a free slot and
+  see "Waiting for a free AI slot...". More than the waiting limit fall back.
+- If Strata sends nothing new for the stall timeout (120 seconds by default),
+  or is not running, the chat is answered by the organization's LUCID model
+  instead. The member sees one plain line: "That took too long; another
+  computer is answering."
+- In local-only mode, Strata is used only when it runs on this computer
+  (127.0.0.1 or localhost).
+
+**A plain paragraph for staff**
+
+> Strata lets this hub answer with one very large AI model on a single computer.
+> It is a separate program that someone must start; TownCompute connects to it.
+> Because a big model uses almost all of the computer's memory, run one big
+> model per computer and keep LUCID from running big models on the same machine
+> at the same time. If Strata is busy or stops answering, chats move to the
+> organization's usual model and the member is told in one short sentence.
+
 ### Staff (admins only)
 
 This screen lists the people who can sign in to the dashboard.
@@ -804,6 +865,9 @@ has no installer, so it uses the developer setup in the
   VS Code plugin, use a person's account. Members sign in with a password and do
   not need one.
 - **LUCID**: the local AI software that answers chats on your machines.
+- **Strata**: a second AI engine, for very large models. It keeps the most-used
+  parts on the graphics card, others in memory and the rest on disk. MIT
+  license. TownCompute connects to a Strata you start yourself.
 - **Member**: a person who uses the chat page.
 - **Receipt**: a record from LUCID saying which machine produced an answer.
 - **Report-only mode**: record what would happen, without blocking anyone.

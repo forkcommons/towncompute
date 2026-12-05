@@ -119,9 +119,12 @@ export function receiptFromHeaders(headers: Headers): ChatReceipt {
     receiptId: null,
     requestId: null,
     servedBy: headers.get('x-towncompute-served-by') ?? 'unknown',
-    providerKind: (headers.get('x-towncompute-served-by') ?? '') === 'lucid'
-      ? 'lucid'
-      : 'backup',
+    providerKind: (() => {
+      const served = headers.get('x-towncompute-served-by') ?? ''
+      if (served === 'lucid') return 'lucid'
+      if (served === 'strata') return 'strata'
+      return 'backup'
+    })(),
     routedVia: headers.get('x-lucid-routed-via'),
     receiptVerified: headers.get('x-lucid-receipt-verified'),
     phaseReceipt: headers.get('x-phase-receipt'),

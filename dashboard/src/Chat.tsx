@@ -81,7 +81,12 @@ function storedToUi(message: StoredMessage): UIMessage {
           receiptId: message.usage_receipt_id,
           requestId: message.request_id,
           servedBy: message.served_by ?? 'unknown',
-          providerKind: message.served_by === 'lucid' ? 'lucid' : 'backup',
+          providerKind:
+            message.served_by === 'lucid'
+              ? 'lucid'
+              : message.served_by === 'strata'
+                ? 'strata'
+                : 'backup',
           routedVia: message.routed_via,
           receiptVerified: message.receipt_verified,
           phaseReceipt: message.phase_receipt,
@@ -97,7 +102,7 @@ function storedToUi(message: StoredMessage): UIMessage {
 function Receipt({ receipt }: { receipt: ChatReceipt }) {
   const { t } = useT()
   let line: string
-  if (receipt.providerKind === 'lucid') {
+  if (receipt.providerKind === 'lucid' || receipt.providerKind === 'strata') {
     line =
       receipt.routedVia === 'peer' || receipt.routedVia === 'coop'
         ? t('chat.answeredPeer')
