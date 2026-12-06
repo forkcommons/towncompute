@@ -271,7 +271,7 @@ export function Machines() {
 
   // LUCID can use a model that already sits in an Ollama or LM Studio folder
   // without copying it again: `/provide` imports the file it found there.
-  const useFromFolder = (model: LucidModel, source: 'ollama' | 'lmstudio') => {
+  const takeModelFromFolder = (model: LucidModel, source: 'ollama' | 'lmstudio') => {
     const place = source === 'ollama' ? 'Ollama' : 'LM Studio'
     setConfirm({
       title: `Use ${model.name} from ${place}?`,
@@ -956,7 +956,7 @@ export function Machines() {
                             type="button"
                             className="btn btn-primary btn-sm"
                             disabled={busy !== null}
-                            onClick={() => useFromFolder(model, diskSource)}
+                            onClick={() => takeModelFromFolder(model, diskSource)}
                           >
                             {diskSource === 'ollama'
                               ? t('models.useFromOllama')
