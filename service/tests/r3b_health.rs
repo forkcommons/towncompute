@@ -29,7 +29,11 @@ static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const STATUS_JSON: &str = include_str!("fixtures/lucid/status.json");
 const MODELS_JSON: &str = include_str!("fixtures/lucid/models.json");
 
-const BACKUP_ROOT: &str = r"C:\dev\phase-logs\r3b\backups";
+/// A per-run folder under the system temp directory, so the backup tests do
+/// not depend on a Windows-only path or write into the checkout on Linux CI.
+fn backup_root() -> PathBuf {
+    std::env::temp_dir().join("towncompute-r3b-backups")
+}
 
 // ---------------------------------------------------------------------------
 // A small LUCID control stub
@@ -452,13 +456,13 @@ fn password_from_url(url: &str) -> String {
 }
 
 fn fresh_folder(label: &str) -> String {
-    let folder = format!("{BACKUP_ROOT}\\test-{label}-{}", Uuid::new_v4().simple());
-    let path = Path::new(&folder);
+    let folder = backup_root().join(format!("test-{label}-{}", Uuid::new_v4().simple()));
+    let path = folder.as_path();
     if path.exists() {
         std::fs::remove_dir_all(path).ok();
     }
     std::fs::create_dir_all(path).expect("create test backup folder");
-    folder
+    folder.to_string_lossy().into_owned()
 }
 
 async fn save_backup_settings(env: &TestEnv, cookie: &str, folder: &str) -> Value {
