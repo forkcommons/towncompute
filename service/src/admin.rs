@@ -700,6 +700,14 @@ pub async fn put_email_settings(
         .filter(|value| !value.is_empty())
         .map(str::to_string);
 
+    // Plain SMTP would put the username and password on the wire in clear
+    // text. A relay that needs no login may still use `none`.
+    if body.security == "none" && username.is_some() {
+        return Err(AppError::BadRequest(
+            "clear-text security cannot be used with a mail username and password".into(),
+        ));
+    }
+
     let current = crate::email::Settings::load(&state.pool).await?;
     let new_password = body.password.as_deref().filter(|value| !value.is_empty());
     let (ciphertext, nonce) = match new_password {

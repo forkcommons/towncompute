@@ -608,6 +608,65 @@ fn every_response_carries_security_headers() {
     });
 }
 
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn clear_text_email_cannot_carry_a_username() {
+    common::runtime().block_on(async {
+        let env = env().await;
+        seed_admin(&env, "root@example.test", "Root").await;
+        let admin = sign_in(&env, "root@example.test").await;
+        let refused = put(
+            &env,
+            "/admin/email-settings",
+            &admin,
+            json!({
+                "server": "mail.example.test",
+                "port": 25,
+                "security": "none",
+                "username": "hub",
+                "password": "a mail password",
+                "from_address": "hub@example.test",
+            }),
+        )
+        .await;
+        assert_eq!(
+            refused.status(),
+            StatusCode::BAD_REQUEST,
+            "credentials must not cross the network in clear text"
+        );
+        env.pool.close().await;
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn cleanup_removes_expired_sessions() {
+    common::runtime().block_on(async {
+        let env = env().await;
+        let (person, _) = seed_member(&env, "member@example.test").await;
+        sqlx::query(
+            "INSERT INTO sessions (person_id, token_hash, expires_at) \
+             VALUES ($1, $2, now() - interval '2 days')",
+        )
+        .bind(person)
+        .bind(vec![7u8; 32])
+        .execute(&env.pool)
+        .await
+        .expect("insert expired session");
+        towncompute_service::audit::cleanup(&env.pool)
+            .await
+            .expect("cleanup");
+        let sessions: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM sessions WHERE person_id = $1")
+                .bind(person)
+                .fetch_one(&env.pool)
+                .await
+                .expect("count sessions");
+        assert_eq!(sessions, 0, "expired sessions do not accumulate");
+        env.pool.close().await;
+    });
+}
+
 #[cfg(unix)]
 #[test]
 fn generated_private_keys_are_owner_only() {

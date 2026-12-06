@@ -548,6 +548,16 @@ pub struct LoginRequest {
     pub password: String,
 }
 
+/// A valid Argon2 hash of a value nobody uses, hashed once. The login route
+/// verifies against it for an unknown email so both answers cost the same.
+fn dummy_password_hash() -> &'static str {
+    static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HASH.get_or_init(|| {
+        auth::hash_password("not-a-real-password")
+            .unwrap_or_else(|_| "!".to_string())
+    })
+}
+
 /// `(id, display_name, email, role, staff_role, password_hash, status)`.
 type LoginRow = (
     Uuid,
@@ -602,6 +612,10 @@ async fn login(
     // refused exactly like an unknown one. Both count toward the lockout, so
     // a made-up address behaves like a real one.
     let Some((id, display_name, email, role, _staff_role, password_hash, status)) = row else {
+        // Verify against a dummy hash so an unknown address costs the same
+        // Argon2 work as a known one; otherwise response time reveals which
+        // emails have accounts despite the identical 401.
+        let _ = auth::verify_password(dummy_password_hash(), &body.password);
         record_login_failure(&state, &account_key, &ip_key, email, now).await?;
         return Err(AuthError::Unauthorized);
     };

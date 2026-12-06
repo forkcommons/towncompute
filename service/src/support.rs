@@ -276,6 +276,17 @@ impl Redactor {
         if value.starts_with("tc_") && value.len() > 12 {
             return "tc_[removed]".to_string();
         }
+        // Common provider key shapes, wherever they appear.
+        if value.starts_with("sk-") && value.len() > 8 {
+            return "[removed]".to_string();
+        }
+        // JSON-shaped pairs such as `"api_key":"sk-..."`: keep the name, drop
+        // the value. The whitespace splitter cannot see inside these.
+        if let Some((name, _rest)) = value.split_once(':') {
+            if secret_key(name.trim_matches('"')) {
+                return format!("{name}:[removed]");
+            }
+        }
         value = self.emails_in(&value);
         value
     }
@@ -618,6 +629,17 @@ mod tests {
         strip_secret_keys(&mut value);
         assert_eq!(value["smtp_password_ciphertext"], "[removed]");
         assert_eq!(value["org_name"], "Town");
+    }
+
+    #[test]
+    fn json_shaped_secrets_are_redacted() {
+        let mut redactor = Redactor::default();
+        let text = redactor.text("body {\"api_key\":\"sk-live-1234567890\", \"org\":\"Town\"}");
+        assert!(!text.contains("sk-live-1234567890"), "{text}");
+        assert!(text.contains("\"api_key\":[removed]"), "{text}");
+        assert!(text.contains("Town"), "non-secret values stay: {text}");
+        let plain = Redactor::default().text("upstream said sk-abcdefghijkl and stopped");
+        assert!(!plain.contains("sk-abcdefghijkl"), "{plain}");
     }
 
     #[test]
