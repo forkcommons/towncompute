@@ -29,6 +29,39 @@ done
 rm -f /Library/LaunchDaemons/org.towncompute.service.plist \
     /Library/LaunchDaemons/org.towncompute.lucid.plist
 
+# --- Put back the power, clock and firewall settings ------------------------
+# towncompute-configure saved what it changed in config/system-tuning.state.
+undo_system_tuning() {
+    state_file=$CONFIG_DIR/system-tuning.state
+    [ -f "$state_file" ] || return 0
+    PMSET_SLEEP_PRIOR=
+    NETWORKTIME_PRIOR=
+    FIREWALL_APPS=
+    # shellcheck source=/dev/null
+    . "$state_file" 2>/dev/null || true
+    if [ -n "$PMSET_SLEEP_PRIOR" ] && command -v pmset >/dev/null 2>&1; then
+        pmset -c sleep "$PMSET_SLEEP_PRIOR" >/dev/null 2>&1 || true
+        echo "TownCompute: plugged-in sleep restored to $PMSET_SLEEP_PRIOR minutes."
+    fi
+    if [ "$NETWORKTIME_PRIOR" = off ] && command -v systemsetup >/dev/null 2>&1; then
+        systemsetup -setusingnetworktime off >/dev/null 2>&1 || true
+        echo "TownCompute: network time turned off again (it was off before the install)."
+    fi
+    if [ -n "$FIREWALL_APPS" ]; then
+        sfw=/usr/libexec/ApplicationFirewall/socketfilterfw
+        [ -x "$sfw" ] || sfw=$(command -v socketfilterfw 2>/dev/null || true)
+        if [ -n "$sfw" ]; then
+            for app in $FIREWALL_APPS; do
+                "$sfw" --remove "$app" >/dev/null 2>&1 || true
+            done
+            echo "TownCompute: firewall entries removed."
+        fi
+    fi
+    rm -f "$state_file"
+}
+
+undo_system_tuning
+
 # --- Program files ----------------------------------------------------------
 rm -rf "$INSTALL_DIR"
 pkgutil --forget org.towncompute.hub >/dev/null 2>&1 || true
