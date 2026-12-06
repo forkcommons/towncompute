@@ -109,17 +109,22 @@ address (for example `hub.example.org`, which must point to this computer) and
 a contact email. Choose how TownCompute proves the address is yours:
 
 - **DNS record at Hostinger** (the default, called dns-01). Make an API token in
-  Hostinger hPanel and paste it into the token field. The token can change your
-  DNS records, so keep it secret; it is stored encrypted with the service key
-  and is never shown again. The DNS zone is filled in from the address and is
-  usually the domain without the first part (`hub.example.org` uses
-  `example.org`). This works on a private network with no open port.
+  Hostinger hPanel and paste it into the token field. Hostinger cannot limit a
+  token to DNS: the hPanel form has only a name and an expiry date, so a token
+  can change everything in your Hostinger account. Give it an expiry date, keep
+  it secret, and delete it in Hostinger when you stop using automatic
+  certificates. TownCompute stores it encrypted with the service key and never
+  shows it again. The DNS zone is filled in from the address and is usually the
+  domain without the first part (`hub.example.org` uses `example.org`). This
+  works on a private network with no open port.
 - **Open port 80** (http-01). TownCompute answers Let's Encrypt on port 80, so
   the network must allow port 80 from the internet.
 
 Leave "Use the Let's Encrypt test server" on for the first try: the test
 certificates are not trusted by browsers, but they do not count against the
-real limits. Press "Get certificate now", check the result in plain words, then
+real limits. Test certificates can also be shorter than the usual 90 days (one
+test order got 64 days), so do not read a short lifetime as a fault. Press
+"Get certificate now", check the result in plain words, then
 turn the test server off and get a real certificate. TownCompute renews it
 automatically before it expires. Cloudflare is not supported yet.
 

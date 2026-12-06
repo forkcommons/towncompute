@@ -196,8 +196,9 @@ export function AutomaticHttpsForm({
               data-testid="acme-token"
             />
             <span className="field-help">
-              Make a token in Hostinger hPanel. It can change your DNS records,
-              so keep it secret. Saved tokens are never shown again.
+              This token can change everything in your Hostinger account. Give
+              it an expiry date, keep it secret, and delete it in Hostinger when
+              you stop using automatic certificates.
             </span>
             {tokenSaved ? (
               <span className="small" role="status" data-testid="acme-token-saved">
