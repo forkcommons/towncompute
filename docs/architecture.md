@@ -200,6 +200,16 @@ The schema comes from `service/migrations/`. `town_settings` and `town_name`
 were renamed to `org_settings` and `org_name` in migration 0008; the diagram uses
 the current names.
 
+Migrations are forward-only (decision COR-17, Dec 6 2026). The service runs
+`sqlx::migrate!` at startup. sqlx records a checksum for each applied
+migration and refuses to start if an applied file has changed. So:
+
+- Never edit a migration that is already on `main`. Fix a mistake with a new,
+  higher-numbered migration.
+- Older migrations (0001-0027) are not safe to run twice. A database restored by
+  hand must match a known migration state (its `_sqlx_migrations` table must
+  agree with the tables it has) before the service starts.
+
 Migration 0011 (R1) adds `prices`, `member_credentials`, `member_invites` and
 `router_events`, adds `usage_receipts.provider_id` and
 `overflow_providers.monthly_budget_cents`, and renames
