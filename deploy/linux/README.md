@@ -6,8 +6,9 @@ llama.cpp `llama-server`), systemd units, and the configuration that uses the
 distribution's PostgreSQL. No PostgreSQL binaries are bundled and no database
 is created outside the distribution's cluster. `postgresql` and
 `postgresql-client` are `Recommends:`, not `Depends:`: a default `apt install`
-still pulls them in, while a helper can install with
-`--no-install-recommends` and no database server.
+still pulls them in, while a helper installs with
+`--no-install-recommends` and `TOWNCOMPUTE_INSTALL_MODE=helper` and needs no
+database server.
 
 `build-deb.sh` makes the package from parts that are already built.
 `.github/workflows/linux-package.yml` builds those parts on an Ubuntu runner,
@@ -88,6 +89,25 @@ TownCompute configured. Open http://<this computer>:8090/setup
 The database password and encryption key are generated on the machine and never
 printed. `TOWNCOMPUTE_PG_BIN_DIR` is set to the PostgreSQL bin directory found
 under `/usr/lib/postgresql/*/bin`.
+
+### Install as a helper
+
+A helper adds only its AI power to a hub: it runs LUCID and its unit and needs
+no PostgreSQL and no TownCompute service. Choose that at install time and skip
+the recommended PostgreSQL packages:
+
+```sh
+sudo TOWNCOMPUTE_INSTALL_MODE=helper apt-get install -y --no-install-recommends \
+  ./towncompute_0.1.0_amd64.deb
+```
+
+The post-install script then runs `towncompute-configure --mode helper`: it
+writes `hub.env` with `TOWNCOMPUTE_MODE=helper`, enables and starts only
+`towncompute-lucid.service`, and never creates the database, role or hub
+service. Join a hub with `sudo towncompute-join '<code>'`. An existing
+`hub.env` keeps its mode, so an upgrade never changes the role; the environment
+variable decides only a fresh install. Convert an installed hub with
+`towncompute-configure --mode helper` instead.
 
 Re-run configuration at any time (it keeps existing secrets and data):
 

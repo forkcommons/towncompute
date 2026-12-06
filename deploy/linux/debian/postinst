@@ -4,9 +4,40 @@
 # units for the installed mode. A failure here fails the install on purpose:
 # a hub cannot run without its database and secrets.
 #
-# A package install is a main hub. Convert to a helper afterwards with:
+# A package install is a main hub unless the install says otherwise:
+#   sudo TOWNCOMPUTE_INSTALL_MODE=helper apt-get install ./towncompute_amd64.deb
+# An existing hub.env keeps its mode, so an upgrade never changes the role.
+# Convert afterwards with:
 #   sudo /opt/towncompute/bin/towncompute-configure --mode helper [--join CODE]
 set -e
+
+CONFIG_DIR=${TOWNCOMPUTE_CONFIG_DIR:-/etc/towncompute}
+
+# --- install mode (deploy/tests/linux-postinst-mode.test.sh runs this) ---
+# Prints hub or helper. The saved mode wins (an upgrade keeps the computer's
+# role); otherwise TOWNCOMPUTE_INSTALL_MODE decides, and hub is the default.
+install_mode() {
+    requested=${TOWNCOMPUTE_INSTALL_MODE:-}
+    case "$requested" in
+    "" | hub | helper) ;;
+    *)
+        echo "towncompute: unknown TOWNCOMPUTE_INSTALL_MODE '$requested'; use hub or helper" >&2
+        exit 1
+        ;;
+    esac
+    if [ -f "$CONFIG_DIR/hub.env" ]; then
+        installed=$(sed -n 's/^TOWNCOMPUTE_MODE=//p' "$CONFIG_DIR/hub.env" | head -n 1)
+        case "$installed" in
+        hub | helper)
+            echo "$installed"
+            return 0
+            ;;
+        esac
+    fi
+    [ -n "$requested" ] || requested=hub
+    echo "$requested"
+}
+# --- end install mode ---
 
 case "$1" in
 configure)
@@ -20,12 +51,20 @@ configure)
     install -d -o towncompute -g towncompute -m 0750 /var/lib/towncompute
 
     # The configure script writes hub.env and enables/starts the units for its
-    # mode (hub by default).
-    /opt/towncompute/bin/towncompute-configure
+    # mode. A helper skips PostgreSQL and the TownCompute service entirely.
+    mode=$(install_mode)
+    case "$mode" in
+    helper)
+        /opt/towncompute/bin/towncompute-configure --mode helper
+        ;;
+    *)
+        /opt/towncompute/bin/towncompute-configure
+        ;;
+    esac
 
     if [ -d /run/systemd/system ]; then
         systemctl --system daemon-reload || true
-        mode=$(sed -n 's/^TOWNCOMPUTE_MODE=//p' /etc/towncompute/hub.env | head -n 1)
+        mode=$(sed -n 's/^TOWNCOMPUTE_MODE=//p' "$CONFIG_DIR/hub.env" | head -n 1)
         [ -n "$mode" ] || mode=hub
         if command -v deb-systemd-helper >/dev/null 2>&1; then
             deb-systemd-helper enable towncompute-lucid.service >/dev/null || true
