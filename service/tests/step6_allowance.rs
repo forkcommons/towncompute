@@ -13,8 +13,8 @@ mod allowance {
     use sha2::{Digest, Sha256};
     use sqlx::PgPool;
     use towncompute_service::allowance::{
-        evaluate, period_start_for, record_topup, AccountState, AllowanceError, DecisionKind,
-        OffsetDateTime, Settings, SpendError, SpendSource,
+        evaluate, evaluate_account, period_start_for, record_topup, AccountState, AllowanceError,
+        DbSpendSource, DecisionKind, OffsetDateTime, Settings, SpendError, SpendSource,
     };
     use uuid::Uuid;
 
@@ -234,6 +234,7 @@ mod allowance {
     impl SpendSource for FakeSpend {
         async fn spend_cents(
             &self,
+            _conn: &mut sqlx::PgConnection,
             _account_id: Uuid,
             _period_start: NaiveDate,
             _now: OffsetDateTime,
@@ -493,6 +494,176 @@ mod allowance {
             kinds.iter().any(|kind| kind == "cutoff"),
             "cutoff decision logged: {kinds:?}"
         );
+    }
+
+    /// COR-1: a top-up is credit, not a fresh monthly grant. Spend past a
+    /// completed period's allowance draws it down once.
+    #[tokio::test]
+    #[ignore = "requires Postgres at TEST_DATABASE_URL"]
+    async fn topup_credit_is_consumed_by_overage_once() {
+        let _lock = SETTINGS_LOCK.lock().await;
+        let env = test_env().await;
+        let pool = test_pool(env).await;
+        set_settings(&pool, "report_only", 1000, 3).await;
+
+        let (person_id, _email) = seed_member(&pool).await;
+        let account_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO accounts (person_id, kind, status, created_at) \
+             VALUES ($1, 'member', 'active', '2026-01-15T12:00:00Z') RETURNING id",
+        )
+        .bind(person_id)
+        .fetch_one(&pool)
+        .await
+        .expect("insert account");
+
+        // $5 added on 1 February; February allowance $10, spend $15 on 20 Feb.
+        sqlx::query(
+            "INSERT INTO credit_ledger (account_id, delta_cents, reason, created_at) \
+             VALUES ($1, 500, 'topup', '2026-02-01T10:00:00Z')",
+        )
+        .bind(account_id)
+        .execute(&pool)
+        .await
+        .expect("top-up");
+        sqlx::query(
+            "INSERT INTO allowance_log (account_id, period_start, amount_cents, reason) \
+             VALUES ($1, '2026-02-15', 1000, 'monthly')",
+        )
+        .bind(account_id)
+        .execute(&pool)
+        .await
+        .expect("allowance row");
+        sqlx::query(
+            "INSERT INTO usage_receipts (account_id, request_id, model, spend_cents, created_at) \
+             VALUES ($1, $2, 'm', 1500, '2026-02-20T12:00:00Z')",
+        )
+        .bind(account_id)
+        .bind(format!("r-{}", Uuid::new_v4()))
+        .execute(&pool)
+        .await
+        .expect("receipt");
+
+        let source = DbSpendSource::new(pool.clone());
+        // March period: the $10 February overage consumed the whole top-up.
+        let decision = evaluate_account(&pool, &source, account_id, at(2026, 3, 20))
+            .await
+            .expect("evaluate March");
+        assert_eq!(decision.topup_cents, 0, "the top-up was used in February");
+        assert_eq!(decision.spend_cents, 0, "March has no spend yet");
+        assert_eq!(decision.balance_cents, 1000, "only the March allowance");
+
+        // And it does not come back in April either.
+        let credit = towncompute_service::allowance::topup_credit(
+            &pool,
+            account_id,
+            15,
+            date(2026, 4, 15),
+            1000,
+        )
+        .await
+        .expect("top-up credit");
+        assert_eq!(credit, 0, "one top-up is not granted again");
+    }
+
+    /// COR-4: a spend lookup failure is an error, never a free chat.
+    #[tokio::test]
+    #[ignore = "requires Postgres at TEST_DATABASE_URL"]
+    async fn failed_spend_lookup_fails_closed() {
+        let _lock = SETTINGS_LOCK.lock().await;
+        let env = test_env().await;
+        let pool = test_pool(env).await;
+        set_settings(&pool, "enforce", 1000, 0).await;
+        let (person_id, _email) = seed_member(&pool).await;
+        let account_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO accounts (person_id, kind, status) VALUES ($1, 'member', 'active') \
+             RETURNING id",
+        )
+        .bind(person_id)
+        .fetch_one(&pool)
+        .await
+        .expect("insert account");
+
+        struct BrokenSpend;
+        impl SpendSource for BrokenSpend {
+            async fn spend_cents(
+                &self,
+                _conn: &mut sqlx::PgConnection,
+                _account_id: Uuid,
+                _period_start: NaiveDate,
+                _now: OffsetDateTime,
+            ) -> Result<i64, SpendError> {
+                Err(SpendError::Lookup("database is down".into()))
+            }
+        }
+
+        let error = evaluate_account(&pool, &BrokenSpend, account_id, Utc::now().fixed_offset())
+            .await
+            .expect_err("a failed lookup must refuse, not allow");
+        assert!(matches!(error, AllowanceError::Spend(_)), "{error:?}");
+
+        let receipts: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM usage_receipts WHERE account_id = $1")
+                .bind(account_id)
+                .fetch_one(&pool)
+                .await
+                .expect("count receipts");
+        assert_eq!(receipts, 0, "the member is not charged");
+    }
+
+    /// COR-2: two chats starting at the same moment cannot both spend the same
+    /// balance. The first reserves it; the second is cut off (enforce, no
+    /// grace).
+    #[tokio::test]
+    #[ignore = "requires Postgres at TEST_DATABASE_URL"]
+    async fn concurrent_reservations_cannot_both_pass() {
+        let _lock = SETTINGS_LOCK.lock().await;
+        let env = test_env().await;
+        let pool = test_pool(env).await;
+        set_settings(&pool, "enforce", 1000, 0).await;
+
+        let (person_id, _email) = seed_member(&pool).await;
+        let account_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO accounts (person_id, kind, status) VALUES ($1, 'member', 'active') \
+             RETURNING id",
+        )
+        .bind(person_id)
+        .fetch_one(&pool)
+        .await
+        .expect("insert account");
+
+        let now = Utc::now().fixed_offset();
+        let source = DbSpendSource::new(pool.clone());
+        let (first, second) = tokio::join!(
+            towncompute_service::allowance::evaluate_and_reserve(
+                &pool, &source, account_id, now, 60
+            ),
+            towncompute_service::allowance::evaluate_and_reserve(
+                &pool, &source, account_id, now, 60
+            ),
+        );
+        let first = first.expect("first evaluation");
+        let second = second.expect("second evaluation");
+        let allowed = [first.0.allowed, second.0.allowed]
+            .iter()
+            .filter(|allowed| **allowed)
+            .count();
+        assert_eq!(allowed, 1, "only one chat may hold the balance");
+
+        let reserved: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(amount_cents), 0)::bigint FROM allowance_reservations \
+             WHERE account_id = $1 AND expires_at > now()",
+        )
+        .bind(account_id)
+        .fetch_one(&pool)
+        .await
+        .expect("reserved total");
+        assert!(reserved <= 1000, "reservations never exceed the balance");
+
+        sqlx::query("DELETE FROM allowance_reservations WHERE account_id = $1")
+            .bind(account_id)
+            .execute(&pool)
+            .await
+            .expect("clean up reservations");
     }
 
     #[allow(dead_code)]

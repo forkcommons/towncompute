@@ -274,9 +274,15 @@ pub enum AllowanceError {
 
 /// Where the engine gets the period's spend. The service's own usage rows are
 /// the source; tests may substitute a fake.
+///
+/// The read happens on the caller's connection, inside the same transaction
+/// that holds the account lock. A separate connection here could deadlock a
+/// small pool against that lock (one chat waiting for a connection the other
+/// chat holds while it waits for the lock).
 pub trait SpendSource {
     fn spend_cents(
         &self,
+        conn: &mut sqlx::PgConnection,
         account_id: Uuid,
         period_start: NaiveDate,
         now: OffsetDateTime,
@@ -284,20 +290,21 @@ pub trait SpendSource {
 }
 
 /// Spend read from the service's own `usage_receipts` rows for the period.
+/// The pool argument is kept so callers do not change; the read itself uses
+/// the transaction connection passed to [`SpendSource::spend_cents`].
 #[derive(Clone)]
-pub struct DbSpendSource {
-    pool: PgPool,
-}
+pub struct DbSpendSource;
 
 impl DbSpendSource {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(_pool: PgPool) -> Self {
+        Self
     }
 }
 
 impl SpendSource for DbSpendSource {
     async fn spend_cents(
         &self,
+        conn: &mut sqlx::PgConnection,
         account_id: Uuid,
         period_start: NaiveDate,
         now: OffsetDateTime,
@@ -306,18 +313,132 @@ impl SpendSource for DbSpendSource {
             .and_hms_opt(0, 0, 0)
             .map(|naive| DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))
             .ok_or_else(|| SpendError::Lookup("bad period start".into()))?;
-        let total: f64 = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(spend_cents), 0)::float8 FROM usage_receipts \
+        // Money is `numeric`; sum it as numeric and round once, in cents.
+        // Reservations for chats that are still streaming count as spend, so a
+        // burst of concurrent requests cannot each pass on the same balance.
+        let total: i64 = sqlx::query_scalar(
+            "SELECT (COALESCE(ROUND(SUM(spend_cents)), 0) + \
+                     COALESCE((SELECT SUM(amount_cents) FROM allowance_reservations \
+                               WHERE account_id = $1 AND expires_at > $3), 0))::bigint \
+             FROM usage_receipts \
              WHERE account_id = $1 AND created_at >= $2 AND created_at <= $3",
         )
         .bind(account_id)
         .bind(start)
         .bind(now)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *conn)
         .await
         .map_err(|error| SpendError::Lookup(error.to_string()))?;
-        Ok(total.round() as i64)
+        Ok(total)
     }
+}
+
+/// SQL that maps each usage receipt to the allowance period it falls in,
+/// using the account's join day. Mirrors [`period_start_for`].
+const PERIOD_SPEND_SQL: &str = "\
+SELECT period_start, ROUND(SUM(spend_cents))::bigint \
+FROM ( \
+    SELECT spend_cents, \
+           CASE \
+             WHEN EXTRACT(DAY FROM (created_at AT TIME ZONE 'UTC'))::int >= \
+                  LEAST($2, EXTRACT(DAY FROM (date_trunc('month', created_at AT TIME ZONE 'UTC') \
+                      + interval '1 month - 1 day'))::int) \
+             THEN (date_trunc('month', created_at AT TIME ZONE 'UTC')::date \
+                   + (LEAST($2, EXTRACT(DAY FROM (date_trunc('month', created_at AT TIME ZONE 'UTC') \
+                      + interval '1 month - 1 day'))::int) - 1)) \
+             ELSE ((date_trunc('month', created_at AT TIME ZONE 'UTC') - interval '1 month')::date \
+                   + (LEAST($2, EXTRACT(DAY FROM (date_trunc('month', created_at AT TIME ZONE 'UTC') \
+                      - interval '1 day'))::int) - 1)) \
+           END AS period_start \
+    FROM usage_receipts \
+    WHERE account_id = $1 AND created_at >= $3 AND created_at < $4 \
+) s \
+GROUP BY period_start";
+
+/// Top-up credit still available at the start of the current period.
+///
+/// Top-up credit does not expire, but it is not a fresh monthly grant either:
+/// it is drawn down by spend that went past a *completed* period's allowance.
+/// Summing the ledger alone made one top-up cover every later month forever.
+pub async fn topup_credit(
+    pool: &PgPool,
+    account_id: Uuid,
+    join_day: u32,
+    period_start: NaiveDate,
+    monthly_allowance_cents: i64,
+) -> Result<i64, sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    topup_credit_conn(
+        &mut conn,
+        account_id,
+        join_day,
+        period_start,
+        monthly_allowance_cents,
+    )
+    .await
+}
+
+async fn topup_credit_conn(
+    conn: &mut sqlx::PgConnection,
+    account_id: Uuid,
+    join_day: u32,
+    period_start: NaiveDate,
+    monthly_allowance_cents: i64,
+) -> Result<i64, sqlx::Error> {
+    let topups: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(delta_cents), 0)::bigint FROM credit_ledger WHERE account_id = $1",
+    )
+    .bind(account_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if topups <= 0 {
+        return Ok(0);
+    }
+    let first_topup: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT MIN(created_at) FROM credit_ledger \
+         WHERE account_id = $1 AND delta_cents > 0",
+    )
+    .bind(account_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .flatten();
+    let Some(first_topup) = first_topup else {
+        return Ok(topups);
+    };
+
+    let period_start_of = period_start
+        .and_hms_opt(0, 0, 0)
+        .map(|naive| DateTime::<Utc>::from_naive_utc_and_offset(naive, Utc))
+        .ok_or_else(|| sqlx::Error::Protocol("bad period start".into()))?;
+    let spends: Vec<(NaiveDate, i64)> = sqlx::query_as(PERIOD_SPEND_SQL)
+        .bind(account_id)
+        .bind(join_day as i32)
+        .bind(first_topup)
+        .bind(period_start_of)
+        .fetch_all(&mut *conn)
+        .await?;
+    let allowances: Vec<(NaiveDate, i64)> = sqlx::query_as(
+        "SELECT period_start, amount_cents FROM allowance_log WHERE account_id = $1",
+    )
+    .bind(account_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let allowances: std::collections::HashMap<NaiveDate, i64> = allowances.into_iter().collect();
+
+    let mut consumed = 0i64;
+    for (period, spend) in spends {
+        // Only completed periods draw on credit; the current one is already
+        // reflected by `spend_cents` in the balance.
+        if period >= period_start {
+            continue;
+        }
+        let allowance = allowances
+            .get(&period)
+            .copied()
+            .unwrap_or(monthly_allowance_cents);
+        consumed += (spend - allowance).max(0);
+    }
+    Ok((topups - consumed).max(0))
 }
 
 type AccountRow = (DateTime<Utc>, Option<DateTime<Utc>>, Option<NaiveDate>);
@@ -329,13 +450,39 @@ pub async fn evaluate_account<S: SpendSource>(
     account_id: Uuid,
     now: OffsetDateTime,
 ) -> Result<Decision, AllowanceError> {
+    Ok(evaluate_core(pool, source, account_id, now, None).await?.0)
+}
+
+/// Evaluate the allowance and, when the chat is allowed, reserve this
+/// request's share of the balance in the same transaction. The reservation id
+/// is returned so the chat can release it or turn it into a usage receipt.
+pub async fn evaluate_and_reserve<S: SpendSource>(
+    pool: &PgPool,
+    source: &S,
+    account_id: Uuid,
+    now: OffsetDateTime,
+    ttl_secs: i64,
+) -> Result<(Decision, Option<Uuid>), AllowanceError> {
+    evaluate_core(pool, source, account_id, now, Some(ttl_secs)).await
+}
+
+async fn evaluate_core<S: SpendSource>(
+    pool: &PgPool,
+    source: &S,
+    account_id: Uuid,
+    now: OffsetDateTime,
+    reserve_ttl_secs: Option<i64>,
+) -> Result<(Decision, Option<Uuid>), AllowanceError> {
     let settings = Settings::load(pool).await?;
+    let mut tx = pool.begin().await?;
+    // One evaluation at a time per account: the row lock makes concurrent
+    // prechecks serial, so each sees the reservation the one before it made.
     let account: Option<AccountRow> = sqlx::query_as(
         "SELECT created_at, grace_started_at, reminder_sent_period \
-             FROM accounts WHERE id = $1",
+             FROM accounts WHERE id = $1 FOR UPDATE",
     )
     .bind(account_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
     let Some((created_at, grace_started_at, reminder_sent_period)) = account else {
         return Err(AllowanceError::AccountNotFound);
@@ -348,19 +495,21 @@ pub async fn evaluate_account<S: SpendSource>(
     )
     .bind(account_id)
     .bind(period_start)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
-    let topup_cents: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(delta_cents), 0)::bigint FROM credit_ledger WHERE account_id = $1",
+    let topup_cents = topup_credit_conn(
+        &mut tx,
+        account_id,
+        join_day,
+        period_start,
+        settings.monthly_allowance_cents,
     )
-    .bind(account_id)
-    .fetch_one(pool)
     .await?;
-    // A failed spend lookup must not take the service down; treat it as 0.
+    // A failed spend lookup must fail closed: treating it as zero would let an
+    // exhausted member chat for free during a database wobble (audit COR-4).
     let spend_cents = source
-        .spend_cents(account_id, period_start, now)
-        .await
-        .unwrap_or(0);
+        .spend_cents(&mut tx, account_id, period_start, now)
+        .await?;
 
     let state = AccountState {
         join_day,
@@ -372,16 +521,46 @@ pub async fn evaluate_account<S: SpendSource>(
         grace_started_at: grace_started_at.map(|time| time.fixed_offset()),
     };
     let decision = evaluate(state, &settings, now);
-    persist(pool, account_id, &decision, &settings, now).await?;
-    Ok(decision)
+    persist(
+        &mut tx,
+        account_id,
+        &decision,
+        &settings,
+        now,
+        grace_started_at,
+        reminder_sent_period,
+    )
+    .await?;
+
+    let reservation = match reserve_ttl_secs {
+        Some(ttl) if decision.allowed => {
+            let expires_at = now + Duration::seconds(ttl);
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO allowance_reservations (account_id, amount_cents, expires_at) \
+                 VALUES ($1, $2, $3) RETURNING id",
+            )
+            .bind(account_id)
+            .bind(decision.balance_cents.max(0))
+            .bind(expires_at.with_timezone(&Utc))
+            .fetch_one(&mut *tx)
+            .await?;
+            Some(id)
+        }
+        _ => None,
+    };
+    tx.commit().await?;
+    Ok((decision, reservation))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn persist(
-    pool: &PgPool,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     account_id: Uuid,
     decision: &Decision,
     settings: &Settings,
     now: OffsetDateTime,
+    previous_grace: Option<DateTime<Utc>>,
+    previous_reminder: Option<NaiveDate>,
 ) -> Result<(), AllowanceError> {
     let detail = json!({
         "period_start": decision.period_start.to_string(),
@@ -393,7 +572,6 @@ async fn persist(
         "reason": decision.reason,
     });
 
-    let mut tx = pool.begin().await?;
     if decision.renewed {
         sqlx::query(
             "INSERT INTO allowance_log (account_id, period_start, amount_cents, reason) \
@@ -403,21 +581,28 @@ async fn persist(
         .bind(account_id)
         .bind(decision.period_start)
         .bind(decision.allowance_cents)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
     }
-    sqlx::query(
-        "UPDATE accounts SET grace_started_at = $2, reminder_sent_period = $3 WHERE id = $1",
-    )
-    .bind(account_id)
-    .bind(decision.next_grace_started_at)
-    .bind(decision.reminder_sent_period)
-    .execute(&mut *tx)
-    .await?;
-    for kind in &decision.events {
-        insert_decision(&mut tx, account_id, now, *kind, &detail).await?;
+    // Only write the account row when grace or the reminder actually moved.
+    // Rewriting it on every chat serialized unrelated writes and let
+    // concurrent top-up and chat writes flap the grace flag (audit COR-18).
+    let grace_now = decision
+        .next_grace_started_at
+        .map(|time| time.with_timezone(&Utc));
+    if grace_now != previous_grace || decision.reminder_sent_period != previous_reminder {
+        sqlx::query(
+            "UPDATE accounts SET grace_started_at = $2, reminder_sent_period = $3 WHERE id = $1",
+        )
+        .bind(account_id)
+        .bind(decision.next_grace_started_at)
+        .bind(decision.reminder_sent_period)
+        .execute(&mut **tx)
+        .await?;
     }
-    tx.commit().await?;
+    for kind in &decision.events {
+        insert_decision(tx, account_id, now, *kind, &detail).await?;
+    }
     Ok(())
 }
 
