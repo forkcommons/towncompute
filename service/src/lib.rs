@@ -545,15 +545,16 @@ async fn login(
         return Err(AuthError::Paused(auth::paused_message(&state.pool).await?));
     }
 
-    // A right password clears this account's wrong-password counter.
-    lockout::clear(&state.pool, "account", &account_key).await?;
-
     // Staff with two-step sign-in get a short-lived challenge instead of a
-    // session. The dashboard asks for the six-digit code next.
+    // session. The dashboard asks for the six-digit code next. The wrong-
+    // password counter is cleared only after the full sign-in: a right
+    // password alone must not lift a lock before the second step proves the
+    // person, or a stolen password becomes an unlimited code-guessing token.
     if role == "staff" && two_step::enabled(&state.pool, id).await {
         let challenge = two_step::create_challenge(&state.pool, id).await?;
         return Ok(two_step::challenge_response(&challenge));
     }
+    lockout::clear(&state.pool, "account", &account_key).await?;
 
     let token = auth::create_session(&state.pool, id).await?;
     let me = accounts::MeResponse::load(&state.pool, id)

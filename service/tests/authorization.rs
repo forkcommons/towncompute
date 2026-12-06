@@ -449,6 +449,138 @@ fn guest_expiry_removes_any_password_credential() {
     });
 }
 
+fn now_code(secret: &str, offset_steps: i64) -> String {
+    let seconds = chrono::Utc::now().timestamp() + offset_steps * 30;
+    towncompute_service::totp::code_at(secret, seconds).expect("valid secret")
+}
+
+async fn enable_two_step(env: &Env, cookie: &str) -> String {
+    let started = post(env, "/me/two-step/start", cookie, json!({})).await;
+    assert_eq!(started.status(), StatusCode::OK, "start two-step");
+    let secret = body(started).await["secret"]
+        .as_str()
+        .expect("secret")
+        .to_string();
+    let confirmed = post(
+        env,
+        "/me/two-step/confirm",
+        cookie,
+        json!({ "code": now_code(&secret, 0) }),
+    )
+    .await;
+    assert_eq!(confirmed.status(), StatusCode::OK, "confirm two-step");
+    secret
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn second_step_attempts_are_capped_and_keep_the_lock() {
+    common::runtime().block_on(async {
+        let env = env().await;
+        seed_admin(&env, "root@example.test", "Root").await;
+        let cookie = sign_in(&env, "root@example.test").await;
+        enable_two_step(&env, &cookie).await;
+
+        let response = login(&env, "root@example.test", PASSWORD).await;
+        let challenge = body(response).await["challenge"]
+            .as_str()
+            .expect("challenge")
+            .to_string();
+
+        // Five wrong codes: the challenge is spent and the account locks.
+        let mut statuses = Vec::new();
+        for _ in 0..5 {
+            let response = post(
+                &env,
+                "/auth/two-step",
+                "",
+                json!({ "challenge": challenge, "code": "000000" }),
+            )
+            .await;
+            statuses.push(response.status());
+        }
+        assert_eq!(statuses[0], StatusCode::FORBIDDEN);
+        assert_eq!(
+            statuses[4],
+            StatusCode::TOO_MANY_REQUESTS,
+            "the fifth wrong code locks the account: {statuses:?}"
+        );
+
+        // The spent challenge cannot be tried again.
+        let again = post(
+            &env,
+            "/auth/two-step",
+            "",
+            json!({ "challenge": challenge, "code": "000000" }),
+        )
+        .await;
+        assert_eq!(again.status(), StatusCode::BAD_REQUEST);
+
+        // A right password does not clear the lock before the second step.
+        let locked = login(&env, "root@example.test", PASSWORD).await;
+        assert_eq!(
+            locked.status(),
+            StatusCode::TOO_MANY_REQUESTS,
+            "the password step must not lift the lock"
+        );
+        env.pool.close().await;
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn replacing_two_step_needs_the_current_password() {
+    common::runtime().block_on(async {
+        let env = env().await;
+        seed_admin(&env, "root@example.test", "Root").await;
+        let cookie = sign_in(&env, "root@example.test").await;
+        enable_two_step(&env, &cookie).await;
+
+        let refused = post(&env, "/me/two-step/start", &cookie, json!({})).await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "password required");
+        let refused = post(
+            &env,
+            "/me/two-step/start",
+            &cookie,
+            json!({ "password": "wrong password" }),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "wrong password refused");
+
+        let started = post(
+            &env,
+            "/me/two-step/start",
+            &cookie,
+            json!({ "password": PASSWORD }),
+        )
+        .await;
+        assert_eq!(started.status(), StatusCode::OK);
+        let secret = body(started).await["secret"]
+            .as_str()
+            .expect("secret")
+            .to_string();
+
+        let refused = post(
+            &env,
+            "/me/two-step/confirm",
+            &cookie,
+            json!({ "code": now_code(&secret, 0) }),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "password required to confirm");
+
+        let confirmed = post(
+            &env,
+            "/me/two-step/confirm",
+            &cookie,
+            json!({ "code": now_code(&secret, 0), "password": PASSWORD }),
+        )
+        .await;
+        assert_eq!(confirmed.status(), StatusCode::OK, "password completes the re-enroll");
+        env.pool.close().await;
+    });
+}
+
 #[test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 fn guest_redemption_gives_one_answer_and_a_limit() {

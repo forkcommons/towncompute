@@ -27,10 +27,14 @@ use crate::{error_response_code, AppError, AppState};
 /// How long the password step's proof lasts before the person starts again.
 const CHALLENGE_MINUTES: i64 = 5;
 
+/// Wrong codes allowed on one challenge before it is spent (and the account
+/// lockout is reached at the same count).
+const CHALLENGE_ATTEMPT_LIMIT: i32 = 5;
+
 /// `(confirmed_at, secret_ciphertext)` from `staff_two_step`.
 type StatusRow = (Option<DateTime<Utc>>, Option<Vec<u8>>);
-/// `(secret_ciphertext, secret_nonce)` from `staff_two_step`.
-type SecretRow = (Option<Vec<u8>>, Option<Vec<u8>>);
+/// `(secret_ciphertext, secret_nonce, re_enroll)` from `staff_two_step`.
+type SecretRow = (Option<Vec<u8>>, Option<Vec<u8>>, bool);
 /// `(secret_ciphertext, secret_nonce, last_used_step)` from `staff_two_step`.
 type SignInSecretRow = (Option<Vec<u8>>, Option<Vec<u8>>, Option<i64>);
 
@@ -134,28 +138,72 @@ pub struct StartResponse {
     pub qr_available: bool,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct StartRequest {
+    /// Required when replacing an already-enabled second factor, so a borrowed
+    /// session cannot re-enroll it to another authenticator.
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
+/// Check the caller's current password. Used before replacing an enabled
+/// second factor, mirroring `/disable`.
+async fn verify_current_password(
+    state: &AppState,
+    person_id: Uuid,
+    password: Option<&str>,
+) -> Result<(), AppError> {
+    let password = password.unwrap_or_default();
+    if password.is_empty() {
+        return Err(AppError::PlainBadRequest(
+            "Enter your current password to change two-step sign-in.".into(),
+        ));
+    }
+    let hash: Option<String> =
+        sqlx::query_scalar("SELECT password_hash FROM staff_credentials WHERE person_id = $1")
+            .bind(person_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let hash = hash.ok_or(AppError::Forbidden)?;
+    if !auth::verify_password(&hash, password) {
+        return Err(AppError::PlainBadRequest(
+            "That password did not match.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// `POST /me/two-step/start` (staff session): make a new secret and store it
 /// as a pending setup. Turning on is only complete after `/confirm`.
 pub async fn start(
     State(state): State<AppState>,
     session: Session,
+    Json(body): Json<StartRequest>,
 ) -> Result<Json<StartResponse>, AppError> {
     require_staff(&session)?;
+    // Replacing a confirmed second factor changes who can sign in later, so
+    // it needs the current password. First-time setup has nothing to replace.
+    let replacing = enabled(&state.pool, session.id).await;
+    if replacing {
+        verify_current_password(&state, session.id, body.password.as_deref()).await?;
+    }
     let secret = totp::generate_secret();
     let (ciphertext, nonce) = state.crypto.encrypt(secret.as_bytes())?;
     let mut tx = state.pool.begin().await?;
     sqlx::query(
         "INSERT INTO staff_two_step \
-         (person_id, secret_ciphertext, secret_nonce, confirmed_at, last_used_step, updated_at) \
-         VALUES ($1, $2, $3, NULL, NULL, now()) \
+         (person_id, secret_ciphertext, secret_nonce, confirmed_at, last_used_step, \
+          re_enroll, updated_at) \
+         VALUES ($1, $2, $3, NULL, NULL, $4, now()) \
          ON CONFLICT (person_id) DO UPDATE SET \
              secret_ciphertext = EXCLUDED.secret_ciphertext, \
              secret_nonce = EXCLUDED.secret_nonce, confirmed_at = NULL, \
-             last_used_step = NULL, updated_at = now()",
+             last_used_step = NULL, re_enroll = EXCLUDED.re_enroll, updated_at = now()",
     )
     .bind(session.id)
     .bind(&ciphertext)
     .bind(&nonce)
+    .bind(replacing)
     .execute(&mut *tx)
     .await?;
     // A fresh setup replaces any old recovery codes.
@@ -195,6 +243,9 @@ async fn organization_name(pool: &PgPool) -> Result<String, sqlx::Error> {
 #[derive(Debug, Deserialize)]
 pub struct ConfirmRequest {
     pub code: String,
+    /// Required when this setup replaces an already-enabled second factor.
+    #[serde(default)]
+    pub password: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -212,14 +263,17 @@ pub async fn confirm(
 ) -> Result<Json<ConfirmResponse>, AppError> {
     require_staff(&session)?;
     let row: Option<SecretRow> = sqlx::query_as(
-        "SELECT secret_ciphertext, secret_nonce FROM staff_two_step \
+        "SELECT secret_ciphertext, secret_nonce, re_enroll FROM staff_two_step \
          WHERE person_id = $1 AND confirmed_at IS NULL",
     )
     .bind(session.id)
     .fetch_optional(&state.pool)
     .await?;
-    let (ciphertext, nonce) =
+    let (ciphertext, nonce, re_enroll) =
         row.ok_or_else(|| AppError::BadRequest("start setting up two-step sign-in first".into()))?;
+    if re_enroll {
+        verify_current_password(&state, session.id, body.password.as_deref()).await?;
+    }
     let secret =
         decrypt_secret(&state, ciphertext.as_deref(), nonce.as_deref()).ok_or_else(|| {
             AppError::BadRequest("the two-step setup has expired; start again".into())
@@ -234,8 +288,8 @@ pub async fn confirm(
     let codes = totp::new_recovery_codes();
     let mut tx = state.pool.begin().await?;
     sqlx::query(
-        "UPDATE staff_two_step SET confirmed_at = $2, last_used_step = $3, updated_at = now() \
-         WHERE person_id = $1",
+        "UPDATE staff_two_step SET confirmed_at = $2, last_used_step = $3, \
+             re_enroll = false, updated_at = now() WHERE person_id = $1",
     )
     .bind(session.id)
     .bind(now)
@@ -420,35 +474,61 @@ pub async fn sign_in(
     }
     let hash = Sha256::digest(token.as_bytes()).to_vec();
     let now = Utc::now();
-    let challenge: Option<Uuid> = sqlx::query_scalar(
-        "SELECT person_id FROM login_challenges \
-         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2",
+
+    // Claim the challenge under a row lock: validation, the attempt counter and
+    // the "used" mark happen in one transaction, so two concurrent submissions
+    // of the same challenge cannot both create a session.
+    let mut tx = state.pool.begin().await?;
+    let challenge: Option<(Uuid, i32)> = sqlx::query_as(
+        "SELECT person_id, attempts FROM login_challenges \
+         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2 FOR UPDATE",
     )
     .bind(&hash)
     .bind(now)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?;
-    let person_id = challenge.ok_or_else(|| {
+    let (person_id, attempts) = challenge.ok_or_else(|| {
         AppError::PlainBadRequest("That sign-in took too long. Start again.".into())
     })?;
 
     let (display_name, email): (String, Option<String>) =
         sqlx::query_as("SELECT display_name, email FROM people WHERE id = $1 AND role = 'staff'")
             .bind(person_id)
-            .fetch_optional(&state.pool)
+            .fetch_optional(&mut *tx)
             .await?
             .ok_or(AppError::Forbidden)?;
+
+    // The password step no longer clears the account lock, so check it here
+    // before any code is looked at.
+    let account_key = email
+        .as_deref()
+        .map(lockout::account_key)
+        .unwrap_or_default();
+    let locked: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT until FROM login_lockouts \
+         WHERE scope = 'account' AND key = $1 AND until > $2",
+    )
+    .bind(&account_key)
+    .bind(now)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(until) = locked {
+        return Ok(locked_response(lockout::Lock {
+            until,
+            minutes_left: lockout::minutes_left(until, now),
+        }));
+    }
 
     let row: Option<SignInSecretRow> = sqlx::query_as(
         "SELECT secret_ciphertext, secret_nonce, last_used_step FROM staff_two_step \
          WHERE person_id = $1 AND confirmed_at IS NOT NULL",
     )
     .bind(person_id)
-    .fetch_optional(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?;
     let (ciphertext, nonce, last_used_step) = row.ok_or_else(|| AppError::Forbidden)?;
     let secret = decrypt_secret(&state, ciphertext.as_deref(), nonce.as_deref())
-        .ok_or(AppError::Forbidden)?;
+        .ok_or_else(|| AppError::Forbidden)?;
 
     let code = totp::normalize_code(&body.code);
     let matched_step = totp::verify(&secret, &code, now.timestamp())
@@ -456,11 +536,24 @@ pub async fn sign_in(
     // A recovery code is letters and digits, so it may contain no digits at
     // all. Try it whenever the TOTP check did not match.
     let used_recovery = if matched_step.is_none() {
-        use_recovery_code(&state, person_id, &body.code).await?
+        use_recovery_code(&mut tx, person_id, &body.code).await?
     } else {
         false
     };
     if matched_step.is_none() && !used_recovery {
+        // Count the wrong code on this challenge and spend it at the limit,
+        // then count it toward the account lock. Without this a stolen staff
+        // password could guess codes forever on fresh challenges.
+        sqlx::query(
+            "UPDATE login_challenges SET attempts = attempts + 1, \
+                 used_at = CASE WHEN attempts + 1 >= $2 THEN now() ELSE used_at END \
+             WHERE token_hash = $1",
+        )
+        .bind(&hash)
+        .bind(CHALLENGE_ATTEMPT_LIMIT)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         audit::record(
             &state.pool,
             Some(person_id),
@@ -468,9 +561,23 @@ pub async fn sign_in(
             audit::SIGN_IN_FAILURE,
             Some(person_id),
             Some(&display_name),
-            serde_json::json!({ "step": "two_step" }),
+            serde_json::json!({ "step": "two_step", "attempt": attempts + 1 }),
         )
         .await;
+        let (_, lock) = lockout::record_failure(
+            &state.pool,
+            "account",
+            &account_key,
+            lockout::ACCOUNT_LIMIT,
+            now,
+        )
+        .await?;
+        if let Some(until) = lock {
+            return Ok(locked_response(lockout::Lock {
+                until,
+                minutes_left: lockout::minutes_left(until, now),
+            }));
+        }
         return Ok(error_response_code(
             StatusCode::FORBIDDEN,
             "That code did not match.",
@@ -480,7 +587,6 @@ pub async fn sign_in(
 
     // Spend the challenge and remember the accepted step so the same code
     // cannot be replayed inside its 30-second window.
-    let mut tx = state.pool.begin().await?;
     sqlx::query("UPDATE login_challenges SET used_at = now() WHERE token_hash = $1")
         .bind(&hash)
         .execute(&mut *tx)
@@ -523,9 +629,10 @@ pub async fn sign_in(
     ))
 }
 
-/// Mark one unused recovery code as spent. True when one matched.
+/// Mark one unused recovery code as spent, inside the caller's transaction.
+/// True when one matched.
 async fn use_recovery_code(
-    state: &AppState,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     person_id: Uuid,
     code: &str,
 ) -> Result<bool, AppError> {
@@ -540,7 +647,7 @@ async fn use_recovery_code(
     )
     .bind(person_id)
     .bind(&hash)
-    .execute(&state.pool)
+    .execute(&mut **tx)
     .await?
     .rows_affected();
     Ok(affected == 1)
