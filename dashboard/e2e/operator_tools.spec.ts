@@ -135,7 +135,16 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(async () => {
-  await new Promise<void>((resolve) => releaseServer.close(() => resolve()))
+  // server.close() waits for open keep-alive sockets, so drop them first or
+  // the hook can hang until its timeout.
+  releaseServer.closeAllConnections()
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 10_000)
+    releaseServer.close(() => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
   setSourceUrl(null)
   rmSync(HARDWARE_FILE, { force: true })
   rmSync(UPDATES_DIR, { recursive: true, force: true })

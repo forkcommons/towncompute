@@ -43,9 +43,20 @@ WizardStyle=modern
 UninstallDisplayName=TownCompute
 UninstallDisplayIcon={app}\service\towncompute-service.exe
 SetupLogging=yes
+; The running hub is stopped explicitly in PrepareToInstall, before [Files]
+; replaces its binaries. Inno's Restart Manager must not do it instead: it stops
+; services without starting them again and leaves orphaned children holding
+; their parent's port. CloseApplications=no makes any still-locked file an
+; error that aborts the install rather than a half-stopped hub.
+CloseApplications=no
+RestartApplications=no
 
 [Files]
 Source: "{#StagingDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+; Carried inside the installer and run from {tmp} in PrepareToInstall. The copy
+; of hubctl.ps1 already on disk belongs to the old version and has no
+; update-prep action, so the stop logic must travel with the new installer.
+Source: "{#StagingDir}\scripts\update-prep.ps1"; DestDir: "{app}\scripts"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\TownCompute dashboard"; Filename: "{app}\scripts\open-dashboard.cmd"; IconFilename: "{app}\service\towncompute-service.exe"; Check: IsHubMode
@@ -99,6 +110,42 @@ begin
   { Empty means "keep the installed mode"; treat it as a hub so a silent
     repair install of a hub keeps its dashboard shortcut. }
   Result := GetMode('') <> 'helper';
+end;
+
+{ Stop the running hub before [Files] replaces its binaries, the same way the
+  hand upgrade does. Postgres, LUCID with its children, the dashboard service
+  and the supervisor all stop; [Run] starts them again afterwards and waits. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+  PrepScript: String;
+  Parameters: String;
+begin
+  Result := '';
+  NeedsRestart := False;
+  { A fresh install has nothing running. }
+  if not FileExists(ExpandConstant('{commonappdata}\TownCompute\config\hub.env')) then exit;
+
+  ExtractTemporaryFile('update-prep.ps1');
+  PrepScript := ExpandConstant('{tmp}\update-prep.ps1');
+  Parameters := '-NoProfile -ExecutionPolicy Bypass -File "' + PrepScript + '"' +
+    ' -InstallDir "' + ExpandConstant('{app}') + '"' +
+    ' -Root "' + ExpandConstant('{commonappdata}\TownCompute') + '"';
+  Log('Stopping the running hub: powershell.exe ' + Parameters);
+  if not Exec('powershell.exe', Parameters, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    Result := 'TownCompute could not run its update preparation. Nothing was changed.';
+    exit;
+  end;
+  if ResultCode <> 0 then
+  begin
+    Result := 'TownCompute could not stop its running parts (exit code ' +
+      IntToStr(ResultCode) + '). See ' +
+      ExpandConstant('{commonappdata}\TownCompute\logs\update-prep.log') +
+      ' and run the installer again.';
+    exit;
+  end;
+  Log('The running hub is stopped.');
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
