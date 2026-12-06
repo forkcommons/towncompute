@@ -267,7 +267,35 @@ try {
     Record "uninstall_p2p_firewall_rule=$([bool](Get-NetFirewallRule -DisplayName 'TownCompute LUCID' -ErrorAction SilentlyContinue))"
     Record "uninstall_lucid_port_open=$(Test-Port 11435)"
 
-    Record 'RESULT=done'
+    # Facts alone used to decide nothing: unless an exception fired the run said
+    # RESULT=done. Assert the facts that define a working helper install.
+    $checks = [ordered]@{
+        install_exit_0             = [bool]($install -and $install.ExitCode -eq 0)
+        mode_helper                = ($mode -eq 'helper')
+        postgres_absent            = (-not $pgService -and -not $pgListening)
+        service_absent             = (-not $serviceProcess -and -not $dashboardListening)
+        lucid_listening            = (Test-Port 11435)
+        engine_ready               = ($runtimeStatus -eq 'ready')
+        status_helper              = [bool]($statusText -match '(?m)^mode:\s+helper')
+        join_invalid_rejected      = ($joinExit -ne 0 -and $joinExit -ne 'none')
+        p2p_rule_ok                = [bool]($lucidRule -and $lucidRule.Enabled -eq 'True' -and ($p2pPorts -contains '4002'))
+        dashboard_rule_absent      = (-not $serviceRule)
+        uninstall_exit_0           = [bool]($uninstall -and $uninstall.ExitCode -eq 0)
+        uninstall_program_files_gone = (Wait-ProgramFilesGone 60)
+        uninstall_data_gone        = (-not (Test-Path 'C:\ProgramData\TownCompute'))
+        uninstall_service_gone     = (-not (Get-Service -Name TownComputePostgres -ErrorAction SilentlyContinue))
+        uninstall_task_gone        = (-not (Get-ScheduledTask -TaskName TownComputeHub -ErrorAction SilentlyContinue))
+        uninstall_p2p_rule_gone    = (-not (Get-NetFirewallRule -DisplayName 'TownCompute LUCID' -ErrorAction SilentlyContinue))
+    }
+    $failedChecks = @($checks.Keys | Where-Object { -not $checks[$_] })
+    foreach ($name in $checks.Keys) { Record "assert_${name}=$($checks[$name])" }
+    if ($failedChecks.Count -gt 0) {
+        Record "failed_checks=$($failedChecks -join ',')"
+        Record 'RESULT=failed'
+    }
+    else {
+        Record 'RESULT=done'
+    }
 }
 catch {
     Record "ERROR=$($_.Exception.Message)"

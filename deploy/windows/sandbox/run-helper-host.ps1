@@ -7,7 +7,6 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
-$before = @(Get-Process -Name 'WindowsSandbox*' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
 $resultDir = Split-Path -Parent $Result
 New-Item -ItemType Directory -Force $resultDir | Out-Null
 
@@ -38,11 +37,12 @@ while ((Get-Date) -lt $deadline) {
 if ($done) { Write-Output 'host_wait=result_seen' }
 else { Write-Output "host_wait=timeout_or_closed_after_${MaxMinutes}m" }
 
-# Close everything this run started: the launcher plus its client children.
-$after = @(Get-Process -Name 'WindowsSandbox*' -ErrorAction SilentlyContinue)
-$mine = $after | Where-Object { $before -notcontains $_.Id }
-foreach ($p in $mine) {
-    & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null
-    Write-Output "closed_pid=$($p.Id)"
+# Close only the sandbox this run started, by the PID Start-Process returned.
+# Never match by process name: that would also close sandboxes the user started.
+if ($wsb -and -not $wsb.HasExited) {
+    & taskkill.exe /PID $wsb.Id /T /F 2>$null | Out-Null
+    Write-Output "closed_pid=$($wsb.Id)"
 }
-if (-not $mine) { Write-Output 'closed_pid=none' }
+else {
+    Write-Output 'closed_pid=none'
+}
