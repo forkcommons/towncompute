@@ -53,7 +53,7 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Settings: open the setup wizard again, Email/SMTP, member notice editor, backups | Works |
 | Seven-step setup wizard, with HTTPS from your certificate or a test certificate | Works |
 | Local LUCID inference | Works when LUCID is installed |
-| Daily totals and energy estimates on Activity | Works (energy is a rough placeholder estimate, not for reporting) |
+| Daily totals and energy estimates on Activity | Works (energy is an estimate from published measurements, 0.525 Wh per 1,000 answer tokens; Husom et al., arXiv 2407.16893) |
 | Automatic HTTPS certificates (ACME) | Works with Let's Encrypt: port 80 (http-01) or Hostinger DNS (dns-01) |
 | Records screens: retention setting UI, export, delete on request | Works: Settings > Records, People actions, read-only records log |
 | Staff two-factor sign-in, lockout and audit log | Works: Security screen and the staff activity log |

@@ -277,6 +277,10 @@ export interface DailyMetric {
   spend_cents: number
   peer_routed: number
   energy_wh_est: number
+  /** Published factor behind the estimate, Wh per 1,000 output tokens. */
+  energy_factor_wh_per_1k?: number | null
+  /** Where that factor comes from. */
+  energy_source_url?: string | null
   served_by: Record<string, number>
 }
 

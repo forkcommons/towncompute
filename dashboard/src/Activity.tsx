@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 import { api } from './api'
 import { moneyWithCredits, when } from './format'
 import { PageHead, Empty } from './ui'
+import { useT } from './i18n'
 import { useApiData } from './useApiData'
 import type { DailyMetric, UsageRow } from './types'
 
@@ -49,6 +50,9 @@ function allDash(values: string[]): boolean {
 }
 
 function DailyTotals({ metrics }: { metrics: DailyMetric[] }) {
+  const { t } = useT()
+  const factor = metrics[0]?.energy_factor_wh_per_1k ?? 0.525
+  const source = metrics[0]?.energy_source_url
   const shares = metrics.map((metric) => {
     const total = Object.values(metric.served_by).reduce((sum, n) => sum + n, 0)
     if (total === 0) return { lucid: '—', peer: '—', backup: '—' }
@@ -103,6 +107,14 @@ function DailyTotals({ metrics }: { metrics: DailyMetric[] }) {
           </div>
           <details className="details activity-details">
             <summary>Details: tokens and energy</summary>
+            <p className="muted small">
+              {t('activity.energyEstimate', { factor })}{' '}
+              {source ? (
+                <a href={source} target="_blank" rel="noreferrer">
+                  {t('activity.energySource')}
+                </a>
+              ) : null}
+            </p>
             <div className="table-scroll">
               <table className="responsive-table">
                 <thead>
