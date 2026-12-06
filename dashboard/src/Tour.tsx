@@ -163,7 +163,9 @@ export function Tour({
         <p className="tour-count">
           {t('tour.step', { current: step + 1, total: TOUR_STEPS.length })}
         </p>
-        <h2 id="tour-title">{t(current.title)}</h2>
+        <p id="tour-title" className="tour-title">
+          {t(current.title)}
+        </p>
         <p id="tour-body" className="tour-body">
           {t(current.body)}
         </p>

@@ -53,7 +53,7 @@ test('tour: Next and Back walk every stop, and Done closes it', async ({
   await page.reload()
 
   const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('heading', { name: 'Activity' })).toBeVisible()
+  await expect(dialog.locator('.tour-title')).toHaveText('Activity')
   await expect(dialog.getByRole('button', { name: 'Back' })).toBeDisabled()
 
   const stops = [
@@ -65,13 +65,11 @@ test('tour: Next and Back walk every stop, and Done closes it', async ({
   ]
   for (const title of stops) {
     await dialog.getByRole('button', { name: 'Next' }).click()
-    await expect(dialog.getByRole('heading', { name: title })).toBeVisible()
+    await expect(dialog.locator('.tour-title')).toHaveText(title)
   }
 
   await dialog.getByRole('button', { name: 'Back' }).click()
-  await expect(
-    dialog.getByRole('heading', { name: 'Backup AI services' }),
-  ).toBeVisible()
+  await expect(dialog.locator('.tour-title')).toHaveText('Backup AI services')
 
   await dialog.getByRole('button', { name: 'Next' }).click()
   await expect(dialog.getByRole('button', { name: 'Done' })).toBeVisible()

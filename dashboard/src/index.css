@@ -2186,9 +2186,10 @@ td.actions .btn + .btn {
   outline: none;
 }
 
-.tour-card h2 {
+.tour-card .tour-title {
   margin: 0;
   font-size: var(--text-lg);
+  font-weight: 700;
 }
 
 .tour-count {
