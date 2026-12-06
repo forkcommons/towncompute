@@ -727,13 +727,15 @@ pub struct TopupResponse {
     pub allowed: bool,
 }
 
-/// `POST /admin/accounts/:id/topup` (staff session): add credit to an account.
+/// `POST /admin/accounts/:id/topup` (staff admin session): add credit to an
+/// account.
 async fn topup_account(
     State(state): State<AppState>,
     staff: StaffSession,
     Path(account_id): Path<Uuid>,
     Json(body): Json<TopupRequest>,
 ) -> Result<Json<TopupResponse>, AppError> {
+    crate::accounts::require_admin(&state.pool, &staff).await?;
     let source = allowance::DbSpendSource::new(state.pool.clone());
     let decision = allowance::record_topup(
         &state.pool,

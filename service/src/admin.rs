@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::accounts::{normalize_email, require_admin, valid_email};
+use crate::accounts::{normalize_email, require_admin, require_admin_person, valid_email};
 use crate::allowance::period_start_for;
 use crate::auth::{Session, StaffSession};
 
@@ -167,13 +167,14 @@ async fn set_member_status(
     }))
 }
 
-/// `POST /admin/people/:id/suspend` (staff session): pause a member at once.
+/// `POST /admin/people/:id/suspend` (staff admin session): pause a member.
 pub async fn suspend(
     State(state): State<AppState>,
     session: Session,
     Path(person_id): Path<Uuid>,
 ) -> Result<Json<MemberStatusResponse>, AppError> {
     require_staff(&session)?;
+    require_admin_person(&state.pool, session.id).await?;
     let status = member_target(&state, person_id).await?;
     if status == "removed" {
         return Err(AppError::Conflict(
@@ -183,13 +184,15 @@ pub async fn suspend(
     set_member_status(&state, &session, person_id, "suspended").await
 }
 
-/// `POST /admin/people/:id/restore` (staff session): let a paused member in.
+/// `POST /admin/people/:id/restore` (staff admin session): let a paused
+/// member in.
 pub async fn restore(
     State(state): State<AppState>,
     session: Session,
     Path(person_id): Path<Uuid>,
 ) -> Result<Json<MemberStatusResponse>, AppError> {
     require_staff(&session)?;
+    require_admin_person(&state.pool, session.id).await?;
     let status = member_target(&state, person_id).await?;
     if status == "removed" {
         return Err(AppError::Conflict(
@@ -199,13 +202,15 @@ pub async fn restore(
     set_member_status(&state, &session, person_id, "active").await
 }
 
-/// `POST /admin/people/:id/remove` (staff session): soft delete a member.
+/// `POST /admin/people/:id/remove` (staff admin session): soft delete a
+/// member.
 pub async fn remove(
     State(state): State<AppState>,
     session: Session,
     Path(person_id): Path<Uuid>,
 ) -> Result<Json<MemberStatusResponse>, AppError> {
     require_staff(&session)?;
+    require_admin_person(&state.pool, session.id).await?;
     member_target(&state, person_id).await?;
     set_member_status(&state, &session, person_id, "removed").await
 }
@@ -216,15 +221,16 @@ pub struct CreatePersonRequest {
     pub email: String,
 }
 
-/// `POST /admin/people` (staff session): add a member and their account.
+/// `POST /admin/people` (staff admin session): add a member and their account.
 ///
 /// A member invited this way can later set a password through a member invite,
 /// or use a tool key made from the People & keys page.
 pub async fn create_person(
     State(state): State<AppState>,
-    _staff: StaffSession,
+    staff: StaffSession,
     Json(body): Json<CreatePersonRequest>,
 ) -> Result<(StatusCode, Json<PersonRow>), AppError> {
+    require_admin(&state.pool, &staff).await?;
     let display_name = body.display_name.trim();
     if display_name.is_empty() {
         return Err(AppError::BadRequest("name is required".into()));
@@ -571,9 +577,10 @@ pub struct ToolKeyResponse {
 /// also the service's own per-person key for the chat path.
 pub async fn create_tool_key(
     State(state): State<AppState>,
-    _staff: StaffSession,
+    staff: StaffSession,
     Path(person_id): Path<Uuid>,
 ) -> Result<Json<ToolKeyResponse>, AppError> {
+    require_admin(&state.pool, &staff).await?;
     let exists: Option<Uuid> = sqlx::query_scalar("SELECT id FROM people WHERE id = $1")
         .bind(person_id)
         .fetch_optional(&state.pool)

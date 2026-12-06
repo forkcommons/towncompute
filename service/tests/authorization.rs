@@ -1,0 +1,264 @@
+//! Authorization audit fixes for the `fix/audit-authz` branch.
+//!
+//! Every test here creates its own throwaway database; they need Postgres at
+//! `TEST_DATABASE_URL` (see `.env`).
+
+mod common;
+
+use std::net::SocketAddr;
+
+use reqwest::{Client, Response, StatusCode};
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use towncompute_service::auth::create_staff;
+use uuid::Uuid;
+
+const PASSWORD: &str = "correct horse battery staple";
+
+struct Env {
+    addr: SocketAddr,
+    pool: PgPool,
+}
+
+async fn env() -> Env {
+    dotenvy::dotenv().ok();
+    let test_url = common::env_var("TEST_DATABASE_URL");
+    let (pool, _db_url) = common::fresh_database(&test_url).await;
+    let state = common::state(&pool, "http://127.0.0.1:1/v1");
+    let addr = common::serve(state).await;
+    Env { addr, pool }
+}
+
+fn client() -> Client {
+    Client::new()
+}
+
+async fn login(env: &Env, email: &str, password: &str) -> Response {
+    client()
+        .post(format!("http://{}/auth/login", env.addr))
+        .json(&json!({ "email": email, "password": password }))
+        .send()
+        .await
+        .expect("POST /auth/login")
+}
+
+async fn cookie_of(response: &Response) -> String {
+    response
+        .headers()
+        .get(reqwest::header::SET_COOKIE)
+        .expect("Set-Cookie")
+        .to_str()
+        .expect("ASCII")
+        .split(';')
+        .next()
+        .expect("cookie pair")
+        .to_string()
+}
+
+async fn sign_in(env: &Env, email: &str) -> String {
+    let response = login(env, email, PASSWORD).await;
+    assert_eq!(response.status(), StatusCode::OK, "sign in as {email}");
+    cookie_of(&response).await
+}
+
+/// A staff person who is not an administrator: the role the audit found could
+/// reach admin-only work.
+async fn seed_non_admin(env: &Env, email: &str, name: &str) -> Uuid {
+    let id = create_staff(&env.pool, email, name, PASSWORD)
+        .await
+        .expect("create staff");
+    sqlx::query("UPDATE people SET staff_role = 'staff' WHERE id = $1")
+        .bind(id)
+        .execute(&env.pool)
+        .await
+        .expect("demote to plain staff");
+    id
+}
+
+async fn seed_admin(env: &Env, email: &str, name: &str) -> Uuid {
+    create_staff(&env.pool, email, name, PASSWORD)
+        .await
+        .expect("create staff")
+}
+
+async fn post(env: &Env, path: &str, cookie: &str, body: Value) -> Response {
+    client()
+        .post(format!("http://{}{path}", env.addr))
+        .header(reqwest::header::COOKIE, cookie)
+        .json(&body)
+        .send()
+        .await
+        .expect("POST")
+}
+
+async fn put(env: &Env, path: &str, cookie: &str, body: Value) -> Response {
+    client()
+        .put(format!("http://{}{path}", env.addr))
+        .header(reqwest::header::COOKIE, cookie)
+        .json(&body)
+        .send()
+        .await
+        .expect("PUT")
+}
+
+async fn body(response: Response) -> Value {
+    response.json().await.unwrap_or(Value::Null)
+}
+
+/// Create a member and account directly, returning `(person_id, account_id)`.
+async fn seed_member(env: &Env, email: &str) -> (Uuid, Uuid) {
+    let person_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO people (display_name, email, role) VALUES ('A Member', $1, 'member') \
+         RETURNING id",
+    )
+    .bind(email)
+    .fetch_one(&env.pool)
+    .await
+    .expect("insert member");
+    let account_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO accounts (person_id, kind, status) VALUES ($1, 'member', 'active') \
+         RETURNING id",
+    )
+    .bind(person_id)
+    .fetch_one(&env.pool)
+    .await
+    .expect("insert account");
+    (person_id, account_id)
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn plain_staff_cannot_top_up_an_account() {
+    common::runtime().block_on(async {
+        let env = env().await;
+        seed_admin(&env, "root@example.test", "Root").await;
+        seed_non_admin(&env, "staff@example.test", "Plain Staff").await;
+        let (_, account_id) = seed_member(&env, "member@example.test").await;
+        let staff = sign_in(&env, "staff@example.test").await;
+        let admin = sign_in(&env, "root@example.test").await;
+
+        let refused = post(
+            &env,
+            &format!("/admin/accounts/{account_id}/topup"),
+            &staff,
+            json!({ "amount_cents": 5000 }),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "staff cannot mint credit");
+
+        let allowed = post(
+            &env,
+            &format!("/admin/accounts/{account_id}/topup"),
+            &admin,
+            json!({ "amount_cents": 5000 }),
+        )
+        .await;
+        assert_eq!(allowed.status(), StatusCode::OK, "an admin can");
+        env.pool.close().await;
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn plain_staff_cannot_create_or_change_members() {
+    common::runtime().block_on(async {
+        let env = env().await;
+        seed_admin(&env, "root@example.test", "Root").await;
+        seed_non_admin(&env, "staff@example.test", "Plain Staff").await;
+        let (member_id, _) = seed_member(&env, "member@example.test").await;
+        let staff = sign_in(&env, "staff@example.test").await;
+
+        let created = post(
+            &env,
+            "/admin/people",
+            &staff,
+            json!({ "display_name": "New Person", "email": "new@example.test" }),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::FORBIDDEN, "staff cannot create people");
+
+        for action in ["suspend", "restore", "remove"] {
+            let response = post(
+                &env,
+                &format!("/admin/people/{member_id}/{action}"),
+                &staff,
+                json!({}),
+            )
+            .await;
+            assert_eq!(
+                response.status(),
+                StatusCode::FORBIDDEN,
+                "staff cannot {action} a resident"
+            );
+        }
+        env.pool.close().await;
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn plain_staff_cannot_mint_another_persons_tool_key() {
+    common::runtime().block_on(async {
+        let env = env().await;
+        let admin_id = seed_admin(&env, "root@example.test", "Root").await;
+        seed_non_admin(&env, "staff@example.test", "Plain Staff").await;
+        let staff = sign_in(&env, "staff@example.test").await;
+
+        let refused = post(
+            &env,
+            &format!("/admin/people/{admin_id}/tool-key"),
+            &staff,
+            json!({}),
+        )
+        .await;
+        assert_eq!(
+            refused.status(),
+            StatusCode::FORBIDDEN,
+            "staff cannot mint a key for the admin"
+        );
+        env.pool.close().await;
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn plain_staff_cannot_choose_where_prompts_go() {
+    common::runtime().block_on(async {
+        let env = env().await;
+        seed_admin(&env, "root@example.test", "Root").await;
+        seed_non_admin(&env, "staff@example.test", "Plain Staff").await;
+        let staff = sign_in(&env, "staff@example.test").await;
+        let admin = sign_in(&env, "root@example.test").await;
+
+        let provider = json!({
+            "kind": "openai_compatible",
+            "label": "Outside",
+            "base_url": "https://example.com/v1",
+            "model": "some-model",
+            "enabled": false,
+        });
+        let refused = post(&env, "/admin/overflow", &staff, provider.clone()).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "staff cannot add a provider");
+
+        let coop = json!({
+            "base_url": "https://example.com/v1",
+            "model": "some-model",
+            "enabled": false,
+        });
+        let refused = put(&env, "/admin/settings/coop", &staff, coop.clone()).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "staff cannot change co-op");
+
+        // The admin's write still works, but a cloud metadata endpoint is
+        // refused: the router must never be aimed at one.
+        let metadata = json!({
+            "kind": "openai_compatible",
+            "label": "Metadata",
+            "base_url": "http://169.254.169.254/latest/meta-data",
+            "model": "some-model",
+            "enabled": false,
+        });
+        let refused = post(&env, "/admin/overflow", &admin, metadata).await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "metadata is refused");
+        env.pool.close().await;
+    });
+}

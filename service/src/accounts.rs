@@ -115,11 +115,17 @@ async fn staff_count(pool: &PgPool) -> Result<i64, AppError> {
 }
 
 pub async fn require_admin(pool: &PgPool, staff: &StaffSession) -> Result<(), AppError> {
+    require_admin_person(pool, staff.id).await
+}
+
+/// The same check for a handler that holds a plain `Session` (one that has
+/// already established the caller is staff).
+pub async fn require_admin_person(pool: &PgPool, person_id: Uuid) -> Result<(), AppError> {
     // A person with no staff role (a member or guest) has a NULL here; keep the
     // inner Option so that row decodes instead of failing.
     let role: Option<Option<String>> =
         sqlx::query_scalar("SELECT staff_role FROM people WHERE id = $1")
-            .bind(staff.id)
+            .bind(person_id)
             .fetch_optional(pool)
             .await?;
     if role.flatten().as_deref() == Some("admin") {
