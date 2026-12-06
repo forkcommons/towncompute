@@ -186,7 +186,7 @@ function OrgSettingsCard({
               onChange={(event) => setDollars(event.target.value)}
             />
             <span className="field-help">
-              Each person gets this much credit each month.
+              Each person gets this much credit each month. 1 credit = 1 cent.
             </span>
           </div>
           <div className="field">

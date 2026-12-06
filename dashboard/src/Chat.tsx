@@ -486,7 +486,12 @@ export function Chat() {
             {t('chat.chats')}
           </button>
           <span className="chat-org">{setup?.org_name ?? 'TownCompute'}</span>
-          {balance ? <span className="chat-balance">{balance}</span> : null}
+          {balance ? (
+            <span className="chat-balance">
+              {balance}
+              <span className="chat-balance-help">{t('chat.balanceHelp')}</span>
+            </span>
+          ) : null}
           <span className="chat-who">
             {me?.display_name}
             <button
