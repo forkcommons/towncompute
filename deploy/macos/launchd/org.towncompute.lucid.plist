@@ -8,8 +8,10 @@
 	<array>
 		<string>/bin/sh</string>
 		<string>-c</string>
-		<string>set -a; . /usr/local/etc/towncompute/hub.env; set +a; export RUST_LOG=info; /usr/local/towncompute/lucid/lucidd --mode worker --worker llama-cpp --identity-path "/Library/Application Support/TownCompute/lucid/identity.key" --control-token-file "/Library/Application Support/TownCompute/lucid/identity.key.control-token" --llama-server-binary /usr/local/towncompute/lucid/runtime/llama-server --node-config "/Library/Application Support/TownCompute/lucid/node.toml" --model-dir "/Library/Application Support/TownCompute/models" --listen-address /ip4/0.0.0.0/tcp/$LUCIDD_P2P_PORT --no-default-bootstrap &amp; lucid_pid=$!; /usr/local/towncompute/bin/towncompute-offer --auto >/dev/null 2>&amp;1 &amp; wait $lucid_pid</string>
+		<string>set -a; . /usr/local/etc/towncompute/hub.env; set +a; export RUST_LOG=info; /usr/local/towncompute/bin/towncompute-offer --auto >/dev/null 2>&amp;1 &amp; exec /usr/local/towncompute/lucid/lucidd --mode worker --worker llama-cpp --identity-path "/Library/Application Support/TownCompute/lucid/identity.key" --control-token-file "/Library/Application Support/TownCompute/lucid/identity.key.control-token" --llama-server-binary /usr/local/towncompute/lucid/runtime/llama-server --node-config "/Library/Application Support/TownCompute/lucid/node.toml" --model-dir "/Library/Application Support/TownCompute/models" --listen-address /ip4/0.0.0.0/tcp/$LUCIDD_P2P_PORT --no-default-bootstrap</string>
 	</array>
+	<key>AbandonProcessGroup</key>
+	<false/>
 	<key>UserName</key>
 	<string>_towncompute</string>
 	<key>GroupName</key>
