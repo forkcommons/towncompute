@@ -780,7 +780,7 @@ async fn https_serves_dashboard_and_me() {
     drop(listener);
     common::runtime().spawn(async move {
         axum_server::bind_rustls(addr, tls)
-            .serve(app.into_make_service())
+            .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
             .await
             .expect("serve tls");
     });
