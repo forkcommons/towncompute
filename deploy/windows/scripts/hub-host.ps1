@@ -366,7 +366,7 @@ function Get-ServicePort {
             $saved = 0
             if ([int]::TryParse($parts[0].Trim(), [ref]$saved) -and
                 $saved -ge 1 -and $saved -le 65535 -and
-                $parts[1].Trim() -in @('cert', 'self_signed')) {
+                $parts[1].Trim() -in @('cert', 'self_signed', 'acme')) {
                 return $saved
             }
         }
