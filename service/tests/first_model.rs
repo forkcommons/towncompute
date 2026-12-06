@@ -110,6 +110,10 @@ struct StubState {
     /// Status and message for `/api/pull`.
     pull_status: u16,
     pull_error: String,
+    /// Models LUCID has imported, answered by `/api/lucid/models`.
+    imported: Arc<Mutex<Vec<String>>>,
+    /// Whether `/api/lucid/models` lists the imported models as local.
+    list_imports: bool,
 }
 
 #[derive(Clone)]
@@ -152,7 +156,7 @@ async fn stub_dispatch(
         method: method.to_string(),
         path: path.clone(),
         authorization,
-        body,
+        body: body.clone(),
     });
 
     if method == Method::POST && path == "/api/pull" {
@@ -163,6 +167,12 @@ async fn stub_dispatch(
             )
                 .into_response();
         }
+        if let Some(name) = body.get("name").and_then(Value::as_str) {
+            let mut imported = stub.imported.lock().unwrap();
+            if !imported.iter().any(|existing| existing == name) {
+                imported.push(name.to_string());
+            }
+        }
         return axum::Json(json!({ "status": "success" })).into_response();
     }
     if method == Method::POST && path == "/api/lucid/pull" {
@@ -170,16 +180,33 @@ async fn stub_dispatch(
             .into_response();
     }
     if path == "/api/lucid/models" {
-        return axum::Json(json!({ "models": [], "model_dirs": [] })).into_response();
+        let rows = if stub.list_imports {
+            stub.imported
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|name| json!({ "name": name, "id": name, "available_locally": true }))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        return axum::Json(json!({ "models": rows, "model_dirs": [] })).into_response();
     }
     StatusCode::NOT_FOUND.into_response()
 }
 
-async fn stub_lucid(_token: &str, pull_status: u16, pull_error: &str) -> Stub {
+async fn stub_lucid_listing(
+    _token: &str,
+    pull_status: u16,
+    pull_error: &str,
+    list_imports: bool,
+) -> Stub {
     let state = Arc::new(StubState {
         requests: Arc::new(Mutex::new(Vec::new())),
         pull_status,
         pull_error: pull_error.to_string(),
+        imported: Arc::new(Mutex::new(Vec::new())),
+        list_imports,
     });
     let app = Router::new()
         .fallback(stub_dispatch)
@@ -219,6 +246,30 @@ async fn setup(
     pull_status: u16,
     pull_error: &str,
 ) -> Setup {
+    setup_with_listing(
+        tag,
+        sha256,
+        size_bytes,
+        file_status,
+        file_body,
+        pull_status,
+        pull_error,
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn setup_with_listing(
+    tag: &str,
+    sha256: &str,
+    size_bytes: u64,
+    file_status: u16,
+    file_body: Vec<u8>,
+    pull_status: u16,
+    pull_error: &str,
+    list_imports: bool,
+) -> Setup {
     dotenvy::dotenv().ok();
     let test_url = common::env_var("TEST_DATABASE_URL");
     let (pool, _db_url) = fresh_database(&test_url).await;
@@ -231,7 +282,7 @@ async fn setup(
     ));
     std::fs::write(&token_file, &token).expect("write token");
 
-    let stub = stub_lucid(&token, pull_status, pull_error).await;
+    let stub = stub_lucid_listing(&token, pull_status, pull_error, list_imports).await;
     sqlx::query("UPDATE org_settings SET lucid_base_url = $1 WHERE id")
         .bind(stub.url())
         .execute(&pool)
@@ -387,10 +438,9 @@ async fn a_new_hub_downloads_verifies_and_imports_its_first_model() {
     );
 
     let saved = env.model_dir.join("tiny-model.gguf");
-    assert_eq!(
-        std::fs::read(&saved).expect("saved model"),
-        MODEL_BYTES,
-        "file saved under its LUCID name"
+    assert!(
+        !saved.exists(),
+        "our downloaded copy is removed once LUCID lists the model as available locally"
     );
     assert!(!env.model_dir.join("tiny-model.gguf.part").exists());
 
@@ -417,7 +467,7 @@ async fn a_new_hub_downloads_verifies_and_imports_its_first_model() {
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
-async fn a_model_already_on_disk_is_not_downloaded_again() {
+async fn a_model_lucid_already_has_is_not_downloaded_or_imported_again() {
     let sha = sha_hex(MODEL_BYTES);
     let setup = setup(
         "present",
@@ -443,8 +493,8 @@ async fn a_model_already_on_disk_is_not_downloaded_again() {
     assert_eq!(env.server.hits(), hits_after_first, "no second download");
     assert_eq!(
         env.stub.posts_to("/api/pull").len(),
-        2,
-        "import still asked"
+        1,
+        "LUCID already has the model, so nothing is imported again"
     );
 }
 
@@ -528,6 +578,38 @@ async fn a_lucid_import_refusal_keeps_lucids_own_message() {
         progress["message"].as_str(),
         Some("the model file is not a GGUF file"),
         "LUCID's reason reaches the page"
+    );
+    // The import did not finish, so our downloaded file stays where it is.
+    assert!(
+        env.model_dir.join("tiny-model.gguf").exists(),
+        "a failed import keeps the downloaded file"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn a_model_lucid_does_not_list_keeps_the_downloaded_file() {
+    let sha = sha_hex(MODEL_BYTES);
+    let setup = setup_with_listing(
+        "unlisted",
+        &sha,
+        MODEL_BYTES.len() as u64,
+        200,
+        MODEL_BYTES.to_vec(),
+        200,
+        "",
+        false,
+    )
+    .await;
+    let env = &setup.env;
+
+    let (status, _) = download(env, &setup.cookie, "tiny-model").await;
+    assert_eq!(status, 200);
+    let progress = wait_progress(env, &setup.cookie).await;
+    assert_eq!(progress["state"], "done");
+    assert!(
+        env.model_dir.join("tiny-model.gguf").exists(),
+        "LUCID did not report the model as available locally, so the file is kept"
     );
 }
 

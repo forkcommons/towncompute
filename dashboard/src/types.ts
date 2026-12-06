@@ -346,6 +346,7 @@ export interface ThisMachine {
   memory_total_bytes: number | null
   memory_free_bytes: number | null
   disk_free_bytes: number | null
+  disk_free_path?: string | null
   busy: boolean
   queued: number
   max_slots: number

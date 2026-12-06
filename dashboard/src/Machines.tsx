@@ -71,6 +71,13 @@ function plainState(value: string | null | undefined): string {
   return STATE_WORDS[value.toLowerCase()] ?? value.replace(/_/g, ' ')
 }
 
+/** Which disk LUCID's free-space number is about, e.g. "C: (LUCID models)". */
+function lucidDiskLabel(path: string | null | undefined): string | null {
+  if (!path) return null
+  const drive = /^([A-Za-z]:)/.exec(path)
+  return `${drive ? drive[1] : path} (LUCID models)`
+}
+
 function stateTone(state: string | undefined): 'ready' | 'warn' | 'danger' | 'off' {
   const value = (state ?? '').toLowerCase()
   if (value === 'ready' || value === 'online' || value === 'connected') return 'ready'
@@ -154,6 +161,8 @@ export function Machines() {
 
   const overview = data?.overview
   const ok = overview && overview.reachable ? (overview as LucidOverviewOk) : null
+  // LUCID's free-space number is for the disk that holds its model folder.
+  const lucidDisk = lucidDiskLabel(ok?.model_dirs?.[0] ?? ok?.this_machine?.disk_free_path)
   const settings = ok?.settings
   const cluster: LucidCluster | null = ok?.cluster ?? null
   const progress = data?.progress
@@ -486,7 +495,10 @@ export function Machines() {
                 </dd>
               </div>
               <div>
-                <dt>Free disk space</dt>
+                <dt>
+                  Free disk space
+                  {lucidDisk ? ` on ${lucidDisk}` : ''}
+                </dt>
                 <dd>{bytes(ok.this_machine.disk_free_bytes)}</dd>
               </div>
               <div>
