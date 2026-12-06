@@ -22,6 +22,7 @@ import {
   STAFF,
   seedPeople,
   seedProviders,
+  runSql,
   seedUsageHistory,
   startFakeSmtp,
 } from './ux_fixtures'
@@ -900,6 +901,15 @@ test('4: member pages, Spanish, and the error states', async ({ browser }) => {
       local_only: orgSettings.local_only ?? false,
     },
   })
+  // The member's earlier chats already logged this period's allowance (0,
+  // which means "no limit"). Drop that log row so the next chat records the
+  // one-cent allowance set above and the exhausted state is real.
+  runSql(
+    "DELETE FROM allowance_log WHERE account_id = " +
+      "(SELECT a.id FROM accounts a JOIN people p ON p.id = a.person_id " +
+      "WHERE p.email = 'maria.alvarez@example.test')",
+    DB_URL,
+  )
   await spanish.page.locator('.chat-sidebar').getByRole('button', { name: 'Chat nuevo' }).first().click()
   await spanish.page.locator('#chat-input').fill('¿Cuál es el horario del sábado?')
   await spanish.page.getByRole('button', { name: 'Enviar' }).click()
