@@ -170,8 +170,8 @@ async fn a_domain_outside_the_zone_sends_no_request() {
 
 #[test]
 fn the_default_base_is_hostinger_and_never_cloudflare() {
-    // The env override only matters for tests; the built-in default is fixed.
-    if std::env::var("TOWNCOMPUTE_HOSTINGER_API_BASE").is_err() {
-        assert_eq!(HOSTINGER_API_BASE, "https://developers.hostinger.com");
-    }
+    // The env override only changes the request base at runtime; the constant
+    // itself is the fixed built-in default, so assert it without a condition.
+    assert_eq!(HOSTINGER_API_BASE, "https://developers.hostinger.com");
+    assert!(!HOSTINGER_API_BASE.contains("cloudflare"));
 }
