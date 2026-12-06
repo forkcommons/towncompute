@@ -424,17 +424,40 @@ fn updates_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("updates")
 }
 
-/// The file already downloaded for this system, if any.
+/// What was downloaded and checked. Written next to the installer so install
+/// can verify the same file that passed the checksum (audit COR-15).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VerifiedInstaller {
+    pub file: String,
+    pub sha256: String,
+    pub version: String,
+    pub verified_at: String,
+}
+
+fn verified_path(dir: &Path, file_name: &str) -> PathBuf {
+    dir.join(format!("{file_name}.verified.json"))
+}
+
+fn read_verified(dir: &Path, file_name: &str) -> Option<VerifiedInstaller> {
+    let text = std::fs::read_to_string(verified_path(dir, file_name)).ok()?;
+    serde_json::from_str::<VerifiedInstaller>(&text).ok()
+}
+
+/// The file already downloaded and verified for this system, if any.
 pub fn downloaded_installer(data_dir: &Path) -> Option<PathBuf> {
     let dir = updates_dir(data_dir);
-    let entries = std::fs::read_dir(dir).ok()?;
+    let entries = std::fs::read_dir(&dir).ok()?;
     let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
     for entry in entries.flatten() {
         let path = entry.path();
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if name.ends_with(".part") || !asset_matches(name) {
+        if name.ends_with(".part") || name.ends_with(".verified.json") || !asset_matches(name) {
+            continue;
+        }
+        // Only a file whose checksum was recorded at download time can run.
+        if read_verified(&dir, name).is_none() {
             continue;
         }
         let modified = entry
@@ -450,6 +473,50 @@ pub fn downloaded_installer(data_dir: &Path) -> Option<PathBuf> {
         }
     }
     newest.map(|(_, path)| path)
+}
+
+/// Keep only the installer just verified; older installers and their sidecars
+/// are deleted so a stale or dropped .exe cannot be picked by mistake.
+fn prune_old_installers(dir: &Path, keep: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == keep {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let sidecar = name.ends_with(".verified.json");
+        let installer = asset_matches(name) && !name.ends_with(".part") && !sidecar;
+        if installer || sidecar {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut file = std::fs::File::open(path)
+        .map_err(|_| "The downloaded file cannot be opened.".to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    use std::io::Read;
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|_| "The downloaded file cannot be read.".to_string())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let mut out = String::with_capacity(64);
+    for byte in hasher.finalize() {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    Ok(out)
 }
 
 async fn download_to(
@@ -576,9 +643,27 @@ pub async fn download(
             "The download did not match its checksum, so it was deleted. Try again.".into(),
         ));
     }
+    // Windows refuses to rename over an existing file; the verified download
+    // is ready, so replace an older copy of the same version.
+    let _ = tokio::fs::remove_file(&final_path).await;
     tokio::fs::rename(&part_path, &final_path)
         .await
         .map_err(|_| AppError::PlainBadRequest("The download could not be saved.".into()))?;
+
+    // Only this verified installer may be installed later. Old installers are
+    // pruned, and the name, version and hash are kept beside it (COR-15).
+    prune_old_installers(&dir, &final_path);
+    let verified = VerifiedInstaller {
+        file: file_name.clone(),
+        sha256: actual.clone(),
+        version: release.tag_name.clone(),
+        verified_at: Utc::now().to_rfc3339(),
+    };
+    let sidecar = serde_json::to_vec_pretty(&verified)
+        .map_err(|_| AppError::PlainBadRequest("The download could not be recorded.".into()))?;
+    tokio::fs::write(verified_path(&dir, &file_name), sidecar)
+        .await
+        .map_err(|_| AppError::PlainBadRequest("The download could not be recorded.".into()))?;
 
     Ok(Json(DownloadResult {
         state: "downloaded".into(),
@@ -774,6 +859,26 @@ pub async fn install(
             "No update is downloaded yet. Press Download first.".into(),
         ));
     };
+    // Verify the file that will run is the one that passed the checksum at
+    // download time; a replaced or edited .exe is refused (COR-15).
+    let dir = updates_dir(&state.data_dir);
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| {
+            AppError::PlainBadRequest("The downloaded file name is not valid.".into())
+        })?;
+    let Some(verified) = read_verified(&dir, file_name) else {
+        return Err(AppError::PlainBadRequest(
+            "The downloaded update has no checksum record. Press Download again.".into(),
+        ));
+    };
+    let actual = sha256_file(&path).map_err(AppError::PlainBadRequest)?;
+    if !actual.eq_ignore_ascii_case(&verified.sha256) {
+        return Err(AppError::PlainBadRequest(
+            "The downloaded update no longer matches its checksum, so it was not started. Press Download again.".into(),
+        ));
+    }
 
     if cfg!(windows) {
         let time = (chrono::Local::now() + chrono::Duration::minutes(5))

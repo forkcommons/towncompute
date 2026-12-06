@@ -403,6 +403,51 @@ fn dns_matches(pattern: &str, host: &str) -> bool {
     false
 }
 
+/// The directories a certificate file may be read from. `TOWNCOMPUTE_TLS_DIRS`
+/// is a comma or semicolon list; with it unset only the data folder is
+/// allowed, matching where the self-signed pair is written.
+fn tls_dirs(data_dir: &Path) -> Vec<PathBuf> {
+    match std::env::var("TOWNCOMPUTE_TLS_DIRS") {
+        Ok(value) if !value.trim().is_empty() => value
+            .split([',', ';'])
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(PathBuf::from)
+            .collect(),
+        _ => vec![data_dir.to_path_buf()],
+    }
+}
+
+/// Resolve an admin-supplied path and refuse anything outside the allowed
+/// folders. The error is the same for "not found" and "not allowed", so it does
+/// not disclose whether a file exists (audit SEC-18).
+fn allowed_tls_file(data_dir: &Path, raw: &str) -> Result<PathBuf, AppError> {
+    let path = PathBuf::from(raw.trim());
+    if !path.is_absolute() {
+        return Err(AppError::BadRequest(
+            "Choose the certificate file with its full path.".into(),
+        ));
+    }
+    let allowed: Vec<PathBuf> = tls_dirs(data_dir)
+        .iter()
+        .filter_map(|dir| std::fs::canonicalize(dir).ok())
+        .collect();
+    let Ok(real) = std::fs::canonicalize(&path) else {
+        return Err(AppError::BadRequest(
+            "That certificate file cannot be read. Choose a file inside an allowed folder.".into(),
+        ));
+    };
+    if allowed.iter().any(|dir| real.starts_with(dir)) {
+        Ok(real)
+    } else {
+        Err(AppError::BadRequest(
+            "That certificate file is outside the allowed folder. Move it into the data folder \
+             or add its folder to TOWNCOMPUTE_TLS_DIRS."
+                .into(),
+        ))
+    }
+}
+
 fn read_pair(cert_path: &str, key_path: &str) -> Result<(Vec<u8>, Vec<u8>), AppError> {
     let cert = std::fs::read(cert_path).map_err(|_| {
         AppError::BadRequest(format!(
@@ -430,10 +475,14 @@ pub async fn check_cert(
 ) -> Result<Json<CertInfo>, AppError> {
     require_admin(&state.pool, &staff(&session)).await?;
     let host = saved_host(&state).await;
-    let (cert, key) = read_pair(body.cert_path.trim(), body.key_path.trim())?;
+    let cert_path = allowed_tls_file(&state.data_dir, &body.cert_path)?;
+    let key_path = allowed_tls_file(&state.data_dir, &body.key_path)?;
+    let cert_path = cert_path.to_string_lossy().to_string();
+    let key_path = key_path.to_string_lossy().to_string();
+    let (cert, key) = read_pair(&cert_path, &key_path)?;
     let mut info = check_cert_pair(&cert, &key, &host).map_err(AppError::BadRequest)?;
-    info.cert_path = body.cert_path.trim().to_string();
-    info.key_path = body.key_path.trim().to_string();
+    info.cert_path = cert_path;
+    info.key_path = key_path;
     Ok(Json(info))
 }
 
@@ -560,7 +609,11 @@ pub async fn put_tls(
                 .map(str::trim)
                 .filter(|path| !path.is_empty())
                 .ok_or_else(|| AppError::BadRequest("Choose the key file.".into()))?;
-            let (cert, key) = read_pair(cert_path, key_path)?;
+            let cert_path = allowed_tls_file(&state.data_dir, cert_path)?;
+            let key_path = allowed_tls_file(&state.data_dir, key_path)?;
+            let cert_path = cert_path.to_string_lossy().to_string();
+            let key_path = key_path.to_string_lossy().to_string();
+            let (cert, key) = read_pair(&cert_path, &key_path)?;
             let mut info = check_cert_pair(&cert, &key, &host).map_err(AppError::BadRequest)?;
             info.cert_path = cert_path.to_string();
             info.key_path = key_path.to_string();
@@ -651,12 +704,13 @@ pub async fn test_chat(
         .await
         .unwrap_or_else(|| state.default_model.clone());
     let local_only = crate::local_only::enabled(&state).await;
-    crate::chat_precheck(&state, session.id, "staff", account_id, &model, local_only)
-        .await
-        .map_err(|response| {
-            let status = response.status();
-            AppError::BadRequest(format!("The test question was refused ({status})."))
-        })?;
+    let reservation =
+        crate::chat_precheck(&state, session.id, "staff", account_id, &model, local_only)
+            .await
+            .map_err(|response| {
+                let status = response.status();
+                AppError::BadRequest(format!("The test question was refused ({status})."))
+            })?;
 
     let request = json!({
         "model": model,
@@ -666,20 +720,23 @@ pub async fn test_chat(
     let routed = match crate::router::chat(&state, request, local_only).await {
         Ok(routed) => routed,
         Err(crate::router::RouteFailure::NoProvider) => {
+            reservation.release().await;
             return Err(AppError::BadRequest(
                 "No AI model is set up yet. Choose one in step 4.".into(),
-            ))
+            ));
         }
         Err(crate::router::RouteFailure::Unreachable) => {
+            reservation.release().await;
             return Err(AppError::PlainBadRequest(
                 "The AI service on this computer is not answering. Open Your machines to check it."
                     .into(),
-            ))
+            ));
         }
         Err(crate::router::RouteFailure::UpstreamError { .. }) => {
+            reservation.release().await;
             return Err(AppError::BadRequest(
                 "The AI service answered with an error. Try again in a few minutes.".into(),
-            ))
+            ));
         }
     };
 
@@ -696,11 +753,13 @@ pub async fn test_chat(
         })
         .unwrap_or_default();
     if answer.trim().is_empty() {
+        reservation.release().await;
         return Err(AppError::BadRequest(
             "The AI service answered without any text. Try again.".into(),
         ));
     }
 
+    reservation.release().await;
     Ok(Json(json!({
         "answer": answer,
         "model": routed.model,
@@ -711,4 +770,53 @@ pub async fn test_chat(
         "phase_receipt": routed.phase_receipt,
         "receipt_line": "Answered on: this organization's computers",
     })))
+}
+
+#[cfg(test)]
+mod tls_path_tests {
+    use super::allowed_tls_file;
+    use std::path::{Path, PathBuf};
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "towncompute-wizard-{label}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[test]
+    fn a_certificate_inside_the_data_folder_is_allowed() {
+        let data = temp_dir("inside");
+        let file = data.join("cert.pem");
+        std::fs::write(&file, "pem").expect("write");
+        let resolved = allowed_tls_file(&data, file.to_str().expect("path")).expect("allowed");
+        assert!(resolved.ends_with("cert.pem"));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_certificate_outside_the_allowed_folders_is_refused() {
+        let data = temp_dir("data");
+        let outside = temp_dir("outside");
+        let file = outside.join("cert.pem");
+        std::fs::write(&file, "pem").expect("write");
+        assert!(allowed_tls_file(&data, file.to_str().expect("path")).is_err());
+        let _ = std::fs::remove_dir_all(&data);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn a_relative_or_missing_path_is_refused() {
+        let data = temp_dir("missing");
+        assert!(allowed_tls_file(&data, "cert.pem").is_err(), "relative");
+        let missing = Path::new(&data).join("gone.pem");
+        assert!(
+            allowed_tls_file(&data, missing.to_str().unwrap()).is_err(),
+            "missing"
+        );
+        let _ = std::fs::remove_dir_all(&data);
+    }
 }

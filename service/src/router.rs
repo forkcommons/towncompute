@@ -414,15 +414,15 @@ async fn price(pool: &PgPool, kind: &str, model: &str) -> (f64, f64) {
 }
 
 /// This calendar month's spend on one provider, in credits.
-async fn provider_month_spend(pool: &PgPool, provider_id: Uuid) -> f64 {
+async fn provider_month_spend(pool: &PgPool, provider_id: Uuid) -> i64 {
     sqlx::query_scalar(
-        "SELECT COALESCE(SUM(spend_cents), 0)::float8 FROM usage_receipts \
+        "SELECT COALESCE(ROUND(SUM(spend_cents)), 0)::bigint FROM usage_receipts \
          WHERE provider_id = $1 AND created_at >= date_trunc('month', now())",
     )
     .bind(provider_id)
     .fetch_one(pool)
     .await
-    .unwrap_or(0.0)
+    .unwrap_or(0)
 }
 
 /// Record a routing event for staff. A failure here is logged, never fatal.
@@ -489,7 +489,7 @@ pub async fn chat(
     for provider in providers {
         if let (Some(cap), Some(id)) = (provider.monthly_budget_cents, provider.provider_id) {
             let spent = provider_month_spend(&state.pool, id).await;
-            if spent >= cap as f64 {
+            if spent >= cap {
                 log_event(
                     &state.pool,
                     Some(id),
@@ -738,7 +738,7 @@ pub async fn chat_stream(
 
     for provider in providers {
         if let (Some(cap), Some(id)) = (provider.monthly_budget_cents, provider.provider_id) {
-            if provider_month_spend(&state.pool, id).await >= cap as f64 {
+            if provider_month_spend(&state.pool, id).await >= cap {
                 log_event(
                     &state.pool,
                     Some(id),

@@ -1027,7 +1027,7 @@ async fn injector_chat(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    if let Err(response) = chat_precheck(
+    let reservation = match chat_precheck(
         &state,
         caller.person_id,
         &caller.role,
@@ -1037,12 +1037,14 @@ async fn injector_chat(
     )
     .await
     {
-        return response;
-    }
+        Ok(reservation) => reservation,
+        Err(response) => return response,
+    };
 
     let routed = match router::chat(&state, request, local_only).await {
         Ok(routed) => routed,
         Err(router::RouteFailure::Unreachable) => {
+            reservation.release().await;
             tracing::error!("no AI provider answered");
             return error_response_code(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -1051,6 +1053,7 @@ async fn injector_chat(
             );
         }
         Err(router::RouteFailure::NoProvider) => {
+            reservation.release().await;
             tracing::error!("no AI provider is configured");
             return error_response_code(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -1059,6 +1062,7 @@ async fn injector_chat(
             );
         }
         Err(router::RouteFailure::UpstreamError { status, body }) => {
+            reservation.release().await;
             let reference = reference_id();
             tracing::error!(status, %reference, body = %body, "upstream AI error");
             return error_response_code(
@@ -1069,7 +1073,7 @@ async fn injector_chat(
         }
     };
 
-    save_receipt(&state.pool, caller.account_id, &routed).await;
+    save_receipt(&state.pool, caller.account_id, &routed, reservation).await;
 
     let mut builder = Response::builder().status(routed.status);
     if let Some(content_type) = routed.content_type.as_deref() {
@@ -1098,8 +1102,62 @@ async fn injector_chat(
         .unwrap_or_else(|_| error_response(StatusCode::BAD_GATEWAY, "bad upstream response"))
 }
 
+/// How long an in-flight chat holds its share of the balance. Long enough for
+/// a slow answer, short enough that a crashed request frees the credit again.
+pub(crate) const CHAT_RESERVATION_SECS: i64 = 30 * 60;
+
+/// An allowance reservation held while a chat is in flight. Dropping it
+/// releases the credit asynchronously, so no error path can strand it.
+pub(crate) struct ChatReservation {
+    id: Uuid,
+    pool: PgPool,
+    finished: bool,
+}
+
+impl ChatReservation {
+    pub(crate) fn id(&self) -> Uuid {
+        self.id
+    }
+
+    /// The caller removed the row in its own transaction (receipt written or
+    /// request abandoned); do not release it again.
+    pub(crate) fn finish(&mut self) {
+        self.finished = true;
+    }
+
+    pub(crate) async fn release(mut self) {
+        self.finished = true;
+        if let Err(error) = sqlx::query("DELETE FROM allowance_reservations WHERE id = $1")
+            .bind(self.id)
+            .execute(&self.pool)
+            .await
+        {
+            tracing::warn!(%error, "could not release an allowance reservation");
+        }
+    }
+}
+
+impl Drop for ChatReservation {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        let pool = self.pool.clone();
+        let id = self.id;
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let _ = sqlx::query("DELETE FROM allowance_reservations WHERE id = $1")
+                    .bind(id)
+                    .execute(&pool)
+                    .await;
+            });
+        }
+    }
+}
+
 /// Local-only, allowance and guest-cap checks that every chat path shares.
-/// Returns a plain-language response to send when the request is refused.
+/// On success the caller owns an allowance reservation and must settle or
+/// release it. Returns a plain-language response when the request is refused.
 pub(crate) async fn chat_precheck(
     state: &AppState,
     person_id: Uuid,
@@ -1107,7 +1165,7 @@ pub(crate) async fn chat_precheck(
     account_id: Uuid,
     model: &str,
     local_only: bool,
-) -> Result<(), Response> {
+) -> Result<ChatReservation, Response> {
     if let Err(error) = notice::require_accepted(&state.pool, person_id, role).await {
         let (status, code, message) = match error {
             AppError::Coded {
@@ -1133,25 +1191,35 @@ pub(crate) async fn chat_precheck(
     }
 
     let source = allowance::DbSpendSource::new(state.pool.clone());
-    let decision = match allowance::evaluate_account(
+    let (decision, reservation) = match allowance::evaluate_and_reserve(
         &state.pool,
         &source,
         account_id,
         chrono::Utc::now().fixed_offset(),
+        CHAT_RESERVATION_SECS,
     )
     .await
     {
-        Ok(decision) => decision,
+        Ok(pair) => pair,
         Err(error) => {
+            // Fail closed with a plain message. Do not charge anything: no
+            // receipt is written and no reservation exists (audit COR-4).
             tracing::error!(%error, "allowance check failed");
-            return Err(error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "allowance check failed",
+            return Err(error_response_code(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "We could not check your allowance just now. Please try again in a minute.",
+                "allowance_unavailable",
             ));
         }
     };
+    let reservation = ChatReservation {
+        id: reservation.unwrap_or_else(Uuid::nil),
+        pool: state.pool.clone(),
+        finished: false,
+    };
     allowance::spawn_reminder_email(state, account_id, &decision);
     if !decision.allowed {
+        reservation.release().await;
         // The page says when the allowance comes back: the next period start.
         let resets_at = decision
             .period_start
@@ -1173,7 +1241,8 @@ pub(crate) async fn chat_precheck(
             .await
             .ok()
             .flatten();
-        if kind.as_deref() == Some("guest") && spent >= guests::GUEST_CAP_CENTS as f64 {
+        if kind.as_deref() == Some("guest") && spent >= guests::GUEST_CAP_CENTS {
+            reservation.release().await;
             return Err(error_response_code(
                 StatusCode::PAYMENT_REQUIRED,
                 "This guest invite has reached its limit.",
@@ -1181,29 +1250,55 @@ pub(crate) async fn chat_precheck(
             ));
         }
     }
-    Ok(())
+    Ok(reservation)
 }
 
-async fn guest_spend(pool: &PgPool, account_id: Uuid) -> Result<Option<f64>, sqlx::Error> {
-    let total: Option<f64> = sqlx::query_scalar(
-        "SELECT SUM(spend_cents)::float8 FROM usage_receipts WHERE account_id = $1",
+async fn guest_spend(pool: &PgPool, account_id: Uuid) -> Result<Option<i64>, sqlx::Error> {
+    // Sum the `numeric` column as numeric and round once, in cent integers.
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(ROUND(SUM(spend_cents)), 0)::bigint \
+         FROM usage_receipts WHERE account_id = $1",
     )
     .bind(account_id)
     .fetch_one(pool)
     .await?;
-    Ok(total)
+    Ok(Some(total))
 }
 
-/// Save one usage row. A failure here is logged and never fails the request.
-async fn save_receipt(pool: &PgPool, account_id: Uuid, routed: &router::Routed) {
+/// Save one usage row and turn the allowance reservation into that receipt in
+/// one transaction. A failure here is logged and never fails the request.
+async fn save_receipt(
+    pool: &PgPool,
+    account_id: Uuid,
+    routed: &router::Routed,
+    mut reservation: ChatReservation,
+) {
+    // Our own id is the idempotency key; the provider's request id is only
+    // display data and may repeat (audit COR-8).
+    let receipt_id = Uuid::new_v4();
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::error!(%error, "failed to save usage receipt");
+            return;
+        }
+    };
+    if let Err(error) = sqlx::query("DELETE FROM allowance_reservations WHERE id = $1")
+        .bind(reservation.id())
+        .execute(&mut *tx)
+        .await
+    {
+        tracing::warn!(%error, "could not release an allowance reservation");
+    }
     let result = sqlx::query(
         "INSERT INTO usage_receipts \
-         (account_id, provider_id, request_id, model, tokens_in, tokens_out, spend_cents, \
+         (id, account_id, provider_id, request_id, model, tokens_in, tokens_out, spend_cents, \
           x_lucid_routed_via, x_lucid_trust_label, x_lucid_receipt_verified, x_phase_receipt, \
           served_by) \
-         VALUES ($1, $2, $3, $4, $5::int, $6::int, $7::numeric, $8, $9, $10, $11, $12) \
-         ON CONFLICT (request_id) DO NOTHING",
+         VALUES ($1, $2, $3, $4, $5, $6::int, $7::int, $8::numeric, $9, $10, $11, $12, $13) \
+         ON CONFLICT (id) DO NOTHING",
     )
+    .bind(receipt_id)
     .bind(account_id)
     .bind(routed.provider_id)
     .bind(&routed.request_id)
@@ -1216,10 +1311,20 @@ async fn save_receipt(pool: &PgPool, account_id: Uuid, routed: &router::Routed) 
     .bind(&routed.receipt_verified)
     .bind(&routed.phase_receipt)
     .bind(&routed.served_by)
-    .execute(pool)
+    .execute(&mut *tx)
     .await;
-    if let Err(error) = result {
-        tracing::error!(%error, "failed to save usage receipt");
+    match result {
+        Ok(_) => {
+            if let Err(error) = tx.commit().await {
+                tracing::error!(%error, "failed to save usage receipt");
+                return;
+            }
+            reservation.finish();
+        }
+        Err(error) => {
+            tracing::error!(%error, "failed to save usage receipt");
+            // The reservation is still released by the guard's Drop.
+        }
     }
 }
 

@@ -244,9 +244,9 @@ enum ChallengeKind {
 /// Remove every TXT record an order created. A delete failure is logged and
 /// never replaces the order's own result: the order already succeeded or
 /// failed for its own reason.
-async fn cleanup_txt_records(provider: &dyn DnsProvider, created: &[String]) {
-    for fqdn in created {
-        if let Err(error) = provider.delete_txt(fqdn).await {
+async fn cleanup_txt_records(provider: &dyn DnsProvider, created: &[(String, String)]) {
+    for (fqdn, value) in created {
+        if let Err(error) = provider.delete_txt(fqdn, value).await {
             tracing::warn!(%fqdn, %error, "could not delete the ACME TXT record");
         }
     }
@@ -418,7 +418,8 @@ impl AcmeManager {
                     _ = cancelled.changed() => break,
                     _ = tokio::time::sleep(delay) => {}
                 }
-                manager.tick().await;
+                let mut retry_cancel = cancelled.clone();
+                manager.tick_cancellable(Some(&mut retry_cancel)).await;
                 delay = StdDuration::from_secs(RENEWAL_CHECK_HOURS * 3600);
             }
         });
@@ -437,8 +438,14 @@ impl AcmeManager {
     }
 
     /// One scheduled check. Failures retry with backoff (1 h, 2 h, 4 h, 6 h)
-    /// so a broken DNS or firewall is not hammered.
+    /// so a broken DNS or firewall is not hammered. The retry loop stops as
+    /// soon as automatic HTTPS is turned off, and re-reads the settings each
+    /// round (audit COR-12).
     pub async fn tick(&self) {
+        self.tick_cancellable(None).await;
+    }
+
+    async fn tick_cancellable(&self, mut cancel: Option<&mut tokio::sync::watch::Receiver<bool>>) {
         let Some((expires, last_attempt)) = self.saved_state().await else {
             return;
         };
@@ -453,7 +460,29 @@ impl AcmeManager {
                 Err(error) => {
                     failures += 1;
                     tracing::warn!(%error, failures, "ACME order failed; will retry");
-                    tokio::time::sleep(retry_backoff(failures).to_std().unwrap_or_default()).await;
+                    // Settings can be replaced while this order is running; a
+                    // manager told to stop should not keep trying a bad token.
+                    let stopped = cancel
+                        .as_ref()
+                        .map(|receiver| *receiver.borrow())
+                        .unwrap_or(false);
+                    if stopped || self.settings().domain.trim().is_empty() {
+                        tracing::info!("automatic HTTPS was turned off; stopping retries");
+                        return;
+                    }
+                    let delay = retry_backoff(failures).to_std().unwrap_or_default();
+                    match cancel.as_mut() {
+                        Some(receiver) => {
+                            tokio::select! {
+                                _ = receiver.changed() => {
+                                    tracing::info!("automatic HTTPS was turned off; stopping retries");
+                                    return;
+                                }
+                                _ = tokio::time::sleep(delay) => {}
+                            }
+                        }
+                        None => tokio::time::sleep(delay).await,
+                    }
                 }
             }
         }
@@ -586,7 +615,7 @@ impl AcmeManager {
             .map_err(|error| format!("ACME order could not start: {error}"))?;
 
         let mut tokens: Vec<String> = Vec::new();
-        let mut created: Vec<String> = Vec::new();
+        let mut created: Vec<(String, String)> = Vec::new();
         let result = self
             .complete_order(
                 &mut order,
@@ -641,7 +670,7 @@ impl AcmeManager {
         kind: ChallengeKind,
         provider: Option<&dyn DnsProvider>,
         tokens: &mut Vec<String>,
-        created: &mut Vec<String>,
+        created: &mut Vec<(String, String)>,
     ) -> Result<(String, String, DateTime<Utc>), String> {
         let mut authorizations = order.authorizations();
         while let Some(result) = authorizations.next().await {
@@ -689,7 +718,7 @@ impl AcmeManager {
                     provider.create_txt(&fqdn, &value).await.map_err(|error| {
                         format!("could not create the DNS TXT record at {fqdn}: {error}")
                     })?;
-                    created.push(fqdn.clone());
+                    created.push((fqdn.clone(), value.to_string()));
                     acme_dns::wait_for_txt(&fqdn, &value)
                         .await
                         .map_err(|error| error.to_string())?;
@@ -1168,7 +1197,7 @@ mod tests {
     }
 
     struct FakeProvider {
-        deleted: std::sync::Mutex<Vec<String>>,
+        deleted: std::sync::Mutex<Vec<(String, String)>>,
         fail_delete: bool,
     }
 
@@ -1178,8 +1207,11 @@ mod tests {
             Ok(())
         }
 
-        async fn delete_txt(&self, fqdn: &str) -> Result<(), acme_dns::DnsError> {
-            self.deleted.lock().unwrap().push(fqdn.to_string());
+        async fn delete_txt(&self, fqdn: &str, value: &str) -> Result<(), acme_dns::DnsError> {
+            self.deleted
+                .lock()
+                .unwrap()
+                .push((fqdn.to_string(), value.to_string()));
             if self.fail_delete {
                 return Err(acme_dns::DnsError::Provider("mock delete failed".into()));
             }
@@ -1194,8 +1226,14 @@ mod tests {
             fail_delete: false,
         };
         let created = vec![
-            "_acme-challenge.a.example".to_string(),
-            "_acme-challenge.b.example".to_string(),
+            (
+                "_acme-challenge.a.example".to_string(),
+                "value-a".to_string(),
+            ),
+            (
+                "_acme-challenge.b.example".to_string(),
+                "value-b".to_string(),
+            ),
         ];
         cleanup_txt_records(&provider, &created).await;
         assert_eq!(*provider.deleted.lock().unwrap(), created);
@@ -1208,8 +1246,14 @@ mod tests {
             fail_delete: true,
         };
         let created = vec![
-            "_acme-challenge.a.example".to_string(),
-            "_acme-challenge.b.example".to_string(),
+            (
+                "_acme-challenge.a.example".to_string(),
+                "value-a".to_string(),
+            ),
+            (
+                "_acme-challenge.b.example".to_string(),
+                "value-b".to_string(),
+            ),
         ];
         cleanup_txt_records(&provider, &created).await;
         assert_eq!(provider.deleted.lock().unwrap().len(), 2);

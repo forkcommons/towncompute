@@ -114,6 +114,12 @@ Test connection.
 The Inference Co-op and Azure OpenAI need one. A local Ollama or most
 OpenAI-compatible servers do not.
 
+**When a resident deletes a chat, is it really gone?**
+The chat is removed from the dashboard and left out of records exports. Two
+things are kept on purpose: the usage receipt (the organization's billing
+record) and any nightly database backup taken before the delete, until that
+backup ages out under the backup setting.
+
 ## Guests
 
 **Do guest invites work?**

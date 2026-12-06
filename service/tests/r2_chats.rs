@@ -478,3 +478,132 @@ async fn a_guest_can_chat_within_limits() {
     .expect("guest account");
     assert_eq!(kind, "guest");
 }
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn a_refused_question_is_not_stored() {
+    // COR-7: the question used to be written before the allowance check.
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    sqlx::query(
+        "UPDATE org_settings SET monthly_allowance_cents = 0, mode = 'enforce', grace_days = 0",
+    )
+    .execute(&pool)
+    .await
+    .expect("no allowance");
+    let (cookie, _) = seed_member(env, &pool).await;
+    let chat_id = create_chat(env, &cookie).await;
+
+    let response = send_message(env, &cookie, chat_id, json!({ "content": "Say hi" })).await;
+    assert_eq!(response.status(), 402, "refused with the allowance message");
+
+    let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_messages WHERE chat_id = $1")
+        .bind(chat_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count messages");
+    assert_eq!(messages, 0, "a refused question leaves no trace");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn a_failed_upstream_stores_nothing_and_charges_nothing() {
+    // COR-5/COR-7: an upstream failure must not keep the question or a receipt.
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    env.lucid.set_reply(Reply::Status(400));
+    let (cookie, person_id) = seed_member(env, &pool).await;
+    let chat_id = create_chat(env, &cookie).await;
+
+    let response = send_message(env, &cookie, chat_id, json!({ "content": "Say hi" })).await;
+    assert_eq!(response.status(), 502, "the failure is reported");
+
+    let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_messages WHERE chat_id = $1")
+        .bind(chat_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count messages");
+    assert_eq!(messages, 0, "no question and no answer");
+    let receipts: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM usage_receipts WHERE account_id = \
+             (SELECT id FROM accounts WHERE person_id = $1)",
+    )
+    .bind(person_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count receipts");
+    assert_eq!(receipts, 0, "nothing billed");
+    let held: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM allowance_reservations WHERE account_id = \
+             (SELECT id FROM accounts WHERE person_id = $1)",
+    )
+    .bind(person_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count reservations");
+    assert_eq!(held, 0, "the reservation is released");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn regenerate_keeps_the_old_answer_when_the_ai_fails() {
+    // COR-6: the old answer was deleted before the new stream existed.
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    env.lucid.set_reply(Reply::chat_stream(&["First answer"]));
+    let (cookie, _) = seed_member(env, &pool).await;
+    let chat_id = create_chat(env, &cookie).await;
+    let first = send_message(env, &cookie, chat_id, json!({ "content": "Say hi" })).await;
+    assert_eq!(first.status(), 200);
+    let _ = first.text().await.expect("first stream");
+
+    env.lucid.set_reply(Reply::Status(400));
+    let again = send_message(env, &cookie, chat_id, json!({ "regenerate": true })).await;
+    assert_eq!(again.status(), 502, "the failed regenerate is reported");
+
+    let answers: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM chat_messages WHERE chat_id = $1 AND role = 'assistant'",
+    )
+    .bind(chat_id)
+    .fetch_all(&pool)
+    .await
+    .expect("answers");
+    assert_eq!(answers, vec!["First answer".to_string()], "old answer kept");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn every_request_is_billed_even_when_the_provider_repeats_its_id() {
+    // COR-8: the fake provider always answers id "chatcmpl-fake".
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    env.lucid.set_reply(Reply::chat_stream(&["One"]));
+    let (cookie, person_id) = seed_member(env, &pool).await;
+    let chat_id = create_chat(env, &cookie).await;
+
+    let first = send_message(env, &cookie, chat_id, json!({ "content": "First" })).await;
+    assert_eq!(first.status(), 200);
+    let _ = first.text().await.expect("first stream");
+    let second = send_message(env, &cookie, chat_id, json!({ "content": "Second" })).await;
+    assert_eq!(second.status(), 200);
+    let _ = second.text().await.expect("second stream");
+
+    let (receipts, distinct_ids): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(DISTINCT id) FROM usage_receipts WHERE account_id = \
+             (SELECT id FROM accounts WHERE person_id = $1)",
+    )
+    .bind(person_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count receipts");
+    assert_eq!(receipts, 2, "both requests are billed");
+    assert_eq!(distinct_ids, 2, "each has its own id");
+}

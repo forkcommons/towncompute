@@ -44,7 +44,9 @@ pub enum DnsError {
 #[async_trait::async_trait]
 pub trait DnsProvider: Send + Sync {
     async fn create_txt(&self, fqdn: &str, value: &str) -> Result<(), DnsError>;
-    async fn delete_txt(&self, fqdn: &str) -> Result<(), DnsError>;
+    /// Remove only `value` from the TXT set at `fqdn`, leaving any other
+    /// values there (a wildcard and an apex share one name).
+    async fn delete_txt(&self, fqdn: &str, value: &str) -> Result<(), DnsError>;
 }
 
 /// The API token. `Debug` never prints it, so it cannot leak through a log line
@@ -202,11 +204,42 @@ pub fn create_body(name: &str, value: &str) -> Value {
     })
 }
 
-/// The exact `DELETE` body: only TXT records at this name.
+/// The exact `DELETE` body. Hostinger can only delete a whole (name, type)
+/// set, so this is used only after the last value has been removed.
 pub fn delete_body(name: &str) -> Value {
     json!({
         "filters": [{ "name": name, "type": "TXT" }],
     })
+}
+
+/// The `PUT` body that writes back a TXT set with one value removed.
+pub fn update_body(name: &str, ttl: i64, contents: &[String]) -> Value {
+    json!({
+        "overwrite": true,
+        "zone": [{
+            "name": name,
+            "type": "TXT",
+            "ttl": ttl,
+            "records": contents.iter().map(|content| json!({ "content": content })).collect::<Vec<_>>(),
+        }],
+    })
+}
+
+/// One record set as the Hostinger zone list returns it.
+#[derive(Debug, serde::Deserialize)]
+struct ZoneRecordSet {
+    name: String,
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    ttl: Option<i64>,
+    #[serde(default)]
+    records: Vec<ZoneRecordValue>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ZoneRecordValue {
+    content: String,
 }
 
 /// Turn a Hostinger status code into a plain-words error. Never includes the
@@ -295,6 +328,27 @@ impl HostingerProvider {
         let body = response.text().await.unwrap_or_default();
         Err(provider_error(status, &body))
     }
+
+    /// Read every record set in the zone. Used to strip one TXT value without
+    /// deleting the other values that share the challenge name.
+    async fn get_zone(&self, zone: &str) -> Result<Vec<ZoneRecordSet>, DnsError> {
+        let response = self
+            .http
+            .get(self.zone_url(zone))
+            .bearer_auth(self.token.expose())
+            .send()
+            .await
+            .map_err(|error| DnsError::Provider(format!("Hostinger DNS read failed: {error}")))?;
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            let body = response.text().await.unwrap_or_default();
+            return Err(provider_error(status, &body));
+        }
+        response
+            .json::<Vec<ZoneRecordSet>>()
+            .await
+            .map_err(|error| DnsError::Provider(format!("Hostinger DNS read failed: {error}")))
+    }
 }
 
 #[async_trait::async_trait]
@@ -308,13 +362,40 @@ impl DnsProvider for HostingerProvider {
         self.send(request, "record create").await
     }
 
-    async fn delete_txt(&self, fqdn: &str) -> Result<(), DnsError> {
+    async fn delete_txt(&self, fqdn: &str, value: &str) -> Result<(), DnsError> {
         let (zone, name) = self.prepare(fqdn)?;
+        let sets = self.get_zone(&zone).await?;
+        let Some(set) = sets
+            .iter()
+            .find(|set| set.name == name && set.kind.eq_ignore_ascii_case("TXT"))
+        else {
+            return Ok(());
+        };
+        // Hostinger may store a TXT value quoted. Keep every value that is not
+        // the one this order created.
+        let quoted = format!("\"{value}\"");
+        let remaining: Vec<String> = set
+            .records
+            .iter()
+            .map(|record| record.content.clone())
+            .filter(|content| content != value && content != &quoted)
+            .collect();
+        if remaining.len() == set.records.len() {
+            return Ok(());
+        }
+        if remaining.is_empty() {
+            let request = self
+                .http
+                .delete(self.zone_url(&zone))
+                .json(&delete_body(&name));
+            return self.send(request, "record delete").await;
+        }
+        let ttl = set.ttl.unwrap_or(300);
         let request = self
             .http
-            .delete(self.zone_url(&zone))
-            .json(&delete_body(&name));
-        self.send(request, "record delete").await
+            .put(self.zone_url(&zone))
+            .json(&update_body(&name, ttl, &remaining));
+        self.send(request, "record update").await
     }
 }
 
@@ -557,6 +638,22 @@ mod tests {
         assert_eq!(
             delete_body("_acme-challenge.hub"),
             json!({ "filters": [{ "name": "_acme-challenge.hub", "type": "TXT" }] })
+        );
+    }
+
+    #[test]
+    fn update_body_keeps_only_the_surviving_values() {
+        assert_eq!(
+            update_body("_acme-challenge.hub", 300, &["value-to-keep".to_string()]),
+            json!({
+                "overwrite": true,
+                "zone": [{
+                    "name": "_acme-challenge.hub",
+                    "type": "TXT",
+                    "ttl": 300,
+                    "records": [{ "content": "value-to-keep" }],
+                }],
+            })
         );
     }
 

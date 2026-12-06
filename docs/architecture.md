@@ -388,7 +388,9 @@ stateDiagram-v2
 
 Rules:
 
-- `balance = allowance + top-up credit - period spend`.
+- `balance = allowance + top-up credit - period spend`. Top-up credit does not
+  expire, but it is spent only after a period's allowance: spend that went past
+  a completed period's allowance is taken out of the top-up once.
 - The period starts on the account's join day; a short month uses its last day.
 - Renewal happens once per period and is idempotent.
 - The reminder fires once per period, at the configured percentage of allowance

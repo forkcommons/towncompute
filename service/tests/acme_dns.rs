@@ -109,18 +109,57 @@ async fn create_sends_the_exact_safe_body_and_the_bearer_token() {
 }
 
 #[tokio::test]
-async fn delete_sends_a_filter_for_that_txt_name_only() {
-    let (base, requests) = mock(StatusCode::OK, "{}").await;
+async fn delete_removes_only_this_orders_value_from_a_shared_txt_set() {
+    // A wildcard and an apex share `_acme-challenge.hub`: the other value must
+    // survive (audit COR-11).
+    let zone = json!([{
+        "name": "_acme-challenge.hub",
+        "type": "TXT",
+        "ttl": 300,
+        "records": [
+            { "content": "value-to-remove" },
+            { "content": "value-to-keep" }
+        ]
+    }])
+    .to_string();
+    let (base, requests) = mock(StatusCode::OK, &zone).await;
     provider(&base)
-        .delete_txt("_acme-challenge.hub.towncompute.net")
+        .delete_txt("_acme-challenge.hub.towncompute.net", "value-to-remove")
         .await
         .expect("delete should succeed");
 
     let sent = requests.lock().unwrap();
-    assert_eq!(sent.len(), 1);
-    let request = &sent[0];
-    assert_eq!(request.method, "DELETE");
+    assert_eq!(sent.len(), 2, "one read, one update");
+    assert_eq!(sent[0].method, "GET");
+    let request = &sent[1];
+    assert_eq!(request.method, "PUT");
     assert_eq!(request.path, "/api/dns/v1/zones/towncompute.net");
+    assert_eq!(request.body["overwrite"], json!(true));
+    let records = request.body["zone"][0]["records"]
+        .as_array()
+        .expect("records");
+    assert_eq!(records, &vec![json!({ "content": "value-to-keep" })]);
+}
+
+#[tokio::test]
+async fn delete_removes_the_whole_set_when_our_value_was_the_last_one() {
+    let zone = json!([{
+        "name": "_acme-challenge.hub",
+        "type": "TXT",
+        "ttl": 300,
+        "records": [{ "content": "\"value-only\"" }]
+    }])
+    .to_string();
+    let (base, requests) = mock(StatusCode::OK, &zone).await;
+    provider(&base)
+        .delete_txt("_acme-challenge.hub.towncompute.net", "value-only")
+        .await
+        .expect("delete should succeed");
+
+    let sent = requests.lock().unwrap();
+    assert_eq!(sent.len(), 2, "one read, one delete");
+    let request = &sent[1];
+    assert_eq!(request.method, "DELETE");
     assert_eq!(
         request.body,
         json!({ "filters": [{ "name": "_acme-challenge.hub", "type": "TXT" }] })

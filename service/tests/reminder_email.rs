@@ -103,6 +103,7 @@ struct FixedSpend(i64);
 impl SpendSource for FixedSpend {
     async fn spend_cents(
         &self,
+        _conn: &mut sqlx::PgConnection,
         _account_id: Uuid,
         _period_start: chrono::NaiveDate,
         _now: towncompute_service::allowance::OffsetDateTime,
