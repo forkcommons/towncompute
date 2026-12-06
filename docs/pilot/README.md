@@ -28,7 +28,8 @@ Use the documents in this order.
   install it yourself.
 - The Windows installer is built but not yet signed or published. Your
   technical contact gives you the file and its checksum. A Linux package is
-  built and tested but not published; a macOS installer is not built.
+  built and tested but not published; a macOS test `.pkg` is built and tested,
+  with a signed, notarized copy from the signing workflow, but is not published.
 - Some features are not in the product yet. They are listed at the end of this
   page.
 
@@ -43,15 +44,11 @@ choose these answers for you.
 
 Do not promise these during a pilot:
 
-- A macOS installer, and a published Linux package.
+- A published macOS or Linux package.
 - Automatic HTTPS certificates with a DNS provider other than Hostinger.
-  Cloudflare is not supported yet.
-- Two-factor sign-in.
-- A staff lockout or audit log.
+  Cloudflare is not supported yet; use the port 80 http-01 challenge or
+  Hostinger DNS.
 - Library-card sign-in.
-- Updating TownCompute from inside the dashboard.
-- A dashboard switch or screen for chat history retention, export or deletion.
-  See the [records worksheet](records-worksheet.md) for what this means today.
 
 ## Related documents
 

@@ -18,15 +18,17 @@ product uses the word "organization" and calls non-staff people "members".
 **Is it finished?**
 No. The service, staff dashboard, member chat page, setup wizard, nightly backups
 and Windows installer work. The installer is built but not signed or published.
-A Linux package is built and tested in CI but not published; a macOS installer
-is not built. The [pilot kit](../pilot/README.md)
+A Linux package is built and tested in CI but not published; a macOS test
+`.pkg` is built and tested in CI, with a signed, notarized copy from the
+signing workflow, but none is published. The [pilot kit](../pilot/README.md)
 lists what is still coming.
 
 **Is there an installer?**
 Yes, for Windows. `TownCompute-Setup.exe` installs PostgreSQL, the service, the
 dashboard and LUCID. It is built from this repository but is not signed or
 published yet. A Linux package (.deb for Ubuntu/Debian) is built and tested in
-CI but not published. A macOS installer is not built.
+CI but not published. A macOS test `.pkg` is built and tested in CI, with a
+signed, notarized copy from the signing workflow, but it is not published.
 
 **What license is it under?**
 The GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). You may
@@ -147,7 +149,8 @@ Not without care. The Windows installer listens on port 8090 (443 once HTTPS is
 on) and adds a firewall rule for private and domain networks only. To reach members beyond your network,
 turn on HTTPS in the setup wizard (a real certificate, not the test one) or set
 the TLS paths, and do not forward the port to the internet until you have done
-that. Two-factor sign-in and a staff audit log are not built yet.
+that. Two-factor sign-in and a staff audit log are built, but they are not on
+unless you turn them on.
 
 ## Still unsure?
 

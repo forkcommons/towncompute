@@ -199,7 +199,6 @@ These gaps matter for records. Check that your plan works without them:
 - The settings and log are in the dashboard; they do not replace your own
   written records policy.
 - The privacy notice shown at first sign-in is a template: staff edit it under Settings. Have your records officer or lawyer review it.
-- No two-factor sign-in and no staff audit log.
 
 If any gap is a blocker, talk to your technical contact before the pilot.
 

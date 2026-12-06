@@ -542,8 +542,8 @@ LUCID splits a model that does not fit on one graphics card across several
 computers. **Strata** is a second engine for very large "mixture of experts"
 models: the kind that is mostly unused at any moment. Strata keeps the parts a
 conversation uses most on the graphics card, other parts in memory, and the rest
-on the disk. On one ordinary PC it answered much faster than splitting the same
-model over the network.
+on the disk. In our tests on one ordinary PC it answered much faster than
+splitting the same model over the network.
 
 Strata is free software under the MIT license. It is a separate program:
 TownCompute does not install it, download models for it, or start it.
@@ -551,9 +551,10 @@ TownCompute does not install it, download models for it, or start it.
 **What you need**
 
 - Start Strata yourself on the computer that holds the big model.
-- A big model is big. The 78 GB model used in testing filled a computer with
+- A big model is big. In our tests, the 78 GB model filled a computer with
   32 GB of memory: about 0.2 GB of memory and 0.4 GB of graphics memory were
-  left free while it ran.
+  left free while it ran. Sizing depends on the model and the machine, so plan
+  headroom.
 - Keep one big model per computer. While Strata runs a big model, do not ask
   LUCID on the same computer to run big models too: there is not enough memory
   for both.
@@ -936,7 +937,9 @@ After redeeming it, the guest gets up to $2.00 (200 credits) for 60 days.
 Yes. For Windows, one `TownCompute-Setup.exe` installs the database, the service
 and LUCID. For Ubuntu and Debian there is a `.deb` package that does the same.
 Both are built from this repository but are not signed or published yet. macOS
-has no installer, so it uses the developer setup in the
+has an unsigned test `.pkg` that is built and tested in CI, with a signed,
+notarized copy from the signing workflow, but no published installer. Until one
+is published, use the developer setup in the
 [technical guide](02-new-users-technical.md).
 
 ## Glossary

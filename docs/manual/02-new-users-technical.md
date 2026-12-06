@@ -514,8 +514,10 @@ run by launchd instead of systemd, and uses a Homebrew PostgreSQL server instead
 of bundling one.
 
 **This package is unsigned and not notarized.** It is a test build. Gatekeeper
-warns until it is signed with an Apple Developer ID and notarized, which is a
-later step. Nothing here is a release.
+warns on it. A separate public workflow,
+[scottconverse-apps/towncompute-macos-signing](https://github.com/scottconverse-apps/towncompute-macos-signing),
+signs and notarizes it with an Apple Developer ID; run 47411865701 finished with
+`Notarization status: Accepted`. Nothing here is a release.
 
 ```sh
 deploy/macos/build-pkg.sh \
@@ -1083,8 +1085,6 @@ and depended-on third-party parts and their licenses.
   and an unsigned macOS test `.pkg` (`deploy/macos/build-pkg.sh`) are built but
   not published yet.
 - Automatic HTTPS certificates with a DNS provider other than Hostinger.
-  Cloudflare is not supported yet.
-- Two-factor sign-in and a staff lockout or audit log.
+  Cloudflare is not supported yet; use the port 80 http-01 challenge or
+  Hostinger DNS.
 - Library-card sign-in for the chat page.
-- Updating TownCompute from inside the dashboard.
-- A support bundle to collect logs and configuration for a bug report.
