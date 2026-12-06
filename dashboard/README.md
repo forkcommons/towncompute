@@ -11,11 +11,14 @@ pnpm install
 pnpm dev
 ```
 
-Open http://127.0.0.1:5173. The Vite dev server proxies `/auth`, `/admin` and
-`/v1` to the service, so the session cookie stays same-origin.
+Open http://127.0.0.1:5173. The Vite dev server proxies `/auth`, `/admin`,
+`/setup`, `/me`, `/v1`, `/feedback` and `/guest/redeem` to the service, so the
+session cookie stays same-origin.
 
-Screens: Usage, Keys, Guest invites, Allowance. Sign out is in the header; a
-401 on any request returns to the sign-in screen.
+Staff screens: Activity, People, Guest invites, Monthly allowance, Backup AI
+providers, Your machines, System status, Problem reports, Security, Staff,
+Staff activity, Records and Settings. Sign out is in the header; a 401 on any
+request returns to the sign-in screen.
 
 ## Checks
 
@@ -39,7 +42,7 @@ With the service and `pnpm dev` running:
 
 ```sh
 pnpm exec playwright install chromium
-pnpm exec playwright test e2e/screens.spec.ts
+pnpm exec playwright test e2e/screenshots.spec.ts
 ```
 
 Screenshots are written to `C:\dev\phase-logs\s9\screens`.
