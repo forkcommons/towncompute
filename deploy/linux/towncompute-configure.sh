@@ -364,6 +364,7 @@ fi
 PG_BIN=$(pg_bin_dir)
 if [ -z "$PG_BIN" ] || [ ! -x "$PG_BIN/psql" ]; then
     echo "towncompute: no PostgreSQL server tools under /usr/lib/postgresql/*/bin" >&2
+    echo "towncompute: a hub needs PostgreSQL; install it with: apt install postgresql postgresql-client" >&2
     exit 1
 fi
 

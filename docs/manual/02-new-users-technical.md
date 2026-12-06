@@ -404,7 +404,11 @@ runner; the pinned LUCID commit and llama.cpp build are in
 sudo apt-get install -y ./towncompute_0.1.0_amd64.deb
 ```
 
-`Depends:` installs `postgresql` and `postgresql-client`. The post-install
+`Recommends:` installs `postgresql` and `postgresql-client`, and a default
+`apt install` pulls recommended packages in, so a hub is unchanged. A helper
+can be installed without them using `apt install --no-install-recommends`;
+if a hub ends up without PostgreSQL, `towncompute-configure` stops with a
+clear message saying to install it. The post-install
 script creates the system user `towncompute`, creates the PostgreSQL role and
 database `towncompute` with `runuser -u postgres psql`, writes
 `/etc/towncompute/hub.env` (mode 600, owner root:towncompute) with the generated
