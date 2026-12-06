@@ -484,7 +484,7 @@ type ChatExportRow = (
 async fn chats_for(state: &AppState, person_id: Uuid) -> Result<Vec<ExportChat>, AppError> {
     let chats: Vec<ChatExportRow> = sqlx::query_as(
         "SELECT id, title, created_at, updated_at, deleted_at FROM chats \
-             WHERE person_id = $1 ORDER BY created_at, id",
+             WHERE person_id = $1 AND deleted_at IS NULL ORDER BY created_at, id",
     )
     .bind(person_id)
     .fetch_all(&state.pool)
@@ -580,14 +580,16 @@ fn readme(person: &str, staff: &str, reason: &str, at: DateTime<Utc>, chats: usi
          Reason given: {reason}\n\
          Chats included: {chats}\n\n\
          This folder holds:\n\
-         - chats.json: every chat this organization stores for this person, with\n\
-           its messages and timestamps.\n\
+         - chats.json: every chat this organization still stores for this person,\n\
+           with its messages and timestamps. Chats the person deleted are left out.\n\
          - usage.csv: the usage receipts kept for billing, one row per answer.\n\
          - person.json: the person's profile, without password data or saved keys.\n\
          - README.txt: this note.\n\n\
          Usage receipts are kept even when chat history is deleted, because they\n\
-         are the organization's billing records. This export is written in the\n\
-         records log with its reason.\n"
+         are the organization's billing records. Nightly database backups may also\n\
+         hold a copy of deleted chats until they age out under the backup setting.\n\
+         Chats deleted by a person are not included in this export. This export is\n\
+         written in the records log with its reason.\n"
     )
 }
 
