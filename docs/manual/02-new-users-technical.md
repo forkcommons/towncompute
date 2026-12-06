@@ -606,6 +606,29 @@ certificate or makes a test one; **System status** checks each part afterward.
 
 ## Setting up each part
 
+### Staying awake and keeping the right time
+
+Each installer keeps the computer in the circle: a sleeping computer drops out,
+and a drifting clock breaks the tokens the computers exchange. Every change is
+printed to the install log, and the uninstaller puts the original values back.
+Only plugged-in (AC) sleep settings change; a laptop keeps its battery sleep
+settings.
+
+- **Windows**: `configure.ps1` sets the AC standby and hibernate timeouts to
+  never (`powercfg /change standby-timeout-ac 0` and
+  `hibernate-timeout-ac 0`), starts the Windows Time service and sets it to
+  automatic. It does not change a time server that is already configured.
+- **Linux**: `towncompute-configure` masks `sleep.target`, `suspend.target`,
+  `hibernate.target` and `hybrid-sleep.target` when systemd provides them, so
+  systemd cannot put the machine to sleep, and turns on clock sync with chrony
+  when it is installed or `timedatectl set-ntp true` otherwise. It skips both
+  cleanly when systemd is not running (a container, for example).
+- **macOS**: `towncompute-configure` turns off plugged-in sleep
+  (`pmset -c sleep 0`), turns on network time
+  (`systemsetup -setusingnetworktime on`), and adds LUCID and the TownCompute
+  service to the application firewall with
+  `socketfilterfw --add` and `--unblockapp`.
+
 ### 1. Postgres
 
 Create a cluster and start it. The dev setup uses a separate data directory so it
