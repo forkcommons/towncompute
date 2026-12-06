@@ -4,7 +4,10 @@ A Debian package for Ubuntu 24.04 and Debian 12 that installs the whole hub:
 the TownCompute service (dashboard and chat page), LUCID (`lucidd` plus the
 llama.cpp `llama-server`), systemd units, and the configuration that uses the
 distribution's PostgreSQL. No PostgreSQL binaries are bundled and no database
-is created outside the distribution's cluster.
+is created outside the distribution's cluster. `postgresql` and
+`postgresql-client` are `Recommends:`, not `Depends:`: a default `apt install`
+still pulls them in, while a helper can install with
+`--no-install-recommends` and no database server.
 
 `build-deb.sh` makes the package from parts that are already built.
 `.github/workflows/linux-package.yml` builds those parts on an Ubuntu runner,
@@ -163,7 +166,7 @@ and runs `ci-test.sh`. It writes one fact per line as `name=value` to
 | LUCID | `https://github.com/scottconverse/phase` commit `4b81754` |
 | llama.cpp | release `b12651`, assets `llama-b12651-bin-ubuntu-x64.tar.gz` (CPU) and `llama-b12651-bin-ubuntu-vulkan-x64.tar.gz` (Vulkan) |
 | checksums | the archive sha256 and size are in `deploy/third-party.lock` |
-| PostgreSQL | the distribution's package (16 on Ubuntu 24.04, 15 on Debian 12) |
+| PostgreSQL | the distribution's package (16 on Ubuntu 24.04, 15 on Debian 12), a `Recommends:` entry |
 
 The `linux-x64` archive ships both the CPU and the Vulkan llama.cpp builds
 (`runtime-cpu/` and `runtime-vulkan/`). `towncompute-configure` picks one:

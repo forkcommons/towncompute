@@ -18,6 +18,19 @@ describe('i18n dictionary', () => {
     }
   })
 
+  it('calls the member balance credits, not questions', () => {
+    expect(en['chat.balance']).toContain('credits')
+    expect(en['chat.balance']).not.toContain('asks')
+    expect(en['chat.balanceStaff']).toContain('credits')
+    expect(en['chat.balanceStaff']).not.toContain('asks')
+    expect(en['chat.balanceHelp']).toContain('1 credit = 1 cent')
+    expect(es['chat.balance']).toContain('créditos')
+    expect(es['chat.balance']).not.toContain('preguntas')
+    expect(es['chat.balanceStaff']).toContain('créditos')
+    expect(es['chat.balanceStaff']).not.toContain('preguntas')
+    expect(es['chat.balanceHelp']).toContain('1 crédito = 1 centavo')
+  })
+
   it('has the waiting-for-a-slot text in both languages', () => {
     expect(en['chat.waitingForSlot']).toContain('Waiting')
     expect(es['chat.waitingForSlot']).toContain('Esperando')

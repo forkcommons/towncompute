@@ -146,6 +146,42 @@ test('member_balance_hidden_when_not_enforced', async ({ page, browser }) => {
   await memberPage.context().close()
 })
 
+test('member_balance_shows_credits_not_questions', async ({ page, browser }) => {
+  const email = memberEmail('credits')
+  const link = await inviteMember(page, email, 'Credit Member')
+
+  // Enforce a monthly allowance so the balance is shown.
+  await page.goto('/allowance')
+  await page.locator('#org-allowance-cents').fill('5.00')
+  await page.locator('#org-allowance-mode').selectOption('enforce')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByTestId('org-settings-status')).toBeVisible()
+
+  const memberPage = await acceptMember(browser, link)
+  await expect(
+    memberPage.getByRole('heading', { name: 'Ask anything' }),
+  ).toBeVisible()
+
+  // The balance is credits (1 credit = 1 cent), not a count of questions.
+  const balance = memberPage.locator('.chat-balance')
+  await expect(balance).toContainText('500 credits left this month')
+  await expect(balance).not.toContainText('asks')
+  await expect(balance).toContainText('1 credit = 1 cent')
+
+  await memberPage.setViewportSize({ width: 1440, height: 900 })
+  await memberPage.screenshot({ path: `${SCREENS}/chat-balance-1440.png` })
+  await memberPage.setViewportSize({ width: 360, height: 740 })
+  await memberPage.screenshot({ path: `${SCREENS}/chat-balance-360.png` })
+  await memberPage.context().close()
+
+  // Put the organization back so the later tests start from no allowance.
+  await page.goto('/allowance')
+  await page.locator('#org-allowance-cents').fill('0.00')
+  await page.locator('#org-allowance-mode').selectOption('report_only')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByTestId('org-settings-status')).toBeVisible()
+})
+
 test('staff_pauses_member_mid_session', async ({ page, browser }) => {
   const email = memberEmail('pause')
   const link = await inviteMember(page, email, 'Paused Member')
