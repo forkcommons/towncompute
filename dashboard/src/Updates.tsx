@@ -15,7 +15,7 @@ export function UpdatesSection() {
     return (
       <section className="card stack" aria-labelledby="updates-heading">
         <h2 id="updates-heading">Updates</h2>
-        {error ? <p className="error-text">{error}</p> : null}
+        {error ? <p className="error-text" role="alert">{error}</p> : null}
         {loading ? <p className="muted">Loading…</p> : null}
       </section>
     )
@@ -136,7 +136,7 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
         <span>Check for updates once a day</span>
       </label>
 
-      {formError ? <p className="form-error">{formError}</p> : null}
+      {formError ? <p className="form-error" role="alert">{formError}</p> : null}
       {note ? (
         <p className="small" role="status" data-testid="update-note">
           {note}
@@ -168,7 +168,7 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
         <button
           type="button"
           className="btn btn-primary"
-          disabled={busy !== null}
+          disabled={busy !== null || !downloaded}
           onClick={() => setConfirming(true)}
           data-testid="update-install"
         >
