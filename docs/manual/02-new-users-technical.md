@@ -974,6 +974,23 @@ Admins update from the dashboard: **Settings > Updates**.
   Linux and macOS the screen shows the one command to run, for example
   `sudo dpkg -i "<file>"`.
 
+- **Go back to version X** (Windows only, staff admin only) reinstalls the
+  previous version and restores the database from the backup taken just before
+  the update. Before scheduling an install, the service runs `pg_dump` and
+  records the backup (marked "Before update to X") plus the older verified
+  installer in `org_settings` (`previous_version`, `previous_installer`,
+  `previous_installer_sha256`, `pre_update_backup_id`). The updates folder
+  keeps exactly two installers: the new one and the previous one. Going back
+  asks for confirmation because chats and other changes made since the backup
+  are lost. A scheduled task runs `scripts\update-rollback.ps1`, which stops
+  the hub, starts Postgres, restores the backup with `pg_restore` and then
+  runs the previous installer silently. The restore must finish before the
+  older service starts: an older version cannot read a database that newer
+  migrations changed, which is why the pre-update backup is required. Without
+  a previous installer or a usable backup the button refuses and changes
+  nothing. On Linux and macOS the screen says going back is only available on
+  Windows for now.
+
 The daily check is on by default (**Check for updates once a day**). It only
 reads the release page and shows a small **Update available** line to admins.
 Nothing is ever downloaded or installed automatically.

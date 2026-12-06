@@ -764,6 +764,11 @@ export const api = {
       method: 'POST',
       body: '{}',
     }),
+  revertUpdate: () =>
+    request<UpdateInstall>('/admin/updates/revert', {
+      method: 'POST',
+      body: '{}',
+    }),
   hardwareCheck: () => request<HardwareCheck>('/admin/hardware-check'),
 
   /** The support bundle is a file, not JSON. */

@@ -16,6 +16,9 @@ const status = (overrides: Partial<UpdateStatus>): UpdateStatus => ({
   latest_version: null,
   notes_url: null,
   message: null,
+  previous_version: null,
+  can_go_back: false,
+  rollback_supported: false,
   ...overrides,
 })
 
