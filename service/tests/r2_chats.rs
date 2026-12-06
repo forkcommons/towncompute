@@ -487,13 +487,32 @@ async fn a_refused_question_is_not_stored() {
     let env = test_env().await;
     let pool = pool(env).await;
     reset_globals(&pool).await;
+    // A positive allowance with spend already past it (and zero grace) puts the
+    // member over a real limit, so the engine cuts off. Allowance 0 with no
+    // top-up would mean "no limit" and never refuse.
     sqlx::query(
-        "UPDATE org_settings SET monthly_allowance_cents = 0, mode = 'enforce', grace_days = 0",
+        "UPDATE org_settings SET monthly_allowance_cents = 100, mode = 'enforce', grace_days = 0",
     )
     .execute(&pool)
     .await
-    .expect("no allowance");
-    let (cookie, _) = seed_member(env, &pool).await;
+    .expect("allowance set");
+    let (cookie, person_id) = seed_member(env, &pool).await;
+    let account_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM accounts WHERE person_id = $1 ORDER BY created_at LIMIT 1",
+    )
+    .bind(person_id)
+    .fetch_one(&pool)
+    .await
+    .expect("member account");
+    sqlx::query(
+        "INSERT INTO usage_receipts (account_id, request_id, model, spend_cents, served_by) \
+         VALUES ($1, $2, 'phi4-mini:latest', 500, 'lucid')",
+    )
+    .bind(account_id)
+    .bind(format!("spend-{}", Uuid::new_v4()))
+    .execute(&pool)
+    .await
+    .expect("insert spend past the allowance");
     let chat_id = create_chat(env, &cookie).await;
 
     let response = send_message(env, &cookie, chat_id, json!({ "content": "Say hi" })).await;
