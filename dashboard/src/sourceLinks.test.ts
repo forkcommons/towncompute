@@ -21,9 +21,10 @@ describe('source links', () => {
   })
 
   it('gives the footer the same LUCID address the lock file pins', () => {
-    const commit = parseLucidCommit(lock)
+    // A hard-coded address: comparing against lucidSourceUrl(commit) would
+    // only prove the build wires one expression to itself.
     expect(import.meta.env.VITE_LUCID_SOURCE_URL).toBe(
-      lucidSourceUrl(commit as string),
+      'https://github.com/scottconverse/phase/tree/towncompute-pin-4b81754',
     )
   })
 
