@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { api } from './api'
 import { moneyWithCredits, when } from './format'
-import { Empty, Modal, PageHead, Pill } from './ui'
+import { Empty, LoadError, Modal, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
 import type { CreatedGuest, GuestRow } from './types'
 
@@ -79,7 +79,7 @@ export function Guests() {
         One invite per person every 30 days. Each guest gets up to{' '}
         {moneyWithCredits(200)} of credit for 60 days.
       </p>
-      {error ? <p className="error-text">{error}</p> : null}
+      {error ? <LoadError message={error} onRetry={reload} /> : null}
       {actionError ? <p className="error-text">{actionError}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
       {noAddress ? (

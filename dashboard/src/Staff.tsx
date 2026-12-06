@@ -4,7 +4,7 @@ import { api } from './api'
 import { useAuth } from './auth'
 import { when } from './format'
 import { lockedUntil } from './securityHelpers'
-import { Drawer, Empty, Modal, PageHead, Pill } from './ui'
+import { Drawer, Empty, LoadError, Modal, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
 import type { StaffInvite, StaffMember } from './types'
 
@@ -85,9 +85,14 @@ function InviteStaffDrawer({
             aria-invalid={
               email !== '' && !valid ? 'true' : undefined
             }
+            aria-describedby={
+              email !== '' && !valid ? 'invite-email-error' : undefined
+            }
           />
           {email !== '' && !valid ? (
-            <span className="field-error">Enter a valid email address.</span>
+            <span id="invite-email-error" className="field-error">
+              Enter a valid email address.
+            </span>
           ) : null}
         </div>
         <div className="field">
@@ -143,6 +148,7 @@ export function Staff() {
   const [copied, setCopied] = useState(false)
   const [pendingRemove, setPendingRemove] = useState<StaffMember | null>(null)
   const [busy, setBusy] = useState(false)
+  const [removeError, setRemoveError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionNote, setActionNote] = useState<string | null>(null)
 
@@ -185,13 +191,13 @@ export function Staff() {
 
   async function remove(member: StaffMember) {
     setBusy(true)
-    setActionError(null)
+    setRemoveError(null)
     try {
       await api.removeStaff(member.id)
       setPendingRemove(null)
       reload()
     } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : 'Could not remove')
+      setRemoveError(cause instanceof Error ? cause.message : 'Could not remove')
     } finally {
       setBusy(false)
     }
@@ -222,7 +228,7 @@ export function Staff() {
           </button>
         }
       />
-      {error ? <p className="error-text">{error}</p> : null}
+      {error ? <LoadError message={error} onRetry={reload} /> : null}
       {actionError ? <p className="error-text">{actionError}</p> : null}
       {actionNote ? (
         <p className="small" role="status">
@@ -309,7 +315,10 @@ export function Staff() {
                               <button
                                 type="button"
                                 className="btn btn-danger btn-sm"
-                                onClick={() => setPendingRemove(member)}
+                                onClick={() => {
+                                  setRemoveError(null)
+                                  setPendingRemove(member)
+                                }}
                               >
                                 Remove
                               </button>
@@ -410,6 +419,11 @@ export function Staff() {
             will not be able to sign in again. You cannot remove yourself or the
             last admin.
           </p>
+          {removeError ? (
+            <p className="form-error" role="alert">
+              {removeError}
+            </p>
+          ) : null}
         </Modal>
       ) : null}
     </section>

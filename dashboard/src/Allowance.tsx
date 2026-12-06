@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { api } from './api'
 import { useAuth } from './auth'
 import { moneyWithCredits } from './format'
-import { Drawer, Empty, PageHead, Pill, type Tone } from './ui'
+import { Drawer, Empty, LoadError, PageHead, Pill, type Tone } from './ui'
 import { useApiData } from './useApiData'
 import type { AllowanceRow, OrgSettings } from './types'
 
@@ -296,8 +296,10 @@ export function Allowance() {
         title="Monthly allowance"
         intro="What each account may spend this month, and any credit added on top."
       />
-      {error ? <p className="error-text">{error}</p> : null}
-      {settings.error ? <p className="error-text">{settings.error}</p> : null}
+      {error ? <LoadError message={error} onRetry={reload} /> : null}
+      {settings.error ? (
+        <LoadError message={settings.error} onRetry={settings.reload} />
+      ) : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
 
       {settings.data ? (

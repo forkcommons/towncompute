@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { api } from './api'
 import { useAuth } from './auth'
 import { when } from './format'
-import { Drawer, Empty, Modal, PageHead, Pill, type Tone } from './ui'
+import { Drawer, Empty, LoadError, Modal, PageHead, Pill, type Tone } from './ui'
 import { useApiData } from './useApiData'
 import type {
   MemberInvite,
@@ -110,9 +110,14 @@ function InviteMemberDrawer({
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             aria-invalid={email !== '' && !emailValid ? 'true' : undefined}
+            aria-describedby={
+              email !== '' && !emailValid ? 'member-invite-email-error' : undefined
+            }
           />
           {email !== '' && !emailValid ? (
-            <span className="field-error">Enter a valid email address.</span>
+            <span id="member-invite-email-error" className="field-error">
+              Enter a valid email address.
+            </span>
           ) : null}
         </div>
         <div className="field">
@@ -485,6 +490,7 @@ export function People() {
   const [resent, setResent] = useState<ResentInvite | null>(null)
   const [canceling, setCanceling] = useState<PendingInvite | null>(null)
   const [cancelBusy, setCancelBusy] = useState(false)
+  const [cancelError, setCancelError] = useState<string | null>(null)
   const [inviteBusy, setInviteBusy] = useState<string | null>(null)
 
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -585,13 +591,13 @@ export function People() {
   async function confirmCancelInvite() {
     if (!canceling) return
     setCancelBusy(true)
-    setInviteNote(null)
+    setCancelError(null)
     try {
       await api.cancelInvite(canceling.id)
       setCanceling(null)
       invites.reload()
     } catch (cause) {
-      setInviteNote(
+      setCancelError(
         cause instanceof Error ? cause.message : 'The invite could not be cancelled',
       )
     } finally {
@@ -621,7 +627,7 @@ export function People() {
           </button>
         }
       />
-      {error ? <p className="error-text">{error}</p> : null}
+      {error ? <LoadError message={error} onRetry={reload} /> : null}
       {actionError ? <p className="error-text">{actionError}</p> : null}
       {recordsNote ? (
         <p className="small" role="status" data-testid="records-note">
@@ -692,6 +698,7 @@ export function People() {
                           className="btn btn-danger btn-sm"
                           onClick={() => {
                             setInviteNote(null)
+                            setCancelError(null)
                             setCanceling(invite)
                           }}
                         >
@@ -863,6 +870,11 @@ export function People() {
             Cancel the invite for {canceling.email}? Their link stops working.
             You can invite them again later.
           </p>
+          {cancelError ? (
+            <p className="form-error" role="alert">
+              {cancelError}
+            </p>
+          ) : null}
         </Modal>
       ) : null}
 
