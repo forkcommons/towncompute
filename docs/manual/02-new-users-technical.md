@@ -417,12 +417,23 @@ sudo apt-get install -y ./towncompute_0.1.0_amd64.deb
 ```
 
 `Recommends:` installs `postgresql` and `postgresql-client`, and a default
-`apt install` pulls recommended packages in, so a hub is unchanged. A helper
-can be installed without them using `apt install --no-install-recommends`;
-if a hub ends up without PostgreSQL, `towncompute-configure` stops with a
-clear message saying to install it. The post-install
-script creates the system user `towncompute`, creates the PostgreSQL role and
-database `towncompute` with `runuser -u postgres psql`, writes
+`apt install` pulls recommended packages in, so a hub is unchanged. To install
+a helper, ask for it at install time and skip the recommended PostgreSQL
+packages:
+
+```sh
+sudo TOWNCOMPUTE_INSTALL_MODE=helper apt-get install -y --no-install-recommends \
+  ./towncompute_0.1.0_amd64.deb
+```
+
+The post-install script then runs `towncompute-configure --mode helper` and
+starts only `towncompute-lucid.service`; no PostgreSQL role, database or hub
+service is created. An existing `hub.env` keeps its mode, so an upgrade never
+changes the role. If a hub ends up without PostgreSQL,
+`towncompute-configure` stops with a clear message saying to install it. The
+post-install script creates the system user `towncompute` and its data
+directory; for a hub it also creates the PostgreSQL role and database
+`towncompute` with `runuser -u postgres psql`, writes
 `/etc/towncompute/hub.env` (mode 600, owner root:towncompute) with the generated
 encryption key and database password, enables `towncompute-lucid.service` and
 `towncompute.service`, starts them, and prints:
@@ -435,8 +446,9 @@ The wizard's HTTPS step can add TLS later; the service reads the saved
 certificate on its next start. No AI model is bundled; the wizard downloads one
 through LUCID.
 
-A package install is a main hub. Convert it to a helper, optionally joining a
-hub in the same command:
+A package install is a main hub unless `TOWNCOMPUTE_INSTALL_MODE=helper` is set
+as above. Convert an installed hub to a helper, optionally joining a hub in the
+same command:
 
 ```sh
 sudo /opt/towncompute/bin/towncompute-configure --mode helper --join 'tcjoin1....'
@@ -561,10 +573,28 @@ sudo installer -pkg towncompute_0.1.0_arm64.pkg -target /
 
 The post-install script creates the hidden user `_towncompute`, writes
 `hub.env` with a generated password and encryption key (kept on upgrades), loads
-both launchd jobs and prints the setup address. If PostgreSQL is missing it
-installs its files, prints what to install, and skips starting the jobs; run
-`sudo /usr/local/towncompute/bin/towncompute-configure` afterwards, or make it
-a helper. Logs are in `/Library/Logs/TownCompute/`.
+both launchd jobs and prints the setup address. If PostgreSQL is missing, the
+package keeps its files, starts no daemon, and prints exactly one command to
+run:
+
+```sh
+brew install postgresql@17 && brew services start postgresql@17 && sudo /usr/local/towncompute/bin/towncompute-configure
+```
+
+Logs are in `/Library/Logs/TownCompute/`.
+
+To install a helper instead, write the mode before installing (the macOS
+installer does not forward the caller's environment):
+
+```sh
+printf '%s\n' helper | sudo tee /var/tmp/towncompute-install-mode
+sudo installer -pkg towncompute_0.1.0_arm64.pkg -target /
+```
+
+The post-install script then runs `towncompute-configure --mode helper`, loads
+only `org.towncompute.lucid`, and needs no PostgreSQL. The marker file is
+removed once read, and an existing `hub.env` keeps its mode, so an upgrade never
+changes the role.
 
 Convert a Mac to a helper, optionally joining a hub in the same command:
 
