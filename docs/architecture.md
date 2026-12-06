@@ -191,7 +191,7 @@ sequenceDiagram
     S->>P: Store SHA-256 hash, inviter and expiry
     S-->>D: Return the plaintext code once
     D-->>A: Show the code in a one-time window
-    Note over S,P: Redeeming a guest code is not built yet
+    Note over S,P: The guest opens /guest/<code>, enters a name and email, and POST /guest/redeem creates a person and a 60-day guest session
 ```
 
 ## 4. Data model
@@ -354,7 +354,10 @@ erDiagram
 
 Notes:
 
-- `daily_metrics` exists in the schema but no code writes it in this branch.
+- `daily_metrics` is written by the service scheduler once per local day after
+  00:05, and the Activity screen reads it. The energy column uses the
+  `energy_factors` table; the shipped default factor is a rough placeholder
+  (0.3 Wh per 1,000 output tokens) that is not meant for reporting.
 - `provider_settings` existed in migration 0005 and was dropped in 0006 when the
   ordered `overflow_providers` table replaced it.
 - `encrypted_keys.person_id` is the key used by the injector. Account-level keys
@@ -553,10 +556,8 @@ The design follows the plan in
 
 | Item | State |
 | --- | --- |
-| Guest invite redemption | Only creation and listing exist. No redeem endpoint or page. |
-| Daily metrics and energy estimates | `daily_metrics` table exists; no writer in this branch. The step-10 work is not merged here. |
-| Installers | Windows: built, tested in Windows Sandbox, not signed or published. Linux (.deb): built and tested in CI, not published. macOS: not built. |
-| Member sign-in for the chat page | Library-card and member accounts on the chat page are planned, not built. |
+| Installers | Windows: built, tested in Windows Sandbox, not signed or published. Linux (.deb): built and tested in CI, not published. macOS: unsigned `.pkg` built and tested in CI; a signed, notarized copy exists from the signing workflow; none is published. |
+| Member sign-in for the chat page | Member password sign-in, invite acceptance and guest sign-in are built. Library-card sign-in is not built. |
 | A member-facing dashboard | Members use the chat page only. |
 | Scheduled jobs | Membership sweep, service sync and daily snapshot are not in this branch. |
 | VS Code Copilot plugin | Plan step 10; not built. |
