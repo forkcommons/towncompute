@@ -3,6 +3,8 @@ import { expect, test, type Page } from '@playwright/test'
 
 const SCREENS = [
   { path: '/activity', title: 'Activity' },
+  { path: '/machines', title: 'Your computers' },
+  { path: '/status', title: 'System status' },
   { path: '/people', title: 'People' },
   { path: '/guests', title: 'Guest invites' },
   { path: '/allowance', title: 'Monthly allowance' },
