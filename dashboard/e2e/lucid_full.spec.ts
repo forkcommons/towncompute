@@ -73,6 +73,14 @@ test('admin_sets_allowed_models', async ({ page }) => {
   await expect(allowed.getByRole('checkbox', { name: /phi4-mini/ })).toBeChecked()
 
   await page.screenshot({ path: `${SCREENS}/admin_sets_allowed_models.png`, fullPage: true })
+
+  // Put the stub back as the other tests expect it: nothing offered.
+  await allowed.getByRole('checkbox', { name: /phi4-mini/ }).click()
+  await expect(page.getByRole('dialog', { name: /Stop offering phi4-mini/ })).toBeVisible()
+  await page.getByTestId('confirm-action').click()
+  await expect(page.getByTestId('lucid-message')).toContainText(/no longer offered/i)
+  await expect(allowed.getByRole('checkbox', { name: /phi4-mini/ })).not.toBeChecked()
+
   expect(errors).toEqual([])
 })
 
