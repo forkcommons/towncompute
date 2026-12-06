@@ -77,6 +77,24 @@ function Test-Listening([int]$Port) {
     return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
 }
 
+# The executable behind a listening port ('' when nothing is listening or the
+# owner cannot be read). A foreign program on the port must be reported, not
+# mistaken for our service being up.
+function Get-PortOwnerPath([int]$Port) {
+    $connection = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $connection) { return '' }
+    $process = Get-Process -Id $connection.OwningProcess -ErrorAction SilentlyContinue
+    if ($process -and $process.Path) { return [string]$process.Path }
+    return ''
+}
+
+function Test-PortHeldByOther([int]$Port) {
+    $owner = Get-PortOwnerPath $Port
+    if (-not $owner) { return $false }
+    return -not $owner.StartsWith($InstallDir, [StringComparison]::OrdinalIgnoreCase)
+}
+
 function Wait-Port([int]$Port, [int]$Seconds) {
     $deadline = (Get-Date).AddSeconds($Seconds)
     while (-not (Test-Listening $Port)) {
@@ -102,8 +120,15 @@ function Get-BootstrapArguments {
 # ggml-rpc-server) can inherit lucidd's listening socket, so stopping only the
 # parent leaves the port taken and the next lucidd never starts.
 function Stop-ProcessTree([int]$ProcessId) {
-    $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $ProcessId" -ErrorAction SilentlyContinue)
-    foreach ($child in $children) { Stop-ProcessTree ([int]$child.ProcessId) }
+    # A child counts only when it names this process as its parent AND started
+    # at or after it did: Windows keeps a dead parent's PID in ParentProcessId
+    # and PIDs are reused, so the timestamp keeps an unrelated process safe.
+    $parent = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction SilentlyContinue
+    if ($parent -and $parent.CreationDate) {
+        $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $ProcessId" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CreationDate -and $_.CreationDate -ge $parent.CreationDate })
+        foreach ($child in $children) { Stop-ProcessTree ([int]$child.ProcessId) }
+    }
     Stop-Process -Id $ProcessId -Force -ErrorAction SilentlyContinue
 }
 
@@ -209,19 +234,34 @@ if ($Mode -eq 'helper') {
     Invoke-AutoOffer
 
     $lucidDelay = 5
+    $lucidStuckSince = $null
     while (-not (Test-Path $StopFlag)) {
         $lucidStarted = $false
-        if (Test-Path $RestartFlag) { Restart-Lucid; $lucidStarted = $true }
+        if (Test-Path $RestartFlag) { Restart-Lucid; $lucidStarted = $true; $lucidStuckSince = $null }
         if (-not (Test-Listening $LucidPort)) {
-            if ($lucid -and -not $lucid.HasExited) { }
+            if ($lucid -and -not $lucid.HasExited) {
+                # The process is alive but its control port is not. Give it a
+                # grace period, then replace the whole tree instead of leaving a
+                # hung engine running until someone notices.
+                if (-not $lucidStuckSince) { $lucidStuckSince = Get-Date }
+                elseif (((Get-Date) - $lucidStuckSince).TotalSeconds -ge 60) {
+                    Add-Content -Path $SupervisorLog -Value ("[{0}] lucidd is alive but not listening; restarting it" -f (Get-Date -Format o)) -ErrorAction SilentlyContinue
+                    Stop-ProcessTree $lucid.Id
+                    Stop-Lucid
+                    $lucid = Start-LucidIfNeeded
+                    $lucidStarted = $true
+                    $lucidStuckSince = $null
+                }
+            }
             else {
                 Start-Sleep -Seconds $lucidDelay
                 $lucidDelay = [Math]::Min($lucidDelay * 2, 60)
                 $lucid = Start-Lucid
                 $lucidStarted = $true
+                $lucidStuckSince = $null
             }
         }
-        else { $lucidDelay = 5 }
+        else { $lucidDelay = 5; $lucidStuckSince = $null }
         if ($lucidStarted) { Invoke-AutoOffer }
         Start-Sleep -Seconds 10
     }
@@ -272,23 +312,42 @@ $lucid = Start-LucidIfNeeded
 if (-not (Wait-Port $LucidPort 120)) { throw "LUCID did not open 127.0.0.1:$LucidPort; see $LogDir" }
 
 if (-not (Test-Listening $ServicePort)) { $service = Start-ServiceProcess }
-else { $service = $null }
+else {
+    $service = $null
+    if (Test-PortHeldByOther $ServicePort) {
+        Add-Content -Path $SupervisorLog -Value ("[{0}] port {1} is held by {2}, not this install; the dashboard service was not started" -f (Get-Date -Format o), $ServicePort, (Get-PortOwnerPath $ServicePort)) -ErrorAction SilentlyContinue
+    }
+}
 
 # Supervise until stop.flag appears. A child that keeps failing backs off, so a
 # bad config does not spin in a tight restart loop.
 $lucidDelay = 5
 $serviceDelay = 5
+$lucidStuckSince = $null
+$servicePortWarned = $false
 while (-not (Test-Path $StopFlag)) {
-    if (Test-Path $RestartFlag) { Restart-Lucid }
+    if (Test-Path $RestartFlag) { Restart-Lucid; $lucidStuckSince = $null }
     if (-not (Test-Listening $LucidPort)) {
-        if ($lucid -and -not $lucid.HasExited) { }
+        if ($lucid -and -not $lucid.HasExited) {
+            # Alive but not listening: give it a grace period, then replace the
+            # tree instead of leaving a hung engine behind.
+            if (-not $lucidStuckSince) { $lucidStuckSince = Get-Date }
+            elseif (((Get-Date) - $lucidStuckSince).TotalSeconds -ge 60) {
+                Add-Content -Path $SupervisorLog -Value ("[{0}] lucidd is alive but not listening; restarting it" -f (Get-Date -Format o)) -ErrorAction SilentlyContinue
+                Stop-ProcessTree $lucid.Id
+                Stop-Lucid
+                $lucid = Start-LucidIfNeeded
+                $lucidStuckSince = $null
+            }
+        }
         else {
             Start-Sleep -Seconds $lucidDelay
             $lucidDelay = [Math]::Min($lucidDelay * 2, 60)
             $lucid = Start-LucidIfNeeded
+            $lucidStuckSince = $null
         }
     }
-    else { $lucidDelay = 5 }
+    else { $lucidDelay = 5; $lucidStuckSince = $null }
 
     if (-not (Test-Listening $ServicePort)) {
         if ($service -and -not $service.HasExited) { }
@@ -298,7 +357,15 @@ while (-not (Test-Path $StopFlag)) {
             $service = Start-ServiceProcess
         }
     }
-    else { $serviceDelay = 5 }
+    else {
+        $serviceDelay = 5
+        # A foreign program on the port looks like "the service is up" forever.
+        # Say so instead of silently never restarting ours.
+        if (-not $servicePortWarned -and (Test-PortHeldByOther $ServicePort)) {
+            Add-Content -Path $SupervisorLog -Value ("[{0}] port {1} is held by {2}, not this install; the dashboard service is not running" -f (Get-Date -Format o), $ServicePort, (Get-PortOwnerPath $ServicePort)) -ErrorAction SilentlyContinue
+            $servicePortWarned = $true
+        }
+    }
 
     Start-Sleep -Seconds 10
 }
