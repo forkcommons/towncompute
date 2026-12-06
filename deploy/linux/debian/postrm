@@ -7,6 +7,45 @@ if [ -d /run/systemd/system ]; then
     systemctl --system daemon-reload >/dev/null 2>&1 || true
 fi
 
+# Put back the sleep targets and clock sync configure changed. The state file
+# records only what this package changed, so the computer returns to its own
+# settings.
+undo_system_tuning() {
+    state_file=/var/lib/towncompute/system-tuning.state
+    [ -f "$state_file" ] || return 0
+    SLEEP_UNITS_TO_UNMASK=
+    NTP_KIND=
+    NTP_PRIOR=
+    # shellcheck source=/dev/null
+    . "$state_file" 2>/dev/null || true
+    if [ -n "$SLEEP_UNITS_TO_UNMASK" ] && [ -d /run/systemd/system ]; then
+        # shellcheck disable=SC2086
+        if systemctl unmask $SLEEP_UNITS_TO_UNMASK >/dev/null 2>&1; then
+            echo "towncompute: sleep targets unmasked again: $SLEEP_UNITS_TO_UNMASK"
+        fi
+    fi
+    case "$NTP_KIND" in
+    chrony)
+        if [ "$NTP_PRIOR" != enabled ] && [ -d /run/systemd/system ]; then
+            systemctl disable --now chronyd.service >/dev/null 2>&1 || true
+            echo "towncompute: chrony clock sync turned off again"
+        fi
+        ;;
+    timedatectl)
+        if [ "$NTP_PRIOR" != yes ] && command -v timedatectl >/dev/null 2>&1; then
+            timedatectl set-ntp false >/dev/null 2>&1 || true
+            echo "towncompute: network clock sync turned off again"
+        fi
+        ;;
+    esac
+    rm -f "$state_file"
+}
+
+# An upgrade re-runs configure, so undo only when the package is going away.
+case "$1" in
+remove | purge) undo_system_tuning ;;
+esac
+
 case "$1" in
 remove)
     # Mask the units while the package is gone. Masking (unlike disabling)

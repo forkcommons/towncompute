@@ -37,6 +37,7 @@ LUCID_LABEL=org.towncompute.lucid
 
 MODE=
 JOIN=
+DRY_RUN=0
 
 usage() {
     sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
@@ -46,6 +47,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
     --mode) MODE=${2:?--mode needs hub or helper}; shift 2 ;;
     --join) JOIN=${2:?--join needs the invitation code}; shift 2 ;;
+    --dry-run) DRY_RUN=1; shift ;;
     -h | --help) usage; exit 0 ;;
     *) echo "towncompute-configure: unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -75,6 +77,97 @@ case "$MODE" in
 hub | helper) ;;
 *) echo "towncompute-configure: unknown mode '$MODE'; use hub or helper" >&2; exit 2 ;;
 esac
+
+# --- Power, clock and firewall ---------------------------------------------
+# A hub or helper has to stay awake and keep the right time: a sleeping Mac
+# drops out of the circle, and a drifting clock breaks the tokens the computers
+# exchange. Only the plugged-in (AC) sleep setting changes; battery sleep is
+# left alone. macOS has no package manager to open ports, so the application
+# firewall is told about the two binaries here (previously only documented).
+# Every change is printed to the install log and uninstall.sh puts it back.
+TUNING_STATE=$CONFIG_DIR/system-tuning.state
+
+configure_system_tuning() {
+    state=""
+
+    if command -v pmset >/dev/null 2>&1; then
+        if [ "$DRY_RUN" = 1 ]; then
+            echo "towncompute: would run: pmset -c sleep 0 (never sleep on AC power)"
+        else
+            prior=$(pmset -g custom 2>/dev/null |
+                awk '/^AC Power:/{ ac = 1; next } /^Battery Power:/{ ac = 0 } ac && $1 == "sleep" { print $2; exit }')
+            if pmset -c sleep 0 >/dev/null 2>&1; then
+                echo "towncompute: plugged-in sleep turned off (pmset -c sleep 0)"
+                [ -z "$prior" ] || state="$state
+PMSET_SLEEP_PRIOR=$prior"
+            else
+                echo "towncompute: could not turn off plugged-in sleep (pmset -c sleep 0)" >&2
+            fi
+        fi
+    else
+        echo "towncompute: pmset is not available; leaving the sleep settings alone"
+    fi
+
+    if command -v systemsetup >/dev/null 2>&1; then
+        if [ "$DRY_RUN" = 1 ]; then
+            echo "towncompute: would run: systemsetup -setusingnetworktime on"
+        else
+            prior=$(systemsetup -getusingnetworktime 2>/dev/null | sed -n 's/.*: //p')
+            if systemsetup -setusingnetworktime on >/dev/null 2>&1; then
+                echo "towncompute: network time is on (systemsetup -setusingnetworktime on)"
+                [ "$prior" != Off ] || state="$state
+NETWORKTIME_PRIOR=off"
+            else
+                echo "towncompute: could not turn on network time (systemsetup -setusingnetworktime on)" >&2
+            fi
+        fi
+    else
+        echo "towncompute: systemsetup is not available; leaving clock sync alone"
+    fi
+
+    sfw=/usr/libexec/ApplicationFirewall/socketfilterfw
+    if [ ! -x "$sfw" ]; then
+        sfw=$(command -v socketfilterfw 2>/dev/null || true)
+    fi
+    if [ -z "$sfw" ]; then
+        echo "towncompute: socketfilterfw is not available; skipping the macOS firewall step"
+    else
+        apps="$INSTALL_DIR/lucid/lucidd $INSTALL_DIR/service/towncompute-service"
+        fw_apps=
+        for app in $apps; do
+            if [ "$DRY_RUN" != 1 ] && [ ! -x "$app" ]; then
+                echo "towncompute: $app is not installed; skipping its firewall entry"
+                continue
+            fi
+            if [ "$DRY_RUN" = 1 ]; then
+                echo "towncompute: would run: $sfw --add $app"
+                echo "towncompute: would run: $sfw --unblockapp $app"
+                continue
+            fi
+            "$sfw" --add "$app" >/dev/null 2>&1 || true
+            if "$sfw" --unblockapp "$app" >/dev/null 2>&1; then
+                echo "towncompute: firewall allows incoming connections for $app"
+                fw_apps="$fw_apps $app"
+            else
+                echo "towncompute: could not unblock $app in the firewall" >&2
+            fi
+        done
+        if [ -n "$fw_apps" ]; then
+            state="$state
+FIREWALL_APPS='${fw_apps# }'"
+        fi
+    fi
+
+    if [ "$DRY_RUN" != 1 ] && [ -n "$state" ]; then
+        umask 077
+        printf '%s\n' "$state" >"$TUNING_STATE"
+    fi
+}
+
+if [ "$DRY_RUN" = 1 ]; then
+    configure_system_tuning
+    exit 0
+fi
 
 launchd_bootout() { launchctl bootout "system/$1" >/dev/null 2>&1 || true; }
 launchd_bootstrap() { launchctl bootstrap system "/Library/LaunchDaemons/$1.plist" >/dev/null 2>&1 || true; }
@@ -281,6 +374,8 @@ EOF
     launchctl enable "system/$LUCID_LABEL" >/dev/null 2>&1 || true
     launchd_bootstrap "$LUCID_LABEL"
 
+    configure_system_tuning
+
     if [ -n "$JOIN" ]; then
         if wait_lucid; then
             if [ -x "$INSTALL_DIR/bin/towncompute-join" ]; then
@@ -431,6 +526,8 @@ launchctl enable "system/$LUCID_LABEL" >/dev/null 2>&1 || true
 launchctl enable "system/$SERVICE_LABEL" >/dev/null 2>&1 || true
 launchd_bootstrap "$LUCID_LABEL"
 launchd_bootstrap "$SERVICE_LABEL"
+
+configure_system_tuning
 
 if [ -n "$JOIN" ]; then
     if wait_lucid; then
