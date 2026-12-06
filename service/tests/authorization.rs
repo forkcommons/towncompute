@@ -583,6 +583,53 @@ fn replacing_two_step_needs_the_current_password() {
 
 #[test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn every_response_carries_security_headers() {
+    common::runtime().block_on(async {
+        let env = env().await;
+        let response = client()
+            .get(format!("http://{}/health", env.addr))
+            .send()
+            .await
+            .expect("GET /health");
+        assert_eq!(response.status(), StatusCode::OK);
+        let headers = response.headers();
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert_eq!(headers["x-frame-options"], "DENY");
+        assert_eq!(headers["referrer-policy"], "no-referrer");
+        let csp = headers["content-security-policy"]
+            .to_str()
+            .expect("CSP text");
+        assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
+        assert!(
+            headers.get("strict-transport-security").is_none(),
+            "no HSTS without TLS"
+        );
+        env.pool.close().await;
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn generated_private_keys_are_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!(
+        "towncompute-key-mode-{}-{}",
+        std::process::id(),
+        Uuid::new_v4()
+    ));
+    let info = towncompute_service::wizard::generate_self_signed("localhost", &dir)
+        .expect("make a self-signed certificate");
+    let mode = std::fs::metadata(&info.key_path)
+        .expect("key metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600, "the TLS private key is owner-only");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 fn guest_redemption_gives_one_answer_and_a_limit() {
     common::runtime().block_on(async {
         let env = env().await;

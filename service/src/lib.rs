@@ -127,6 +127,39 @@ pub async fn adopt_installer_lucid_url(pool: &PgPool, env_url: &str) -> Result<b
     Ok(true)
 }
 
+/// Write a secret file readable only by the service's own user: 0600 on Unix.
+/// Windows keeps the ACL it inherits from the data folder (the service user's
+/// profile or a ProgramData folder restricted at install time).
+pub fn write_private_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, bytes)?;
+    restrict_private(path)
+}
+
+/// Tighten an existing secret file to 0600 on Unix; a no-op elsewhere.
+pub fn restrict_private(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+/// Create a directory that holds secrets: 0700 on Unix, default elsewhere.
+pub fn create_private_dir(path: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
 /// Parse `TOWNCOMPUTE_TRUSTED_PROXIES`: comma-separated addresses that may set
 /// forwarding headers. Anything unparsable is dropped (and logged by the
 /// caller), never trusted.
@@ -362,7 +395,52 @@ pub fn build_app(state: AppState) -> Router {
         app.fallback(not_found)
     };
 
-    app.layer(middleware::from_fn(csrf_guard)).with_state(state)
+    let header_state = state.clone();
+    app.layer(middleware::from_fn(csrf_guard))
+        .layer(middleware::from_fn_with_state(
+            header_state,
+            security_headers,
+        ))
+        .with_state(state)
+}
+
+/// Headers every response gets. The CSP suits the built single-page dashboard
+/// (its own scripts and styles, no framing). HSTS is added only when the
+/// service is serving TLS, so a plain-HTTP install is never told to upgrade.
+async fn security_headers(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("DENY"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+             img-src 'self' data:; font-src 'self' data:; connect-src 'self'; \
+             frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
+        ),
+    );
+    if state.cookie_secure {
+        headers.insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000"),
+        );
+    }
+    response
 }
 
 /// CSRF guard for cookie-authenticated state-changing requests: when a browser
