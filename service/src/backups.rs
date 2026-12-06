@@ -452,7 +452,36 @@ async fn dump(tools: &PgTools, params: &DbParams, path: &Path) -> Result<(), Str
 
 /// Write one backup now. A failed dump is recorded and returned, not turned
 /// into an error, so the dashboard can show what happened.
+/// Set while a backup runs. "Back up now" and the nightly job share one
+/// process, so one flag is enough, and it costs no database connection (a
+/// held transaction would deadlock a single-connection pool).
+static BACKUP_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct BackupGuard;
+
+impl Drop for BackupGuard {
+    fn drop(&mut self) {
+        BACKUP_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 pub async fn run_backup(state: &AppState) -> Result<BackupRow, AppError> {
+    // One run at a time: "Back up now" and the nightly job used to collide on
+    // the same second-stamped name, overwriting one dump (audit COR-14).
+    if BACKUP_RUNNING
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_err()
+    {
+        return Err(AppError::BadRequest(
+            "A backup is already running. Wait for it to finish, then try again.".into(),
+        ));
+    }
+    let _guard = BackupGuard;
     let settings = settings(&state.pool).await?;
     let folder = settings
         .folder
@@ -471,6 +500,11 @@ pub async fn run_backup(state: &AppState) -> Result<BackupRow, AppError> {
     })?;
     let file_name = file_name_for(Local::now().naive_local());
     let path = Path::new(&folder).join(&file_name);
+    if path.exists() {
+        return Err(AppError::BadRequest(
+            "A backup with this name already exists. Wait a moment and try again.".into(),
+        ));
+    }
 
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO backups (file_name, started_at, ok) VALUES ($1, now(), false) RETURNING id",
