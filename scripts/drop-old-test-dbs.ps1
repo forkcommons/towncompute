@@ -4,7 +4,8 @@
   Lists (and with -Apply, drops) old per-test databases left by test runs.
 
 .DESCRIPTION
-  Only names that match ^towncompute_test_<pid>_<n>$ exactly are considered.
+  Only names that match ^towncompute_test_<pid>_<n>$ or
+  ^towncompute_test_extras_<pid>_<n>$ exactly are considered.
   A database is skipped when its <pid> is a running process on this machine or
   when it has active connections in pg_stat_activity. The default is a dry run;
   -Apply drops the remaining ones one at a time with a pause between drops.
@@ -32,8 +33,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$namePattern = '^towncompute_test_([0-9]+)_[0-9]+$'
-$exactNamePattern = '^towncompute_test_[0-9]+_[0-9]+$'
+$namePattern = '^towncompute_test(?:_extras)?_([0-9]+)_[0-9]+$'
+$exactNamePattern = '^towncompute_test(?:_extras)?_[0-9]+_[0-9]+$'
 
 function Read-EnvValue {
     param([string]$Key, [string]$Path)
