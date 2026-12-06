@@ -32,6 +32,24 @@ function setLucidUrl(url: string): void {
   sql(`UPDATE org_settings SET lucid_base_url = '${url}' WHERE id`)
 }
 
+/** The AI address the throwaway database points at right now. */
+function lucidUrl(): string {
+  const databaseUrl = process.env.TC_TEST_DATABASE_URL
+  if (!databaseUrl) throw new Error('TC_TEST_DATABASE_URL is not set')
+  return execFileSync(
+    PSQL,
+    [
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-d',
+      databaseUrl,
+      '-tAc',
+      'SELECT lucid_base_url FROM org_settings WHERE id',
+    ],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+  ).trim()
+}
+
 async function seriousViolations(page: Page) {
   const results = await new AxeBuilder({ page }).analyze()
   return results.violations
@@ -57,10 +75,6 @@ const PART_KEYS = [
 ]
 
 test('status_page_all_green_or_explained', async ({ page }) => {
-  test.skip(
-    process.env.TC_REAL_LUCID !== '1',
-    'set TC_REAL_LUCID=1 and the real control token file to check the AI part',
-  )
   const consoleErrors: string[] = []
   page.on('console', (message) => {
     if (message.type() === 'error') consoleErrors.push(message.text())
@@ -85,10 +99,14 @@ test('status_page_all_green_or_explained', async ({ page }) => {
     )
     await expect(card.locator('p').first()).not.toBeEmpty()
   }
-  // The real AI service and the database are working.
+  // The AI service (the stub here, the real engine when TC_REAL_LUCID is set)
+  // and the database are working. Only the real engine is guaranteed to list
+  // phi4-mini, so the model name is checked only in that run.
   await expect(page.getByTestId('status-database')).toContainText('Working')
   await expect(page.getByTestId('status-ai')).toContainText('Working')
-  await expect(page.getByTestId('status-ai')).toContainText('phi4-mini')
+  if (process.env.TC_REAL_LUCID === '1') {
+    await expect(page.getByTestId('status-ai')).toContainText('phi4-mini')
+  }
 
   expect(await seriousViolations(page), 'accessibility on System status').toEqual(
     [],
@@ -106,8 +124,10 @@ test('status_page_all_green_or_explained', async ({ page }) => {
 })
 
 test('status_bar_on_problem', async ({ page }) => {
-  test.skip(process.env.TC_REAL_LUCID !== '1', 'needs the real AI service')
   // Point the AI part at a dead port: the AI check becomes a problem.
+  // Restore whatever the setup created (the stub here, the real engine when
+  // TC_REAL_LUCID is set), not a hard-coded address.
+  const originalUrl = lucidUrl()
   setLucidUrl('http://127.0.0.1:1/v1')
   try {
     await page.goto('/activity')
@@ -124,7 +144,7 @@ test('status_bar_on_problem', async ({ page }) => {
       'There is a problem',
     )
   } finally {
-    setLucidUrl('http://127.0.0.1:11435/v1')
+    setLucidUrl(originalUrl)
   }
 
   // Back at a fresh page, the bar is gone again.
