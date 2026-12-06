@@ -9,8 +9,9 @@ The project is early. The service, its own chat router, the staff dashboard, the
 member chat page and the seven-step setup wizard work today. A Windows installer
 is built and Sandbox-tested but is unsigned and **not published**; a Linux
 package (.deb for Ubuntu/Debian) is built and tested in CI but **not published**;
-a macOS package (.pkg, Apple Silicon) is signed, notarized by Apple and tested in CI
-but **not published**. This README says plainly what
+a macOS package (.pkg, Apple Silicon) is built and tested in CI, and a signed,
+notarized copy is produced by the separate signing workflow, but **not
+published**. This README says plainly what
 works today and what does not.
 
 | Member chat | Staff dashboard | System status |
@@ -44,30 +45,30 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Backup providers: Inference Co-op, Ollama, OpenAI-compatible, Azure OpenAI, in a priority order | Works in the dashboard and router |
 | Local-only mode: no backup providers, every chat stays on the machine | Works |
 | Usage receipts with the four LUCID headers | Works |
-| Staff dashboard screens: Activity, People, Guest invites, Monthly allowance, Backup AI providers, Your machines, System status, Problem reports, Staff, Settings | Works |
-| Your machines: GPU, memory and disk, installed models, choose the model, download another | Works |
+| Staff dashboard screens: Activity, People, Guest invites, Monthly allowance, Backup AI providers, Your machines, System status, Problem reports, Security, Staff, Staff activity, Records, Settings | Works |
+| Your machines: GPU, memory and disk, installed models, choose the model, download another, join other computers | Works |
 | System status: checks each part, shows recent alerts, emails staff when something breaks or is fixed | Works when email is set up |
 | "Report a problem" for members and staff, with a Problem reports page | Works |
 | Backups: nightly copy, **Back up now**, **Check this backup** | Works |
 | Settings: open the setup wizard again, Email/SMTP, member notice editor, backups | Works |
 | Seven-step setup wizard, with HTTPS from your certificate or a test certificate | Works |
 | Local LUCID inference | Works when LUCID is installed |
-| Daily totals and energy estimates on Activity | Works (energy is estimated) |
+| Daily totals and energy estimates on Activity | Works (energy is a rough placeholder estimate, not for reporting) |
+| Automatic HTTPS certificates (ACME) | Works with Let's Encrypt: port 80 (http-01) or Hostinger DNS (dns-01) |
+| Records screens: retention setting UI, export, delete on request | Works: Settings > Records, People actions, read-only records log |
+| Staff two-factor sign-in, lockout and audit log | Works: Security screen and the staff activity log |
+| Updates from the dashboard | Works |
+| Support bundle | Works |
 | Windows installer | Built and Sandbox-tested; unsigned and not published |
 | Linux package (.deb, Ubuntu/Debian) | Built and tested in CI; not published |
-| macOS package (.pkg, Apple Silicon) | Built, signed and notarized (Apple: Accepted); tested in CI; not published |
+| macOS package (.pkg, Apple Silicon) | Built and tested in CI; signed and notarized by Apple (Accepted); not published |
 | Developer setup in `deploy/dev` | Works |
 
 ## Not built yet
 
 | Part | State |
 | --- | --- |
-| Automatic HTTPS certificates (ACME) | Not built; use your own certificate or the test certificate |
-| Records screens: retention setting UI, export, delete on request | Works: Settings > Records, People actions, read-only records log |
-| Staff two-factor sign-in, lockout and audit log | Not built |
-| Joining other machines to the circle from the dashboard | Works: Your machines shows found computers, invitations, joining, nicknames, sharing rules, model folders, big-model plans and engine setup |
-| Updates from the dashboard | Not built |
-| Support bundle | Not built |
+| Automatic HTTPS with a DNS provider other than Hostinger | Not built; use the port 80 http-01 challenge or Hostinger DNS |
 | Library-card sign-in | Not built |
 
 Today's supported way to run TownCompute without an installer is a **developer
