@@ -437,6 +437,9 @@ export interface DownloadProgress {
 /** One model on the "Your machines" page. */
 export interface LucidModel extends AiModel {
   source: string | null
+  /** The files are on this computer, even if LUCID has not imported them
+   * yet (a model in an Ollama or LM Studio folder, or a folder you added). */
+  on_this_computer: boolean
   provided: boolean
   local_path: string | null
   quantization: string | null

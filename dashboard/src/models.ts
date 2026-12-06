@@ -1,4 +1,4 @@
-import type { AiModel, DownloadProgress, StarterModel } from './types'
+import type { AiModel, DownloadProgress, LucidModel, StarterModel } from './types'
 
 /** Same model name with or without a `:latest` suffix. */
 export function sameModel(a: string, b: string): boolean {
@@ -28,6 +28,14 @@ export function starterModels(starters: StarterModel[], models: AiModel[]): Star
       ),
   }))
   return { all, pending: all.filter((starter) => !starter.downloaded) }
+}
+
+/** The Ollama or LM Studio folder a model was found in, when LUCID has not
+ * imported it yet. `null` for a model that is not on this computer. */
+export function onDiskSource(model: LucidModel): 'ollama' | 'lmstudio' | null {
+  if (model.downloaded || !model.local_path) return null
+  const source = (model.source ?? '').toLowerCase()
+  return source === 'ollama' || source === 'lmstudio' ? source : null
 }
 
 /** Byte progress as a whole percentage, or null when the total is unknown. */

@@ -16,7 +16,7 @@ import { joinCodeFor, offersText } from './join'
 import { useApiData } from './useApiData'
 import { Modal, PageHead, Pill } from './ui'
 import { useT } from './i18n'
-import { downloadPercent, starterModels } from './models'
+import { downloadPercent, onDiskSource, starterModels } from './models'
 import { bigModels as bigModelRows, engineHelp, engineLine } from './strata'
 import type {
   DownloadProgress,
@@ -260,6 +260,34 @@ export function Machines() {
     })
   }
 
+  // LUCID can use a model that already sits in an Ollama or LM Studio folder
+  // without copying it again: `/provide` imports the file it found there.
+  const useFromFolder = (model: LucidModel, source: 'ollama' | 'lmstudio') => {
+    const place = source === 'ollama' ? 'Ollama' : 'LM Studio'
+    setConfirm({
+      title: `Use ${model.name} from ${place}?`,
+      body: `LUCID will use the copy already in your ${place} folder and offer it to your group. Nothing is downloaded.`,
+      label:
+        source === 'ollama'
+          ? t('models.useFromOllama')
+          : t('models.useFromLmStudio'),
+      run: async () => {
+        await act(`use ${model.name} from ${place}`, async () => {
+          const result = await api.provideModel({
+            model_name: model.name,
+            enable: true,
+            confirm_permission: true,
+            local_path: model.local_path ?? undefined,
+          })
+          return (
+            restartNotice(result.restart_required) ??
+            `${model.name} is ready to use from ${place}.`
+          )
+        })
+      },
+    })
+  }
+
   const addFolder = () => {
     const problem = validateFolderPath(folderPath)
     if (problem) {
@@ -383,11 +411,11 @@ export function Machines() {
   const bigModels = bigModelRows(ok?.models ?? [])
   const onThisComputer =
     ok?.models.filter(
-      (model) => model.downloaded && model.engine !== 'strata',
+      (model) => model.on_this_computer && model.engine !== 'strata',
     ) ?? []
   const { all: starters } = starterModels(ok?.starter_models ?? [], ok?.models ?? [])
   const elsewhere =
-    ok?.models.filter((model) => !model.downloaded && model.fits_hardware) ?? []
+    ok?.models.filter((model) => !model.on_this_computer && model.fits_hardware) ?? []
   const progressPercent = downloadPercent(progress)
   const downloading =
     progress?.state === 'downloading' ||
@@ -880,42 +908,62 @@ export function Machines() {
               <p className="muted">No AI models are on this computer yet.</p>
             ) : (
               <ul className="model-list" data-testid="models-on-device">
-                {onThisComputer.map((model) => (
-                  <li className="model-row" key={model.id}>
-                    <span className="model-name">
-                      <strong>{model.name}</strong>
-                      <span className="muted small">
-                        {bytes(model.size_bytes)}
-                        {model.source ? ` · ${model.source}` : ''}
+                {onThisComputer.map((model) => {
+                  // A model still sitting in an Ollama or LM Studio folder is
+                  // labelled with where it was found instead of a download.
+                  const diskSource = onDiskSource(model)
+                  return (
+                    <li className="model-row" key={model.id}>
+                      <span className="model-name">
+                        <strong>{model.name}</strong>
+                        <span className="muted small">
+                          {bytes(model.size_bytes)}
+                          {diskSource
+                            ? ` · found in ${diskSource === 'ollama' ? 'Ollama' : 'LM Studio'}`
+                            : model.source
+                              ? ` · ${model.source}`
+                              : ''}
+                        </span>
                       </span>
-                    </span>
-                    <span className="btn-row">
-                      {model.provided ? <Pill tone="ready">Offered to your group</Pill> : null}
-                      {model.in_use_for_members ? (
-                        <Pill tone="ready">In use for members</Pill>
-                      ) : isAdmin ? (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          disabled={busy !== null}
-                          onClick={() => void chooseForMembers(model.id)}
-                        >
-                          Use for members
-                        </button>
-                      ) : null}
-                      {isAdmin ? (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          disabled={busy !== null}
-                          onClick={() => toggleProvide(model)}
-                        >
-                          {model.provided ? 'Stop offering' : 'Offer to your group'}
-                        </button>
-                      ) : null}
-                    </span>
-                  </li>
-                ))}
+                      <span className="btn-row">
+                        {model.provided ? <Pill tone="ready">Offered to your group</Pill> : null}
+                        {model.in_use_for_members ? (
+                          <Pill tone="ready">In use for members</Pill>
+                        ) : isAdmin && !diskSource ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={busy !== null}
+                            onClick={() => void chooseForMembers(model.id)}
+                          >
+                            Use for members
+                          </button>
+                        ) : null}
+                        {isAdmin && diskSource ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={busy !== null}
+                            onClick={() => useFromFolder(model, diskSource)}
+                          >
+                            {diskSource === 'ollama'
+                              ? t('models.useFromOllama')
+                              : t('models.useFromLmStudio')}
+                          </button>
+                        ) : isAdmin ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={busy !== null}
+                            onClick={() => toggleProvide(model)}
+                          >
+                            {model.provided ? 'Stop offering' : 'Offer to your group'}
+                          </button>
+                        ) : null}
+                      </span>
+                    </li>
+                  )
+                })}
               </ul>
             )}
 
