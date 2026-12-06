@@ -644,6 +644,26 @@ export function Machines() {
               />
               <span>Serve model files to your group</span>
             </label>
+            <div data-testid="allowed-models">
+              <h3>{t('machines.allowedTitle')}</h3>
+              <p className="muted small">{t('machines.allowedHelp')}</p>
+              {onThisComputer.length === 0 ? (
+                <p className="muted small">{t('machines.allowedEmpty')}</p>
+              ) : (
+                onThisComputer.map((model) => (
+                  <label className="check-row" key={model.id}>
+                    <input
+                      type="checkbox"
+                      checked={model.provided}
+                      disabled={!isAdmin || busy !== null}
+                      onChange={() => toggleProvide(model)}
+                      data-testid={`allow-model-${model.id}`}
+                    />
+                    <span>{model.name}</span>
+                  </label>
+                ))
+              )}
+            </div>
             <p className="muted small">
               Jobs from other computers at once: {settings.max_concurrent_remote_jobs ?? 'not reported'}.
               This is set by the AI engine, not here.

@@ -669,6 +669,9 @@ plain staff see the same page without the buttons.
     stops helping. Leave it blank for no limit.
   - **Serve model files to the circle** lets other computers in your circle use
     the AI model files on this computer.
+  - **Models the circle may run here** lists the AI models ready on this
+    computer. Tick one to let other computers in your circle use it here;
+    untick it to stop. Only share a model you are allowed to share.
   - **Outside jobs at once** is set by the AI engine and is shown for
     information.
   - Some changes show **Restart needed**. Close and reopen the AI engine, or
