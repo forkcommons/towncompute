@@ -27,32 +27,78 @@ pub fn minutes_left(until: DateTime<Utc>, now: DateTime<Utc>) -> i64 {
     (seconds + 59) / 60
 }
 
-/// The caller's address: `X-Forwarded-For` when a reverse proxy sets it,
-/// otherwise `X-Real-IP`, otherwise the shared key `local`. The headers are
-/// only useful behind a proxy the organization controls; a direct visitor on
-/// the local network falls back to `local`, which still limits a flood.
-pub fn request_ip(headers: &HeaderMap) -> String {
-    if let Some(value) = headers
-        .get("x-forwarded-for")
-        .and_then(|value| value.to_str().ok())
-    {
-        if let Some(first) = value.split(',').next() {
-            let first = first.trim();
-            if !first.is_empty() {
-                return first.to_string();
+/// The caller's address.
+///
+/// `X-Forwarded-For` / `X-Real-IP` are trusted only when the socket peer is a
+/// configured trusted proxy (see `TOWNCOMPUTE_TRUSTED_PROXIES`). A direct
+/// visitor cannot rotate or spoof them to evade the per-address limit or lock
+/// somebody else out. Without a peer address (a bare test request) the shared
+/// key `local` still limits a flood.
+pub fn request_ip(
+    headers: &HeaderMap,
+    peer: Option<std::net::IpAddr>,
+    trusted_proxies: &[std::net::IpAddr],
+) -> String {
+    let peer_is_trusted = peer
+        .map(|address| trusted_proxies.contains(&address))
+        .unwrap_or(false);
+    if peer_is_trusted {
+        if let Some(value) = headers
+            .get("x-forwarded-for")
+            .and_then(|value| value.to_str().ok())
+        {
+            if let Some(first) = value.split(',').next() {
+                let first = first.trim();
+                if !first.is_empty() {
+                    return first.to_string();
+                }
+            }
+        }
+        if let Some(value) = headers
+            .get("x-real-ip")
+            .and_then(|value| value.to_str().ok())
+        {
+            let value = value.trim();
+            if !value.is_empty() {
+                return value.to_string();
             }
         }
     }
-    if let Some(value) = headers
-        .get("x-real-ip")
-        .and_then(|value| value.to_str().ok())
-    {
-        let value = value.trim();
-        if !value.is_empty() {
-            return value.to_string();
-        }
+    match peer {
+        Some(address) => address.to_string(),
+        None => "local".to_string(),
     }
-    "local".to_string()
+}
+
+/// Count one request against `scope`/`key` and say whether it is allowed.
+/// Rows older than `window_minutes` are ignored; cleanup deletes them later.
+pub async fn allow(
+    pool: &PgPool,
+    scope: &str,
+    key: &str,
+    limit: i64,
+    window_minutes: i64,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM request_throttles \
+         WHERE scope = $1 AND key = $2 AND created_at > $3",
+    )
+    .bind(scope)
+    .bind(key)
+    .bind(now - Duration::minutes(window_minutes))
+    .fetch_one(pool)
+    .await?;
+    if count >= limit {
+        return Ok(false);
+    }
+    sqlx::query("INSERT INTO request_throttles (scope, key, created_at) VALUES ($1, $2, $3)")
+        .bind(scope)
+        .bind(key)
+        .bind(now)
+        .execute(pool)
+        .await?;
+    Ok(true)
 }
 
 /// Any lock that applies to this sign-in. The account lock is reported first.
@@ -157,12 +203,21 @@ mod tests {
     }
 
     #[test]
-    fn request_ip_prefers_forwarded_for() {
+    fn request_ip_prefers_forwarded_for_only_from_a_trusted_proxy() {
         let mut headers = HeaderMap::new();
-        assert_eq!(request_ip(&headers), "local");
+        assert_eq!(request_ip(&headers, None, &[]), "local");
         headers.insert("x-real-ip", "10.0.0.9".parse().unwrap());
-        assert_eq!(request_ip(&headers), "10.0.0.9");
+        assert_eq!(request_ip(&headers, None, &[]), "local");
         headers.insert("x-forwarded-for", "203.0.113.4, 10.0.0.1".parse().unwrap());
-        assert_eq!(request_ip(&headers), "203.0.113.4");
+
+        let proxy: std::net::IpAddr = "10.0.0.1".parse().unwrap();
+        let visitor: std::net::IpAddr = "192.0.2.7".parse().unwrap();
+        // A direct visitor cannot use the headers.
+        assert_eq!(request_ip(&headers, Some(visitor), &[proxy]), "192.0.2.7");
+        // A configured proxy's header is honored.
+        assert_eq!(
+            request_ip(&headers, Some(proxy), &[proxy]),
+            "203.0.113.4"
+        );
     }
 }

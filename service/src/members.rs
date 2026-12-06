@@ -4,8 +4,8 @@
 //! create a one-time invite link (7 days) where the member sets a password.
 //! Guests redeem a guest invite and get a session directly.
 
-use axum::extract::{Path, State};
-use axum::http::header;
+use axum::extract::{ConnectInfo, Path, State};
+use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Datelike, Duration, Utc};
@@ -391,11 +391,31 @@ pub struct ForgotPasswordRequest {
 /// same whether or not the email belongs to anyone.
 pub async fn forgot_password(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
     Json(body): Json<ForgotPasswordRequest>,
 ) -> Result<Json<OkResponse>, AppError> {
     let ok = Json(OkResponse { ok: true });
     let email_address = normalize_email(&body.email);
     if !valid_email(&email_address) {
+        return Ok(ok);
+    }
+    // A public, unauthenticated endpoint that sends mail. Limit per address
+    // and per email so one caller cannot flood a mailbox or build unlimited
+    // reset rows. Over the limit the answer is the same quiet `ok`.
+    let now = Utc::now();
+    let ip_key = crate::lockout::request_ip(&headers, Some(peer.ip()), &state.trusted_proxies);
+    let ip_ok = crate::lockout::allow(&state.pool, "forgot_ip", &ip_key, 10, 15, now).await?;
+    let email_ok = crate::lockout::allow(
+        &state.pool,
+        "forgot_email",
+        &email_address,
+        3,
+        15,
+        now,
+    )
+    .await?;
+    if !ip_ok || !email_ok {
         return Ok(ok);
     }
     // Without email set up there is nothing to send; staff can still reset a

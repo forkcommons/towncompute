@@ -6,7 +6,8 @@
 //! window, and a signed-in session. Every step is written to `guest_ledger` for
 //! abuse checks.
 
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
+use axum::http::HeaderMap;
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -257,8 +258,29 @@ pub struct RedeemResponse {
 /// sign them in.
 pub async fn redeem(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
     Json(body): Json<RedeemRequest>,
 ) -> Result<Response, AppError> {
+    // A public endpoint with 256-bit codes still deserves a modest per-address
+    // limit, so code guessing and cheap database work are not free.
+    let ip_key = crate::lockout::request_ip(&headers, Some(peer.ip()), &state.trusted_proxies);
+    if !crate::lockout::allow(
+        &state.pool,
+        "guest_redeem_ip",
+        &ip_key,
+        20,
+        15,
+        Utc::now(),
+    )
+    .await?
+    {
+        return Err(AppError::Coded {
+            status: axum::http::StatusCode::TOO_MANY_REQUESTS,
+            code: "too_many_attempts",
+            message: "Too many attempts. Wait a few minutes and try again.".into(),
+        });
+    }
     let code = body.code.trim();
     if code.is_empty() {
         return Err(AppError::BadRequest("invite code is missing".into()));
@@ -286,13 +308,14 @@ pub async fn redeem(
             "This invite link is not valid.".into(),
         ));
     };
+    // One plain answer for used, expired and already-registered addresses, so
+    // the endpoint cannot be used to ask whether an email has an account.
+    let unusable = || AppError::BadRequest("This invite link is not valid.".into());
     if redeemed_at.is_some() {
-        return Err(AppError::Conflict(
-            "This invite has already been used.".into(),
-        ));
+        return Err(unusable());
     }
     if expires_at <= now {
-        return Err(AppError::BadRequest("This invite has expired.".into()));
+        return Err(unusable());
     }
 
     let taken: Option<Uuid> =
@@ -301,9 +324,7 @@ pub async fn redeem(
             .fetch_optional(&mut *tx)
             .await?;
     if taken.is_some() {
-        return Err(AppError::Conflict(
-            "Someone with this email already has an account.".into(),
-        ));
+        return Err(unusable());
     }
 
     let person_id: Uuid = sqlx::query_scalar(

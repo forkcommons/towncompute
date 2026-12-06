@@ -108,6 +108,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         lucid_admin: towncompute_service::lucid_admin::LucidAdmin::from_env(),
         database_url: Some(config.database_url.clone()),
         data_dir: config.data_dir.clone(),
+        trusted_proxies: towncompute_service::parse_trusted_proxies(
+            &std::env::var("TOWNCOMPUTE_TRUSTED_PROXIES").unwrap_or_default(),
+        ),
         tls: tls.clone(),
         acme: acme.clone(),
     };
@@ -166,13 +169,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             tracing::info!(%addr, "towncompute-service listening with TLS");
             axum_server::bind_rustls(addr, rustls)
-                .serve(app.into_make_service())
+                .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
                 .await?;
         }
         _ => {
             let listener = TcpListener::bind(addr).await?;
             tracing::info!(%addr, "towncompute-service listening");
-            axum::serve(listener, app).await?;
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await?;
         }
     }
     Ok(())

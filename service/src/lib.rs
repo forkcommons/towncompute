@@ -37,7 +37,7 @@ pub mod wizard;
 use std::path::PathBuf;
 
 use axum::body::Body;
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{ConnectInfo, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -75,6 +75,10 @@ pub struct AppState {
     pub database_url: Option<String>,
     /// `TOWNCOMPUTE_DATA_DIR`: generated files, including a test certificate.
     pub data_dir: PathBuf,
+    /// Addresses allowed to set `X-Forwarded-For` / `X-Real-IP`.
+    /// `TOWNCOMPUTE_TRUSTED_PROXIES` (comma-separated IPs). Empty means the
+    /// headers are ignored and the socket peer is the address.
+    pub trusted_proxies: Vec<std::net::IpAddr>,
     /// The HTTPS choice the service started with. System status compares this
     /// with the saved settings so a wizard change that needs a restart shows.
     pub tls: TlsChoice,
@@ -121,6 +125,16 @@ pub async fn adopt_installer_lucid_url(pool: &PgPool, env_url: &str) -> Result<b
         "adopted the installer's LUCID URL from TOWNCOMPUTE_LUCID_URL"
     );
     Ok(true)
+}
+
+/// Parse `TOWNCOMPUTE_TRUSTED_PROXIES`: comma-separated addresses that may set
+/// forwarding headers. Anything unparsable is dropped (and logged by the
+/// caller), never trusted.
+pub fn parse_trusted_proxies(value: &str) -> Vec<std::net::IpAddr> {
+    value
+        .split(',')
+        .filter_map(|item| item.trim().parse().ok())
+        .collect()
 }
 
 /// Select a process-wide TLS crypto provider. Call once before serving TLS.
@@ -469,12 +483,13 @@ type LoginRow = (
 
 async fn login(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> Result<Response, AuthError> {
     let email = body.email.trim();
     let account_key = lockout::account_key(email);
-    let ip_key = lockout::request_ip(&headers);
+    let ip_key = lockout::request_ip(&headers, Some(peer.ip()), &state.trusted_proxies);
     let now = chrono::Utc::now();
 
     // A locked account or address is refused before the password is looked at,
@@ -1476,6 +1491,7 @@ mod automatic_tls_tests {
             lucid_admin: crate::lucid_admin::LucidAdmin::from_env(),
             database_url: None,
             data_dir: data_dir.to_path_buf(),
+            trusted_proxies: Vec::new(),
             tls,
             acme: crate::acme::AcmeSlot::new(None),
         }

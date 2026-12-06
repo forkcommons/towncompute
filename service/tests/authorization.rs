@@ -9,7 +9,7 @@ use std::net::SocketAddr;
 
 use reqwest::{Client, Response, StatusCode};
 use serde_json::{json, Value};
-use sha2::Digest;
+use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use towncompute_service::auth::create_staff;
 use uuid::Uuid;
@@ -221,6 +221,34 @@ fn plain_staff_cannot_mint_another_persons_tool_key() {
     });
 }
 
+fn guest_code_hash(code: &str) -> String {
+    Sha256::digest(code.trim().as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+async fn seed_guest_invite(env: &Env, invited_by: Uuid, code: &str) {
+    sqlx::query(
+        "INSERT INTO guests (invited_by, code_hash, expires_at) \
+         VALUES ($1, $2, now() + interval '30 days')",
+    )
+    .bind(invited_by)
+    .bind(guest_code_hash(code))
+    .execute(&env.pool)
+    .await
+    .expect("insert guest invite");
+}
+
+async fn redeem(env: &Env, code: &str, email: &str) -> Response {
+    client()
+        .post(format!("http://{}/guest/redeem", env.addr))
+        .json(&json!({ "code": code, "name": "A Guest", "email": email }))
+        .send()
+        .await
+        .expect("POST /guest/redeem")
+}
+
 async fn seed_guest(env: &Env, email: &str) -> Uuid {
     let person_id: Uuid = sqlx::query_scalar(
         "INSERT INTO people (display_name, email, role) VALUES ('A Guest', $1, 'guest') \
@@ -417,6 +445,82 @@ fn guest_expiry_removes_any_password_credential() {
                 .await
                 .expect("count credentials");
         assert_eq!(credentials, 0, "an expired guest has no password");
+        env.pool.close().await;
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn guest_redemption_gives_one_answer_and_a_limit() {
+    common::runtime().block_on(async {
+        let env = env().await;
+        let admin = seed_admin(&env, "root@example.test", "Root").await;
+        seed_guest_invite(&env, admin, "a-good-invite-code").await;
+
+        let used = redeem(&env, "a-good-invite-code", "first@example.test").await;
+        assert_eq!(used.status(), StatusCode::OK);
+
+        // Reusing the code and trying an address that already has a person
+        // give the same plain answer: the endpoint cannot say which.
+        let reused = redeem(&env, "a-good-invite-code", "second@example.test").await;
+        assert_eq!(reused.status(), StatusCode::BAD_REQUEST);
+        let reused_body = body(reused).await;
+        let taken = redeem(&env, "unknown-code", "first@example.test").await;
+        assert_eq!(taken.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            reused_body["error"], body(taken).await["error"],
+            "one answer for every unusable code"
+        );
+
+        // A small per-address limit still applies.
+        let mut last = StatusCode::OK;
+        for _ in 0..25 {
+            last = redeem(&env, "another-wrong-code", "nobody@example.test")
+                .await
+                .status();
+            if last == StatusCode::TOO_MANY_REQUESTS {
+                break;
+            }
+        }
+        assert_eq!(last, StatusCode::TOO_MANY_REQUESTS, "the address is limited");
+        env.pool.close().await;
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn forgot_password_is_throttled_per_email() {
+    common::runtime().block_on(async {
+        let env = env().await;
+        seed_member(&env, "member@example.test").await;
+        sqlx::query(
+            "UPDATE org_settings SET smtp_host = 'mail.example.test', \
+                 smtp_from_address = 'hub@example.test', smtp_security = 'starttls' WHERE id",
+        )
+        .execute(&env.pool)
+        .await
+        .expect("configure email");
+
+        for _ in 0..5 {
+            let response = client()
+                .post(format!("http://{}/auth/forgot-password", env.addr))
+                .json(&json!({
+                    "email": "member@example.test",
+                    "invite_base": "http://localhost:8090",
+                }))
+                .send()
+                .await
+                .expect("forgot password");
+            assert_eq!(response.status(), StatusCode::OK, "the answer stays quiet");
+        }
+        let resets: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM password_resets r JOIN people p ON p.id = r.person_id \
+             WHERE p.email = 'member@example.test'",
+        )
+        .fetch_one(&env.pool)
+        .await
+        .expect("count resets");
+        assert_eq!(resets, 3, "a dedupe window stops repeated mail");
         env.pool.close().await;
     });
 }
