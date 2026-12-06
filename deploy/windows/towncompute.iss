@@ -58,6 +58,14 @@ Source: "{#StagingDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubd
 ; update-prep action, so the stop logic must travel with the new installer.
 Source: "{#StagingDir}\scripts\update-prep.ps1"; DestDir: "{app}\scripts"; Flags: dontcopy
 
+[InstallDelete]
+; Replace code folders wholesale so files removed or renamed by a new version
+; do not linger. Data and configuration live under {commonappdata} and are
+; never touched here.
+Type: filesandordirs; Name: "{app}\scripts"
+Type: filesandordirs; Name: "{app}\service"
+Type: filesandordirs; Name: "{app}\lucid"
+
 [Icons]
 Name: "{group}\TownCompute dashboard"; Filename: "{app}\scripts\open-dashboard.cmd"; IconFilename: "{app}\service\towncompute-service.exe"; Check: IsHubMode
 Name: "{group}\Start TownCompute"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\hubctl.ps1"" start"; Flags: runminimized
@@ -72,7 +80,28 @@ Filename: "{app}\scripts\open-dashboard.cmd"; Description: "Open TownCompute"; F
 var
   ModePage: TInputOptionWizardPage;
 
+function GetInstalledMode: String;
+var
+  Lines: TArrayOfString;
+  I: Integer;
+  Line: String;
+begin
+  Result := '';
+  if not LoadStringsFromFile(ExpandConstant('{commonappdata}\TownCompute\config\hub.env'), Lines) then exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do
+  begin
+    Line := Trim(Lines[I]);
+    if Pos('TOWNCOMPUTE_MODE=', Line) = 1 then
+    begin
+      Result := Trim(Copy(Line, Length('TOWNCOMPUTE_MODE=') + 1, Length(Line)));
+      exit;
+    end;
+  end;
+end;
+
 procedure InitializeWizard;
+var
+  InstalledMode: String;
 begin
   { A silent install or an explicit /MODE= switch skips the page. }
   if WizardSilent then exit;
@@ -84,7 +113,23 @@ begin
     True, False);
   ModePage.Add('Main hub (this is the computer everyone opens)');
   ModePage.Add('Helper (adds its AI power to a hub)');
-  ModePage.Values[0] := True;
+  { An upgrade must not silently turn a helper into a hub: preselect the mode
+    already installed and say so. A fresh install still defaults to a hub. }
+  InstalledMode := GetInstalledMode;
+  if InstalledMode = 'helper' then
+  begin
+    ModePage.Values[0] := False;
+    ModePage.Values[1] := True;
+    ModePage.SubCaptionLabel.Caption :=
+      'This computer is installed as a helper. Keep "Helper" selected to upgrade without changing its role.';
+  end
+  else
+  begin
+    ModePage.Values[0] := True;
+    if InstalledMode = 'hub' then
+      ModePage.SubCaptionLabel.Caption :=
+        'This computer is installed as a main hub. Keep "Main hub" selected to upgrade without changing its role.';
+  end;
 end;
 
 function GetMode(Param: String): String;
