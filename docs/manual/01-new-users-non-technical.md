@@ -869,6 +869,15 @@ command to run instead. The daily check switch is on by default and only ever
 looks; nothing is downloaded or installed unless you press the button. A small
 **Update available** line at the top of the page reminds admins when one exists.
 
+**Go back to version X** (Windows) appears after an update that TownCompute made
+from this screen. Before the update installs, TownCompute keeps the previous
+installer and takes a database backup. Going back asks you to confirm first,
+because the database goes back to that backup: chats and other changes made
+since the update are lost. The older version cannot read a database that the
+newer version changed, so the backup is restored before the older version
+starts. On Linux and macOS the screen says going back is only available on
+Windows for now.
+
 **Support** is also at the bottom of Settings. **Download support bundle** makes
 one file for whoever helps you run TownCompute. It has the version, the AI
 engine build, the hardware check, status output, the System status report, the

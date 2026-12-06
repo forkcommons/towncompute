@@ -769,6 +769,12 @@ export interface UpdateStatus {
   latest_version: string | null
   notes_url: string | null
   message: string | null
+  /** The version kept for "Go back", when one was recorded. */
+  previous_version: string | null
+  /** True with a verified previous installer and a pre-update backup on disk. */
+  can_go_back: boolean
+  /** Windows only; other systems say going back is not available yet. */
+  rollback_supported: boolean
 }
 
 export interface UpdateCheck {

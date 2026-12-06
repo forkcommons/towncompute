@@ -377,6 +377,7 @@ pub fn build_app(state: AppState) -> Router {
         .route("/admin/updates/check", post(updates::check))
         .route("/admin/updates/download", post(updates::download))
         .route("/admin/updates/install", post(updates::install))
+        .route("/admin/updates/revert", post(updates::revert))
         .route("/admin/support/bundle", get(support::bundle))
         .route("/admin/hardware-check", get(hardware::get))
         // Plan step 7: automatic HTTPS (ACME, http-01 or dns-01).
