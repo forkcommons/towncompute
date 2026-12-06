@@ -78,9 +78,10 @@ pub struct AppState {
     /// The HTTPS choice the service started with. System status compares this
     /// with the saved settings so a wizard change that needs a restart shows.
     pub tls: TlsChoice,
-    /// Automatic HTTPS (ACME) when `tls` is `Automatic`. `None` otherwise and
-    /// in tests that never issue certificates.
-    pub acme: Option<acme::AcmeManager>,
+    /// The running automatic-HTTPS (ACME) manager. Empty when automatic HTTPS
+    /// is off. Shared, because saving the settings can turn it on while the
+    /// process serves.
+    pub acme: acme::AcmeSlot,
 }
 
 /// The LUCID URL the service shipped with before installers picked a free port.
@@ -1474,7 +1475,7 @@ mod automatic_tls_tests {
             database_url: None,
             data_dir: data_dir.to_path_buf(),
             tls,
-            acme: None,
+            acme: crate::acme::AcmeSlot::new(None),
         }
     }
 

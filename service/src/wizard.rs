@@ -599,6 +599,10 @@ pub async fn put_tls(
     .execute(&state.pool)
     .await?;
 
+    // Turning HTTPS away from automatic stops the certificate renewal task;
+    // choosing automatic keeps it running.
+    crate::acme::apply_saved_settings(&state).await;
+
     Ok(Json(TlsResponse {
         tls_mode: mode,
         tls_cert_path: cert_path,

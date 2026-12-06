@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration as StdDuration;
 
 use axum::extract::{Path as AxumPath, State};
@@ -268,12 +268,18 @@ type TokenMap = Arc<Mutex<HashMap<String, String>>>;
 struct Inner {
     pool: PgPool,
     data_dir: PathBuf,
-    settings: AcmeSettings,
+    /// Saved settings can change while the process serves (the Settings form
+    /// and the setup wizard both save them), so they are behind a lock rather
+    /// than fixed when the manager is built.
+    settings: RwLock<AcmeSettings>,
     /// token -> key authorization, answered while an order is in progress.
     tokens: TokenMap,
     /// The running TLS server, so a new certificate takes effect without a
     /// restart.
     reload: Mutex<Option<axum_server::tls_rustls::RustlsConfig>>,
+    /// Sends `true` to stop the renewal task when automatic HTTPS is turned
+    /// off. `None` when no renewal task is running.
+    renewal: Mutex<Option<tokio::sync::watch::Sender<bool>>>,
     /// One order at a time.
     issue: tokio::sync::Mutex<()>,
 }
@@ -291,9 +297,10 @@ impl AcmeManager {
             inner: Arc::new(Inner {
                 pool,
                 data_dir,
-                settings,
+                settings: RwLock::new(settings),
                 tokens: Arc::new(Mutex::new(HashMap::new())),
                 reload: Mutex::new(None),
+                renewal: Mutex::new(None),
                 issue: tokio::sync::Mutex::new(()),
             }),
         }
@@ -307,16 +314,32 @@ impl AcmeManager {
         }
     }
 
-    pub fn settings(&self) -> &AcmeSettings {
-        &self.inner.settings
+    /// A copy of the current settings. Callers must not cache it across an
+    /// order, because a settings save can replace it at any time.
+    pub fn settings(&self) -> AcmeSettings {
+        self.inner
+            .settings
+            .read()
+            .map(|guard| guard.clone())
+            .unwrap_or_else(|poisoned| poisoned.into_inner().clone())
+    }
+
+    /// Replace the settings in place after a save. The challenge listener, the
+    /// renewal task and the TLS reload handle all keep working, so a staff
+    /// member can press "Get certificate now" without a restart.
+    pub fn update_settings(&self, settings: AcmeSettings) {
+        match self.inner.settings.write() {
+            Ok(mut guard) => *guard = settings,
+            Err(poisoned) => *poisoned.into_inner() = settings,
+        }
     }
 
     pub fn directory(&self) -> String {
-        directory_url(self.inner.settings.staging)
+        directory_url(self.settings().staging)
     }
 
     pub fn paths(&self) -> (PathBuf, PathBuf) {
-        cert_paths(&self.inner.data_dir, self.inner.settings.staging)
+        cert_paths(&self.inner.data_dir, self.settings().staging)
     }
 
     /// The tiny server that answers `/.well-known/acme-challenge/<token>`.
@@ -363,14 +386,54 @@ impl AcmeManager {
         });
     }
 
-    /// Check the saved certificate now, then every 12 hours.
-    pub fn spawn_renewal(self) {
+    /// Check the saved certificate now, then every 12 hours. Does nothing if a
+    /// renewal task is already running.
+    pub fn spawn_renewal(&self) {
+        self.spawn_renewal_after(StdDuration::ZERO);
+    }
+
+    /// Start the renewal task but wait one full interval before its first
+    /// check. A manager started by a settings save uses this: staff run the
+    /// first order themselves with "Get certificate now".
+    pub fn spawn_renewal_deferred(&self) {
+        self.spawn_renewal_after(StdDuration::from_secs(RENEWAL_CHECK_HOURS * 3600));
+    }
+
+    fn spawn_renewal_after(&self, first_delay: StdDuration) {
+        let mut slot = match self.inner.renewal.lock() {
+            Ok(slot) => slot,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if slot.is_some() {
+            return;
+        }
+        let (cancel, mut cancelled) = tokio::sync::watch::channel(false);
+        *slot = Some(cancel);
+        drop(slot);
+        let manager = self.clone();
         tokio::spawn(async move {
+            let mut delay = first_delay;
             loop {
-                self.tick().await;
-                tokio::time::sleep(StdDuration::from_secs(RENEWAL_CHECK_HOURS * 3600)).await;
+                tokio::select! {
+                    _ = cancelled.changed() => break,
+                    _ = tokio::time::sleep(delay) => {}
+                }
+                manager.tick().await;
+                delay = StdDuration::from_secs(RENEWAL_CHECK_HOURS * 3600);
             }
         });
+    }
+
+    /// Stop the renewal task, e.g. when automatic HTTPS is turned off. An
+    /// order already in progress is left to finish.
+    pub fn stop_renewal(&self) {
+        let sender = match self.inner.renewal.lock() {
+            Ok(mut slot) => slot.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        };
+        if let Some(sender) = sender {
+            let _ = sender.send(true);
+        }
     }
 
     /// One scheduled check. Failures retry with backoff (1 h, 2 h, 4 h, 6 h)
@@ -420,7 +483,7 @@ impl AcmeManager {
             Ok((cert_pem, key_pem, expires)) => {
                 self.record_attempt(None, Some(expires)).await;
                 tracing::info!(
-                    domain = %self.inner.settings.domain,
+                    domain = %self.settings().domain,
                     %expires,
                     "ACME certificate issued"
                 );
@@ -453,7 +516,7 @@ impl AcmeManager {
         // rustls must know which crypto provider to use before the ACME HTTP
         // client builds its TLS config.
         crate::install_crypto_provider();
-        let dir = environment_dir(&self.inner.data_dir, self.inner.settings.staging);
+        let dir = environment_dir(&self.inner.data_dir, self.settings().staging);
         std::fs::create_dir_all(&dir)
             .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
         let credentials_path = dir.join("account.json");
@@ -473,8 +536,7 @@ impl AcmeManager {
                 .map_err(|error| format!("ACME account: {error}"));
         }
         let contact_owned: Vec<String> = self
-            .inner
-            .settings
+            .settings()
             .email
             .as_deref()
             .map(|email| vec![format!("mailto:{email}")])
@@ -500,7 +562,8 @@ impl AcmeManager {
     }
 
     async fn run_order(&self) -> Result<(String, String, DateTime<Utc>), String> {
-        let kind = match self.inner.settings.challenge.as_str() {
+        let settings = self.settings();
+        let kind = match settings.challenge.as_str() {
             "http-01" => ChallengeKind::Http,
             "dns-01" => ChallengeKind::Dns,
             other => {
@@ -516,7 +579,7 @@ impl AcmeManager {
             ChallengeKind::Dns => Some(self.dns_provider()?),
         };
         let account = self.account().await?;
-        let identifiers = vec![Identifier::Dns(self.inner.settings.domain.clone())];
+        let identifiers = vec![Identifier::Dns(settings.domain.clone())];
         let mut order = account
             .new_order(&NewOrder::new(&identifiers))
             .await
@@ -549,9 +612,8 @@ impl AcmeManager {
 
     /// The Hostinger provider for a dns-01 order, from the saved settings.
     fn dns_provider(&self) -> Result<HostingerProvider, String> {
-        let dns = self
-            .inner
-            .settings
+        let settings = self.settings();
+        let dns = settings
             .dns
             .as_ref()
             .ok_or_else(|| "DNS-01 needs a DNS provider in Settings".to_string())?;
@@ -687,29 +749,99 @@ impl AcmeManager {
         .ok()
         .flatten();
         let (last_attempt_at, last_error, cert_expires_at) = row.unwrap_or((None, None, None));
+        let settings = self.settings();
         let (cert_path, _key_path) = self.paths();
         json!({
             "enabled": true,
-            "domain": self.inner.settings.domain,
-            "staging": self.inner.settings.staging,
-            "challenge": self.inner.settings.challenge,
+            "domain": settings.domain,
+            "staging": settings.staging,
+            "challenge": settings.challenge,
             "directory": self.directory(),
-            "email_set": self.inner.settings.email.is_some(),
+            "email_set": settings.email.is_some(),
             "cert_present": cert_path.is_file(),
             "cert_expires_at": cert_expires_at,
             "last_attempt_at": last_attempt_at,
             "last_error": last_error,
             // The DNS token itself is never included.
-            "dns_provider": self.inner.settings.dns.as_ref().map(|dns| dns.provider.clone()),
-            "dns_zone": self.inner.settings.dns.as_ref().and_then(|dns| dns.zone.clone()),
-            "dns_token_set": self
-                .inner
-                .settings
+            "dns_provider": settings.dns.as_ref().map(|dns| dns.provider.clone()),
+            "dns_zone": settings.dns.as_ref().and_then(|dns| dns.zone.clone()),
+            "dns_token_set": settings
                 .dns
                 .as_ref()
                 .and_then(|dns| dns.token.as_ref())
                 .is_some(),
         })
+    }
+}
+
+/// Shared slot for the running automatic-HTTPS manager. Staff can save the
+/// settings (and turn automatic HTTPS on) while the process serves, so the
+/// manager is not fixed at startup. Every clone of `AppState` sees the same
+/// slot.
+#[derive(Clone, Default)]
+pub struct AcmeSlot {
+    inner: Arc<RwLock<Option<AcmeManager>>>,
+}
+
+impl AcmeSlot {
+    pub fn new(manager: Option<AcmeManager>) -> Self {
+        Self {
+            inner: Arc::new(RwLock::new(manager)),
+        }
+    }
+
+    pub fn get(&self) -> Option<AcmeManager> {
+        match self.inner.read() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    pub fn set(&self, manager: AcmeManager) {
+        match self.inner.write() {
+            Ok(mut guard) => *guard = Some(manager),
+            Err(poisoned) => *poisoned.into_inner() = Some(manager),
+        }
+    }
+
+    pub fn clear(&self) {
+        match self.inner.write() {
+            Ok(mut guard) => *guard = None,
+            Err(poisoned) => *poisoned.into_inner() = None,
+        }
+    }
+}
+
+/// Bring the running manager in line with the settings just saved. Called by
+/// both the Automatic HTTPS form and the wizard's HTTPS step.
+///
+/// Automatic: update a running manager in place (so "Get certificate now"
+/// works without a restart), or start one when the process began without it.
+/// Anything else: stop the renewal task and report automatic HTTPS as off.
+pub async fn apply_saved_settings(state: &AppState) {
+    match AcmeSettings::load(&state.pool, &state.crypto).await {
+        Ok(Some(settings)) => {
+            if let Some(manager) = state.acme.get() {
+                manager.update_settings(settings);
+                manager.spawn_renewal();
+            } else {
+                let manager =
+                    AcmeManager::new(state.pool.clone(), state.data_dir.clone(), settings);
+                manager.clone().spawn_challenge_listener();
+                manager.spawn_renewal_deferred();
+                state.acme.set(manager);
+            }
+        }
+        Ok(None) => {
+            if let Some(manager) = state.acme.get() {
+                manager.stop_renewal();
+            }
+            state.acme.clear();
+        }
+        Err(error) => {
+            // A transient read failure must not switch off a working manager.
+            tracing::warn!(%error, "could not reload the automatic HTTPS settings");
+        }
     }
 }
 
@@ -735,7 +867,7 @@ pub async fn get_status(
     staff: StaffSession,
 ) -> Result<Json<Value>, AppError> {
     require_admin(&state.pool, &staff).await?;
-    match &state.acme {
+    match state.acme.get() {
         Some(manager) => Ok(Json(manager.status().await)),
         None => Ok(Json(json!({
             "enabled": false,
@@ -750,7 +882,7 @@ pub async fn issue(
     staff: StaffSession,
 ) -> Result<Json<Value>, AppError> {
     require_admin(&state.pool, &staff).await?;
-    let Some(manager) = &state.acme else {
+    let Some(manager) = state.acme.get() else {
         return Err(AppError::PlainBadRequest(
             "Automatic HTTPS is not turned on for this hub.".into(),
         ));
@@ -973,6 +1105,9 @@ pub async fn put_settings(
         zone,
         ciphertext,
     ));
+    // Start or update the running manager now, so the staff member can press
+    // "Get certificate now" straight after saving.
+    apply_saved_settings(&state).await;
     Ok(Json(AcmeSettingsResponse::from_row(row)))
 }
 

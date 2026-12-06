@@ -88,10 +88,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 settings,
             );
             manager.clone().spawn_challenge_listener();
-            manager.clone().spawn_renewal();
-            Some(manager)
+            manager.spawn_renewal();
+            towncompute_service::acme::AcmeSlot::new(Some(manager))
         }
-        _ => None,
+        _ => towncompute_service::acme::AcmeSlot::new(None),
     };
 
     let state = towncompute_service::AppState {
@@ -161,7 +161,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             towncompute_service::install_crypto_provider();
             let rustls = RustlsConfig::from_pem_file(cert, key).await?;
             // Let the ACME manager swap a new certificate in without a restart.
-            if let Some(manager) = &acme {
+            if let Some(manager) = acme.get() {
                 manager.set_reload(rustls.clone());
             }
             tracing::info!(%addr, "towncompute-service listening with TLS");

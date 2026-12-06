@@ -93,7 +93,7 @@ async fn acme_admin_routes_require_admin_and_never_return_keys() {
 
     let mut state = common::state(&pool, "http://127.0.0.1:1/v1");
     state.data_dir = dir.clone();
-    state.acme = Some(manager.clone());
+    state.acme = towncompute_service::acme::AcmeSlot::new(Some(manager.clone()));
     state.tls = TlsChoice::Automatic {
         domain: "hub.example.test".into(),
         cert: cert_path.clone(),
@@ -159,7 +159,7 @@ async fn acme_settings_keep_the_dns_token_write_only() {
     let manager = manager(&pool, &dir, "hub.example.test");
     let mut state = common::state(&pool, "http://127.0.0.1:1/v1");
     state.data_dir = dir.clone();
-    state.acme = Some(manager);
+    state.acme = towncompute_service::acme::AcmeSlot::new(Some(manager));
     let addr = common::serve(state).await;
 
     let email = "boss-dns@example.test";
@@ -242,6 +242,74 @@ async fn acme_settings_keep_the_dns_token_write_only() {
         .await
         .expect("PUT without provider");
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+    pool.close().await;
+}
+
+/// Saving Automatic HTTPS settings starts the manager in the running process:
+/// "Get certificate now" reaches the ACME client straight away instead of
+/// answering "not turned on", with no restart. The directory points at a closed
+/// port, so the order fails with a plain ACME/network message and never reaches
+/// a real certificate authority.
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn acme_issue_works_right_after_settings_are_saved() {
+    dotenvy::dotenv().ok();
+    std::env::set_var("TOWNCOMPUTE_ACME_DIRECTORY", "http://127.0.0.1:1/directory");
+    let test_url = common::env_var("TEST_DATABASE_URL");
+    let (pool, _db_url) = common::fresh_database(&test_url).await;
+    let dir = data_dir("save-then-issue");
+    let mut state = common::state(&pool, "http://127.0.0.1:1/v1");
+    state.data_dir = dir.clone();
+    let addr = common::serve(state).await;
+
+    let email = "boss-save@example.test";
+    create_staff(&pool, email, "Boss", PASSWORD)
+        .await
+        .expect("create staff");
+    let cookie = login_cookie(addr, email).await;
+
+    // Before saving, automatic HTTPS is off.
+    let response = Client::new()
+        .post(format!("http://{addr}/admin/https/acme/issue"))
+        .header(reqwest::header::COOKIE, &cookie)
+        .json(&json!({}))
+        .send()
+        .await
+        .expect("POST issue before saving");
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = response.text().await.expect("issue text");
+    assert!(body.contains("not turned on"), "{body}");
+
+    // Save the settings with the plain http-01 challenge (no DNS token). This
+    // turns the manager on in the running process.
+    let response = Client::new()
+        .put(format!("http://{addr}/admin/https/acme/settings"))
+        .header(reqwest::header::COOKIE, &cookie)
+        .json(&json!({
+            "domain": "hub.example.test",
+            "email": "admin@example.test",
+            "challenge": "http-01",
+            "staging": true,
+        }))
+        .send()
+        .await
+        .expect("PUT settings");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // No restart: the same process now reaches the ACME client. It fails
+    // because the directory is unreachable, not because HTTPS is off.
+    let response = Client::new()
+        .post(format!("http://{addr}/admin/https/acme/issue"))
+        .header(reqwest::header::COOKIE, &cookie)
+        .json(&json!({}))
+        .send()
+        .await
+        .expect("POST issue after saving");
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = response.text().await.expect("issue text");
+    assert!(!body.contains("not turned on"), "{body}");
+    assert!(body.contains("could not be issued"), "{body}");
 
     pool.close().await;
 }
