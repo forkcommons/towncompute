@@ -230,7 +230,45 @@ fn allowed_fields(kind: &str) -> &'static [&'static str] {
     }
 }
 
+/// Ollama clients ask for no reasoning text with `think: false` (or its older
+/// string form `"false"`). `think: true` and anything else keep reasoning.
+fn caller_wants_no_thinking(request: &Value) -> bool {
+    match request.get("think") {
+        Some(Value::Bool(think)) => !*think,
+        Some(Value::String(think)) => think.eq_ignore_ascii_case("false"),
+        _ => false,
+    }
+}
+
+/// Remove reasoning fields and ` thinking...</think>` text from a complete
+/// (non-streamed) answer. Same rules as the Strata filter.
+fn strip_reasoning_json(body: &[u8]) -> Vec<u8> {
+    let Ok(mut value) = serde_json::from_slice::<Value>(body) else {
+        return body.to_vec();
+    };
+    if let Some(choices) = value.get_mut("choices").and_then(Value::as_array_mut) {
+        for choice in choices {
+            if let Some(message) = choice.get_mut("message").and_then(Value::as_object_mut) {
+                message.remove("reasoning_content");
+                message.remove("reasoning");
+                if let Some(text) = message.get("content").and_then(Value::as_str) {
+                    let mut filter = strata::ThinkingFilter::default();
+                    let mut cleaned = filter.push(text);
+                    cleaned.push_str(&filter.finish());
+                    message.insert("content".into(), Value::String(cleaned));
+                }
+            }
+        }
+    }
+    serde_json::to_vec(&value).unwrap_or_else(|_| body.to_vec())
+}
+
 /// Strip fields the target does not accept and set the provider's model.
+///
+/// Ollama-only fields (`think`, `keep_alive`, `options.num_ctx`) never reach a
+/// provider: `think` is handled by [`caller_wants_no_thinking`], and LUCID
+/// manages model loading and context size itself, so the other two are accepted
+/// and dropped rather than rejected.
 fn prepare_body(request: &Value, provider: &Provider) -> Value {
     let allowed = allowed_fields(&provider.kind);
     let mut object = serde_json::Map::new();
@@ -477,6 +515,7 @@ pub async fn chat(
         .and_then(|options| options.get("include_usage"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let strip_thinking = caller_wants_no_thinking(&request);
     if let Some(object) = request.as_object_mut() {
         if is_stream && !caller_asked_usage {
             object.insert("stream_options".into(), json!({ "include_usage": true }));
@@ -645,10 +684,21 @@ pub async fn chat(
         };
 
         let (client_body, facts) = if is_stream {
-            facts_from_stream(&raw, !caller_asked_usage)
+            let (body, facts) = facts_from_stream(&raw, !caller_asked_usage);
+            let body = if strip_thinking {
+                strata::filter_sse_body(&body)
+            } else {
+                body
+            };
+            (body, facts)
         } else {
             let facts = facts_from_json(&raw);
-            (raw, facts)
+            let body = if strip_thinking {
+                strip_reasoning_json(&raw)
+            } else {
+                raw
+            };
+            (body, facts)
         };
 
         let model = facts
@@ -878,7 +928,7 @@ pub async fn chat_stream(
             receipt_verified: header_value(&headers, "x-lucid-receipt-verified"),
             phase_receipt: header_value(&headers, "x-phase-receipt"),
             first_chunk: None,
-            strip_thinking: false,
+            strip_thinking: caller_wants_no_thinking(&request),
             stall: None,
             notice: strata_notice.take(),
             response,
