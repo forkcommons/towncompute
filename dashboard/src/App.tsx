@@ -151,6 +151,7 @@ function Layout() {
             {t('staff.close')}
           </button>
         </div>
+        <LanguageSwitch className="sidebar-lang" />
         <nav aria-label={t('staff.menu')} onClick={() => setMenuOpen(false)}>
           {NAV_GROUPS.map((group) => {
             const items = group.items.filter(
@@ -193,7 +194,6 @@ function Layout() {
             LUCID source
           </a>
           <ReportProblem />
-          <LanguageSwitch className="sidebar-lang" />
         </div>
       </aside>
       <div className="content">
