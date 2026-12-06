@@ -238,51 +238,50 @@ pub async fn post_message(
             .unwrap_or_else(|| state.default_model.clone()),
     };
 
+    // Regenerate keeps the old answer until a new one succeeds (COR-6). The
+    // question is not stored until the allowance and the AI both accept it
+    // (COR-7), so a refused or failed send leaves no trace.
+    let mut replaced_message_id: Option<Uuid> = None;
+    let mut new_content: Option<String> = None;
     if body.regenerate {
-        sqlx::query(
-            "DELETE FROM chat_messages WHERE id = ( \
-                 SELECT id FROM chat_messages WHERE chat_id = $1 AND role = 'assistant' \
-                 ORDER BY created_at DESC, id DESC LIMIT 1)",
+        replaced_message_id = sqlx::query_scalar(
+            "SELECT id FROM chat_messages WHERE chat_id = $1 AND role = 'assistant' \
+             ORDER BY created_at DESC, id DESC LIMIT 1",
         )
         .bind(chat_id)
-        .execute(&state.pool)
+        .fetch_optional(&state.pool)
         .await?;
     } else {
         let content = body.content.trim();
         if content.is_empty() {
             return Err(AppError::BadRequest("type a message first".into()));
         }
-        sqlx::query("INSERT INTO chat_messages (chat_id, role, content) VALUES ($1, 'user', $2)")
-            .bind(chat_id)
-            .bind(content)
-            .execute(&state.pool)
-            .await?;
-        sqlx::query(
-            "UPDATE chats SET title = CASE WHEN title = 'New chat' THEN $2 ELSE title END, \
-                 updated_at = now() WHERE id = $1",
-        )
-        .bind(chat_id)
-        .bind(title_for(content))
-        .execute(&state.pool)
-        .await?;
+        new_content = Some(content.to_string());
     }
 
-    let history: Vec<(String, String)> = sqlx::query_as(
-        "SELECT role, content FROM chat_messages WHERE chat_id = $1 ORDER BY created_at, id",
+    let history: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT id, role, content FROM chat_messages WHERE chat_id = $1 ORDER BY created_at, id",
     )
     .bind(chat_id)
     .fetch_all(&state.pool)
     .await?;
-    if history.is_empty() {
+    let mut messages: Vec<Value> = Vec::with_capacity(history.len() + 1);
+    for (id, role, content) in history {
+        // A regenerated answer is not part of the prompt the model sees.
+        if Some(id) == replaced_message_id {
+            continue;
+        }
+        messages.push(json!({ "role": role, "content": content }));
+    }
+    if let Some(content) = &new_content {
+        messages.push(json!({ "role": "user", "content": content }));
+    }
+    if messages.is_empty() {
         return Err(AppError::BadRequest("type a message first".into()));
     }
-    let messages: Vec<Value> = history
-        .into_iter()
-        .map(|(role, content)| json!({ "role": role, "content": content }))
-        .collect();
 
     let local_only = crate::local_only::enabled(&state).await;
-    if let Err(response) = crate::chat_precheck(
+    let mut reservation = match crate::chat_precheck(
         &state,
         session.id,
         &session.role,
@@ -292,8 +291,9 @@ pub async fn post_message(
     )
     .await
     {
-        return Ok(response);
-    }
+        Ok(reservation) => reservation,
+        Err(response) => return Ok(response),
+    };
 
     let request = json!({
         "model": model,
@@ -304,6 +304,7 @@ pub async fn post_message(
     let started = match router::chat_stream(&state, request, local_only).await {
         Ok(started) => started,
         Err(router::RouteFailure::Unreachable) => {
+            reservation.release().await;
             tracing::error!("no AI provider answered");
             return Ok(crate::error_response_code(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -312,6 +313,7 @@ pub async fn post_message(
             ));
         }
         Err(router::RouteFailure::NoProvider) => {
+            reservation.release().await;
             return Ok(crate::error_response_code(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "The AI is not set up yet.",
@@ -319,6 +321,7 @@ pub async fn post_message(
             ));
         }
         Err(router::RouteFailure::UpstreamError { status, body }) => {
+            reservation.release().await;
             let reference = reference_id();
             tracing::error!(status, %reference, body = %body, "upstream AI error");
             return Ok(crate::error_response_code(
@@ -327,6 +330,37 @@ pub async fn post_message(
                 "ai_error",
             ));
         }
+    };
+
+    // The upstream accepted the request; store the question now. If the stream
+    // later fails, this row is removed again so a retry is not a duplicate.
+    let question_id: Option<Uuid> = if let Some(content) = &new_content {
+        let id: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO chat_messages (chat_id, role, content) VALUES ($1, 'user', $2) \
+             RETURNING id",
+        )
+        .bind(chat_id)
+        .bind(content)
+        .fetch_optional(&state.pool)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "failed to save the question");
+            None
+        });
+        if let Err(error) = sqlx::query(
+            "UPDATE chats SET title = CASE WHEN title = 'New chat' THEN $2 ELSE title END, \
+                 updated_at = now() WHERE id = $1",
+        )
+        .bind(chat_id)
+        .bind(title_for(content))
+        .execute(&state.pool)
+        .await
+        {
+            tracing::error!(%error, "failed to title the chat");
+        }
+        id
+    } else {
+        None
     };
 
     let _ = chat;
@@ -364,6 +398,7 @@ pub async fn post_message(
         }
 
         let mut stalled = false;
+        let mut failed = false;
         if let Some(chunk) = first_chunk {
             let out = if strip_thinking {
                 filter.push(&chunk)
@@ -373,6 +408,13 @@ pub async fn post_message(
             if !out.is_empty() {
                 accumulated.extend_from_slice(&out);
                 if tx.send(Ok(Bytes::from(out))).await.is_err() {
+                    reservation.release().await;
+                    if let Some(id) = question_id {
+                        let _ = sqlx::query("DELETE FROM chat_messages WHERE id = $1")
+                            .bind(id)
+                            .execute(&pool)
+                            .await;
+                    }
                     return;
                 }
             }
@@ -407,6 +449,7 @@ pub async fn post_message(
                 }
                 Err(error) => {
                     tracing::warn!(%error, "chat stream read failed");
+                    failed = true;
                     let _ = tx
                         .send(Ok(sse(json!({
                             "error": "The answer stopped early. Please try again."
@@ -424,11 +467,28 @@ pub async fn post_message(
             }
         }
         if stalled {
+            failed = true;
             let _ = tx
                 .send(Ok(sse(json!({
                     "error": "That took too long. Please try again."
                 }))))
                 .await;
+        }
+
+        // A broken or stalled answer is not billed and is not stored, so a
+        // retry is not a second charge or a duplicate question (COR-5).
+        if failed {
+            reservation.release().await;
+            if let Some(id) = question_id {
+                let _ = sqlx::query("DELETE FROM chat_messages WHERE id = $1")
+                    .bind(id)
+                    .execute(&pool)
+                    .await;
+            }
+            let _ = tx
+                .send(Ok(sse(json!({ "done": true, "failed": true }))))
+                .await;
+            return;
         }
 
         let facts = router::read_stream_facts(&accumulated);
@@ -447,62 +507,101 @@ pub async fn post_message(
                 + (facts.tokens_out as f64 / 1000.0) * out_price
         };
 
-        let mut receipt_id: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO usage_receipts \
-             (account_id, provider_id, request_id, model, tokens_in, tokens_out, spend_cents, \
-              x_lucid_routed_via, x_lucid_trust_label, x_lucid_receipt_verified, x_phase_receipt, \
-              served_by) \
-             VALUES ($1, $2, $3, $4, $5::int, $6::int, $7::numeric, $8, $9, $10, $11, $12) \
-             ON CONFLICT (request_id) DO NOTHING RETURNING id",
-        )
-        .bind(account_id)
-        .bind(provider_id)
-        .bind(&request_id)
-        .bind(&answer_model)
-        .bind(facts.tokens_in)
-        .bind(facts.tokens_out)
-        .bind(cost_cents)
-        .bind(&routed_via)
-        .bind(&trust_label)
-        .bind(&receipt_verified)
-        .bind(&phase_receipt)
-        .bind(&served_by)
-        .fetch_optional(&pool)
-        .await
-        .unwrap_or_else(|error| {
-            tracing::error!(%error, "failed to save usage receipt");
-            None
-        });
-        if receipt_id.is_none() {
-            receipt_id = sqlx::query_scalar("SELECT id FROM usage_receipts WHERE request_id = $1")
-                .bind(&request_id)
-                .fetch_optional(&pool)
-                .await
-                .ok()
-                .flatten();
-        }
-
-        if !facts.text.is_empty() {
-            if let Err(error) = sqlx::query(
-                "INSERT INTO chat_messages (chat_id, role, content, usage_receipt_id) \
-                 VALUES ($1, 'assistant', $2, $3)",
+        // Settle the reservation and save the receipt, the answer and the
+        // regenerate swap in one transaction. Our own uuid is the receipt's
+        // idempotency key; the provider's request id is display data only and
+        // may repeat (COR-8).
+        let receipt_id = Uuid::new_v4();
+        let mut saved = false;
+        let mut db_tx = match pool.begin().await {
+            Ok(tx) => Some(tx),
+            Err(error) => {
+                tracing::error!(%error, "failed to save usage receipt");
+                None
+            }
+        };
+        // (The guard releases the reservation if no connection was available.)
+        if let Some(mut tx) = db_tx.take() {
+            let deleted = sqlx::query("DELETE FROM allowance_reservations WHERE id = $1")
+                .bind(reservation.id())
+                .execute(&mut *tx)
+                .await;
+            if let Err(error) = deleted {
+                tracing::warn!(%error, "could not release an allowance reservation");
+            }
+            let receipt = sqlx::query(
+                "INSERT INTO usage_receipts \
+                 (id, account_id, provider_id, request_id, model, tokens_in, tokens_out, spend_cents, \
+                  x_lucid_routed_via, x_lucid_trust_label, x_lucid_receipt_verified, x_phase_receipt, \
+                  served_by) \
+                 VALUES ($1, $2, $3, $4, $5, $6::int, $7::int, $8::numeric, $9, $10, $11, $12, $13) \
+                 ON CONFLICT (id) DO NOTHING",
             )
-            .bind(chat_id)
-            .bind(&facts.text)
             .bind(receipt_id)
-            .execute(&pool)
-            .await
-            {
-                tracing::error!(%error, "failed to save chat answer");
+            .bind(account_id)
+            .bind(provider_id)
+            .bind(&request_id)
+            .bind(&answer_model)
+            .bind(facts.tokens_in)
+            .bind(facts.tokens_out)
+            .bind(cost_cents)
+            .bind(&routed_via)
+            .bind(&trust_label)
+            .bind(&receipt_verified)
+            .bind(&phase_receipt)
+            .bind(&served_by)
+            .execute(&mut *tx)
+            .await;
+            match receipt {
+                Ok(_) => {
+                    if !facts.text.is_empty() {
+                        if let Err(error) = sqlx::query(
+                            "INSERT INTO chat_messages (chat_id, role, content, usage_receipt_id) \
+                             VALUES ($1, 'assistant', $2, $3)",
+                        )
+                        .bind(chat_id)
+                        .bind(&facts.text)
+                        .bind(receipt_id)
+                        .execute(&mut *tx)
+                        .await
+                        {
+                            tracing::error!(%error, "failed to save chat answer");
+                        }
+                    }
+                    // Replace the old answer only now that the new one is
+                    // saved; a failed regenerate keeps it (COR-6).
+                    if let Some(old) = replaced_message_id {
+                        if let Err(error) = sqlx::query("DELETE FROM chat_messages WHERE id = $1")
+                            .bind(old)
+                            .execute(&mut *tx)
+                            .await
+                        {
+                            tracing::error!(%error, "failed to remove the old answer");
+                        }
+                    }
+                    if let Err(error) =
+                        sqlx::query("UPDATE chats SET updated_at = now() WHERE id = $1")
+                            .bind(chat_id)
+                            .execute(&mut *tx)
+                            .await
+                    {
+                        tracing::error!(%error, "failed to touch chat");
+                    }
+                    match tx.commit().await {
+                        Ok(()) => {
+                            reservation.finish();
+                            saved = true;
+                        }
+                        Err(error) => tracing::error!(%error, "failed to save usage receipt"),
+                    }
+                }
+                Err(error) => {
+                    tracing::error!(%error, "failed to save usage receipt");
+                    let _ = tx.rollback().await;
+                }
             }
         }
-        if let Err(error) = sqlx::query("UPDATE chats SET updated_at = now() WHERE id = $1")
-            .bind(chat_id)
-            .execute(&pool)
-            .await
-        {
-            tracing::error!(%error, "failed to touch chat");
-        }
+        let receipt_id = if saved { Some(receipt_id) } else { None };
 
         let final_event = json!({
             "done": true,
