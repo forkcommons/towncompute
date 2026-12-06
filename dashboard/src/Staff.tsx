@@ -4,7 +4,7 @@ import { api } from './api'
 import { useAuth } from './auth'
 import { when } from './format'
 import { lockedUntil } from './securityHelpers'
-import { Drawer, Empty, Modal, PageHead, Pill } from './ui'
+import { Drawer, Empty, LoadError, Modal, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
 import type { StaffInvite, StaffMember } from './types'
 
@@ -85,9 +85,14 @@ function InviteStaffDrawer({
             aria-invalid={
               email !== '' && !valid ? 'true' : undefined
             }
+            aria-describedby={
+              email !== '' && !valid ? 'invite-email-error' : undefined
+            }
           />
           {email !== '' && !valid ? (
-            <span className="field-error">Enter a valid email address.</span>
+            <span id="invite-email-error" className="field-error">
+              Enter a valid email address.
+            </span>
           ) : null}
         </div>
         <div className="field">
@@ -121,7 +126,7 @@ function InviteStaffDrawer({
             It is valid for 7 days.
           </p>
         )}
-        {error ? <p className="form-error">{error}</p> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
       </form>
     </Drawer>
   )
@@ -142,21 +147,27 @@ export function Staff() {
   )
   const [copied, setCopied] = useState(false)
   const [pendingRemove, setPendingRemove] = useState<StaffMember | null>(null)
+  const [pendingTwoStep, setPendingTwoStep] = useState<StaffMember | null>(null)
   const [busy, setBusy] = useState(false)
+  const [removeError, setRemoveError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionNote, setActionNote] = useState<string | null>(null)
 
   async function resetTwoStep(member: StaffMember) {
     setActionError(null)
     setActionNote(null)
+    setBusy(true)
     try {
       await api.resetStaffTwoStep(member.id)
+      setPendingTwoStep(null)
       setActionNote(
         `Two-step sign-in is off for ${member.display_name}. They will be asked to set it up again if your organization requires it.`,
       )
       reload()
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : 'Could not reset two-step sign-in')
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -185,13 +196,13 @@ export function Staff() {
 
   async function remove(member: StaffMember) {
     setBusy(true)
-    setActionError(null)
+    setRemoveError(null)
     try {
       await api.removeStaff(member.id)
       setPendingRemove(null)
       reload()
     } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : 'Could not remove')
+      setRemoveError(cause instanceof Error ? cause.message : 'Could not remove')
     } finally {
       setBusy(false)
     }
@@ -222,8 +233,8 @@ export function Staff() {
           </button>
         }
       />
-      {error ? <p className="error-text">{error}</p> : null}
-      {actionError ? <p className="error-text">{actionError}</p> : null}
+      {error ? <LoadError message={error} onRetry={reload} /> : null}
+      {actionError ? <p className="error-text" role="alert">{actionError}</p> : null}
       {actionNote ? (
         <p className="small" role="status">
           {actionNote}
@@ -247,7 +258,7 @@ export function Staff() {
                     <th>Role</th>
                     <th>Two-step</th>
                     <th>Last sign-in</th>
-                    <th />
+                    <th><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -278,7 +289,7 @@ export function Staff() {
                           ) : null}
                         </td>
                         <td data-label="Last sign-in">{when(member.last_sign_in)}</td>
-                        <td className="actions" data-label="">
+                        <td className="actions" data-label="Actions">
                           <div className="btn-row">
                             {member.locked_until ? (
                               <button
@@ -300,7 +311,7 @@ export function Staff() {
                               <button
                                 type="button"
                                 className="btn btn-secondary btn-sm"
-                                onClick={() => void resetTwoStep(member)}
+                                onClick={() => setPendingTwoStep(member)}
                               >
                                 Reset two-step
                               </button>
@@ -309,7 +320,10 @@ export function Staff() {
                               <button
                                 type="button"
                                 className="btn btn-danger btn-sm"
-                                onClick={() => setPendingRemove(member)}
+                                onClick={() => {
+                                  setRemoveError(null)
+                                  setPendingRemove(member)
+                                }}
                               >
                                 Remove
                               </button>
@@ -377,6 +391,9 @@ export function Staff() {
             >
               {copied ? 'Copied' : 'Copy'}
             </button>
+            <span className="sr-only" role="status" aria-live="polite">
+              {copied ? 'Link copied' : ''}
+            </span>
           </div>
         </Modal>
       ) : null}
@@ -409,6 +426,43 @@ export function Staff() {
             <strong>{pendingRemove.display_name}</strong> will be signed out and
             will not be able to sign in again. You cannot remove yourself or the
             last admin.
+          </p>
+          {removeError ? (
+            <p className="form-error" role="alert">
+              {removeError}
+            </p>
+          ) : null}
+        </Modal>
+      ) : null}
+
+      {pendingTwoStep ? (
+        <Modal
+          title="Turn off two-step sign-in?"
+          onClose={() => setPendingTwoStep(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setPendingTwoStep(null)}
+              >
+                Keep two-step on
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy}
+                onClick={() => void resetTwoStep(pendingTwoStep)}
+              >
+                {busy ? 'Turning off…' : 'Turn off two-step'}
+              </button>
+            </>
+          }
+        >
+          <p>
+            This removes the second sign-in step for{' '}
+            <strong>{pendingTwoStep.display_name}</strong>. Their password alone
+            will be enough to sign in until they set it up again.
           </p>
         </Modal>
       ) : null}

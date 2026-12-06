@@ -99,7 +99,7 @@ function NoticeSection({ initial }: { initial: AdminNotice }) {
             <ChatMarkdown content={es} />
           </div>
         </div>
-        {error ? <p className="form-error">{error}</p> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
         {note ? (
           <p className="small" role="status">
             {note}
@@ -126,7 +126,7 @@ function NoticeLoader() {
     return (
       <section className="card stack" aria-labelledby="notice-heading">
         <h2 id="notice-heading">Notice for members</h2>
-        {error ? <p className="error-text">{error}</p> : null}
+        {error ? <p className="error-text" role="alert">{error}</p> : null}
         {loading ? <p className="muted">Loading…</p> : null}
       </section>
     )
@@ -313,9 +313,9 @@ function EmailSection({ initial }: { initial: EmailSettings }) {
                 value={security}
                 onChange={(event) => setSecurity(event.target.value as Security)}
               >
-                <option value="starttls">STARTTLS</option>
-                <option value="tls">TLS</option>
-                <option value="none">None</option>
+                <option value="starttls">STARTTLS (usual for port 587)</option>
+                <option value="tls">TLS (usual for port 465)</option>
+                <option value="none">None (not recommended)</option>
               </select>
             </div>
           </>
@@ -377,8 +377,12 @@ function EmailSection({ initial }: { initial: EmailSettings }) {
             placeholder="Your organization"
           />
         </div>
-        {error ? <p className="form-error">{error}</p> : null}
-        {note ? <p className="muted small">{note}</p> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
+        {note ? (
+          <p className="muted small" role="status">
+            {note}
+          </p>
+        ) : null}
         <div className="btn-row">
           <button type="submit" className="btn btn-primary" disabled={busy || !valid}>
             {busy ? 'Saving…' : 'Save email settings'}
@@ -407,7 +411,11 @@ function EmailSection({ initial }: { initial: EmailSettings }) {
             {testBusy ? 'Sending…' : 'Send a test email'}
           </button>
         </div>
-        {testResult ? <p className="muted small">{testResult}</p> : null}
+        {testResult ? (
+          <p className="muted small" role="status">
+            {testResult}
+          </p>
+        ) : null}
       </form>
     </section>
   )
@@ -422,7 +430,7 @@ function RecordsSection() {
     return (
       <section className="card stack" aria-labelledby="records-heading">
         <h2 id="records-heading">Records</h2>
-        {error ? <p className="error-text">{error}</p> : null}
+        {error ? <p className="error-text" role="alert">{error}</p> : null}
         {loading ? <p className="muted">Loading…</p> : null}
       </section>
     )
@@ -552,7 +560,7 @@ function RecordsBody({
             </span>
           ) : null}
         </div>
-        {formError ? <p className="form-error">{formError}</p> : null}
+        {formError ? <p className="form-error" role="alert">{formError}</p> : null}
         {note ? (
           <p className="small" role="status" data-testid="records-note">
             {note}
@@ -617,7 +625,7 @@ function BackupsSection() {
     return (
       <section className="card stack" aria-labelledby="backups-heading">
         <h2 id="backups-heading">Backups</h2>
-        {error ? <p className="error-text">{error}</p> : null}
+        {error ? <p className="error-text" role="alert">{error}</p> : null}
         {loading ? <p className="muted">Loading…</p> : null}
       </section>
     )
@@ -780,7 +788,7 @@ function BackupsBody({
             onChange={(event) => setEnabled(event.target.checked)}
           />
         </div>
-        {formError ? <p className="form-error">{formError}</p> : null}
+        {formError ? <p className="form-error" role="alert">{formError}</p> : null}
         <div className="btn-row">
           <button type="submit" className="btn btn-primary" disabled={busy}>
             {busy ? 'Saving…' : 'Save backup settings'}
@@ -813,13 +821,13 @@ function BackupsBody({
 
       <div>
         <h3>Saved backups</h3>
-        {error ? <p className="error-text">{error}</p> : null}
+        {error ? <p className="error-text" role="alert">{error}</p> : null}
         {backups.length === 0 ? (
           <p className="muted">There are no backups yet.</p>
         ) : null}
         {backups.length > 0 ? (
           <div className="table-scroll">
-            <table>
+            <table className="responsive-table">
               <thead>
                 <tr>
                   <th>Date</th>
@@ -833,15 +841,15 @@ function BackupsBody({
               <tbody>
                 {backups.map((row) => (
                   <tr key={row.id}>
-                    <td>
+                    <td data-label="Date">
                       {when(row.finished_at ?? row.started_at)}
                       <details className="guest-code-details">
                         <summary className="small muted">File name</summary>
                         <span className="mono small">{row.file_name}</span>
                       </details>
                     </td>
-                    <td>{bytes(row.size_bytes)}</td>
-                    <td>
+                    <td data-label="Size">{bytes(row.size_bytes)}</td>
+                    <td data-label="Result">
                       <Pill tone={row.ok ? 'ready' : 'danger'}>
                         {row.ok ? 'Finished' : 'Failed'}
                       </Pill>
@@ -854,7 +862,7 @@ function BackupsBody({
                         </p>
                       ) : null}
                     </td>
-                    <td className="actions">
+                    <td className="actions" data-label="Actions">
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
@@ -885,7 +893,7 @@ function StrataSection() {
     return (
       <section className="card stack" aria-labelledby="strata-heading">
         <h2 id="strata-heading">AI engines</h2>
-        {error ? <p className="error-text">{error}</p> : null}
+        {error ? <p className="error-text" role="alert">{error}</p> : null}
         {loading ? <p className="muted">Loading…</p> : null}
       </section>
     )
@@ -1104,7 +1112,7 @@ function StrataBody({
             another computer.
           </span>
         </div>
-        {formError ? <p className="form-error">{formError}</p> : null}
+        {formError ? <p className="form-error" role="alert">{formError}</p> : null}
         {note ? (
           <p className="small" role="status">
             {note}
@@ -1140,6 +1148,7 @@ function HttpsSection() {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  const [confirmOff, setConfirmOff] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -1308,18 +1317,53 @@ function HttpsSection() {
             type="button"
             className="btn btn-secondary"
             disabled={busy}
-            onClick={() => void save('none')}
+            onClick={() => setConfirmOff(true)}
           >
             Turn HTTPS off
           </button>
         </div>
       ) : null}
 
-      {formError ? <p className="form-error">{formError}</p> : null}
+      {formError ? <p className="form-error" role="alert">{formError}</p> : null}
       {note ? (
         <p className="small" role="status">
           {note}
         </p>
+      ) : null}
+
+      {confirmOff ? (
+        <Modal
+          title="Turn HTTPS off?"
+          onClose={() => setConfirmOff(false)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setConfirmOff(false)}
+              >
+                Keep HTTPS on
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy}
+                onClick={() => {
+                  setConfirmOff(false)
+                  void save('none')
+                }}
+              >
+                {busy ? 'Turning off…' : 'Turn HTTPS off'}
+              </button>
+            </>
+          }
+        >
+          <p>
+            Without HTTPS, everyone on the same network can read what members
+            type and the answers they get. Only turn it off on a computer that
+            never joins another network.
+          </p>
+        </Modal>
       ) : null}
     </section>
   )
@@ -1337,7 +1381,7 @@ function StaffSecuritySection() {
     return (
       <section className="card stack" aria-labelledby="staff-security-heading">
         <h2 id="staff-security-heading">Sign-in security</h2>
-        {error ? <p className="error-text">{error}</p> : null}
+        {error ? <p className="error-text" role="alert">{error}</p> : null}
         {loading ? <p className="muted">Loading…</p> : null}
       </section>
     )
@@ -1388,7 +1432,7 @@ function StaffSecuritySection() {
         />
         Require two-step sign-in for all staff
       </label>
-      {formError ? <p className="form-error">{formError}</p> : null}
+      {formError ? <p className="form-error" role="alert">{formError}</p> : null}
       {note ? (
         <p className="small" role="status">
           {note}
@@ -1420,7 +1464,7 @@ export function Settings() {
           </Link>
         </div>
       </section>
-      {error ? <p className="error-text">{error}</p> : null}
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
       <HttpsSection />
       <StrataSection />

@@ -79,6 +79,12 @@ async function memberAction(
   await expect(row).toBeVisible()
   await row.getByText('Actions', { exact: true }).click()
   await row.getByRole('button', { name: action, exact: true }).click()
+  if (action === 'Pause') {
+    await adminPage
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Pause access' })
+      .click()
+  }
   await expect(row).toContainText(action === 'Pause' ? 'Paused' : 'Active')
 }
 

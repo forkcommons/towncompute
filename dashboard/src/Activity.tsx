@@ -104,7 +104,7 @@ function DailyTotals({ metrics }: { metrics: DailyMetric[] }) {
           <details className="details activity-details">
             <summary>Details: tokens and energy</summary>
             <div className="table-scroll">
-              <table>
+              <table className="responsive-table">
                 <thead>
                   <tr>
                     <th>Day</th>
@@ -118,12 +118,24 @@ function DailyTotals({ metrics }: { metrics: DailyMetric[] }) {
                 <tbody>
                   {metrics.map((metric, index) => (
                     <tr key={metric.day}>
-                      <td>{dayLabel(metric.day)}</td>
-                      <td>{metric.tokens}</td>
-                      <td>{metric.energy_wh_est.toFixed(2)} Wh</td>
-                      {lucidDash ? null : <td>{shares[index].lucid}</td>}
-                      {peerDash ? null : <td>{shares[index].peer}</td>}
-                      {backupDash ? null : <td>{shares[index].backup}</td>}
+                      <td data-label="Day">{dayLabel(metric.day)}</td>
+                      <td data-label="Tokens">{metric.tokens}</td>
+                      <td data-label="Energy (est.)">
+                        {metric.energy_wh_est.toFixed(2)} Wh
+                      </td>
+                      {lucidDash ? null : (
+                        <td data-label="This computer">{shares[index].lucid}</td>
+                      )}
+                      {peerDash ? null : (
+                        <td data-label="Another computer here">
+                          {shares[index].peer}
+                        </td>
+                      )}
+                      {backupDash ? null : (
+                        <td data-label="Backup service">
+                          {shares[index].backup}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -171,7 +183,7 @@ export function Activity() {
         title="Activity"
         intro="Recent chats, who answered them, and what they cost."
       />
-      {error ? <p className="error-text">{error}</p> : null}
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
 
       {data ? (
@@ -213,32 +225,44 @@ export function Activity() {
                 <details className="details activity-details">
                   <summary>Details: tokens and technical</summary>
                   <div className="table-scroll">
-                    <table>
+                    <table className="responsive-table">
                       <thead>
                         <tr>
                           <th>When</th>
                           <th>Model</th>
                           <th>Tokens</th>
-                          <th>Routed via</th>
-                          <th>Trust label</th>
-                          <th>Receipt verified</th>
-                          <th>Phase receipt</th>
-                          <th>Request</th>
+                          <th>Sent through</th>
+                          <th>Trust check</th>
+                          <th>Receipt checked</th>
+                          <th>Record</th>
+                          <th>Request number</th>
                         </tr>
                       </thead>
                       <tbody>
                         {data.rows.map((row) => (
                           <tr key={row.id}>
-                            <td>{when(row.created_at)}</td>
-                            <td className="mono">{row.model}</td>
-                            <td>
+                            <td data-label="When">{when(row.created_at)}</td>
+                            <td className="mono" data-label="Model">
+                              {row.model}
+                            </td>
+                            <td data-label="Tokens">
                               {row.tokens_in} in / {row.tokens_out} out
                             </td>
-                            <td>{row.x_lucid_routed_via ?? '—'}</td>
-                            <td>{row.x_lucid_trust_label ?? '—'}</td>
-                            <td>{row.x_lucid_receipt_verified ?? '—'}</td>
-                            <td className="mono">{row.x_phase_receipt ?? '—'}</td>
-                            <td className="mono">{row.request_id}</td>
+                            <td data-label="Sent through">
+                              {row.x_lucid_routed_via ?? '—'}
+                            </td>
+                            <td data-label="Trust check">
+                              {row.x_lucid_trust_label ?? '—'}
+                            </td>
+                            <td data-label="Receipt checked">
+                              {row.x_lucid_receipt_verified ?? '—'}
+                            </td>
+                            <td className="mono" data-label="Record">
+                              {row.x_phase_receipt ?? '—'}
+                            </td>
+                            <td className="mono" data-label="Request number">
+                              {row.request_id}
+                            </td>
                           </tr>
                         ))}
                       </tbody>

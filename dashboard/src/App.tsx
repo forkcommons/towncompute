@@ -13,6 +13,7 @@ import { Allowance } from './Allowance'
 import { api } from './api'
 import { useAuth } from './auth'
 import { Chat } from './Chat'
+import { LanguageSwitch, useT, type MessageKey } from './i18n'
 import { GuestRedeem } from './GuestRedeem'
 import { Guests } from './Guests'
 import { Machines } from './Machines'
@@ -38,39 +39,39 @@ import { Welcome } from './Welcome'
 
 interface NavItem {
   to: string
-  label: string
+  label: MessageKey
   adminOnly?: boolean
 }
 
-const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
+const NAV_GROUPS: { title: MessageKey; items: NavItem[] }[] = [
   {
-    title: 'Daily',
+    title: 'nav.daily',
     items: [
-      { to: '/activity', label: 'Activity' },
-      { to: '/people', label: 'People' },
-      { to: '/guests', label: 'Guest invites' },
-      { to: '/reports', label: 'Problem reports' },
-      { to: '/security', label: 'Sign-in security' },
+      { to: '/activity', label: 'nav.activity' },
+      { to: '/people', label: 'nav.people' },
+      { to: '/guests', label: 'nav.guestInvites' },
+      { to: '/reports', label: 'nav.reports' },
+      { to: '/security', label: 'nav.security' },
     ],
   },
   {
-    title: 'Money',
-    items: [{ to: '/allowance', label: 'Monthly allowance' }],
+    title: 'nav.money',
+    items: [{ to: '/allowance', label: 'nav.allowance' }],
   },
   {
-    title: 'AI and computers',
+    title: 'nav.ai',
     items: [
-      { to: '/machines', label: 'Your computers' },
-      { to: '/providers', label: 'Backup AI services' },
+      { to: '/machines', label: 'nav.machines' },
+      { to: '/providers', label: 'nav.providers' },
     ],
   },
   {
-    title: 'Admin',
+    title: 'nav.admin',
     items: [
-      { to: '/status', label: 'System status' },
-      { to: '/staff', label: 'Staff', adminOnly: true },
-      { to: '/staff-activity', label: 'Staff activity', adminOnly: true },
-      { to: '/settings', label: 'Settings', adminOnly: true },
+      { to: '/status', label: 'nav.status' },
+      { to: '/staff', label: 'nav.staff', adminOnly: true },
+      { to: '/staff-activity', label: 'nav.staffActivity', adminOnly: true },
+      { to: '/settings', label: 'nav.settings', adminOnly: true },
     ],
   },
 ]
@@ -106,6 +107,7 @@ function HealthBar() {
 
 /** The "Problem reports" nav link with the number still open. */
 function ReportsNavLink() {
+  const { t } = useT()
   const load = useCallback(() => api.openReportCount(), [])
   const { data, reload } = useApiData(load)
   useEffect(() => {
@@ -116,9 +118,12 @@ function ReportsNavLink() {
   const open = data?.open ?? 0
   return (
     <NavLink to="/reports">
-      Problem reports
+      {t('nav.reports')}
       {open > 0 ? (
-        <span className="nav-badge" aria-label={`${open} open`}>
+        <span
+          className="nav-badge"
+          aria-label={t('nav.openReports', { count: open })}
+        >
           {open}
         </span>
       ) : null}
@@ -128,6 +133,7 @@ function ReportsNavLink() {
 
 function Layout() {
   const { me, setup, signOut } = useAuth()
+  const { t } = useT()
   const admin = me?.staff_role === 'admin'
   const [menuOpen, setMenuOpen] = useState(false)
 
@@ -136,16 +142,17 @@ function Layout() {
       <aside id="staff-sidebar" className="sidebar">
         <div className="brand">
           <small>TownCompute</small>
-          Staff dashboard
+          {t('staff.dashboard')}
           <button
             type="button"
             className="btn-link sidebar-close"
             onClick={() => setMenuOpen(false)}
           >
-            Close
+            {t('staff.close')}
           </button>
         </div>
-        <nav aria-label="Main" onClick={() => setMenuOpen(false)}>
+        <LanguageSwitch className="sidebar-lang" />
+        <nav aria-label={t('staff.menu')} onClick={() => setMenuOpen(false)}>
           {NAV_GROUPS.map((group) => {
             const items = group.items.filter(
               (item) => !item.adminOnly || admin,
@@ -153,13 +160,13 @@ function Layout() {
             if (items.length === 0) return null
             return (
               <div className="nav-group" key={group.title}>
-                <span className="nav-group-title">{group.title}</span>
+                <span className="nav-group-title">{t(group.title)}</span>
                 {items.map((item) =>
                   item.to === '/reports' ? (
                     <ReportsNavLink key={item.to} />
                   ) : (
                     <NavLink key={item.to} to={item.to}>
-                      {item.label}
+                      {t(item.label)}
                     </NavLink>
                   ),
                 )}
@@ -167,11 +174,11 @@ function Layout() {
             )
           })}
           <NavLink to="/chat" className="nav-chat">
-            Open the chat
+            {t('staff.openChat')}
           </NavLink>
         </nav>
         <div className="sidebar-foot">
-          Signed in as {me?.display_name ?? 'staff'}
+          {t('staff.signedInAs', { name: me?.display_name ?? 'staff' })}
           <a
             className="source-link"
             href={TOWNCOMPUTE_SOURCE}
@@ -199,7 +206,7 @@ function Layout() {
             aria-controls="staff-sidebar"
             onClick={() => setMenuOpen((open) => !open)}
           >
-            Menu
+            {t('staff.menu')}
           </button>
           <span className="org">{setup?.org_name ?? 'TownCompute'}</span>
           <span className="who">
@@ -209,7 +216,7 @@ function Layout() {
               className="btn btn-secondary btn-sm"
               onClick={() => void signOut()}
             >
-              Sign out
+              {t('staff.signOut')}
             </button>
           </span>
         </header>

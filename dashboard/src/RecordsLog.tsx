@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 import { api } from './api'
 import { when } from './format'
 import { actionLabel } from './records'
-import { Empty, PageHead } from './ui'
+import { Empty, LoadError, PageHead } from './ui'
 import { useApiData } from './useApiData'
 import type { RecordsAction } from './types'
 
@@ -19,7 +19,7 @@ export function RecordsLog() {
     () => api.recordsLog(filter === '' ? undefined : filter),
     [filter],
   )
-  const { data, error, loading } = useApiData(load)
+  const { data, error, loading, reload } = useApiData(load)
 
   return (
     <section className="stack">
@@ -46,7 +46,7 @@ export function RecordsLog() {
         </select>
       </div>
 
-      {error ? <p className="error-text">{error}</p> : null}
+      {error ? <LoadError message={error} onRetry={reload} /> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
 
       {data ? (

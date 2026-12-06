@@ -1,5 +1,5 @@
 /* oxlint-disable react/only-export-components -- shared UI helpers live here */
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 
 export type Tone = 'ready' | 'warn' | 'off' | 'danger'
@@ -43,6 +43,26 @@ export function Empty({
   )
 }
 
+/** A load failure with a way to try again without reloading the page. */
+export function LoadError({
+  message,
+  onRetry,
+}: {
+  message: string
+  onRetry?: () => void
+}) {
+  return (
+    <div className="error-row" role="alert">
+      <span className="error-text">{message}</span>
+      {onRetry ? (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>
+          Try again
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
 /** Right-side panel shared by every add/edit flow. */
 export function Drawer({
   title,
@@ -56,6 +76,7 @@ export function Drawer({
   footer?: ReactNode
 }) {
   useEscape(onClose)
+  const dialog = useFocusTrap()
   return (
     <div
       className="overlay"
@@ -63,7 +84,14 @@ export function Drawer({
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="drawer" role="dialog" aria-modal="true" aria-label={title}>
+      <div
+        ref={dialog}
+        tabIndex={-1}
+        className="drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
         <div className="drawer-head">
           <h2>{title}</h2>
           <button
@@ -94,9 +122,12 @@ export function Modal({
   footer?: ReactNode
 }) {
   useEscape(onClose)
+  const dialog = useFocusTrap()
   return (
     <div className="modal-overlay">
       <div
+        ref={dialog}
+        tabIndex={-1}
         className="modal"
         role="dialog"
         aria-modal="true"
@@ -108,6 +139,55 @@ export function Modal({
       </div>
     </div>
   )
+}
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/**
+ * Move focus into a dialog when it opens, keep Tab inside it, and return focus
+ * to whatever opened it when it closes. The dialog element is focused unless it
+ * contains a text field, in which case the first field gets focus.
+ */
+function useFocusTrap() {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const previous = document.activeElement as HTMLElement | null
+    const fields = node.querySelectorAll<HTMLElement>(
+      'input:not([disabled]), select:not([disabled]), textarea:not([disabled])',
+    )
+    ;(fields[0] ?? node).focus()
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Tab') return
+      const items = Array.from(
+        node!.querySelectorAll<HTMLElement>(FOCUSABLE),
+      )
+      if (items.length === 0) {
+        event.preventDefault()
+        node!.focus()
+        return
+      }
+      const first = items[0]
+      const last = items[items.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
+    node.addEventListener('keydown', onKeyDown)
+    return () => {
+      node.removeEventListener('keydown', onKeyDown)
+      if (previous && previous.isConnected) previous.focus()
+    }
+  }, [])
+  return ref
 }
 
 function useEscape(onClose: () => void) {
@@ -160,7 +240,13 @@ export function PasswordStrength({ password }: { password: string }) {
           style={{ width: `${(strength.score / 4) * 100}%` }}
         />
       </div>
-      <span className="strength-label" data-testid="password-strength">
+      <span
+        id="password-strength"
+        className="strength-label"
+        role="status"
+        aria-live="polite"
+        data-testid="password-strength"
+      >
         Password strength: {strength.label}
       </span>
     </div>

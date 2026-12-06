@@ -6,7 +6,13 @@ import { useAuth } from './auth'
 import { ChatMarkdown } from './ChatMarkdown'
 import { money, showsBalance } from './format'
 import { ReportProblem } from './ReportProblem'
-import { LanguageSwitch, serviceError, useT, type Lang } from './i18n'
+import {
+  LanguageSwitch,
+  serviceError,
+  serviceErrorText,
+  useT,
+  type Lang,
+} from './i18n'
 import { TOWNCOMPUTE_SOURCE } from './sourceLinks'
 import {
   readChatStream,
@@ -137,6 +143,9 @@ export function Chat() {
   const navigate = useNavigate()
   const [summary, setSummary] = useState<MeSummary | null>(null)
   const [chats, setChats] = useState<ChatSummary[]>([])
+  const [chatListState, setChatListState] = useState<
+    'idle' | 'loading' | 'ready' | 'failed'
+  >('idle')
   const [activeId, setActiveId] = useState<string | null>(null)
   const [messages, setMessages] = useState<UIMessage[]>([])
   const [draft, setDraft] = useState('')
@@ -171,13 +180,20 @@ export function Chat() {
   useEffect(() => {
     if (!summary?.keep_chat_history) return
     let live = true
+    // The fetch begins an external request; mark the list as loading for it.
+    // oxlint-disable-next-line react/set-state-in-effect
+    setChatListState('loading')
     api
       .chats()
       .then((rows) => {
-        if (live) setChats(rows)
+        if (!live) return
+        setChats(rows)
+        setChatListState('ready')
       })
       .catch(() => {
-        if (live) setError(t('chat.loadError'))
+        if (!live) return
+        setChatListState('failed')
+        setError(t('chat.loadError'))
       })
     return () => {
       live = false
@@ -351,11 +367,7 @@ export function Chat() {
             (message) => message.id !== assistantId || message.content !== '',
           ),
         )
-        setError(
-          cause instanceof Error && cause.message
-            ? cause.message
-            : t('chat.genericError'),
-        )
+        setError(serviceErrorText(t, cause, 'chat.genericError'))
       }
     } finally {
       clearTimeout(waitTimer)
@@ -428,7 +440,9 @@ export function Chat() {
           {t('chat.newChat')}
         </button>
         <nav className="chat-list" aria-label={t('chat.chatList')}>
-          {chats.length === 0 ? (
+          {chatListState === 'loading' ? (
+            <p className="chat-list-hint small">{t('chat.loadingChats')}</p>
+          ) : chatListState === 'failed' ? null : chats.length === 0 ? (
             <p className="chat-list-hint small">{t('chat.chatsHint')}</p>
           ) : (
             chats.map((chat) => (
@@ -490,7 +504,8 @@ export function Chat() {
         <div
           className="chat-log"
           role="log"
-          aria-live="polite"
+          aria-live={busy ? 'off' : 'polite'}
+          aria-busy={busy}
           aria-label={t('chat.conversation')}
           ref={logRef}
         >

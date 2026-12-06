@@ -49,6 +49,28 @@ function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
+const STATE_WORDS: Record<string, string> = {
+  ok: 'Running',
+  ready: 'Ready',
+  online: 'Ready',
+  running: 'Running',
+  degraded: 'Partly ready',
+  partial: 'Partly ready',
+  offline: 'Not running',
+  stopped: 'Stopped',
+  error: 'Problem',
+  pending: 'Starting',
+  warming: 'Starting',
+  queued: 'Waiting',
+  unknown: 'Not known',
+}
+
+/** Turn a service status code into words a director can read. */
+function plainState(value: string | null | undefined): string {
+  if (!value) return STATE_WORDS.unknown
+  return STATE_WORDS[value.toLowerCase()] ?? value.replace(/_/g, ' ')
+}
+
 function stateTone(state: string | undefined): 'ready' | 'warn' | 'danger' | 'off' {
   const value = (state ?? '').toLowerCase()
   if (value === 'ready' || value === 'online' || value === 'connected') return 'ready'
@@ -67,7 +89,7 @@ function QuorumRow({ quorum }: { quorum: LucidQuorum }) {
           {quorum.reason ? ` — ${quorum.reason}` : ''}
         </span>
       </span>
-      <Pill tone={stateTone(quorum.state)}>{quorum.state}</Pill>
+      <Pill tone={stateTone(quorum.state)}>{plainState(quorum.state)}</Pill>
     </li>
   )
 }
@@ -205,9 +227,16 @@ export function Machines() {
 
   const toggleProvide = (model: LucidModel) => {
     if (model.provided) {
-      void act(`stop offering ${model.name}`, async () => {
-        await api.provideModel({ model_name: model.name, enable: false })
-        return `${model.name} is no longer offered to your group.`
+      setConfirm({
+        title: `Stop offering ${model.name}?`,
+        body: 'Other computers in your group will no longer be able to use this model here. Your own members keep using it.',
+        label: 'Stop offering',
+        run: async () => {
+          await act(`stop offering ${model.name}`, async () => {
+            await api.provideModel({ model_name: model.name, enable: false })
+            return `${model.name} is no longer offered to your group.`
+          })
+        },
       })
       return
     }
@@ -270,7 +299,7 @@ export function Machines() {
     act('join another group', async () => {
       const result = await api.joinCircle(joinCode.trim())
       setJoinResult(
-        [result.state ? `State: ${result.state}.` : '', result.message ?? '']
+        [result.message ?? '', result.state ? plainState(result.state) : '']
           .filter(Boolean)
           .join(' ') || 'Asked to join.',
       )
@@ -390,7 +419,7 @@ export function Machines() {
           </button>
         }
       />
-      {error ? <p className="error-text">{error}</p> : null}
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
       {message ? (
         <p className="small" role="status" data-testid="lucid-message">
@@ -961,7 +990,7 @@ export function Machines() {
               <p className="small muted">{t('models.ready')}</p>
             ) : null}
             {progress?.state === 'failed' ? (
-              <p className="error-text">
+              <p className="error-text" role="alert">
                 {t('models.failed', {
                   message: progress.message ?? 'The download did not finish.',
                 })}
@@ -985,9 +1014,16 @@ export function Machines() {
                         className="btn btn-secondary btn-sm"
                         disabled={busy !== null}
                         onClick={() =>
-                          void act('remove folder', async () => {
-                            await api.modelFolder('remove', dir)
-                            return 'Folder removed.'
+                          setConfirm({
+                            title: `Remove ${dir}?`,
+                            body: 'Models in this folder will no longer be found here. The files themselves are not deleted.',
+                            label: 'Remove folder',
+                            run: async () => {
+                              await act('remove folder', async () => {
+                                await api.modelFolder('remove', dir)
+                                return 'Folder removed.'
+                              })
+                            },
                           })
                         }
                       >
@@ -1260,7 +1296,7 @@ export function Machines() {
             <p className="small">
               Engine:{' '}
               <Pill tone={stateTone(ok.runtime.runtime?.status)}>
-                {ok.runtime.runtime?.status ?? 'unknown'}
+                {plainState(ok.runtime.runtime?.status)}
               </Pill>
             </p>
             {ok.probe?.discovered_models ? (

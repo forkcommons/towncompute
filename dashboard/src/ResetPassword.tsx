@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from './api'
 import { useAuth } from './auth'
-import { LanguageSwitch, useT } from './i18n'
+import { LanguageSwitch, serviceErrorText, useT } from './i18n'
 import { PasswordStrength } from './ui'
 
 /** A person opens the one-hour reset link from their email and chooses a new
@@ -56,9 +56,7 @@ export function ResetPassword() {
       await api.resetPassword(token, password)
       navigate('/signin', { replace: true })
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : t('reset.error'),
-      )
+      setError(serviceErrorText(t, cause, 'reset.error'))
     } finally {
       setBusy(false)
     }
@@ -109,10 +107,17 @@ export function ResetPassword() {
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             aria-invalid={touched && errors.password ? 'true' : undefined}
+            aria-describedby={
+              touched && errors.password
+                ? 'password-strength reset-password-error'
+                : 'password-strength'
+            }
           />
           <PasswordStrength password={password} />
           {touched && errors.password ? (
-            <span className="field-error">{errors.password}</span>
+            <span id="reset-password-error" className="field-error">
+              {errors.password}
+            </span>
           ) : null}
         </div>
 
@@ -127,13 +132,18 @@ export function ResetPassword() {
             value={confirm}
             onChange={(event) => setConfirm(event.target.value)}
             aria-invalid={touched && errors.confirm ? 'true' : undefined}
+            aria-describedby={
+              touched && errors.confirm ? 'reset-confirm-error' : undefined
+            }
           />
           {touched && errors.confirm ? (
-            <span className="field-error">{errors.confirm}</span>
+            <span id="reset-confirm-error" className="field-error">
+              {errors.confirm}
+            </span>
           ) : null}
         </div>
 
-        {error ? <p className="form-error">{error}</p> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
 
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? t('reset.saving') : t('reset.save')}

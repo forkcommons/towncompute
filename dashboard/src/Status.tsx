@@ -50,7 +50,7 @@ export function Status() {
         title="System status"
         intro="Whether every part of TownCompute is working, in plain words."
       />
-      {error ? <p className="error-text">{error}</p> : null}
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
       {loading && !data ? <p className="muted">Checking…</p> : null}
 
       {health ? (

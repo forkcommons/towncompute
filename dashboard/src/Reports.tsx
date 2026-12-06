@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { api } from './api'
 import { when } from './format'
-import { Empty, PageHead, Pill } from './ui'
+import { Empty, LoadError, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
 import type { ProblemReport } from './types'
 
@@ -41,8 +41,8 @@ export function Reports() {
         title="Problem reports"
         intro="Messages people sent from inside TownCompute. Newest first."
       />
-      {error ? <p className="error-text">{error}</p> : null}
-      {actionError ? <p className="error-text">{actionError}</p> : null}
+      {error ? <LoadError message={error} onRetry={reload} /> : null}
+      {actionError ? <p className="error-text" role="alert">{actionError}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
       {data && data.reports.length === 0 ? (
         <Empty title="No problem reports yet">
@@ -90,7 +90,7 @@ export function Reports() {
                         <Pill tone="off">Done</Pill>
                       )}
                     </td>
-                    <td className="actions" data-label="">
+                    <td className="actions" data-label="Actions">
                       {report.status === 'open' ? (
                         <button
                           type="button"

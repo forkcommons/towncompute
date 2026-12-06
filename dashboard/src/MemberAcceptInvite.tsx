@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from './api'
 import { useAuth } from './auth'
-import { LanguageSwitch, useT } from './i18n'
+import { LanguageSwitch, serviceErrorText, useT } from './i18n'
 import { PasswordStrength } from './ui'
 
 /** A member opens the link from their invite, picks a name and password, and
@@ -58,7 +58,7 @@ export function MemberAcceptInvite() {
       await acceptMemberInvite(token, name.trim(), password)
       navigate('/chat', { replace: true })
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('invite.error'))
+      setError(serviceErrorText(t, cause, 'invite.error'))
     } finally {
       setBusy(false)
     }
@@ -112,9 +112,14 @@ export function MemberAcceptInvite() {
             value={name}
             onChange={(event) => setName(event.target.value)}
             aria-invalid={touched && errors.name ? 'true' : undefined}
+            aria-describedby={
+              touched && errors.name ? 'member-invite-name-error' : undefined
+            }
           />
           {touched && errors.name ? (
-            <span className="field-error">{errors.name}</span>
+            <span id="member-invite-name-error" className="field-error">
+              {errors.name}
+            </span>
           ) : null}
         </div>
 
@@ -129,10 +134,17 @@ export function MemberAcceptInvite() {
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             aria-invalid={touched && errors.password ? 'true' : undefined}
+            aria-describedby={
+              touched && errors.password
+                ? 'password-strength member-invite-password-error'
+                : 'password-strength'
+            }
           />
           <PasswordStrength password={password} />
           {touched && errors.password ? (
-            <span className="field-error">{errors.password}</span>
+            <span id="member-invite-password-error" className="field-error">
+              {errors.password}
+            </span>
           ) : null}
         </div>
 
@@ -147,13 +159,20 @@ export function MemberAcceptInvite() {
             value={confirm}
             onChange={(event) => setConfirm(event.target.value)}
             aria-invalid={touched && errors.confirm ? 'true' : undefined}
+            aria-describedby={
+              touched && errors.confirm
+                ? 'member-invite-confirm-error'
+                : undefined
+            }
           />
           {touched && errors.confirm ? (
-            <span className="field-error">{errors.confirm}</span>
+            <span id="member-invite-confirm-error" className="field-error">
+              {errors.confirm}
+            </span>
           ) : null}
         </div>
 
-        {error ? <p className="form-error">{error}</p> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
 
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? t('invite.joining') : t('invite.create')}

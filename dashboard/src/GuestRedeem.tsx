@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from './api'
 import { useAuth } from './auth'
-import { LanguageSwitch, useT } from './i18n'
+import { LanguageSwitch, serviceErrorText, useT } from './i18n'
 
 /** A guest opens their invite code, enters a name and email, and lands signed
  * in on the chat page. */
@@ -16,13 +16,17 @@ export function GuestRedeem() {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [busy, setBusy] = useState(false)
+  const [touched, setTouched] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+  const nameError = name.trim() === '' ? t('guest.errName') : ''
+  const emailError = emailValid ? '' : t('guest.errEmail')
   const valid = name.trim() !== '' && emailValid && code !== ''
 
   async function submit(event: FormEvent) {
     event.preventDefault()
+    setTouched(true)
     if (!valid || busy) return
     setBusy(true)
     setError(null)
@@ -35,9 +39,7 @@ export function GuestRedeem() {
       await refresh()
       navigate('/chat', { replace: true })
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : t('guest.error'),
-      )
+      setError(serviceErrorText(t, cause, 'guest.error'))
     } finally {
       setBusy(false)
     }
@@ -57,7 +59,15 @@ export function GuestRedeem() {
               type="text"
               value={name}
               onChange={(event) => setName(event.target.value)}
+              onBlur={() => setTouched(true)}
+              aria-invalid={touched && nameError ? 'true' : undefined}
+              aria-describedby={touched && nameError ? 'guest-name-error' : undefined}
             />
+            {touched && nameError ? (
+              <span id="guest-name-error" className="field-error">
+                {nameError}
+              </span>
+            ) : null}
           </div>
           <div className="field">
             <label htmlFor="guest-email">{t('guest.email')}</label>
@@ -66,9 +76,17 @@ export function GuestRedeem() {
               type="email"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
+              onBlur={() => setTouched(true)}
+              aria-invalid={touched && emailError ? 'true' : undefined}
+              aria-describedby={touched && emailError ? 'guest-email-error' : undefined}
             />
+            {touched && emailError ? (
+              <span id="guest-email-error" className="field-error">
+                {emailError}
+              </span>
+            ) : null}
           </div>
-          {error ? <p className="form-error">{error}</p> : null}
+          {error ? <p className="form-error" role="alert">{error}</p> : null}
           <button
             type="submit"
             className="btn btn-primary"

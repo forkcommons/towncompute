@@ -73,11 +73,16 @@ export function Setup() {
             value={orgName}
             onChange={(event) => setOrgName(event.target.value)}
             aria-invalid={touched && errors.org ? 'true' : undefined}
+            aria-describedby={
+              touched && errors.org ? 'setup-org-error setup-org-help' : 'setup-org-help'
+            }
           />
           {touched && errors.org ? (
-            <span className="field-error">{errors.org}</span>
+            <span id="setup-org-error" className="field-error">
+              {errors.org}
+            </span>
           ) : null}
-          <span className="field-help">
+          <span id="setup-org-help" className="field-help">
             The name people will see, e.g. Riverton Public Library or Valley AI
             Co-op.
           </span>
@@ -94,9 +99,12 @@ export function Setup() {
             value={name}
             onChange={(event) => setName(event.target.value)}
             aria-invalid={touched && errors.name ? 'true' : undefined}
+            aria-describedby={touched && errors.name ? 'setup-name-error' : undefined}
           />
           {touched && errors.name ? (
-            <span className="field-error">{errors.name}</span>
+            <span id="setup-name-error" className="field-error">
+              {errors.name}
+            </span>
           ) : null}
         </div>
 
@@ -111,9 +119,14 @@ export function Setup() {
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             aria-invalid={touched && errors.email ? 'true' : undefined}
+            aria-describedby={
+              touched && errors.email ? 'setup-email-error' : undefined
+            }
           />
           {touched && errors.email ? (
-            <span className="field-error">{errors.email}</span>
+            <span id="setup-email-error" className="field-error">
+              {errors.email}
+            </span>
           ) : null}
         </div>
 
@@ -128,10 +141,17 @@ export function Setup() {
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             aria-invalid={touched && errors.password ? 'true' : undefined}
+            aria-describedby={
+              touched && errors.password
+                ? 'password-strength setup-password-error'
+                : 'password-strength'
+            }
           />
           <PasswordStrength password={password} />
           {touched && errors.password ? (
-            <span className="field-error">{errors.password}</span>
+            <span id="setup-password-error" className="field-error">
+              {errors.password}
+            </span>
           ) : null}
         </div>
 
@@ -146,13 +166,18 @@ export function Setup() {
             value={confirm}
             onChange={(event) => setConfirm(event.target.value)}
             aria-invalid={touched && errors.confirm ? 'true' : undefined}
+            aria-describedby={
+              touched && errors.confirm ? 'setup-confirm-error' : undefined
+            }
           />
           {touched && errors.confirm ? (
-            <span className="field-error">{errors.confirm}</span>
+            <span id="setup-confirm-error" className="field-error">
+              {errors.confirm}
+            </span>
           ) : null}
         </div>
 
-        {error ? <p className="form-error">{error}</p> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
 
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? 'Setting up…' : 'Create my account'}

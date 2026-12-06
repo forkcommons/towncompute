@@ -196,9 +196,14 @@ function ProviderPanel({
               ? 'true'
               : undefined
           }
+          aria-describedby={
+            draft.base_url !== '' && !looksLikeUrl(draft.base_url)
+              ? 'provider-base-url-error'
+              : undefined
+          }
         />
         {draft.base_url !== '' && !looksLikeUrl(draft.base_url) ? (
-          <span className="field-error">
+          <span id="provider-base-url-error" className="field-error">
             Start the address with http:// or https://.
           </span>
         ) : null}
@@ -426,7 +431,7 @@ function ProviderPanel({
           ) : null}
         </div>
 
-        {error ? <p className="form-error">{error}</p> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
       </form>
     </Drawer>
   )
@@ -444,19 +449,20 @@ export function Providers() {
   const [results, setResults] = useState<Record<string, OverflowTestResult>>({})
   const [pendingDelete, setPendingDelete] = useState<OverflowProvider | null>(null)
   const [busy, setBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
   const refresh = useCallback(() => reload(), [reload])
 
   async function remove(provider: OverflowProvider) {
     setBusy(true)
-    setActionError(null)
+    setDeleteError(null)
     try {
       await api.deleteOverflowProvider(provider.id)
       setPendingDelete(null)
       refresh()
     } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : 'Could not remove')
+      setDeleteError(cause instanceof Error ? cause.message : 'Could not remove')
     } finally {
       setBusy(false)
     }
@@ -506,8 +512,8 @@ export function Providers() {
           </div>
         </div>
       ) : null}
-      {error ? <p className="error-text">{error}</p> : null}
-      {actionError ? <p className="error-text">{actionError}</p> : null}
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
+      {actionError ? <p className="error-text" role="alert">{actionError}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
 
       {data ? (
@@ -526,7 +532,7 @@ export function Providers() {
                     <th>Status</th>
                     <th>Key</th>
                     <th>Address</th>
-                    <th />
+                    <th><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -599,7 +605,10 @@ export function Providers() {
                             <button
                               type="button"
                               className="btn btn-danger btn-sm"
-                              onClick={() => setPendingDelete(provider)}
+                              onClick={() => {
+                                setDeleteError(null)
+                                setPendingDelete(provider)
+                              }}
                             >
                               Remove
                             </button>
@@ -654,6 +663,11 @@ export function Providers() {
             Chats will stop using <strong>{pendingDelete.label}</strong> as a
             backup. This cannot be undone.
           </p>
+          {deleteError ? (
+            <p className="form-error" role="alert">
+              {deleteError}
+            </p>
+          ) : null}
         </Modal>
       ) : null}
     </section>
