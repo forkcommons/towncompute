@@ -300,6 +300,168 @@ async fn strips_fields_the_target_does_not_accept() {
     assert!(sent.body.get("messages").is_some());
 }
 
+/// A reasoning answer from the fake engine: `think: false` must remove the
+/// thinking text and the reasoning fields before the client sees it.
+fn reasoning_reply() -> Reply {
+    Reply::Json {
+        status: 200,
+        body: json!({
+            "id": "chatcmpl-reasoning",
+            "object": "chat.completion",
+            "model": "phi4-mini:latest",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": "\u{3C}thinking\u{3E}secret plan\u{3C}/thinking\u{3E}The answer.",
+                    "reasoning_content": "secret plan",
+                    "reasoning": "secret plan"
+                },
+                "finish_reason": "stop"
+            }],
+            "usage": { "prompt_tokens": 10, "completion_tokens": 5 }
+        }),
+        headers: Vec::new(),
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn ollama_fields_are_accepted_when_thinking_is_off() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    env.lucid.set_reply(reasoning_reply());
+    let (_, _, cookie, _, _) = seed_member(env, &pool).await;
+    env.lucid.clear();
+
+    let response = chat(
+        env,
+        cookie_auth(&cookie),
+        json!({
+            "model": "phi4-mini:latest",
+            "messages": [{"role":"user","content":"hi"}],
+            "think": false,
+            "keep_alive": "5m",
+            "options": {"num_ctx": 8192}
+        }),
+    )
+    .await;
+
+    // The Ollama fields are not an error and never reach the engine.
+    assert_eq!(response.status(), 200, "Ollama fields accepted");
+    let body: Value = response.json().await.expect("reply json");
+    let message = &body["choices"][0]["message"];
+    assert_eq!(message["content"], "The answer.", "thinking text removed");
+    assert!(
+        message.get("reasoning_content").is_none(),
+        "reasoning_content removed"
+    );
+    assert!(message.get("reasoning").is_none(), "reasoning removed");
+
+    let sent = env.lucid.last().expect("lucid request");
+    assert!(sent.body.get("think").is_none(), "think not forwarded");
+    assert!(
+        sent.body.get("keep_alive").is_none(),
+        "keep_alive not forwarded"
+    );
+    assert!(sent.body.get("options").is_none(), "options not forwarded");
+    assert!(sent.body.get("num_ctx").is_none(), "num_ctx not forwarded");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn ollama_fields_keep_reasoning_when_thinking_is_on() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    env.lucid.set_reply(reasoning_reply());
+    let (_, _, cookie, _, _) = seed_member(env, &pool).await;
+    env.lucid.clear();
+
+    let response = chat(
+        env,
+        cookie_auth(&cookie),
+        json!({
+            "model": "phi4-mini:latest",
+            "messages": [{"role":"user","content":"hi"}],
+            "think": true,
+            "keep_alive": 0,
+            "options": {"num_ctx": 4096}
+        }),
+    )
+    .await;
+
+    assert_eq!(response.status(), 200, "Ollama fields accepted");
+    let body: Value = response.json().await.expect("reply json");
+    let message = &body["choices"][0]["message"];
+    assert_eq!(
+        message["content"], "\u{3C}thinking\u{3E}secret plan\u{3C}/thinking\u{3E}The answer.",
+        "reasoning kept when think is true"
+    );
+    assert_eq!(message["reasoning_content"], "secret plan");
+
+    let sent = env.lucid.last().expect("lucid request");
+    assert!(sent.body.get("think").is_none(), "think not forwarded");
+    assert!(
+        sent.body.get("keep_alive").is_none(),
+        "keep_alive not forwarded"
+    );
+    assert!(sent.body.get("options").is_none(), "options not forwarded");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn ollama_think_false_strips_reasoning_from_a_stream() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    env.lucid.set_reply(Reply::Raw {
+        status: 200,
+        content_type: "text/event-stream".into(),
+        body: [
+            "data: {\"id\":\"c1\",\"model\":\"phi4-mini:latest\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\u{3C}thi\",\"reasoning_content\":\"secret\"}}]}\n\n",
+            "data: {\"id\":\"c1\",\"model\":\"phi4-mini:latest\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"nking\u{3E}secret plan\u{3C}/thinking\u{3E}The answer.\"}}]}\n\n",
+            "data: {\"id\":\"c1\",\"model\":\"phi4-mini:latest\",\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}\n\n",
+            "data: [DONE]\n\n",
+        ]
+        .concat(),
+        headers: Vec::new(),
+    });
+    let (_, _, cookie, _, _) = seed_member(env, &pool).await;
+    env.lucid.clear();
+
+    let response = chat(
+        env,
+        cookie_auth(&cookie),
+        json!({
+            "model": "phi4-mini:latest",
+            "messages": [{"role":"user","content":"hi"}],
+            "stream": true,
+            "think": false,
+            "keep_alive": "10m",
+            "options": {"num_ctx": 8192}
+        }),
+    )
+    .await;
+
+    assert_eq!(response.status(), 200, "Ollama fields accepted");
+    let text = response.text().await.expect("stream body");
+    assert!(!text.contains("secret"), "reasoning removed: {text}");
+    assert!(text.contains("The answer."), "answer kept: {text}");
+
+    let sent = env.lucid.last().expect("lucid request");
+    assert!(sent.body.get("think").is_none(), "think not forwarded");
+    assert!(
+        sent.body.get("keep_alive").is_none(),
+        "keep_alive not forwarded"
+    );
+    assert!(sent.body.get("options").is_none(), "options not forwarded");
+}
+
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn falls_back_to_a_backup_on_5xx() {
