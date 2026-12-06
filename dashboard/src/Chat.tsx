@@ -6,7 +6,13 @@ import { useAuth } from './auth'
 import { ChatMarkdown } from './ChatMarkdown'
 import { money, showsBalance } from './format'
 import { ReportProblem } from './ReportProblem'
-import { LanguageSwitch, serviceError, useT, type Lang } from './i18n'
+import {
+  LanguageSwitch,
+  serviceError,
+  serviceErrorText,
+  useT,
+  type Lang,
+} from './i18n'
 import { TOWNCOMPUTE_SOURCE } from './sourceLinks'
 import {
   readChatStream,
@@ -351,11 +357,7 @@ export function Chat() {
             (message) => message.id !== assistantId || message.content !== '',
           ),
         )
-        setError(
-          cause instanceof Error && cause.message
-            ? cause.message
-            : t('chat.genericError'),
-        )
+        setError(serviceErrorText(t, cause, 'chat.genericError'))
       }
     } finally {
       clearTimeout(waitTimer)

@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from './api'
 import { useAuth } from './auth'
-import { LanguageSwitch, useT } from './i18n'
+import { LanguageSwitch, serviceErrorText, useT } from './i18n'
 
 /** A guest opens their invite code, enters a name and email, and lands signed
  * in on the chat page. */
@@ -35,9 +35,7 @@ export function GuestRedeem() {
       await refresh()
       navigate('/chat', { replace: true })
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : t('guest.error'),
-      )
+      setError(serviceErrorText(t, cause, 'guest.error'))
     } finally {
       setBusy(false)
     }
