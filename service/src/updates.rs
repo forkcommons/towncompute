@@ -504,7 +504,7 @@ fn verified_installers(dir: &Path) -> Vec<PathBuf> {
             .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
         found.push((modified, path));
     }
-    found.sort_by(|left, right| right.0.cmp(&left.0));
+    found.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     found.into_iter().map(|(_, path)| path).collect()
 }
 
