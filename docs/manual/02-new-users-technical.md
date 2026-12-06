@@ -83,6 +83,7 @@ never paste real values into a document, ticket or chat.
 | `TOWNCOMPUTE_DASHBOARD_DIR` | no | Serve the built dashboard from this directory. |
 | `TOWNCOMPUTE_DATA_DIR` | no | Where generated files live, including a test certificate. Default `./data`. |
 | `TLS_CERT_PATH`, `TLS_KEY_PATH` | no | Serve HTTPS. Without them the service listens on plain HTTP. These two win over the saved wizard settings. |
+| `TOWNCOMPUTE_TLS_DIRS` | no | Comma or semicolon list of folders the HTTPS wizard may read certificate files from. Default: `TOWNCOMPUTE_DATA_DIR`. |
 | `TOWNCOMPUTE_PG_BIN_DIR` | for backups | Folder holding `pg_dump` and `pg_restore`. Without it the service looks on `PATH`. |
 | `TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE` | for staff machine pages | File holding LUCID's control token; used by Your computers and System status. |
 | `TOWNCOMPUTE_NEW_STAFF_PASSWORD` | for `create-staff` | Password for the CLI helper; read from the environment. |
@@ -102,6 +103,17 @@ changing them says "Restart TownCompute to use the new settings." and the next
 start reads them again. A new certificate from an automatic order is swapped in
 without a restart. Cookies become `Secure` whenever TLS is in use, including a
 certificate saved by the wizard.
+
+**Where the wizard may read a certificate.** When you choose "Certificate files"
+in the HTTPS step, the files must be inside an allowed folder. With
+`TOWNCOMPUTE_TLS_DIRS` unset, the only allowed folder is
+`<TOWNCOMPUTE_DATA_DIR>`; set `TOWNCOMPUTE_TLS_DIRS` to a comma or semicolon
+list of folders to allow others (for example
+`TOWNCOMPUTE_TLS_DIRS=/etc/ssl/private;C:\certs`). A path outside the list, a
+relative path, or a file that cannot be opened all get the same plain 400
+response, so the form does not reveal which files exist. This setting only
+narrows what the setup wizard will read; it does not affect `TLS_CERT_PATH` and
+`TLS_KEY_PATH`, which the operator sets directly.
 
 **Automatic certificates.** In the setup wizard's HTTPS step, or Settings >
 HTTPS, choose "Automatic certificate (Let's Encrypt)". Enter the public web
@@ -818,7 +830,9 @@ When it is on:
 - The period starts on that day each month. A short month uses its last day.
 - `balance = allowance + top-up credit - spend in the period`.
 - The monthly allowance renews once per period. Renewal is idempotent.
-- Top-up credit does not expire and is added on top of the allowance.
+- Top-up credit does not expire and is added on top of the allowance. It is
+  used only after a period's allowance, so spend past a completed period's
+  allowance draws it down once instead of adding it again every month.
 - A reminder is recorded once per period when spend reaches
   `reminder_at_pct` of allowance plus credit, rounded up, and only if spend is
   above zero.
