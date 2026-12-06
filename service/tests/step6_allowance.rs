@@ -213,6 +213,78 @@ mod allowance {
         assert!(decision.allowed);
     }
 
+    /// Item 30: a zero monthly allowance with zero top-up means no limit, even
+    /// once spend goes past any old limit and long after grace would have run
+    /// out.
+    #[test]
+    fn zero_allowance_and_zero_topup_is_unlimited() {
+        let policy = settings("enforce", 0);
+        let now = at(2026, 3, 20);
+        let spent = AccountState {
+            last_period_start: Some(date(2026, 3, 15)),
+            allowance_cents: 0,
+            topup_cents: 0,
+            spend_cents: 5000,
+            ..state(15)
+        };
+
+        let decision = evaluate(spent.clone(), &policy, now);
+        assert!(decision.unlimited);
+        assert!(decision.allowed, "no limit never blocks");
+        assert!(!decision.grace_started, "no grace for a no-limit org");
+        assert!(!decision.events.contains(&DecisionKind::GraceStarted));
+        assert!(!decision.events.contains(&DecisionKind::Cutoff));
+        assert!(!decision.events.contains(&DecisionKind::ReminderSent));
+        assert_eq!(decision.next_grace_started_at, None);
+
+        // A grace period left over from an earlier allowance is cleared, and
+        // the cutoff still never happens however long it has been running.
+        let lingering = AccountState {
+            grace_started_at: Some(now - Duration::days(30)),
+            ..spent
+        };
+        let decision = evaluate(lingering, &policy, now);
+        assert!(decision.unlimited);
+        assert!(decision.allowed);
+        assert!(decision.grace_cleared);
+        assert_eq!(decision.next_grace_started_at, None);
+        assert!(!decision.events.contains(&DecisionKind::Cutoff));
+
+        // Renewing into a zero allowance is unlimited too.
+        let new_period = AccountState {
+            last_period_start: None,
+            allowance_cents: 0,
+            topup_cents: 0,
+            spend_cents: 5000,
+            ..state(15)
+        };
+        let decision = evaluate(new_period, &policy, now);
+        assert!(decision.renewed);
+        assert!(decision.unlimited);
+        assert!(decision.allowed);
+        assert!(!decision.events.contains(&DecisionKind::GraceStarted));
+    }
+
+    /// A zero allowance is only unlimited when there is no credit either: any
+    /// top-up brings the normal grace-then-cutoff rules back.
+    #[test]
+    fn zero_allowance_with_topup_still_limits() {
+        let policy = settings("enforce", 0);
+        let now = at(2026, 3, 20);
+        let broke = AccountState {
+            last_period_start: Some(date(2026, 3, 15)),
+            allowance_cents: 0,
+            topup_cents: 100,
+            spend_cents: 200,
+            grace_started_at: Some(now - Duration::days(4)),
+            ..state(15)
+        };
+        let decision = evaluate(broke, &policy, now);
+        assert!(!decision.unlimited);
+        assert!(!decision.allowed, "a top-up keeps the limit in force");
+        assert!(decision.events.contains(&DecisionKind::Cutoff));
+    }
+
     // ------------------------------------------------------------ database ----
 
     struct FakeSpend {
@@ -608,6 +680,91 @@ mod allowance {
                 .await
                 .expect("count receipts");
         assert_eq!(receipts, 0, "the member is not charged");
+    }
+
+    /// Item 30: a 0/0 organization's account with spend above zero is allowed
+    /// and never enters grace, even weeks later.
+    #[tokio::test]
+    #[ignore = "requires Postgres at TEST_DATABASE_URL"]
+    async fn unlimited_org_is_allowed_above_zero_and_never_graces() {
+        let _lock = SETTINGS_LOCK.lock().await;
+        let env = test_env().await;
+        let pool = test_pool(env).await;
+        set_settings(&pool, "enforce", 0, 3).await;
+        let (person_id, _email) = seed_member(&pool).await;
+        let account_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO accounts (person_id, kind, status) VALUES ($1, 'member', 'active') \
+             RETURNING id",
+        )
+        .bind(person_id)
+        .fetch_one(&pool)
+        .await
+        .expect("insert account");
+
+        let source = FakeSpend::new(5000);
+        let now = Utc::now().fixed_offset();
+        let decision =
+            towncompute_service::allowance::evaluate_account(&pool, &source, account_id, now)
+                .await
+                .expect("evaluate unlimited");
+        assert!(decision.unlimited);
+        assert!(decision.allowed);
+        assert!(!decision.grace_started);
+        assert!(!decision.events.contains(&DecisionKind::GraceStarted));
+
+        let later = now + Duration::days(40);
+        let decision =
+            towncompute_service::allowance::evaluate_account(&pool, &source, account_id, later)
+                .await
+                .expect("evaluate unlimited after grace would have ended");
+        assert!(decision.allowed, "no cutoff however long the org is at 0/0");
+        assert!(!decision.events.contains(&DecisionKind::Cutoff));
+
+        let kinds = decisions_for(&pool, account_id).await;
+        assert!(
+            !kinds
+                .iter()
+                .any(|kind| kind == "grace_started" || kind == "cutoff"),
+            "no grace or cutoff for a no-limit org; saw {kinds:?}"
+        );
+    }
+
+    /// Fail-closed still wins: the spend lookup is attempted before the policy
+    /// runs, so an unlimited org does not turn a database failure into a chat.
+    #[tokio::test]
+    #[ignore = "requires Postgres at TEST_DATABASE_URL"]
+    async fn unlimited_org_still_fails_closed_on_lookup_error() {
+        let _lock = SETTINGS_LOCK.lock().await;
+        let env = test_env().await;
+        let pool = test_pool(env).await;
+        set_settings(&pool, "enforce", 0, 3).await;
+        let (person_id, _email) = seed_member(&pool).await;
+        let account_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO accounts (person_id, kind, status) VALUES ($1, 'member', 'active') \
+             RETURNING id",
+        )
+        .bind(person_id)
+        .fetch_one(&pool)
+        .await
+        .expect("insert account");
+
+        struct BrokenSpend;
+        impl SpendSource for BrokenSpend {
+            async fn spend_cents(
+                &self,
+                _conn: &mut sqlx::PgConnection,
+                _account_id: Uuid,
+                _period_start: NaiveDate,
+                _now: OffsetDateTime,
+            ) -> Result<i64, SpendError> {
+                Err(SpendError::Lookup("database is down".into()))
+            }
+        }
+
+        let error = evaluate_account(&pool, &BrokenSpend, account_id, Utc::now().fixed_offset())
+            .await
+            .expect_err("a failed lookup must refuse even for a no-limit org");
+        assert!(matches!(error, AllowanceError::Spend(_)), "{error:?}");
     }
 
     /// COR-2: two chats starting at the same moment cannot both spend the same

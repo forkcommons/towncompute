@@ -529,7 +529,9 @@ pub async fn list_allowance(
         let spend_cents = spend_cents_i64 as f64;
 
         let balance_cents = allowance_cents + topup_cents - spend_cents_i64;
-        let state_name = if balance_cents > 0 {
+        let state_name = if crate::allowance::is_unlimited(allowance_cents, topup_cents) {
+            "ok"
+        } else if balance_cents > 0 {
             if reminded == Some(period_start) {
                 "reminded"
             } else {

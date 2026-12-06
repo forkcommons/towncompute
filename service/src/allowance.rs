@@ -107,6 +107,8 @@ pub struct Decision {
     pub grace_cleared: bool,
     /// False only for a cutoff in enforce mode.
     pub allowed: bool,
+    /// A configured zero allowance with zero top-up: chats are never limited.
+    pub unlimited: bool,
     pub reason: String,
     /// Decision rows to write, in order.
     pub events: Vec<DecisionKind>,
@@ -157,6 +159,13 @@ fn previous_month(year: i32, month: u32) -> (i32, u32) {
     }
 }
 
+/// An organization that sets the monthly allowance to zero and has no top-up
+/// credit means "no limit": chats are never limited. The dashboard's Allowance
+/// page uses the same rule to show "No limit".
+pub fn is_unlimited(allowance_cents: i64, topup_cents: i64) -> bool {
+    allowance_cents == 0 && topup_cents == 0
+}
+
 /// The pure allowance policy. No database, no clock: `now` is passed in.
 pub fn evaluate(state: AccountState, settings: &Settings, now: OffsetDateTime) -> Decision {
     let period_start = period_start_for(state.join_day, now);
@@ -170,13 +179,16 @@ pub fn evaluate(state: AccountState, settings: &Settings, now: OffsetDateTime) -
     let spend_cents = state.spend_cents;
     let balance_cents = allowance_cents + topup_cents - spend_cents;
 
+    let unlimited = is_unlimited(allowance_cents, topup_cents);
+
     let mut events = Vec::new();
     if renewed {
         events.push(DecisionKind::Renewed);
     }
 
     // One reminder per period, once spend reaches the configured percentage of
-    // everything available this period.
+    // everything available this period. A zero allowance with no top-up is
+    // unlimited: there is no limit to warn about.
     let available = allowance_cents + topup_cents;
     let mut reminder_sent_period = if renewed {
         None
@@ -184,7 +196,7 @@ pub fn evaluate(state: AccountState, settings: &Settings, now: OffsetDateTime) -
         state.reminder_sent_period
     };
     let already_reminded = reminder_sent_period == Some(period_start);
-    if !already_reminded && available > 0 && spend_cents > 0 {
+    if !unlimited && !already_reminded && available > 0 && spend_cents > 0 {
         let threshold = (available * i64::from(settings.reminder_at_pct) + 99) / 100; // round up
         if spend_cents >= threshold {
             events.push(DecisionKind::ReminderSent);
@@ -203,7 +215,15 @@ pub fn evaluate(state: AccountState, settings: &Settings, now: OffsetDateTime) -
     let mut allowed = true;
     let mut reason = "within allowance".to_string();
 
-    if balance_cents > 0 {
+    if unlimited {
+        // No limit: never start grace, never cut off, and clear any grace a
+        // previous allowance left behind.
+        if grace_started_at.is_some() {
+            grace_started_at = None;
+            grace_cleared = true;
+        }
+        reason = "no limit: allowance and top-up are zero".to_string();
+    } else if balance_cents > 0 {
         if grace_started_at.is_some() {
             grace_started_at = None;
             grace_cleared = true;
@@ -247,6 +267,7 @@ pub fn evaluate(state: AccountState, settings: &Settings, now: OffsetDateTime) -
         grace_started,
         grace_cleared,
         allowed,
+        unlimited,
         reason,
         events,
         next_grace_started_at: grace_started_at,
