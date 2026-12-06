@@ -16,6 +16,7 @@ use axum::Json;
 use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
 use serde::Serialize;
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::auth::Session;
 use crate::{email, AppError, AppState};
@@ -1142,13 +1143,8 @@ pub async fn process_alerts(state: &AppState, report: &HealthReport) -> Vec<Aler
 
         let mut emailed = false;
         if notify {
-            emailed = email_staff_admins(state, part, fixed).await;
-            if emailed {
-                let _ = sqlx::query("UPDATE alert_events SET emailed = true WHERE id = $1")
-                    .bind(id)
-                    .execute(&state.pool)
-                    .await;
-            }
+            let recipients = alert_recipients(state).await;
+            emailed = deliver_alert(state, id, &part.name, &part.message, fixed, &recipients).await;
         }
 
         recorded.push(AlertEventRow {
@@ -1160,6 +1156,8 @@ pub async fn process_alerts(state: &AppState, report: &HealthReport) -> Vec<Aler
             emailed,
         });
     }
+    // Try again, soon, for any recipient whose mail failed earlier.
+    retry_pending_alert_deliveries(state, report).await;
     recorded
 }
 
@@ -1178,7 +1176,10 @@ pub fn is_reserved_test_address(address: &str) -> bool {
         .any(|suffix| domain.ends_with(suffix))
 }
 
-async fn email_staff_admins(state: &AppState, part: &HealthPart, fixed: bool) -> bool {
+/// How soon a failed alert email is tried again.
+const ALERT_RETRY_MINUTES: i64 = 15;
+
+async fn alert_recipients(state: &AppState) -> Vec<String> {
     let admins: Vec<String> = sqlx::query_scalar(
         "SELECT email FROM people \
          WHERE role = 'staff' AND staff_role = 'admin' AND status = 'active' \
@@ -1188,7 +1189,7 @@ async fn email_staff_admins(state: &AppState, part: &HealthPart, fixed: bool) ->
     .fetch_all(&state.pool)
     .await
     .unwrap_or_default();
-    let admins: Vec<String> = admins
+    admins
         .into_iter()
         .filter(|address| {
             if is_reserved_test_address(address) {
@@ -1198,40 +1199,162 @@ async fn email_staff_admins(state: &AppState, part: &HealthPart, fixed: bool) ->
                 true
             }
         })
-        .collect();
-    if admins.is_empty() {
-        return false;
-    }
+        .collect()
+}
 
-    let (subject, text) = if fixed {
+fn alert_mail(part_name: &str, message: &str, fixed: bool) -> (String, String) {
+    if fixed {
         (
-            format!("TownCompute: {} is working again", part.name),
+            format!("TownCompute: {part_name} is working again"),
             format!(
-                "Good news: {} is working again.\n\nWhat the check says now: {}\n\nYou can see the full system status in the staff dashboard.\n",
-                part.name, part.message
+                "Good news: {part_name} is working again.\n\nWhat the check says now: {message}\n\nYou can see the full system status in the staff dashboard.\n"
             ),
         )
     } else {
         (
-            format!("TownCompute: {} needs attention", part.name),
+            format!("TownCompute: {part_name} needs attention"),
             format!(
-                "{} needs attention.\n\nWhat the check says: {}\n\nYou can see the details and what to do in the staff dashboard, on the System status page.\n",
-                part.name, part.message
+                "{part_name} needs attention.\n\nWhat the check says: {message}\n\nYou can see the details and what to do in the staff dashboard, on the System status page.\n"
             ),
         )
-    };
+    }
+}
 
-    let mut sent = false;
-    for address in admins {
-        match email::send(state, &address, &subject, &text).await {
-            Ok(()) => sent = true,
-            Err(email::EmailError::NotConfigured) => return false,
-            Err(error) => {
+/// Mark one event emailed only when every recipient row has been delivered.
+async fn settle_event_delivery(state: &AppState, event_id: Uuid) {
+    let _ = sqlx::query(
+        "UPDATE alert_events SET emailed = NOT EXISTS ( \
+             SELECT 1 FROM alert_deliveries WHERE alert_event_id = $1 AND sent_at IS NULL) \
+         WHERE id = $1",
+    )
+    .bind(event_id)
+    .execute(&state.pool)
+    .await;
+}
+
+/// Queue a delivery row for each admin and try it now. Returns true when every
+/// recipient got the mail; one failure no longer hides behind another success.
+async fn deliver_alert(
+    state: &AppState,
+    event_id: Uuid,
+    part_name: &str,
+    message: &str,
+    fixed: bool,
+    recipients: &[String],
+) -> bool {
+    if recipients.is_empty() {
+        return false;
+    }
+    let (subject, text) = alert_mail(part_name, message, fixed);
+    let mut queued = true;
+    for address in recipients {
+        if let Err(error) = sqlx::query(
+            "INSERT INTO alert_deliveries (alert_event_id, address) VALUES ($1, $2) \
+             ON CONFLICT (alert_event_id, address) DO NOTHING",
+        )
+        .bind(event_id)
+        .bind(address)
+        .execute(&state.pool)
+        .await
+        {
+            tracing::warn!(%error, "could not record an alert delivery");
+            queued = false;
+        }
+    }
+    if queued {
+        // A fresh event: try every recipient that is still pending.
+        let pending: Vec<String> = sqlx::query_scalar(
+            "SELECT address FROM alert_deliveries \
+             WHERE alert_event_id = $1 AND sent_at IS NULL ORDER BY address",
+        )
+        .bind(event_id)
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
+        for address in pending {
+            if let Err(error) = send_alert_to(state, event_id, &address, &subject, &text).await {
                 tracing::warn!(%error, "an alert email did not go out");
             }
         }
     }
-    sent
+    settle_event_delivery(state, event_id).await;
+    let pending: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM alert_deliveries WHERE alert_event_id = $1 AND sent_at IS NULL",
+    )
+    .bind(event_id)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or(1);
+    pending == 0
+}
+
+/// Send one queued alert mail and record the outcome for just that address.
+async fn send_alert_to(
+    state: &AppState,
+    event_id: Uuid,
+    address: &str,
+    subject: &str,
+    text: &str,
+) -> Result<(), email::EmailError> {
+    match email::send(state, address, subject, text).await {
+        Ok(()) => {
+            let _ = sqlx::query(
+                "UPDATE alert_deliveries SET attempts = attempts + 1, \
+                     last_attempt_at = now(), sent_at = now() \
+                 WHERE alert_event_id = $1 AND address = $2",
+            )
+            .bind(event_id)
+            .bind(address)
+            .execute(&state.pool)
+            .await;
+            Ok(())
+        }
+        Err(error) => {
+            let _ = sqlx::query(
+                "UPDATE alert_deliveries SET attempts = attempts + 1, last_attempt_at = now() \
+                 WHERE alert_event_id = $1 AND address = $2",
+            )
+            .bind(event_id)
+            .bind(address)
+            .execute(&state.pool)
+            .await;
+            Err(error)
+        }
+    }
+}
+
+/// Retry failed alert emails after a short backoff. Only the newest event per
+/// part is retried, so an old warning does not keep mailing after a fix.
+async fn retry_pending_alert_deliveries(state: &AppState, report: &HealthReport) {
+    type Pending = (Uuid, String, String, String, String);
+    let rows: Vec<Pending> = sqlx::query_as(
+        "SELECT d.alert_event_id, d.address, e.part, e.state, e.message \
+         FROM alert_deliveries d JOIN alert_events e ON e.id = d.alert_event_id \
+         WHERE d.sent_at IS NULL \
+           AND d.last_attempt_at <= now() - make_interval(mins => $1) \
+           AND e.id = (SELECT e2.id FROM alert_events e2 WHERE e2.part = e.part \
+                       ORDER BY e2.created_at DESC, e2.id DESC LIMIT 1)",
+    )
+    .bind(ALERT_RETRY_MINUTES as i32)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+    for (event_id, address, part_key, event_state, message) in rows {
+        let part_name = report
+            .parts
+            .iter()
+            .find(|part| part.key == part_key)
+            .map(|part| part.name.clone())
+            .unwrap_or(part_key);
+        let (subject, text) = alert_mail(&part_name, &message, event_state == "ok");
+        if let Err(error) = send_alert_to(state, event_id, &address, &subject, &text).await {
+            tracing::warn!(%error, "an alert email retry did not go out");
+            if matches!(error, email::EmailError::NotConfigured) {
+                continue;
+            }
+        }
+        settle_event_delivery(state, event_id).await;
+    }
 }
 
 /// Any staff member may read the system status. Others get a plain 403.
