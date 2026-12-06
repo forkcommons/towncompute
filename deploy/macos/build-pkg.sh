@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Build the TownCompute macOS .pkg (Apple Silicon, unsigned) from parts that are
-# already built. Must run on macOS: it uses pkgbuild and productbuild.
+# Build the TownCompute macOS .pkg (Apple Silicon) from parts that are already
+# built. The output is unsigned; signing and notarization run separately in
+# scottconverse-apps/towncompute-macos-signing. Must run on macOS: it uses
+# pkgbuild and productbuild.
 #
 #   deploy/macos/build-pkg.sh \
 #     --service  build/towncompute-service \

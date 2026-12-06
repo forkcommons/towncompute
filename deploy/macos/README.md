@@ -1,13 +1,20 @@
-# TownCompute on macOS (unsigned .pkg)
+# TownCompute on macOS (Apple Silicon .pkg)
 
 A `.pkg` for Apple Silicon Macs that installs the whole hub: the TownCompute
 service (dashboard and chat page), LUCID (`lucidd` plus the llama.cpp
 `llama-server` with Metal), two launchd daemons, and the configuration that uses
 a Homebrew PostgreSQL server. No PostgreSQL binaries are bundled.
 
-This package is **unsigned and not notarized**. Gatekeeper will warn until it is
-signed with an Apple Developer ID and notarized; that is a later step. It is a
-test build, not a release.
+The `.pkg` this repository builds is **unsigned and not notarized**, so
+Gatekeeper warns on it. Signing and notarization run in a separate public
+repository, [scottconverse-apps/towncompute-macos-signing](https://github.com/scottconverse-apps/towncompute-macos-signing):
+it takes the unsigned package, signs every Mach-O binary with an Apple
+Developer ID, notarizes with Apple, staples the ticket and uploads
+`TownCompute-<version>-arm64-signed.pkg` as a workflow artifact. Run
+[47411865701](https://github.com/scottconverse-apps/towncompute-macos-signing/actions/runs/47411865701)
+finished `success` with `Notarization status: Accepted` and
+`source=Notarized Developer ID` on `TownCompute-0.1.1-arm64.pkg`. Neither
+package is published as a release.
 
 `build-hosted.sh` builds everything from source in one command and must run on
 macOS with rustup, node and pnpm available. `.github/workflows/mac-package.yml`
@@ -206,8 +213,9 @@ package, and runs `ci-test.sh`. It writes one fact per line as `name=value` to
 
 ## Notes
 
-- The package is unsigned. Signing and notarizing with an Apple Developer ID is
-  a later step (decision O6); until then it is a test build.
+- The package this repository builds is unsigned. The signing repository above
+  produces the signed, notarized copy; its output is still a test build, not a
+  published release.
 - `pkgbuild` uses the identifier `org.towncompute.hub`. The installed receipt is
   read with `pkgutil --pkg-info org.towncompute.hub`.
 - The package installs no AI model. The setup wizard downloads one through
