@@ -322,7 +322,9 @@ The top bar shows the organization name and your name.
 
 The top of the screen shows **Daily totals** for the last 14 days: requests,
 tokens, spend, estimated energy, and the share answered by LUCID, peers and
-backup providers. A row is written each day after midnight.
+backup providers. A row is written each day after midnight. The energy figure
+is an estimate from published measurements: 0.525 Wh per 1,000 answer tokens
+(Husom et al., arXiv 2407.16893), not a meter reading.
 
 Below that is a list of recent chats. It shows the newest 50 across all
 accounts.
@@ -435,7 +437,7 @@ per account below.
 
 | Setting | What it does |
 | --- | --- |
-| Monthly allowance per person | The dollar amount each account may spend in a month. |
+| Monthly allowance per person | The dollar amount each account may spend in a month. Set it to 0 for no limit: with no allowance and no credit, chats are never cut off and the account shows **No limit**. |
 | Mode | **Just report** records what would happen without blocking anyone. **Enforce limits** actually blocks chats when an account runs out. |
 | Remind at (% used) | When to record a reminder. The default is 80% of the allowance plus credit. |
 | Grace period (days) | How many days an account may keep working after its balance reaches zero. The default is 3. |
@@ -697,6 +699,10 @@ plain staff see the same page without the buttons.
     share. You are asked to confirm. **Stop offering** takes it back.
   - **Found elsewhere** lists models that fit but are not here yet. Click
     **Download** to get one.
+  - A model already in an Ollama or LM Studio folder shows under **On this
+    computer** as "found in Ollama" or "found in LM Studio". Click **Use from
+    Ollama** or **Use from LM Studio** to use that copy without downloading it
+    again.
   - **Model folders** lets you add a folder of AI model files already on this
     computer. The AI engine checks the folder and says plainly if it cannot use
     it.

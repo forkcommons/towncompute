@@ -7,9 +7,9 @@ variables, Postgres and HTTP.
 It describes the code in this repository on Dec 4 2026. Where a part is not
 built, it says so. A Windows installer is built by `deploy\windows\build.ps1`
 (see [Windows installer](#windows-installer)) and a Linux `.deb` is built by
-`deploy/linux/build-deb.sh` (see [Linux package](#linux-package-deb)) and an
-unsigned macOS test `.pkg` by `deploy/macos/build-pkg.sh` (see
-[macOS package](#macos-package-pkg---unsigned-test-build)). None of them is
+`deploy/linux/build-deb.sh` (see [Linux package](#linux-package-deb)) and a macOS
+`.pkg` by `deploy/macos/build-pkg.sh` (see
+[macOS package](#macos-package-pkg)). None of them is
 published yet. Everything below also works as a developer setup without an
 installer.
 
@@ -534,18 +534,21 @@ A remove keeps `/var/lib/towncompute`, `/etc/towncompute/hub.env`, the
 organization and secrets. A purge drops the database and role, deletes the data
 and configuration directories, and removes the system user and group.
 
-## macOS package (.pkg) - unsigned test build
+## macOS package (.pkg)
 
 `deploy/macos/build-pkg.sh` builds one `.pkg` for Apple Silicon Macs from parts
 that are already built. It installs the same four things as the Linux package,
 run by launchd instead of systemd, and uses a Homebrew PostgreSQL server instead
 of bundling one.
 
-**This package is unsigned and not notarized.** It is a test build. Gatekeeper
-warns on it. A separate public workflow,
+The `.pkg` this repository builds is unsigned and not notarized, so Gatekeeper
+warns on it. That file is the input to a separate public workflow,
 [scottconverse-apps/towncompute-macos-signing](https://github.com/scottconverse-apps/towncompute-macos-signing),
-signs and notarizes it with an Apple Developer ID; run 47411865701 finished with
-`Notarization status: Accepted`. Nothing here is a release.
+which signs every Mach-O binary with an Apple Developer ID, notarizes it with
+Apple, staples the ticket and uploads `TownCompute-<version>-arm64-signed.pkg`.
+That signed, notarized copy is the Mac package: run 47411865701 finished with
+`Notarization status: Accepted` and `source=Notarized Developer ID` on
+`TownCompute-0.1.1-arm64.pkg`. Neither package is published as a release.
 
 ```sh
 deploy/macos/build-pkg.sh \
@@ -1168,10 +1171,10 @@ and depended-on third-party parts and their licenses.
 
 ## What is not built yet
 
-- A signed, notarized and published macOS installer. The Windows installer
+- A published installer. The Windows installer
   (`deploy\windows\build.ps1`), the Linux package (`deploy/linux/build-deb.sh`)
-  and an unsigned macOS test `.pkg` (`deploy/macos/build-pkg.sh`) are built but
-  not published yet.
+  and the macOS `.pkg` are built, and the Mac package is signed and notarized by
+  Apple in the separate signing workflow, but none of them is published yet.
 - Automatic HTTPS certificates with a DNS provider other than Hostinger.
   Cloudflare is not supported yet; use the port 80 http-01 challenge or
   Hostinger DNS.
