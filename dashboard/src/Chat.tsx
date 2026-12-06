@@ -492,7 +492,8 @@ export function Chat() {
         <div
           className="chat-log"
           role="log"
-          aria-live="polite"
+          aria-live={busy ? 'off' : 'polite'}
+          aria-busy={busy}
           aria-label={t('chat.conversation')}
           ref={logRef}
         >
