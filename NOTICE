@@ -16,15 +16,9 @@ Each keeps its own license; the license of TownCompute does not replace them.
 | Part | Version | License | How it is used |
 | --- | --- | --- | --- |
 | LUCID (`lucidd`) | upstream main 9dcd4fb plus Fork Commons fixes: catalog refresh (offered upstream as msitarzewski/phase#20), Windows split helpers (ggml-rpc-server without /bin/sh), correct GPU count on Windows, overflow to helpers when busy | AGPL-3.0-or-later (LUCID library crates: Apache-2.0) | Built from commit 4b817544274b and published by https://github.com/forkcommons/towncompute-third-party in release `deps-4b81754-llama-b12651`. Every installer downloads that archive and checks its SHA-256. No LUCID source is copied into this repository. Source of the exact modified version shipped: https://github.com/scottconverse/phase/tree/towncompute-pin-4b81754 (commit 4b817544274b8b259202b58adf1c09d9a378d91b). Upstream: https://github.com/msitarzewski/phase |
-| llama.cpp runtime (`llama-server`, `ggml-rpc-server`) | release b12651 | MIT | Republished by https://github.com/forkcommons/towncompute-third-party in the same release, from the upstream ggml-org/llama.cpp b12651 archives; each installer checks the SHA-256 before use. Bundled beside LUCID in the Windows installer and in the Linux and macOS packages. |
-| LiteLLM | 1.112.1 | MIT | Dependency / separate install. The proprietary `litellm_enterprise` package is not included or used. |
-| LibreChat | (installed as-is) | MIT | Separate install |
-| PostgreSQL | (bundled) | PostgreSQL License | Bundled in the Windows installer |
-| Python | (bundled via python-build-standalone) | PSF License | Bundled in the Windows installer |
-| Node.js runtime | (bundled for Prisma) | MIT | Bundled in the Windows installer |
-| Prisma engines | (bundled with LiteLLM) | Apache-2.0 | Dependency of LiteLLM |
-| prisma-client-py | (bundled with LiteLLM) | Apache-2.0 | Dependency of LiteLLM |
-| Inference Co-op VS Code plugin | (used as-is) | Apache-2.0 | Not bundled; members use it as-is |
+| llama.cpp runtime (`llama-server`, `ggml-rpc-server` and their DLLs) | release b12651 | MIT | Republished by https://github.com/forkcommons/towncompute-third-party in the same release, from the upstream ggml-org/llama.cpp b12651 archives; each installer checks the SHA-256 before use. Bundled beside LUCID in the Windows installer and in the Linux and macOS packages. |
+| LLVM OpenMP runtime | bundled with llama.cpp | Apache-2.0 WITH LLVM-exception | Shipped DLLs beside the llama.cpp runtime in the Windows installer, with its license text in `licenses\`. |
+| PostgreSQL | 17.6 (Windows); distribution or Homebrew package on Linux and macOS | PostgreSQL License | Bundled in the Windows installer. The Linux `.deb` depends on the distribution's `postgresql` package and the macOS `.pkg` uses Homebrew `postgresql@17`; neither bundles PostgreSQL. |
 
 Rust crate dependencies (TownCompute service, `service/Cargo.toml`): 285
 packages, all under permissive licenses. Summary of the `license` fields from
@@ -46,5 +40,6 @@ Design credit
 The account, allowance, key-injector and guest designs follow the Inference
 Cooperative's member portal, as described in
 docs/community-ai-plan-v3.md. No co-op code was copied. LUCID is
-Michael Sitarzewski's project. LiteLLM and LibreChat are upstream open-source
-projects used as-is.
+Michael Sitarzewski's project. Earlier versions used LiteLLM and LibreChat;
+the current service routes chats itself and does not include or depend on
+either.
