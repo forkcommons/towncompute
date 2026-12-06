@@ -431,7 +431,7 @@ function ProviderPanel({
           ) : null}
         </div>
 
-        {error ? <p className="form-error">{error}</p> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
       </form>
     </Drawer>
   )
@@ -512,8 +512,8 @@ export function Providers() {
           </div>
         </div>
       ) : null}
-      {error ? <p className="error-text">{error}</p> : null}
-      {actionError ? <p className="error-text">{actionError}</p> : null}
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
+      {actionError ? <p className="error-text" role="alert">{actionError}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
 
       {data ? (
@@ -532,7 +532,7 @@ export function Providers() {
                     <th>Status</th>
                     <th>Key</th>
                     <th>Address</th>
-                    <th />
+                    <th><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody>

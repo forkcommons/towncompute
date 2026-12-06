@@ -98,7 +98,7 @@ function TopupDrawer({
             <span className="field-error">Enter an amount above zero.</span>
           ) : null}
         </div>
-        {error ? <p className="form-error">{error}</p> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
       </form>
     </Drawer>
   )
@@ -274,7 +274,7 @@ function OrgSettingsCard({
               Saved.
             </span>
           ) : null}
-          {error ? <span className="form-error">{error}</span> : null}
+          {error ? <span className="form-error" role="alert">{error}</span> : null}
         </div>
       </form>
     </div>
@@ -332,7 +332,7 @@ export function Allowance() {
                     <th>Left</th>
                     <th>Status</th>
                     <th>Rules</th>
-                    <th />
+                    <th><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -364,7 +364,7 @@ export function Allowance() {
                       <td data-label="Rules">
                         {row.mode === 'enforce' ? 'Stop at the limit' : 'Only tell me'}
                       </td>
-                      <td className="actions" data-label="">
+                      <td className="actions" data-label="Actions">
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"

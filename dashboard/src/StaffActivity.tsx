@@ -105,7 +105,7 @@ export function StaffActivity() {
           </div>
         </div>
 
-        {error ? <p className="error-text">{error}</p> : null}
+        {error ? <p className="error-text" role="alert">{error}</p> : null}
         {loading && !data ? <p className="muted">Loading…</p> : null}
 
         {data ? (

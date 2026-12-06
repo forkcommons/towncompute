@@ -143,7 +143,7 @@ function InviteMemberDrawer({
             Email is not set up. Copy the link and send it yourself.
           </p>
         )}
-        {error ? <p className="form-error">{error}</p> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
       </form>
     </Drawer>
   )
@@ -186,7 +186,7 @@ function RemoveMemberModal({
         Remove {person.display_name}? They can no longer sign in. Their usage
         history is kept.
       </p>
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
     </Modal>
   )
 }
@@ -285,7 +285,7 @@ function ExportRecordsModal({
             The request number or who asked, so the log shows why.
           </span>
         </div>
-        {error ? <p className="form-error">{error}</p> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
       </form>
     </Modal>
   )
@@ -408,7 +408,7 @@ function DeleteChatsModal({
           </div>
         </div>
       )}
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
     </Modal>
   )
 }
@@ -441,11 +441,11 @@ function AdvancedKeys({
     <details className="advanced-keys" data-testid="advanced-keys">
       <summary>Advanced: keys for tools</summary>
       <p className="muted small">
-        Keys are for tools such as the VS Code plugin. They act as the person
-        when they call the chat endpoint. Keys are never shown after they are
+        Keys are for tools such as the VS Code plugin. When a tool asks a
+        question, it acts as the person. Keys are never shown after they are
         made.
       </p>
-      {error ? <p className="error-text">{error}</p> : null}
+      {error ? <p className="error-text" role="alert">{error}</p> : null}
       <ul className="plain-list">
         {candidates.map((person) => (
           <li key={person.id}>
@@ -497,6 +497,7 @@ export function People() {
   const [actionError, setActionError] = useState<string | null>(null)
   const [inviting, setInviting] = useState(false)
   const [memberInvite, setMemberInvite] = useState<MemberInvite | null>(null)
+  const [pausing, setPausing] = useState<Person | null>(null)
   const [removing, setRemoving] = useState<Person | null>(null)
   const [removeBusy, setRemoveBusy] = useState(false)
   const [removeError, setRemoveError] = useState<string | null>(null)
@@ -628,7 +629,7 @@ export function People() {
         }
       />
       {error ? <LoadError message={error} onRetry={reload} /> : null}
-      {actionError ? <p className="error-text">{actionError}</p> : null}
+      {actionError ? <p className="error-text" role="alert">{actionError}</p> : null}
       {recordsNote ? (
         <p className="small" role="status" data-testid="records-note">
           {recordsNote}
@@ -658,7 +659,7 @@ export function People() {
                   <th>Email</th>
                   <th>Sent</th>
                   <th>Expires</th>
-                  <th />
+                  <th><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -673,7 +674,7 @@ export function People() {
                     <td data-label="Email">{invite.email}</td>
                     <td data-label="Sent">{when(invite.sent_at)}</td>
                     <td data-label="Expires">{when(invite.expires_at)}</td>
-                    <td className="actions" data-label="">
+                    <td className="actions" data-label="Actions">
                       <span className="row-actions">
                         {emailConfigured ? (
                           <button
@@ -743,7 +744,7 @@ export function People() {
                     <th>Email</th>
                     <th>Status</th>
                     <th>Last used</th>
-                    <th />
+                    <th><span className="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -758,7 +759,7 @@ export function People() {
                         <StatusChip status={person.status} />
                       </td>
                       <td data-label="Last used">{when(person.last_used)}</td>
-                      <td className="actions" data-label="">
+                      <td className="actions" data-label="Actions">
                         {person.role === 'member' || admin ? (
                           <details className="row-menu">
                             <summary className="btn btn-secondary btn-sm">
@@ -770,7 +771,7 @@ export function People() {
                                   type="button"
                                   className="btn btn-secondary btn-sm"
                                   disabled={busyId === person.id}
-                                  onClick={() => void changeStatus(person, 'suspend')}
+                                  onClick={() => setPausing(person)}
                                 >
                                   Pause
                                 </button>
@@ -840,6 +841,41 @@ export function People() {
 
       {admin && data ? (
         <AdvancedKeys people={data} onMade={setToolKey} />
+      ) : null}
+
+      {pausing ? (
+        <Modal
+          title="Pause this member?"
+          onClose={() => setPausing(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setPausing(null)}
+              >
+                Keep access
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busyId === pausing.id}
+                onClick={() => {
+                  const person = pausing
+                  setPausing(null)
+                  void changeStatus(person, 'suspend')
+                }}
+              >
+                {busyId === pausing.id ? 'Pausing…' : 'Pause access'}
+              </button>
+            </>
+          }
+        >
+          <p>
+            <strong>{pausing.display_name}</strong> will be signed out and cannot
+            chat until a staff member restores them.
+          </p>
+        </Modal>
       ) : null}
 
       {canceling ? (
@@ -996,6 +1032,9 @@ export function People() {
             >
               {inviteCopied ? 'Copied' : 'Copy'}
             </button>
+            <span className="sr-only" role="status" aria-live="polite">
+              {inviteCopied ? 'Invite link copied' : ''}
+            </span>
             {emailConfigured ? (
               <button
                 type="button"
@@ -1055,6 +1094,9 @@ export function People() {
             >
               {copied ? 'Copied' : 'Copy'}
             </button>
+            <span className="sr-only" role="status" aria-live="polite">
+              {copied ? 'Link copied' : ''}
+            </span>
           </div>
         </Modal>
       ) : null}

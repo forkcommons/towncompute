@@ -55,7 +55,7 @@ export function SupportSection() {
           </ul>
         </div>
       </div>
-      {error ? <p className="form-error">{error}</p> : null}
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
       {note ? (
         <p className="small" role="status" data-testid="support-note">
           {note}

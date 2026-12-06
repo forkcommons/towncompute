@@ -80,7 +80,7 @@ export function Guests() {
         {moneyWithCredits(200)} of credit for 60 days.
       </p>
       {error ? <LoadError message={error} onRetry={reload} /> : null}
-      {actionError ? <p className="error-text">{actionError}</p> : null}
+      {actionError ? <p className="error-text" role="alert">{actionError}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
       {noAddress ? (
         <p className="notice notice-warn" role="alert">
@@ -171,6 +171,9 @@ export function Guests() {
             >
               {copied ? 'Copied' : 'Copy'}
             </button>
+            <span className="sr-only" role="status" aria-live="polite">
+              {copied ? 'Link copied' : ''}
+            </span>
           </div>
         </Modal>
       ) : null}

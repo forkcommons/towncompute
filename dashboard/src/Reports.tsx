@@ -42,7 +42,7 @@ export function Reports() {
         intro="Messages people sent from inside TownCompute. Newest first."
       />
       {error ? <LoadError message={error} onRetry={reload} /> : null}
-      {actionError ? <p className="error-text">{actionError}</p> : null}
+      {actionError ? <p className="error-text" role="alert">{actionError}</p> : null}
       {loading && !data ? <p className="muted">Loading…</p> : null}
       {data && data.reports.length === 0 ? (
         <Empty title="No problem reports yet">
@@ -90,7 +90,7 @@ export function Reports() {
                         <Pill tone="off">Done</Pill>
                       )}
                     </td>
-                    <td className="actions" data-label="">
+                    <td className="actions" data-label="Actions">
                       {report.status === 'open' ? (
                         <button
                           type="button"
