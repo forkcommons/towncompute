@@ -80,14 +80,32 @@ pg_superuser() {
     return 1
 }
 
+PURGE_FAILED=0
 PG_BIN=$(pg_bin_dir || true)
 if [ -n "$PG_BIN" ] && "$PG_BIN/pg_isready" -q -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
     PG_SUPER=$(pg_superuser "$PG_BIN" || true)
-    if [ -n "$PG_SUPER" ]; then
-        "$PG_BIN/dropdb" -h 127.0.0.1 -p 5432 -U "$PG_SUPER" --if-exists towncompute \
-            >/dev/null 2>&1 || true
-        "$PG_BIN/dropuser" -h 127.0.0.1 -p 5432 -U "$PG_SUPER" --if-exists towncompute \
-            >/dev/null 2>&1 || true
+    DROP_DB=0
+    DROP_ROLE=0
+    # Prefer the local socket (the administrator who installed PostgreSQL is
+    # normally its superuser there); fall back to the passwordless TCP attempt.
+    if "$PG_BIN/dropdb" --if-exists towncompute >/dev/null 2>&1; then
+        DROP_DB=1
+    elif [ -n "$PG_SUPER" ] &&
+        "$PG_BIN/dropdb" -h 127.0.0.1 -p 5432 -U "$PG_SUPER" --if-exists towncompute >/dev/null 2>&1; then
+        DROP_DB=1
+    fi
+    if "$PG_BIN/dropuser" --if-exists towncompute >/dev/null 2>&1; then
+        DROP_ROLE=1
+    elif [ -n "$PG_SUPER" ] &&
+        "$PG_BIN/dropuser" -h 127.0.0.1 -p 5432 -U "$PG_SUPER" --if-exists towncompute >/dev/null 2>&1; then
+        DROP_ROLE=1
+    fi
+    if [ "$DROP_DB" -ne 1 ] || [ "$DROP_ROLE" -ne 1 ]; then
+        PURGE_FAILED=1
+        echo "TownCompute: could not drop the 'towncompute' database and role." >&2
+        echo "TownCompute: PostgreSQL did not accept a passwordless connection. Drop them as a superuser:" >&2
+        echo "    $PG_BIN/dropdb --if-exists towncompute" >&2
+        echo "    $PG_BIN/dropuser --if-exists towncompute" >&2
     fi
 fi
 
@@ -95,6 +113,11 @@ fi
 rm -rf "$ROOT" "$CONFIG_DIR" "$LOG_DIR"
 dscl . -delete "/Users/$USER_NAME" >/dev/null 2>&1 || true
 dscl . -delete "/Groups/$GROUP_NAME" >/dev/null 2>&1 || true
+
+if [ "$PURGE_FAILED" -ne 0 ]; then
+    echo "TownCompute files were removed, but the database or role could not be dropped. See the messages above." >&2
+    exit 1
+fi
 
 echo "TownCompute purged. Data, configuration, database, user and group removed."
 exit 0
