@@ -2,21 +2,24 @@ name: Linux package
 
 # Builds the TownCompute .deb on Ubuntu 24.04 and tests install -> setup ->
 # stop/start -> remove -> reinstall -> purge on a throwaway runner.
-# Runs by hand and on pushes to a feat/linux-* branch that touch the package.
-# Docs-only changes never start it.
+# Runs by hand, on pushes to a feat/linux-* branch that touch the package, and
+# on pull requests that touch deploy/, so a package regression is caught before
+# merge. Docs-only changes never start it.
 
 on:
   workflow_dispatch:
   push:
     branches:
       - 'feat/linux-*'
-    paths:
+    paths: &package-paths
       - 'deploy/linux/**'
       - 'deploy/models.lock'
       - 'deploy/model-tools.sh'
       - 'deploy/third-party.lock'
       - 'deploy/third-party-fetch.sh'
       - '.github/workflows/linux-package.yml'
+  pull_request:
+    paths: *package-paths
 
 permissions:
   contents: read

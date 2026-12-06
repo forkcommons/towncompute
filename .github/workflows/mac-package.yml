@@ -2,9 +2,9 @@ name: macOS package
 
 # Builds the TownCompute .pkg (Apple Silicon, unsigned) on a macOS runner with
 # deploy/macos/build-hosted.sh and tests install -> setup -> restart ->
-# uninstall -> reinstall -> purge on a throwaway runner. Runs by hand and on
-# pushes to a feat/mac-* branch that touch the package. Docs-only changes never
-# start it.
+# uninstall -> reinstall -> purge on a throwaway runner. Runs by hand, on
+# pushes to a feat/mac-* branch that touch the package, and on pull requests
+# that touch deploy/. Docs-only changes never start it.
 #
 # The package is not signed or notarized yet (Apple Developer ID pending).
 # Signing and notarization run from scottconverse-apps/towncompute-macos-signing.
@@ -14,13 +14,15 @@ on:
   push:
     branches:
       - 'feat/mac-*'
-    paths:
+    paths: &package-paths
       - 'deploy/macos/**'
       - 'deploy/models.lock'
       - 'deploy/model-tools.sh'
       - 'deploy/third-party.lock'
       - 'deploy/third-party-fetch.sh'
       - '.github/workflows/mac-package.yml'
+  pull_request:
+    paths: *package-paths
 
 permissions:
   contents: read

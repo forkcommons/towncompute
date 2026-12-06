@@ -27,8 +27,11 @@ import {
 } from './ux_fixtures'
 
 const OUT = process.env.TC_UX_OUT ?? 'C:/dev/phase-logs/uxpass/before'
-const BACKUP_DIR = 'C:/dev/phase-logs/uxpass/backups'
-const ORIGIN = 'http://127.0.0.1:5175'
+// CI points these at a runner temp folder; the coordinator's PC keeps the
+// familiar phase-logs paths.
+const BACKUP_DIR = process.env.TC_UX_BACKUPS ?? 'C:/dev/phase-logs/uxpass/backups'
+const DASHBOARD_PORT = process.env.TC_UX_DASHBOARD_PORT ?? '5175'
+const ORIGIN = process.env.TC_UX_DASHBOARD_URL ?? `http://127.0.0.1:${DASHBOARD_PORT}`
 const DB_URL = process.env.TC_TEST_DATABASE_URL ?? ''
 
 test.describe.configure({ mode: 'serial' })

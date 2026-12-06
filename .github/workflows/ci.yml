@@ -2,32 +2,48 @@ name: CI
 
 on:
   push:
-    paths-ignore:
-      - '**/*.md'
-      - '**/*.mdx'
-      - '**/*.rst'
-      - '**/*.docx'
-      - '**/*.pdf'
-      - 'LICENSE'
-      - 'NOTICE'
-      - 'docs/**'
-      - 'website/**'
   pull_request:
-    paths-ignore:
-      - '**/*.md'
-      - '**/*.mdx'
-      - '**/*.rst'
-      - '**/*.docx'
-      - '**/*.pdf'
-      - 'LICENSE'
-      - 'NOTICE'
-      - 'docs/**'
-      - 'website/**'
 
 jobs:
-  # Dependency scan. Report-only for now: the job fails only on HIGH or
-  # CRITICAL advisories, so medium findings still show in the log.
+  # A docs-only change must never start the full CI, but a docs-only pull
+  # request still needs a status for its required checks. This job always
+  # runs; the heavy jobs need it and skip when only docs changed.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.changed.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: changed
+        name: Check for non-docs changes
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.event.pull_request.head.sha }}"
+          else
+            base="${{ github.event.before }}"
+            head="${{ github.sha }}"
+          fi
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            echo "No comparison base; running the full CI."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only "$base" "$head" |
+            grep -qvE '(^|/)([^/]+\.(md|mdx|rst|docx|pdf)|LICENSE|NOTICE)$|^docs/|^website/'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Docs-only change; skipping the heavy jobs."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Dependency scan. The job fails on HIGH or CRITICAL advisories; lower
+  # findings are printed in the log but do not fail it.
   audit:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -73,6 +89,8 @@ jobs:
   # shell test runs on Linux and on macOS with the stock macOS sh; the Windows
   # test runs with Windows PowerShell 5.1, the version the installer ships with.
   deploy-scripts:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: Hardware check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -94,8 +112,16 @@ jobs:
       - name: Hardware check (Windows script)
         if: runner.os == 'Windows'
         run: powershell -NoProfile -ExecutionPolicy Bypass -File deploy/tests/hardware-check-windows.ps1
+      - name: Model tools (Linux and macOS)
+        if: runner.os != 'Windows'
+        run: sh deploy/tests/model-tools.test.sh
+      - name: Parse the Windows deploy scripts
+        if: runner.os == 'Windows'
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-ps.ps1
 
   service:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -141,7 +167,23 @@ jobs:
         run: cargo test
       - name: Test (database-backed)
         # The Pebble order test needs Docker and runs in the acme job below.
-        run: cargo test -- --ignored --skip http_01_order_against_pebble
+        # Almost all database coverage is #[ignore], so this one command is
+        # the whole suite. Keep its output for the guard step below.
+        run: |
+          set -o pipefail
+          cargo test -- --ignored --skip http_01_order_against_pebble 2>&1 |
+            tee ignored-tests.log
+      - name: Check the database-backed suite ran
+        # A plain `cargo test` runs almost nothing, so a renamed or deleted
+        # step above could silently drop the suite. Fail if the count falls.
+        run: |
+          passed=$(grep -oE '[0-9]+ passed' ignored-tests.log |
+            awk '{ total += $1 } END { print total + 0 }')
+          echo "database-backed tests passed: $passed"
+          if [ "$passed" -lt 150 ]; then
+            echo "::error::only $passed database-backed tests ran; expected at least 150"
+            exit 1
+          fi
 
   # Automatic HTTPS, part A: a real http-01 order against Pebble, Let's
   # Encrypt's test CA. Pebble runs as a `docker run` step (not `services:`)
@@ -158,6 +200,8 @@ jobs:
   # root through TOWNCOMPUTE_ACME_EXTRA_ROOT. PEBBLE_VA_ALWAYS_VALID is never
   # set, so Pebble really fetches the token.
   acme:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: Automatic HTTPS (Pebble)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -168,19 +212,22 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Pebble test CA
+        # Pinned to the commit that last changed the file, so the CA this job
+        # trusts cannot move without this repository changing.
         run: |
           curl -fsSL \
-            https://raw.githubusercontent.com/letsencrypt/pebble/main/test/certs/pebble.minica.pem \
+            https://raw.githubusercontent.com/letsencrypt/pebble/f9c7a8463b19ca5d16c9e785620d91eed84364ce/test/certs/pebble.minica.pem \
             -o "$RUNNER_TEMP/pebble.minica.pem"
           openssl x509 -in "$RUNNER_TEMP/pebble.minica.pem" -noout -subject
       - name: Start Pebble
+        # Pinned by digest for the same reason: :latest changes silently.
         run: |
           docker run -d --name pebble \
             --add-host acme-test.example:host-gateway \
             -p 14000:14000 \
             -e PEBBLE_VA_NOSLEEP=1 \
             -e PEBBLE_WFE_NONCEREJECT=0 \
-            ghcr.io/letsencrypt/pebble:latest
+            ghcr.io/letsencrypt/pebble@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef
       - name: Wait for Pebble
         run: |
           for _ in $(seq 1 30); do
@@ -206,6 +253,8 @@ jobs:
         run: docker logs pebble || true
 
   dashboard:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -232,6 +281,8 @@ jobs:
   # The browser suite in dashboard/e2e drives the real dashboard against a real
   # service and Postgres, so a change that only breaks the UI still fails CI.
   e2e:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: Browser tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -299,6 +350,81 @@ jobs:
         with:
           name: playwright-report
           path: |
+            dashboard/playwright-report
+            dashboard/test-results
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # The UX screenshot tour (dashboard/e2e/ux_shots.spec.ts) is excluded from
+  # the default Playwright config because it needs its own database, ports and
+  # long timeout. Nothing ran it before, so its whole staff/member/guest tour
+  # was never exercised. It changes nothing in the product.
+  ux:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    name: UX screenshot tour
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: dashboard
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: towncompute
+          POSTGRES_PASSWORD: towncompute_ci
+          POSTGRES_DB: towncompute_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U towncompute"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://towncompute:towncompute_ci@127.0.0.1:5432/towncompute_test
+      TEST_DATABASE_URL: postgres://towncompute:towncompute_ci@127.0.0.1:5432/towncompute_test
+      TOWNCOMPUTE_PG_BIN_DIR: /usr/lib/postgresql/18/bin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Throwaway encryption key
+        run: echo "TOWNCOMPUTE_KEY_ENC_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+      - name: Install PostgreSQL 18 client tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-18
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: dashboard/pnpm-lock.yaml
+      - name: Install dashboard dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium for Playwright
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Build the dashboard
+        run: pnpm build
+      - name: Create the UX test database
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE towncompute_test_uxpass'
+      - name: Run the UX tour
+        env:
+          TC_UX_OUT: ${{ runner.temp }}/ux-shots
+          TC_UX_BACKUPS: ${{ runner.temp }}/ux-backups
+        run: pnpm exec playwright test -c playwright.ux.config.ts --reporter=line
+      - name: Upload the UX screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ux-shots
+          path: |
+            ${{ runner.temp }}/ux-shots
             dashboard/playwright-report
             dashboard/test-results
           retention-days: 7
