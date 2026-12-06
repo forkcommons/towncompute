@@ -145,7 +145,11 @@ fn plain_staff_cannot_top_up_an_account() {
             json!({ "amount_cents": 5000 }),
         )
         .await;
-        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "staff cannot mint credit");
+        assert_eq!(
+            refused.status(),
+            StatusCode::FORBIDDEN,
+            "staff cannot mint credit"
+        );
 
         let allowed = post(
             &env,
@@ -176,7 +180,11 @@ fn plain_staff_cannot_create_or_change_members() {
             json!({ "display_name": "New Person", "email": "new@example.test" }),
         )
         .await;
-        assert_eq!(created.status(), StatusCode::FORBIDDEN, "staff cannot create people");
+        assert_eq!(
+            created.status(),
+            StatusCode::FORBIDDEN,
+            "staff cannot create people"
+        );
 
         for action in ["suspend", "restore", "remove"] {
             let response = post(
@@ -425,8 +433,7 @@ fn guest_expiry_removes_any_password_credential() {
         .execute(&env.pool)
         .await
         .expect("insert expired guest");
-        let hash = towncompute_service::auth::hash_password("a guest password")
-            .expect("hash");
+        let hash = towncompute_service::auth::hash_password("a guest password").expect("hash");
         sqlx::query("INSERT INTO member_credentials (person_id, password_hash) VALUES ($1, $2)")
             .bind(guest_id)
             .bind(hash)
@@ -537,7 +544,11 @@ fn replacing_two_step_needs_the_current_password() {
         enable_two_step(&env, &cookie).await;
 
         let refused = post(&env, "/me/two-step/start", &cookie, json!({})).await;
-        assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "password required");
+        assert_eq!(
+            refused.status(),
+            StatusCode::BAD_REQUEST,
+            "password required"
+        );
         let refused = post(
             &env,
             "/me/two-step/start",
@@ -545,7 +556,11 @@ fn replacing_two_step_needs_the_current_password() {
             json!({ "password": "wrong password" }),
         )
         .await;
-        assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "wrong password refused");
+        assert_eq!(
+            refused.status(),
+            StatusCode::BAD_REQUEST,
+            "wrong password refused"
+        );
 
         let started = post(
             &env,
@@ -567,7 +582,11 @@ fn replacing_two_step_needs_the_current_password() {
             json!({ "code": now_code(&secret, 0) }),
         )
         .await;
-        assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "password required to confirm");
+        assert_eq!(
+            refused.status(),
+            StatusCode::BAD_REQUEST,
+            "password required to confirm"
+        );
 
         let confirmed = post(
             &env,
@@ -576,7 +595,11 @@ fn replacing_two_step_needs_the_current_password() {
             json!({ "code": now_code(&secret, 0), "password": PASSWORD }),
         )
         .await;
-        assert_eq!(confirmed.status(), StatusCode::OK, "password completes the re-enroll");
+        assert_eq!(
+            confirmed.status(),
+            StatusCode::OK,
+            "password completes the re-enroll"
+        );
         env.pool.close().await;
     });
 }
@@ -706,7 +729,8 @@ fn guest_redemption_gives_one_answer_and_a_limit() {
         let taken = redeem(&env, "unknown-code", "first@example.test").await;
         assert_eq!(taken.status(), StatusCode::BAD_REQUEST);
         assert_eq!(
-            reused_body["error"], body(taken).await["error"],
+            reused_body["error"],
+            body(taken).await["error"],
             "one answer for every unusable code"
         );
 
@@ -720,7 +744,11 @@ fn guest_redemption_gives_one_answer_and_a_limit() {
                 break;
             }
         }
-        assert_eq!(last, StatusCode::TOO_MANY_REQUESTS, "the address is limited");
+        assert_eq!(
+            last,
+            StatusCode::TOO_MANY_REQUESTS,
+            "the address is limited"
+        );
         env.pool.close().await;
     });
 }
@@ -781,7 +809,11 @@ fn plain_staff_cannot_choose_where_prompts_go() {
             "enabled": false,
         });
         let refused = post(&env, "/admin/overflow", &staff, provider.clone()).await;
-        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "staff cannot add a provider");
+        assert_eq!(
+            refused.status(),
+            StatusCode::FORBIDDEN,
+            "staff cannot add a provider"
+        );
 
         let coop = json!({
             "base_url": "https://example.com/v1",
@@ -789,7 +821,11 @@ fn plain_staff_cannot_choose_where_prompts_go() {
             "enabled": false,
         });
         let refused = put(&env, "/admin/settings/coop", &staff, coop.clone()).await;
-        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "staff cannot change co-op");
+        assert_eq!(
+            refused.status(),
+            StatusCode::FORBIDDEN,
+            "staff cannot change co-op"
+        );
 
         // The admin's write still works, but a cloud metadata endpoint is
         // refused: the router must never be aimed at one.
@@ -801,7 +837,11 @@ fn plain_staff_cannot_choose_where_prompts_go() {
             "enabled": false,
         });
         let refused = post(&env, "/admin/overflow", &admin, metadata).await;
-        assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "metadata is refused");
+        assert_eq!(
+            refused.status(),
+            StatusCode::BAD_REQUEST,
+            "metadata is refused"
+        );
         env.pool.close().await;
     });
 }

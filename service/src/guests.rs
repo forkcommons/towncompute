@@ -7,8 +7,8 @@
 //! abuse checks.
 
 use axum::extract::{ConnectInfo, State};
-use axum::http::HeaderMap;
 use axum::http::header;
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Duration, Utc};
@@ -265,16 +265,7 @@ pub async fn redeem(
     // A public endpoint with 256-bit codes still deserves a modest per-address
     // limit, so code guessing and cheap database work are not free.
     let ip_key = crate::lockout::request_ip(&headers, Some(peer.ip()), &state.trusted_proxies);
-    if !crate::lockout::allow(
-        &state.pool,
-        "guest_redeem_ip",
-        &ip_key,
-        20,
-        15,
-        Utc::now(),
-    )
-    .await?
-    {
+    if !crate::lockout::allow(&state.pool, "guest_redeem_ip", &ip_key, 20, 15, Utc::now()).await? {
         return Err(AppError::Coded {
             status: axum::http::StatusCode::TOO_MANY_REQUESTS,
             code: "too_many_attempts",

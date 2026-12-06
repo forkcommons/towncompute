@@ -406,15 +406,8 @@ pub async fn forgot_password(
     let now = Utc::now();
     let ip_key = crate::lockout::request_ip(&headers, Some(peer.ip()), &state.trusted_proxies);
     let ip_ok = crate::lockout::allow(&state.pool, "forgot_ip", &ip_key, 10, 15, now).await?;
-    let email_ok = crate::lockout::allow(
-        &state.pool,
-        "forgot_email",
-        &email_address,
-        3,
-        15,
-        now,
-    )
-    .await?;
+    let email_ok =
+        crate::lockout::allow(&state.pool, "forgot_email", &email_address, 3, 15, now).await?;
     if !ip_ok || !email_ok {
         return Ok(ok);
     }

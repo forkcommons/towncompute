@@ -174,6 +174,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             let listener = TcpListener::bind(addr).await?;
+            tracing::warn!(
+                %addr,
+                "towncompute-service is listening over plain HTTP; staff sign-in \
+                 cookies and passwords can be read by anyone on this network. \
+                 Turn on HTTPS in the setup wizard."
+            );
             tracing::info!(%addr, "towncompute-service listening");
             axum::serve(
                 listener,

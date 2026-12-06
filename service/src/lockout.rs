@@ -215,9 +215,6 @@ mod tests {
         // A direct visitor cannot use the headers.
         assert_eq!(request_ip(&headers, Some(visitor), &[proxy]), "192.0.2.7");
         // A configured proxy's header is honored.
-        assert_eq!(
-            request_ip(&headers, Some(proxy), &[proxy]),
-            "203.0.113.4"
-        );
+        assert_eq!(request_ip(&headers, Some(proxy), &[proxy]), "203.0.113.4");
     }
 }

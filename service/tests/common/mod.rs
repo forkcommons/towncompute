@@ -198,9 +198,7 @@ pub fn state(pool: &PgPool, lucid_url: &str) -> AppState {
         data_dir: std::env::temp_dir(),
         // Tests act as a reverse proxy on loopback: they send
         // `X-Forwarded-For` to mean "this is the visitor's address".
-        trusted_proxies: vec![
-            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
-        ],
+        trusted_proxies: vec![std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)],
         tls: towncompute_service::TlsChoice::None,
         acme: towncompute_service::acme::AcmeSlot::new(None),
     }

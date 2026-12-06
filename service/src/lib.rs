@@ -407,21 +407,14 @@ pub fn build_app(state: AppState) -> Router {
 /// Headers every response gets. The CSP suits the built single-page dashboard
 /// (its own scripts and styles, no framing). HSTS is added only when the
 /// service is serving TLS, so a plain-HTTP install is never told to upgrade.
-async fn security_headers(
-    State(state): State<AppState>,
-    request: Request,
-    next: Next,
-) -> Response {
+async fn security_headers(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    headers.insert(
-        header::X_FRAME_OPTIONS,
-        HeaderValue::from_static("DENY"),
-    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
@@ -553,8 +546,7 @@ pub struct LoginRequest {
 fn dummy_password_hash() -> &'static str {
     static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     HASH.get_or_init(|| {
-        auth::hash_password("not-a-real-password")
-            .unwrap_or_else(|_| "!".to_string())
+        auth::hash_password("not-a-real-password").unwrap_or_else(|_| "!".to_string())
     })
 }
 
