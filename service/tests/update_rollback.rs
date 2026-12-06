@@ -254,6 +254,7 @@ fn install_records_a_backup_before_the_update() {
     });
 }
 
+#[cfg(windows)]
 #[test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 fn revert_refuses_without_a_previous_installer() {
@@ -277,6 +278,7 @@ fn revert_refuses_without_a_previous_installer() {
     });
 }
 
+#[cfg(windows)]
 #[test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 fn revert_refuses_without_a_pre_update_backup() {
@@ -302,6 +304,39 @@ fn revert_refuses_without_a_pre_update_backup() {
                 .unwrap_or_default()
                 .contains("backup"),
             "the message names the missing backup: {body}"
+        );
+        pool.close().await;
+    });
+}
+
+#[cfg(not(windows))]
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn revert_refuses_outside_windows() {
+    common::runtime().block_on(async {
+        let (addr, pool, data_dir, cookie) = served_env().await;
+        // A real previous installer and backup are not enough on Linux or macOS:
+        // going back is Windows-only, so the handler refuses before it looks at
+        // either one.
+        let bytes = b"previous installer";
+        let path = write_installer(&data_dir.join("updates"), "0.1.3", bytes, 5);
+        sqlx::query(
+            "UPDATE org_settings SET previous_version = '0.1.3', previous_installer = $1, \
+                 previous_installer_sha256 = $2 WHERE id",
+        )
+        .bind(path.to_string_lossy().to_string())
+        .bind(sha256_hex(bytes))
+        .execute(&pool)
+        .await
+        .expect("settings");
+        let (status, body) = post(addr, &cookie, "/admin/updates/revert").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("only available on Windows"),
+            "the message says going back is Windows-only: {body}"
         );
         pool.close().await;
     });
