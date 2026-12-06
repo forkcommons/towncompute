@@ -11,6 +11,31 @@ import type { ReactNode } from 'react'
 export const en = {
   'language.label': 'Language',
   'common.loading': 'Loading…',
+  'common.tryAgain': 'Try again',
+
+  'staff.dashboard': 'Staff dashboard',
+  'staff.menu': 'Menu',
+  'staff.close': 'Close',
+  'staff.signedInAs': 'Signed in as {name}',
+  'staff.signOut': 'Sign out',
+  'staff.openChat': 'Open the chat',
+  'nav.daily': 'Daily',
+  'nav.money': 'Money',
+  'nav.ai': 'AI and computers',
+  'nav.admin': 'Admin',
+  'nav.activity': 'Activity',
+  'nav.people': 'People',
+  'nav.guestInvites': 'Guest invites',
+  'nav.reports': 'Problem reports',
+  'nav.security': 'Sign-in security',
+  'nav.allowance': 'Monthly allowance',
+  'nav.machines': 'Your computers',
+  'nav.providers': 'Backup AI services',
+  'nav.status': 'System status',
+  'nav.staff': 'Staff',
+  'nav.staffActivity': 'Staff activity',
+  'nav.settings': 'Settings',
+  'nav.openReports': '{count} open',
 
   'signin.title': 'Sign in',
   'signin.intro': 'Sign in to ask questions.',
@@ -188,6 +213,31 @@ export type Lang = 'en' | 'es'
 export const es: Record<MessageKey, string> = {
   'language.label': 'Idioma',
   'common.loading': 'Cargando…',
+  'common.tryAgain': 'Intentar de nuevo',
+
+  'staff.dashboard': 'Panel del personal',
+  'staff.menu': 'Menú',
+  'staff.close': 'Cerrar',
+  'staff.signedInAs': 'Sesión iniciada como {name}',
+  'staff.signOut': 'Cerrar sesión',
+  'staff.openChat': 'Abrir el chat',
+  'nav.daily': 'Cada día',
+  'nav.money': 'Dinero',
+  'nav.ai': 'IA y computadoras',
+  'nav.admin': 'Administración',
+  'nav.activity': 'Actividad',
+  'nav.people': 'Personas',
+  'nav.guestInvites': 'Invitaciones de invitados',
+  'nav.reports': 'Reportes de problemas',
+  'nav.security': 'Seguridad de inicio de sesión',
+  'nav.allowance': 'Límite mensual',
+  'nav.machines': 'Tus computadoras',
+  'nav.providers': 'Servicios de IA de respaldo',
+  'nav.status': 'Estado del sistema',
+  'nav.staff': 'Personal',
+  'nav.staffActivity': 'Actividad del personal',
+  'nav.settings': 'Configuración',
+  'nav.openReports': '{count} abiertos',
 
   'signin.title': 'Iniciar sesión',
   'signin.intro': 'Inicia sesión para hacer preguntas.',
@@ -401,6 +451,7 @@ const I18nContext = createContext<I18nValue | null>(null)
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(initialLanguage)
+  useDocumentLanguage(lang)
 
   const setLang = useCallback((next: Lang) => {
     setLangState(next)
@@ -444,6 +495,26 @@ export function serviceError(
   const key = code ? (`error.${code}` as MessageKey) : null
   if (key && key in en) return t(key, vars)
   return fallback || t('error.generic')
+}
+
+/**
+ * Turn a thrown service error into a translated, plain sentence. A known
+ * `code` gets its own message; anything else shows the page's own wording
+ * rather than raw English server text.
+ */
+export function serviceErrorText(
+  t: I18nValue['t'],
+  cause: unknown,
+  fallbackKey: MessageKey,
+): string {
+  const code =
+    cause &&
+    typeof cause === 'object' &&
+    'code' in cause &&
+    typeof (cause as { code?: unknown }).code === 'string'
+      ? (cause as { code: string }).code
+      : null
+  return serviceError(t, code, t(fallbackKey))
 }
 
 /** A visible English / Español switch. */
