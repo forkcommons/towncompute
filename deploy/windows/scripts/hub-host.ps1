@@ -45,6 +45,21 @@ $Mode = if ($env:TOWNCOMPUTE_MODE) { $env:TOWNCOMPUTE_MODE.Trim().ToLower() } el
 $InstallDir = $env:TOWNCOMPUTE_INSTALL_DIR
 $LucidPort = if ($env:LUCIDD_PORT) { [int]$env:LUCIDD_PORT } else { 11435 }
 $P2pPort = if ($env:LUCIDD_P2P_PORT) { [int]$env:LUCIDD_P2P_PORT } else { 4002 }
+
+# How long the supervisor waits for LUCID to open its control port at startup.
+# lucidd checks every model file before it listens; on a cold disk a large model
+# can take minutes, so 20 minutes is the cap. deploy/tests/hub-host-supervisor.ps1
+# sets the test-only variable to run the same wait in seconds.
+$LucidStartWaitSeconds = 1200
+$testStartWait = 0
+if ($env:TOWNCOMPUTE_TEST_LUCID_START_WAIT_SECONDS -and
+    [int]::TryParse($env:TOWNCOMPUTE_TEST_LUCID_START_WAIT_SECONDS, [ref]$testStartWait) -and
+    $testStartWait -gt 0) {
+    $LucidStartWaitSeconds = $testStartWait
+}
+# No "alive but not listening" restart before this instant: a freshly started
+# lucidd is verifying its models, not hung.
+$script:lucidStartGraceUntil = Get-Date
 Add-Content -Path $SupervisorLog -Value ("[{0}] starting mode={1} install={2} lucid_port={3} p2p_port={4}" -f (Get-Date -Format o), $Mode, $InstallDir, $LucidPort, $P2pPort) -ErrorAction SilentlyContinue
 
 $env:LUCIDD_HOST = '127.0.0.1'
@@ -102,6 +117,61 @@ function Wait-Port([int]$Port, [int]$Seconds) {
         Start-Sleep -Seconds 2
     }
     return $true
+}
+
+# Wait for LUCID to open its control port for the first time. It verifies every
+# model file before it listens, which can take minutes on a cold disk, so the
+# supervisor keeps waiting while the lucidd process is alive instead of giving
+# up at a fixed timeout and stranding the hub. A start that outlives the cap is
+# replaced and supervised again. The stop flag is the only way out other than a
+# listening port.
+function Wait-LucidStart {
+    $startedAt = Get-Date
+    $lastLog = $null
+    $delay = 5
+    while (-not (Test-Path $StopFlag)) {
+        if (Test-Listening $LucidPort) { return $true }
+        $alive = $false
+        $alivePid = 0
+        if ($script:lucid -and -not $script:lucid.HasExited) {
+            $alive = $true
+            $alivePid = [int]$script:lucid.Id
+        }
+        elseif (-not $script:lucid) {
+            $process = Get-LucidProcess
+            if ($process) {
+                $alive = $true
+                $alivePid = [int]$process.ProcessId
+            }
+        }
+        if ($alive) {
+            $waited = ((Get-Date) - $startedAt).TotalSeconds
+            if (-not $lastLog -or ((Get-Date) - $lastLog).TotalSeconds -ge 60) {
+                Add-Content -Path $SupervisorLog -Value ("[{0}] waiting for LUCID to verify models ({1:N0}s of {2}s)" -f (Get-Date -Format o), $waited, $LucidStartWaitSeconds) -ErrorAction SilentlyContinue
+                $lastLog = Get-Date
+            }
+            if ($waited -ge $LucidStartWaitSeconds) {
+                Add-Content -Path $SupervisorLog -Value ("[{0}] LUCID still not listening after {1}s; restarting it" -f (Get-Date -Format o), $LucidStartWaitSeconds) -ErrorAction SilentlyContinue
+                Stop-ProcessTree $alivePid
+                Stop-Lucid
+                $script:lucid = Start-Lucid
+                $startedAt = Get-Date
+                $lastLog = $null
+                $delay = 5
+            }
+            Start-Sleep -Seconds 2
+        }
+        else {
+            Add-Content -Path $SupervisorLog -Value ("[{0}] LUCID exited during startup; starting it again" -f (Get-Date -Format o)) -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds $delay
+            $delay = [Math]::Min($delay * 2, 60)
+            $script:lucid = Start-LucidIfNeeded
+            if (-not $script:lucid -and -not (Get-LucidProcess)) { $script:lucid = Start-Lucid }
+            $startedAt = Get-Date
+            $lastLog = $null
+        }
+    }
+    return $false
 }
 
 # One `--bootstrap-peer` per hub address the join code saved. Without these
@@ -194,6 +264,8 @@ function Start-Lucid {
     $process = Start-Process -FilePath $LucidExe -ArgumentList $arguments -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
     Set-Content -Path (Join-Path $RunDir 'lucid.pid') -Value $process.Id
+    # A new lucidd verifies models before it listens: do not treat that as hung.
+    $script:lucidStartGraceUntil = (Get-Date).AddSeconds($LucidStartWaitSeconds)
     return $process
 }
 
@@ -215,7 +287,6 @@ function Restart-Lucid {
     Stop-Lucid
     Import-EnvFile
     $script:lucid = Start-Lucid
-    [void](Wait-Port $LucidPort 120)
 }
 
 function Start-ServiceProcess {
@@ -229,7 +300,10 @@ function Start-ServiceProcess {
 if ($Mode -eq 'helper') {
     # --- Helper: LUCID only -------------------------------------------------
     $lucid = Start-LucidIfNeeded
-    if (-not (Wait-Port $LucidPort 120)) { throw "LUCID did not open 127.0.0.1:$LucidPort; see $LogDir" }
+    if (-not (Wait-LucidStart)) {
+        Stop-Lucid
+        exit 0
+    }
     # A helper offers its models again whenever LUCID starts.
     Invoke-AutoOffer
 
@@ -244,7 +318,8 @@ if ($Mode -eq 'helper') {
                 # grace period, then replace the whole tree instead of leaving a
                 # hung engine running until someone notices.
                 if (-not $lucidStuckSince) { $lucidStuckSince = Get-Date }
-                elseif (((Get-Date) - $lucidStuckSince).TotalSeconds -ge 60) {
+                elseif (((Get-Date) - $lucidStuckSince).TotalSeconds -ge 60 -and
+                        (Get-Date) -ge $script:lucidStartGraceUntil) {
                     Add-Content -Path $SupervisorLog -Value ("[{0}] lucidd is alive but not listening; restarting it" -f (Get-Date -Format o)) -ErrorAction SilentlyContinue
                     Stop-ProcessTree $lucid.Id
                     Stop-Lucid
@@ -309,14 +384,26 @@ if (-not (Wait-Port $PgPort 120)) { throw "Postgres did not open 127.0.0.1:$PgPo
 $ServicePort = Get-ServicePort
 
 $lucid = Start-LucidIfNeeded
-if (-not (Wait-Port $LucidPort 120)) { throw "LUCID did not open 127.0.0.1:$LucidPort; see $LogDir" }
 
+# Start the service now, before waiting for LUCID: it only needs Postgres, and
+# it answers "AI not answering yet" itself, so sign-in and the dashboard work
+# while LUCID verifies its models.
 if (-not (Test-Listening $ServicePort)) { $service = Start-ServiceProcess }
 else {
     $service = $null
     if (Test-PortHeldByOther $ServicePort) {
         Add-Content -Path $SupervisorLog -Value ("[{0}] port {1} is held by {2}, not this install; the dashboard service was not started" -f (Get-Date -Format o), $ServicePort, (Get-PortOwnerPath $ServicePort)) -ErrorAction SilentlyContinue
     }
+}
+
+# Wait for LUCID at startup without a fixed give-up: it may take minutes on a
+# cold disk. Only the stop flag ends this early.
+if (-not (Wait-LucidStart)) {
+    foreach ($process in @($lucid, $service)) {
+        if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+    }
+    Stop-Lucid
+    exit 0
 }
 
 # Supervise until stop.flag appears. A child that keeps failing backs off, so a
@@ -332,7 +419,8 @@ while (-not (Test-Path $StopFlag)) {
             # Alive but not listening: give it a grace period, then replace the
             # tree instead of leaving a hung engine behind.
             if (-not $lucidStuckSince) { $lucidStuckSince = Get-Date }
-            elseif (((Get-Date) - $lucidStuckSince).TotalSeconds -ge 60) {
+            elseif (((Get-Date) - $lucidStuckSince).TotalSeconds -ge 60 -and
+                    (Get-Date) -ge $script:lucidStartGraceUntil) {
                 Add-Content -Path $SupervisorLog -Value ("[{0}] lucidd is alive but not listening; restarting it" -f (Get-Date -Format o)) -ErrorAction SilentlyContinue
                 Stop-ProcessTree $lucid.Id
                 Stop-Lucid
