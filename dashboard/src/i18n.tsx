@@ -209,6 +209,9 @@ export const en = {
   'error.two_step_bad_code': 'That code did not match. Try again.',
   'error.two_step_setup_required': 'Set up two-step sign-in before using the dashboard.',
   'error.generic': 'Something went wrong. Please try again.',
+  'activity.energyEstimate':
+    'Estimate: {factor} Wh per 1,000 words of answer, from published measurements',
+  'activity.energySource': 'Source of the energy figure',
 } as const
 
 export type MessageKey = keyof typeof en
@@ -424,6 +427,9 @@ export const es: Record<MessageKey, string> = {
   'error.two_step_setup_required':
     'Configura el inicio de sesión en dos pasos antes de usar el panel.',
   'error.generic': 'Algo salió mal. Inténtalo de nuevo.',
+  'activity.energyEstimate':
+    'Estimación: {factor} Wh por cada 1.000 palabras de respuesta, a partir de mediciones publicadas',
+  'activity.energySource': 'Fuente de la cifra de energía',
 }
 
 const STORAGE_KEY = 'tc_lang'
