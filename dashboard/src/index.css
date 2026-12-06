@@ -2029,6 +2029,12 @@ td.actions .btn + .btn {
 .sidebar-lang {
   margin-top: 0.5rem;
 }
+.sidebar-lang .btn-link {
+  color: var(--color-sidebar-link);
+}
+.sidebar-lang .btn-link.is-active {
+  color: #fff;
+}
 .error-row {
   display: flex;
   flex-wrap: wrap;
