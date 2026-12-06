@@ -76,12 +76,12 @@ pub fn yesterday_local() -> NaiveDate {
 pub async fn run_for_day(pool: &PgPool, day: NaiveDate) -> Result<DailyMetricRow, AppError> {
     let (start, end) = day_bounds_utc(day);
 
-    let (requests, tokens_in, tokens_out, spend_cents, peer_routed): (i64, i64, i64, f64, i64) =
+    let (requests, tokens_in, tokens_out, spend_cents, peer_routed): (i64, i64, i64, i64, i64) =
         sqlx::query_as(
             "SELECT count(*)::bigint, \
                     COALESCE(sum(tokens_in), 0)::bigint, \
                     COALESCE(sum(tokens_out), 0)::bigint, \
-                    COALESCE(sum(spend_cents), 0)::float8, \
+                    COALESCE(ROUND(sum(spend_cents)), 0)::bigint, \
                     count(*) FILTER (WHERE served_by IS NOT NULL \
                         AND served_by NOT IN ('lucid', 'strata'))::bigint \
              FROM usage_receipts WHERE created_at >= $1 AND created_at < $2",

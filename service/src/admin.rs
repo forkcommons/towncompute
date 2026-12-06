@@ -503,16 +503,17 @@ pub async fn list_allowance(
         .await?;
         let allowance_cents = recorded.unwrap_or(settings.monthly_allowance_cents);
 
-        let topup_cents: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(delta_cents), 0)::bigint FROM credit_ledger \
-             WHERE account_id = $1",
+        let topup_cents = crate::allowance::topup_credit(
+            &state.pool,
+            account_id,
+            join_day,
+            period_start,
+            settings.monthly_allowance_cents,
         )
-        .bind(account_id)
-        .fetch_one(&state.pool)
         .await?;
 
-        let spend_cents: f64 = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(spend_cents), 0)::float8 FROM usage_receipts \
+        let spend_cents_i64: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(ROUND(SUM(spend_cents)), 0)::bigint FROM usage_receipts \
              WHERE account_id = $1 AND created_at >= $2 AND created_at < $3",
         )
         .bind(account_id)
@@ -525,8 +526,9 @@ pub async fn list_allowance(
         .bind(next_start.and_hms_opt(0, 0, 0).expect("midnight").and_utc())
         .fetch_one(&state.pool)
         .await?;
+        let spend_cents = spend_cents_i64 as f64;
 
-        let balance_cents = allowance_cents + topup_cents - spend_cents.round() as i64;
+        let balance_cents = allowance_cents + topup_cents - spend_cents_i64;
         let state_name = if balance_cents > 0 {
             if reminded == Some(period_start) {
                 "reminded"

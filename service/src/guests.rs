@@ -94,7 +94,7 @@ struct GuestRowRaw {
     expired_at: Option<DateTime<Utc>>,
     guest_name: Option<String>,
     guest_email: Option<String>,
-    spend_cents: f64,
+    spend_cents: i64,
 }
 
 /// `GET /admin/guests` (staff session): invites with a code hash prefix only.
@@ -107,8 +107,8 @@ pub async fn list(
                 p.display_name AS invited_by_name, g.created_at, g.expires_at, \
                 g.redeemed_at, g.expired_at, gp.display_name AS guest_name, \
                 gp.email AS guest_email, \
-                COALESCE((SELECT sum(u.spend_cents) FROM usage_receipts u \
-                          WHERE u.account_id = g.account_id), 0)::float8 AS spend_cents \
+                COALESCE(ROUND((SELECT sum(u.spend_cents) FROM usage_receipts u \
+                          WHERE u.account_id = g.account_id)), 0)::bigint AS spend_cents \
          FROM guests g \
          JOIN people p ON p.id = g.invited_by \
          LEFT JOIN people gp ON gp.id = g.guest_person_id \
@@ -139,7 +139,7 @@ pub async fn list(
                     expired_at: row.expired_at,
                     guest_name: row.guest_name,
                     guest_email: row.guest_email,
-                    spend_cents: row.spend_cents,
+                    spend_cents: row.spend_cents as f64,
                     cap_cents: GUEST_CAP_CENTS,
                     status: status.to_string(),
                 }
