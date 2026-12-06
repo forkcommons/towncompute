@@ -858,6 +858,15 @@ pub async fn enroll_back(
             .bind(&message)
             .execute(&state.pool)
             .await;
+            // LUCID did not accept the join, so the code was not spent. Put
+            // it back so a legitimate retry does not need a new one.
+            let _ = sqlx::query(
+                "UPDATE helper_back_tokens SET used_at = NULL \
+                 WHERE token_hash = $1 AND used_at IS NOT NULL AND expires_at > now()",
+            )
+            .bind(join_code::token_hash(token))
+            .execute(&state.pool)
+            .await;
             return Err(error.into());
         }
     };

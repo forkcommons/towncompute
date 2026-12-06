@@ -556,7 +556,7 @@ impl AcmeManager {
             .map_err(|error| format!("ACME account could not be created: {error}"))?;
         let text = serde_json::to_string_pretty(&credentials)
             .map_err(|error| format!("could not save the ACME account: {error}"))?;
-        std::fs::write(&credentials_path, text)
+        crate::write_private_file(&credentials_path, text.as_bytes())
             .map_err(|error| format!("could not save the ACME account: {error}"))?;
         Ok(account)
     }
@@ -722,6 +722,8 @@ impl AcmeManager {
 
         let (cert_path, key_path) = self.paths();
         write_atomic(&key_path, key_pem.as_bytes())?;
+        crate::restrict_private(&key_path)
+            .map_err(|error| format!("could not restrict {}: {error}", key_path.display()))?;
         write_atomic(&cert_path, cert_pem.as_bytes())?;
 
         // Swap the new certificate in without a restart.
@@ -849,7 +851,7 @@ pub async fn apply_saved_settings(state: &AppState) {
 /// sees half a certificate.
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
+        crate::create_private_dir(parent)
             .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
     }
     let temporary = path.with_extension("tmp");

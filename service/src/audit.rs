@@ -269,6 +269,14 @@ pub async fn cleanup(pool: &PgPool) -> Result<u64, sqlx::Error> {
     sqlx::query("DELETE FROM login_challenges WHERE expires_at < now() - interval '1 day'")
         .execute(pool)
         .await?;
+    sqlx::query("DELETE FROM request_throttles WHERE created_at < now() - interval '1 day'")
+        .execute(pool)
+        .await?;
+    // Expired sessions are already refused; this only stops the table growing
+    // forever.
+    sqlx::query("DELETE FROM sessions WHERE expires_at < now() - interval '1 day'")
+        .execute(pool)
+        .await?;
     Ok(deleted)
 }
 

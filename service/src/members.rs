@@ -4,8 +4,8 @@
 //! create a one-time invite link (7 days) where the member sets a password.
 //! Guests redeem a guest invite and get a session directly.
 
-use axum::extract::{Path, State};
-use axum::http::header;
+use axum::extract::{ConnectInfo, Path, State};
+use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Datelike, Duration, Utc};
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::accounts::{normalize_email, valid_email};
+use crate::accounts::{normalize_email, require_admin, valid_email};
 use crate::allowance::period_start_for;
 use crate::auth::{self, Session, StaffSession};
 use crate::email;
@@ -91,6 +91,18 @@ pub async fn invite(
     let email = normalize_email(&body.email);
     if !valid_email(&email) {
         return Err(AppError::BadRequest("enter a valid email address".into()));
+    }
+    // A member invite must never be a way to reach an existing person: a
+    // plain staff account could otherwise mint an invite for an admin's
+    // address and rewrite that person when it is accepted. Only an admin may
+    // invite an address that already belongs to someone.
+    let existing: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM people WHERE lower(email) = lower($1)")
+            .bind(&email)
+            .fetch_optional(&state.pool)
+            .await?;
+    if existing.is_some() {
+        require_admin(&state.pool, &staff).await?;
     }
     let display_name = body
         .display_name
@@ -379,11 +391,24 @@ pub struct ForgotPasswordRequest {
 /// same whether or not the email belongs to anyone.
 pub async fn forgot_password(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
     Json(body): Json<ForgotPasswordRequest>,
 ) -> Result<Json<OkResponse>, AppError> {
     let ok = Json(OkResponse { ok: true });
     let email_address = normalize_email(&body.email);
     if !valid_email(&email_address) {
+        return Ok(ok);
+    }
+    // A public, unauthenticated endpoint that sends mail. Limit per address
+    // and per email so one caller cannot flood a mailbox or build unlimited
+    // reset rows. Over the limit the answer is the same quiet `ok`.
+    let now = Utc::now();
+    let ip_key = crate::lockout::request_ip(&headers, Some(peer.ip()), &state.trusted_proxies);
+    let ip_ok = crate::lockout::allow(&state.pool, "forgot_ip", &ip_key, 10, 15, now).await?;
+    let email_ok =
+        crate::lockout::allow(&state.pool, "forgot_email", &email_address, 3, 15, now).await?;
+    if !ip_ok || !email_ok {
         return Ok(ok);
     }
     // Without email set up there is nothing to send; staff can still reset a
@@ -394,11 +419,16 @@ pub async fn forgot_password(
     let Some(base) = body.invite_base.as_deref().and_then(email::valid_base_url) else {
         return Ok(ok);
     };
-    let person: Option<(Uuid, String)> =
-        sqlx::query_as("SELECT id, status FROM people WHERE lower(email) = lower($1) LIMIT 1")
-            .bind(&email_address)
-            .fetch_optional(&state.pool)
-            .await?;
+    // Only staff and members have passwords. A guest must not be able to
+    // reset a password and turn a 60-day guest window into a permanent
+    // account.
+    let person: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, status FROM people \
+         WHERE lower(email) = lower($1) AND role IN ('staff', 'member') LIMIT 1",
+    )
+    .bind(&email_address)
+    .fetch_optional(&state.pool)
+    .await?;
     let Some((person_id, status)) = person else {
         return Ok(ok);
     };
@@ -455,6 +485,17 @@ pub async fn reset_password(
     .await?;
     let person_id = person
         .ok_or_else(|| AppError::BadRequest("this reset link is invalid or has expired".into()))?;
+    // Belt and braces for a link that somehow exists for a guest: a guest
+    // never gets a password credential.
+    let role: Option<String> = sqlx::query_scalar("SELECT role FROM people WHERE id = $1")
+        .bind(person_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if !matches!(role.as_deref(), Some("staff") | Some("member")) {
+        return Err(AppError::BadRequest(
+            "this reset link is invalid or has expired".into(),
+        ));
+    }
     sqlx::query("UPDATE password_resets SET used_at = now() WHERE token_hash = $1")
         .bind(&hash)
         .execute(&mut *tx)
@@ -594,15 +635,41 @@ pub async fn accept_invite(
         .await?;
 
     let display_name = invited_name.unwrap_or_else(|| name.to_string());
-    let person_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO people (display_name, email, role) VALUES ($1, $2, 'member') \
-         ON CONFLICT (email) DO UPDATE SET display_name = EXCLUDED.display_name, role = 'member' \
-         RETURNING id",
-    )
-    .bind(&display_name)
-    .bind(&email)
-    .fetch_one(&mut *tx)
-    .await?;
+    // Never rewrite an existing staff account through a member invite. A
+    // plain staff person must not be able to demote an administrator by
+    // inviting their address and accepting it.
+    let existing: Option<(Uuid, String)> =
+        sqlx::query_as("SELECT id, role FROM people WHERE lower(email) = lower($1) FOR UPDATE")
+            .bind(&email)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let person_id: Uuid = match existing {
+        Some((_, role)) if role == "staff" => {
+            return Err(AppError::BadRequest(
+                "this email belongs to a staff account and cannot be used for a member invite"
+                    .into(),
+            ));
+        }
+        Some((person_id, _)) => {
+            // Keep the role and staff role exactly as they were.
+            sqlx::query("UPDATE people SET display_name = $2 WHERE id = $1")
+                .bind(person_id)
+                .bind(&display_name)
+                .execute(&mut *tx)
+                .await?;
+            person_id
+        }
+        None => {
+            sqlx::query_scalar(
+                "INSERT INTO people (display_name, email, role) VALUES ($1, $2, 'member') \
+                 RETURNING id",
+            )
+            .bind(&display_name)
+            .bind(&email)
+            .fetch_one(&mut *tx)
+            .await?
+        }
+    };
 
     let has_account: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM accounts WHERE person_id = $1 LIMIT 1")

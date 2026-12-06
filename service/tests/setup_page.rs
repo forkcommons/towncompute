@@ -27,6 +27,7 @@ fn test_state(dashboard_dir: PathBuf) -> AppState {
         lucid_admin: towncompute_service::lucid_admin::LucidAdmin::from_env(),
         database_url: None,
         data_dir: std::env::temp_dir(),
+        trusted_proxies: Vec::new(),
         tls: TlsChoice::None,
         acme: towncompute_service::acme::AcmeSlot::new(None),
     }

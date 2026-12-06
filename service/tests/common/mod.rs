@@ -196,6 +196,9 @@ pub fn state(pool: &PgPool, lucid_url: &str) -> AppState {
         lucid_admin: towncompute_service::lucid_admin::LucidAdmin::from_env(),
         database_url: None,
         data_dir: std::env::temp_dir(),
+        // Tests act as a reverse proxy on loopback: they send
+        // `X-Forwarded-For` to mean "this is the visitor's address".
+        trusted_proxies: vec![std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)],
         tls: towncompute_service::TlsChoice::None,
         acme: towncompute_service::acme::AcmeSlot::new(None),
     }
@@ -208,9 +211,12 @@ pub async fn serve(state: AppState) -> SocketAddr {
         .expect("bind");
     let addr = listener.local_addr().expect("local addr");
     tokio::spawn(async move {
-        axum::serve(listener, build_app(state))
-            .await
-            .expect("serve");
+        axum::serve(
+            listener,
+            build_app(state).into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .expect("serve");
     });
     addr
 }

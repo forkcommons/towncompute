@@ -37,7 +37,7 @@ pub mod wizard;
 use std::path::PathBuf;
 
 use axum::body::Body;
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{ConnectInfo, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -75,6 +75,10 @@ pub struct AppState {
     pub database_url: Option<String>,
     /// `TOWNCOMPUTE_DATA_DIR`: generated files, including a test certificate.
     pub data_dir: PathBuf,
+    /// Addresses allowed to set `X-Forwarded-For` / `X-Real-IP`.
+    /// `TOWNCOMPUTE_TRUSTED_PROXIES` (comma-separated IPs). Empty means the
+    /// headers are ignored and the socket peer is the address.
+    pub trusted_proxies: Vec<std::net::IpAddr>,
     /// The HTTPS choice the service started with. System status compares this
     /// with the saved settings so a wizard change that needs a restart shows.
     pub tls: TlsChoice,
@@ -121,6 +125,49 @@ pub async fn adopt_installer_lucid_url(pool: &PgPool, env_url: &str) -> Result<b
         "adopted the installer's LUCID URL from TOWNCOMPUTE_LUCID_URL"
     );
     Ok(true)
+}
+
+/// Write a secret file readable only by the service's own user: 0600 on Unix.
+/// Windows keeps the ACL it inherits from the data folder (the service user's
+/// profile or a ProgramData folder restricted at install time).
+pub fn write_private_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, bytes)?;
+    restrict_private(path)
+}
+
+/// Tighten an existing secret file to 0600 on Unix; a no-op elsewhere.
+pub fn restrict_private(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+/// Create a directory that holds secrets: 0700 on Unix, default elsewhere.
+pub fn create_private_dir(path: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Parse `TOWNCOMPUTE_TRUSTED_PROXIES`: comma-separated addresses that may set
+/// forwarding headers. Anything unparsable is dropped (and logged by the
+/// caller), never trusted.
+pub fn parse_trusted_proxies(value: &str) -> Vec<std::net::IpAddr> {
+    value
+        .split(',')
+        .filter_map(|item| item.trim().parse().ok())
+        .collect()
 }
 
 /// Select a process-wide TLS crypto provider. Call once before serving TLS.
@@ -348,7 +395,45 @@ pub fn build_app(state: AppState) -> Router {
         app.fallback(not_found)
     };
 
-    app.layer(middleware::from_fn(csrf_guard)).with_state(state)
+    let header_state = state.clone();
+    app.layer(middleware::from_fn(csrf_guard))
+        .layer(middleware::from_fn_with_state(
+            header_state,
+            security_headers,
+        ))
+        .with_state(state)
+}
+
+/// Headers every response gets. The CSP suits the built single-page dashboard
+/// (its own scripts and styles, no framing). HSTS is added only when the
+/// service is serving TLS, so a plain-HTTP install is never told to upgrade.
+async fn security_headers(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+             img-src 'self' data:; font-src 'self' data:; connect-src 'self'; \
+             frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
+        ),
+    );
+    if state.cookie_secure {
+        headers.insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000"),
+        );
+    }
+    response
 }
 
 /// CSRF guard for cookie-authenticated state-changing requests: when a browser
@@ -456,6 +541,15 @@ pub struct LoginRequest {
     pub password: String,
 }
 
+/// A valid Argon2 hash of a value nobody uses, hashed once. The login route
+/// verifies against it for an unknown email so both answers cost the same.
+fn dummy_password_hash() -> &'static str {
+    static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HASH.get_or_init(|| {
+        auth::hash_password("not-a-real-password").unwrap_or_else(|_| "!".to_string())
+    })
+}
+
 /// `(id, display_name, email, role, staff_role, password_hash, status)`.
 type LoginRow = (
     Uuid,
@@ -469,12 +563,13 @@ type LoginRow = (
 
 async fn login(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> Result<Response, AuthError> {
     let email = body.email.trim();
     let account_key = lockout::account_key(email);
-    let ip_key = lockout::request_ip(&headers);
+    let ip_key = lockout::request_ip(&headers, Some(peer.ip()), &state.trusted_proxies);
     let now = chrono::Utc::now();
 
     // A locked account or address is refused before the password is looked at,
@@ -509,6 +604,10 @@ async fn login(
     // refused exactly like an unknown one. Both count toward the lockout, so
     // a made-up address behaves like a real one.
     let Some((id, display_name, email, role, _staff_role, password_hash, status)) = row else {
+        // Verify against a dummy hash so an unknown address costs the same
+        // Argon2 work as a known one; otherwise response time reveals which
+        // emails have accounts despite the identical 401.
+        let _ = auth::verify_password(dummy_password_hash(), &body.password);
         record_login_failure(&state, &account_key, &ip_key, email, now).await?;
         return Err(AuthError::Unauthorized);
     };
@@ -530,15 +629,16 @@ async fn login(
         return Err(AuthError::Paused(auth::paused_message(&state.pool).await?));
     }
 
-    // A right password clears this account's wrong-password counter.
-    lockout::clear(&state.pool, "account", &account_key).await?;
-
     // Staff with two-step sign-in get a short-lived challenge instead of a
-    // session. The dashboard asks for the six-digit code next.
+    // session. The dashboard asks for the six-digit code next. The wrong-
+    // password counter is cleared only after the full sign-in: a right
+    // password alone must not lift a lock before the second step proves the
+    // person, or a stolen password becomes an unlimited code-guessing token.
     if role == "staff" && two_step::enabled(&state.pool, id).await {
         let challenge = two_step::create_challenge(&state.pool, id).await?;
         return Ok(two_step::challenge_response(&challenge));
     }
+    lockout::clear(&state.pool, "account", &account_key).await?;
 
     let token = auth::create_session(&state.pool, id).await?;
     let me = accounts::MeResponse::load(&state.pool, id)
@@ -727,13 +827,15 @@ pub struct TopupResponse {
     pub allowed: bool,
 }
 
-/// `POST /admin/accounts/:id/topup` (staff session): add credit to an account.
+/// `POST /admin/accounts/:id/topup` (staff admin session): add credit to an
+/// account.
 async fn topup_account(
     State(state): State<AppState>,
     staff: StaffSession,
     Path(account_id): Path<Uuid>,
     Json(body): Json<TopupRequest>,
 ) -> Result<Json<TopupResponse>, AppError> {
+    crate::accounts::require_admin(&state.pool, &staff).await?;
     let source = allowance::DbSpendSource::new(state.pool.clone());
     let decision = allowance::record_topup(
         &state.pool,
@@ -1474,6 +1576,7 @@ mod automatic_tls_tests {
             lucid_admin: crate::lucid_admin::LucidAdmin::from_env(),
             database_url: None,
             data_dir: data_dir.to_path_buf(),
+            trusted_proxies: Vec::new(),
             tls,
             acme: crate::acme::AcmeSlot::new(None),
         }

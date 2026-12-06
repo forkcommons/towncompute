@@ -112,23 +112,16 @@ pub struct CoopSettingsUpdate {
 }
 
 fn validated_url(value: &str) -> Result<String, AppError> {
-    let value = value.trim().trim_end_matches('/');
-    let parsed = reqwest::Url::parse(value)
-        .map_err(|_| AppError::BadRequest("base_url must be a valid URL".into()))?;
-    if parsed.scheme() != "http" && parsed.scheme() != "https" {
-        return Err(AppError::BadRequest(
-            "base_url must start with http:// or https://".into(),
-        ));
-    }
-    Ok(value.to_string())
+    crate::overflow::validated_url(value)
 }
 
-/// `PUT /admin/settings/coop` (staff session).
+/// `PUT /admin/settings/coop` (staff admin session).
 pub async fn put_coop(
     State(state): State<AppState>,
     staff: StaffSession,
     Json(body): Json<CoopSettingsUpdate>,
 ) -> Result<Json<CoopSettingsResponse>, AppError> {
+    crate::accounts::require_admin(&state.pool, &staff).await?;
     if crate::local_only::enabled(&state).await {
         return Err(AppError::BadRequest(
             "Backup providers are off in local-only mode.".into(),

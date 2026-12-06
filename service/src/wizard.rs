@@ -501,12 +501,12 @@ pub fn generate_self_signed(host: &str, data_dir: &Path) -> Result<CertInfo, Str
 
     let (cert_path, key_path) = self_signed_paths(data_dir);
     if let Some(parent) = cert_path.parent() {
-        std::fs::create_dir_all(parent)
+        crate::create_private_dir(parent)
             .map_err(|_| "The data folder could not be created.".to_string())?;
     }
     std::fs::write(&cert_path, &cert_pem)
         .map_err(|_| "The certificate file could not be written.".to_string())?;
-    std::fs::write(&key_path, &key_pem)
+    crate::write_private_file(&key_path, key_pem.as_bytes())
         .map_err(|_| "The key file could not be written.".to_string())?;
 
     let mut info = check_cert_pair(cert_pem.as_bytes(), key_pem.as_bytes(), &host)?;

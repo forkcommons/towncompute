@@ -17,6 +17,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::accounts::require_admin;
 use crate::auth::StaffSession;
 use crate::{AppError, AppState};
 
@@ -156,13 +157,31 @@ struct CleanInput {
     monthly_budget_cents: Option<i64>,
 }
 
-fn validated_url(value: &str) -> Result<String, AppError> {
+pub(crate) fn validated_url(value: &str) -> Result<String, AppError> {
     let value = value.trim().trim_end_matches('/');
     let parsed = reqwest::Url::parse(value)
         .map_err(|_| AppError::BadRequest("base_url must be a valid URL".into()))?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
         return Err(AppError::BadRequest(
             "base_url must start with http:// or https://".into(),
+        ));
+    }
+    // The router sends residents' prompts (and the stored key) to this
+    // address. Local Ollama and LAN servers are legitimate, but cloud
+    // metadata services are never a model and only serve credential theft.
+    let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+    let metadata = matches!(
+        host.as_str(),
+        "169.254.169.254"
+            | "::ffff:169.254.169.254"
+            | "metadata"
+            | "metadata.google.internal"
+            | "metadata.azure.com"
+            | "100.100.100.200"
+    );
+    if metadata {
+        return Err(AppError::BadRequest(
+            "base_url must not point at a cloud metadata service".into(),
         ));
     }
     Ok(value.to_string())
@@ -254,12 +273,13 @@ pub async fn list(
     ))
 }
 
-/// `POST /admin/overflow` (staff session).
+/// `POST /admin/overflow` (staff admin session).
 pub async fn create(
     State(state): State<AppState>,
     staff: StaffSession,
     Json(body): Json<ProviderInput>,
 ) -> Result<(StatusCode, Json<ProviderResponse>), AppError> {
+    require_admin(&state.pool, &staff).await?;
     if crate::local_only::enabled(&state).await {
         return Err(AppError::BadRequest(
             "Backup providers are off in local-only mode.".into(),
@@ -333,13 +353,15 @@ pub async fn create(
     Ok((StatusCode::CREATED, Json(ProviderResponse::from_row(saved))))
 }
 
-/// `PUT /admin/overflow/:id` (staff session). An empty `api_key` keeps the key.
+/// `PUT /admin/overflow/:id` (staff admin session). An empty `api_key` keeps
+/// the key.
 pub async fn update(
     State(state): State<AppState>,
     staff: StaffSession,
     Path(id): Path<Uuid>,
     Json(body): Json<ProviderInput>,
 ) -> Result<Json<ProviderResponse>, AppError> {
+    require_admin(&state.pool, &staff).await?;
     if crate::local_only::enabled(&state).await {
         return Err(AppError::BadRequest(
             "Backup providers are off in local-only mode.".into(),
@@ -411,12 +433,13 @@ pub async fn update(
     Ok(Json(ProviderResponse::from_row(saved)))
 }
 
-/// `DELETE /admin/overflow/:id` (staff session).
+/// `DELETE /admin/overflow/:id` (staff admin session).
 pub async fn delete(
     State(state): State<AppState>,
     staff: StaffSession,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
+    require_admin(&state.pool, &staff).await?;
     let exists = load_one(&state.pool, id).await?;
     let Some(exists) = exists else {
         return Err(AppError::ProviderNotFound);
@@ -442,12 +465,13 @@ pub struct OrderRequest {
     pub ids: Vec<Uuid>,
 }
 
-/// `PUT /admin/overflow/order` (staff session): ids in fallback order.
+/// `PUT /admin/overflow/order` (staff admin session): ids in fallback order.
 pub async fn order(
     State(state): State<AppState>,
-    _staff: StaffSession,
+    staff: StaffSession,
     Json(body): Json<OrderRequest>,
 ) -> Result<Json<Vec<ProviderResponse>>, AppError> {
+    require_admin(&state.pool, &staff).await?;
     let mut tx = state.pool.begin().await?;
     for (index, id) in body.ids.iter().enumerate() {
         sqlx::query(

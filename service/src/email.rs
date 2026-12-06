@@ -133,7 +133,19 @@ fn transport(
     let mut builder =
         AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&host).port(port as u16);
     match settings.security() {
-        "none" => {}
+        "none" => {
+            // Never send credentials over a connection with no TLS.
+            if settings
+                .smtp_username
+                .as_deref()
+                .map(str::trim)
+                .is_some_and(|value| !value.is_empty())
+            {
+                return Err(EmailError::Transport(
+                    "clear-text email security cannot be used with a username".into(),
+                ));
+            }
+        }
         "tls" => {
             let tls = TlsParameters::new(host.clone())
                 .map_err(|error| EmailError::Transport(error.to_string()))?;
