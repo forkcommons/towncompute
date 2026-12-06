@@ -128,11 +128,18 @@ async fn drop_database(admin_url: &str, name: &str) {
 /// calls never race on a shared database. The database is dropped when the test
 /// process exits, so a run leaves none of its own databases behind.
 pub async fn fresh_database(test_url: &str) -> (PgPool, String) {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
     // `TC_TEST_DB_PREFIX` lets one worker keep its throwaway databases apart
     // from another's (e.g. `towncompute_test_lucidint`).
     let prefix =
         std::env::var("TC_TEST_DB_PREFIX").unwrap_or_else(|_| "towncompute_test".to_string());
+    fresh_database_with_prefix(test_url, &prefix).await
+}
+
+/// `fresh_database` with an explicit name prefix, so a test binary can keep its
+/// own recognizable names (`towncompute_test_extras_<pid>_<n>`) and still get
+/// the same exit-time cleanup.
+pub async fn fresh_database_with_prefix(test_url: &str, prefix: &str) -> (PgPool, String) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let name = format!(
         "{}_{}_{}",
         prefix,

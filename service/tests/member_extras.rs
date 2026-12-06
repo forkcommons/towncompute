@@ -7,17 +7,15 @@
 mod common;
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use common::{env_var, fake_provider, runtime, serve, state, with_database, FakeProvider, Reply};
+use common::{env_var, fake_provider, runtime, serve, state, FakeProvider, Reply};
 use serde_json::{json, Value};
 use sqlx::postgres::PgPoolOptions;
-use sqlx::{Connection, PgConnection, PgPool};
+use sqlx::PgPool;
 use towncompute_service::auth::create_staff;
 use uuid::Uuid;
 
 static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-static NEXT_DB: AtomicUsize = AtomicUsize::new(0);
 
 struct TestEnv {
     addr: SocketAddr,
@@ -29,39 +27,6 @@ struct TestEnv {
 }
 
 static ENV: tokio::sync::OnceCell<TestEnv> = tokio::sync::OnceCell::const_new();
-
-/// A clean throwaway database whose name marks it as belonging to this work.
-async fn fresh_extras_database(test_url: &str) -> (PgPool, String) {
-    let name = format!(
-        "towncompute_test_extras_{}_{}",
-        std::process::id(),
-        NEXT_DB.fetch_add(1, Ordering::SeqCst)
-    );
-    let admin_url = with_database(test_url, "postgres");
-    let mut admin = PgConnection::connect(&admin_url)
-        .await
-        .expect("connect to postgres database");
-    sqlx::query(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))
-        .execute(&mut admin)
-        .await
-        .expect("drop test database");
-    sqlx::query(&format!("CREATE DATABASE {name}"))
-        .execute(&mut admin)
-        .await
-        .expect("create test database");
-    drop(admin);
-    let url = with_database(test_url, &name);
-    let pool = PgPoolOptions::new()
-        .max_connections(5)
-        .connect(&url)
-        .await
-        .expect("connect to test database");
-    sqlx::migrate!("./migrations")
-        .run(&pool)
-        .await
-        .expect("migrations run");
-    (pool, url)
-}
 
 async fn test_env() -> &'static TestEnv {
     ENV.get_or_init(|| async {
@@ -76,7 +41,8 @@ async fn test_env() -> &'static TestEnv {
 async fn init() -> TestEnv {
     dotenvy::dotenv().ok();
     let test_url = env_var("TEST_DATABASE_URL");
-    let (pool, db_url) = fresh_extras_database(&test_url).await;
+    let (pool, db_url) =
+        common::fresh_database_with_prefix(&test_url, "towncompute_test_extras").await;
     let lucid = fake_provider(Reply::chat_stream(&["Hello", " from lucid"])).await;
     let lucid_url = lucid.url();
     sqlx::query("UPDATE org_settings SET lucid_base_url = $1 WHERE id")
