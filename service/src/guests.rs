@@ -378,6 +378,12 @@ pub async fn expire_due(state: &AppState, now: DateTime<Utc>) -> Result<usize, A
                 .bind(person_id)
                 .execute(&state.pool)
                 .await?;
+            // A guest never has a password, but remove any credential a bug or
+            // an old path may have made, so the window cannot be extended.
+            sqlx::query("DELETE FROM member_credentials WHERE person_id = $1")
+                .bind(person_id)
+                .execute(&state.pool)
+                .await?;
         }
 
         sqlx::query("UPDATE guests SET expired_at = $2 WHERE id = $1")

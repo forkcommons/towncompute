@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 
 use reqwest::{Client, Response, StatusCode};
 use serde_json::{json, Value};
+use sha2::Digest;
 use sqlx::PgPool;
 use towncompute_service::auth::create_staff;
 use uuid::Uuid;
@@ -216,6 +217,206 @@ fn plain_staff_cannot_mint_another_persons_tool_key() {
             StatusCode::FORBIDDEN,
             "staff cannot mint a key for the admin"
         );
+        env.pool.close().await;
+    });
+}
+
+async fn seed_guest(env: &Env, email: &str) -> Uuid {
+    let person_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO people (display_name, email, role) VALUES ('A Guest', $1, 'guest') \
+         RETURNING id",
+    )
+    .bind(email)
+    .fetch_one(&env.pool)
+    .await
+    .expect("insert guest");
+    sqlx::query("INSERT INTO accounts (person_id, kind, status) VALUES ($1, 'guest', 'active')")
+        .bind(person_id)
+        .execute(&env.pool)
+        .await
+        .expect("insert guest account");
+    person_id
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_member_invite_cannot_rewrite_a_staff_account() {
+    common::runtime().block_on(async {
+        let env = env().await;
+        seed_admin(&env, "root@example.test", "Root").await;
+        seed_non_admin(&env, "staff@example.test", "Plain Staff").await;
+        let admin_id = seed_admin(&env, "other-admin@example.test", "Other Admin").await;
+        let staff = sign_in(&env, "staff@example.test").await;
+        let root = sign_in(&env, "root@example.test").await;
+
+        // Plain staff cannot invite an address that already belongs to
+        // someone.
+        let refused = post(
+            &env,
+            "/admin/members/invite",
+            &staff,
+            json!({ "email": "other-admin@example.test" }),
+        )
+        .await;
+        assert_eq!(
+            refused.status(),
+            StatusCode::FORBIDDEN,
+            "staff cannot invite an existing admin"
+        );
+
+        // An admin can make the invite, but accepting it must not rewrite the
+        // staff person's role.
+        let made = post(
+            &env,
+            "/admin/members/invite",
+            &root,
+            json!({ "email": "other-admin@example.test" }),
+        )
+        .await;
+        assert_eq!(made.status(), StatusCode::CREATED);
+        let token = body(made).await["token"]
+            .as_str()
+            .expect("invite token")
+            .to_string();
+        let accepted = client()
+            .post(format!("http://{}/auth/accept-member-invite", env.addr))
+            .json(&json!({
+                "token": token,
+                "name": "Renamed",
+                "password": "a brand new password",
+            }))
+            .send()
+            .await
+            .expect("accept invite");
+        assert_eq!(
+            accepted.status(),
+            StatusCode::BAD_REQUEST,
+            "a staff address cannot accept a member invite"
+        );
+
+        let (role, staff_role, name): (String, Option<String>, String) =
+            sqlx::query_as("SELECT role, staff_role, display_name FROM people WHERE id = $1")
+                .bind(admin_id)
+                .fetch_one(&env.pool)
+                .await
+                .expect("load admin");
+        assert_eq!(role, "staff", "role preserved");
+        assert_eq!(staff_role.as_deref(), Some("admin"), "admin role preserved");
+        assert_eq!(name, "Other Admin", "name preserved");
+        env.pool.close().await;
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_guest_cannot_reset_into_a_password_account() {
+    common::runtime().block_on(async {
+        let env = env().await;
+        seed_admin(&env, "root@example.test", "Root").await;
+        let guest_id = seed_guest(&env, "guest@example.test").await;
+        let (member_id, _) = seed_member(&env, "member@example.test").await;
+
+        // Email must be configured for forgot-password to make a reset row.
+        sqlx::query(
+            "UPDATE org_settings SET smtp_host = 'mail.example.test', \
+                 smtp_from_address = 'hub@example.test', smtp_security = 'starttls' WHERE id",
+        )
+        .execute(&env.pool)
+        .await
+        .expect("configure email");
+
+        for email in ["guest@example.test", "member@example.test"] {
+            let response = client()
+                .post(format!("http://{}/auth/forgot-password", env.addr))
+                .json(&json!({
+                    "email": email,
+                    "invite_base": "http://localhost:8090",
+                }))
+                .send()
+                .await
+                .expect("forgot password");
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+        let guest_resets: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM password_resets WHERE person_id = $1")
+                .bind(guest_id)
+                .fetch_one(&env.pool)
+                .await
+                .expect("count guest resets");
+        let member_resets: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM password_resets WHERE person_id = $1")
+                .bind(member_id)
+                .fetch_one(&env.pool)
+                .await
+                .expect("count member resets");
+        assert_eq!(guest_resets, 0, "a guest gets no reset link");
+        assert_eq!(member_resets, 1, "a member does");
+
+        // Even a reset row planted for a guest must not create a password.
+        let token = "a-planted-guest-reset-token";
+        let hash = sha2::Sha256::digest(token.as_bytes()).to_vec();
+        sqlx::query(
+            "INSERT INTO password_resets (person_id, token_hash, expires_at) \
+             VALUES ($1, $2, now() + interval '1 hour')",
+        )
+        .bind(guest_id)
+        .bind(&hash)
+        .execute(&env.pool)
+        .await
+        .expect("plant guest reset");
+        let response = client()
+            .post(format!("http://{}/auth/reset-password", env.addr))
+            .json(&json!({ "token": token, "password": "a brand new password" }))
+            .send()
+            .await
+            .expect("reset password");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let credentials: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM member_credentials WHERE person_id = $1")
+                .bind(guest_id)
+                .fetch_one(&env.pool)
+                .await
+                .expect("count guest credentials");
+        assert_eq!(credentials, 0, "a guest never gets a password");
+        env.pool.close().await;
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn guest_expiry_removes_any_password_credential() {
+    common::runtime().block_on(async {
+        let env = env().await;
+        let guest_id = seed_guest(&env, "expiring@example.test").await;
+        sqlx::query(
+            "INSERT INTO guests (invited_by, code_hash, expires_at, redeemed_at, guest_person_id) \
+             VALUES ($1, $2, now() - interval '1 minute', now() - interval '61 days', $1)",
+        )
+        .bind(guest_id)
+        .bind(format!("hash-{guest_id}"))
+        .execute(&env.pool)
+        .await
+        .expect("insert expired guest");
+        let hash = towncompute_service::auth::hash_password("a guest password")
+            .expect("hash");
+        sqlx::query("INSERT INTO member_credentials (person_id, password_hash) VALUES ($1, $2)")
+            .bind(guest_id)
+            .bind(hash)
+            .execute(&env.pool)
+            .await
+            .expect("plant credential");
+
+        let state = common::state(&env.pool, "http://127.0.0.1:1/v1");
+        towncompute_service::guests::expire_due(&state, chrono::Utc::now())
+            .await
+            .expect("expire guests");
+        let credentials: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM member_credentials WHERE person_id = $1")
+                .bind(guest_id)
+                .fetch_one(&env.pool)
+                .await
+                .expect("count credentials");
+        assert_eq!(credentials, 0, "an expired guest has no password");
         env.pool.close().await;
     });
 }
