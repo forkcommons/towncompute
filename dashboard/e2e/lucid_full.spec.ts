@@ -53,6 +53,29 @@ test('admin_pauses_sharing', async ({ page }) => {
   expect(errors).toEqual([])
 })
 
+test('admin_sets_allowed_models', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/machines')
+  await expect(page.getByRole('heading', { name: 'Sharing rules' })).toBeVisible()
+
+  const allowed = page.getByTestId('allowed-models')
+  await expect(allowed).toBeVisible()
+  await expect(allowed.getByText('phi4-mini')).toBeVisible()
+
+  // Offering a model is the explicit consent LUCID asks for.
+  await allowed.getByRole('checkbox', { name: /phi4-mini/ }).click()
+  await expect(page.getByRole('dialog', { name: /Offer phi4-mini/ })).toBeVisible()
+  await page.getByTestId('confirm-action').click()
+  await expect(page.getByTestId('lucid-message')).toContainText(/now offered/i)
+
+  // The choice stays after the page reloads it from LUCID.
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(allowed.getByRole('checkbox', { name: /phi4-mini/ })).toBeChecked()
+
+  await page.screenshot({ path: `${SCREENS}/admin_sets_allowed_models.png`, fullPage: true })
+  expect(errors).toEqual([])
+})
+
 test('admin_invites_a_computer', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/machines')

@@ -169,6 +169,10 @@ export const en = {
   'models.downloading': 'Getting {model}…',
   'models.ready': 'The model is ready.',
   'models.failed': 'The download failed: {message}',
+  'machines.allowedTitle': 'Models the circle may run here',
+  'machines.allowedHelp':
+    'Tick a model to let other computers in your circle use it on this machine. Only share models you are allowed to share.',
+  'machines.allowedEmpty': 'No AI models are ready on this computer yet.',
 
   'code.copy': 'Copy',
   'code.copied': 'Copied',
@@ -381,6 +385,10 @@ export const es: Record<MessageKey, string> = {
   'models.downloading': 'Descargando {model}…',
   'models.ready': 'El modelo está listo.',
   'models.failed': 'La descarga falló: {message}',
+  'machines.allowedTitle': 'Modelos que el círculo puede usar aquí',
+  'machines.allowedHelp':
+    'Marca un modelo para que otras computadoras de tu círculo lo usen en esta máquina. Comparte solo modelos que tengas permiso de compartir.',
+  'machines.allowedEmpty': 'Todavía no hay modelos de IA listos en esta computadora.',
 
   'code.copy': 'Copiar',
   'code.copied': 'Copiado',
