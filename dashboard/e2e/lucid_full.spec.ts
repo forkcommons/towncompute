@@ -142,6 +142,39 @@ test('admin_offers_a_model', async ({ page }) => {
   expect(errors).toEqual([])
 })
 
+test('admin_uses_a_model_from_ollama', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/machines')
+
+  // gemma4:12b sits in an Ollama folder. It is on this computer even though
+  // LUCID has not imported it, so it is listed here rather than as a download.
+  const onDevice = page.getByTestId('models-on-device')
+  const row = onDevice.locator('li').filter({ hasText: 'gemma4:12b' })
+  await expect(row).toBeVisible()
+  await expect(row).toContainText('found in Ollama')
+  await expect(
+    page.getByTestId('models-to-download').getByText('gemma4:12b'),
+  ).toHaveCount(0)
+  await expect(row.getByRole('button', { name: 'Download' })).toHaveCount(0)
+
+  await row.getByRole('button', { name: 'Use from Ollama' }).click()
+  await expect(
+    page.getByRole('dialog', { name: /Use gemma4:12b from Ollama/ }),
+  ).toBeVisible()
+  await page.getByTestId('confirm-action').click()
+  await expect(page.getByTestId('lucid-message')).toContainText(
+    /ready to use from Ollama/,
+  )
+
+  await page.screenshot({ path: `${SCREENS}/admin_uses_a_model_from_ollama.png`, fullPage: true })
+
+  // Put the stub back as the other tests expect it: nothing offered.
+  await page.request.post('/admin/lucid/provide', {
+    data: { model_name: 'gemma4:12b', enable: false },
+  })
+  expect(errors).toEqual([])
+})
+
 test('admin_plans_a_split', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/machines')

@@ -169,6 +169,8 @@ export const en = {
   'models.downloading': 'Getting {model}…',
   'models.ready': 'The model is ready.',
   'models.failed': 'The download failed: {message}',
+  'models.useFromOllama': 'Use from Ollama',
+  'models.useFromLmStudio': 'Use from LM Studio',
   'machines.allowedTitle': 'Models the circle may run here',
   'machines.allowedHelp':
     'Tick a model to let other computers in your circle use it on this machine. Only share models you are allowed to share.',
@@ -388,6 +390,8 @@ export const es: Record<MessageKey, string> = {
   'models.downloading': 'Descargando {model}…',
   'models.ready': 'El modelo está listo.',
   'models.failed': 'La descarga falló: {message}',
+  'models.useFromOllama': 'Usar desde Ollama',
+  'models.useFromLmStudio': 'Usar desde LM Studio',
   'machines.allowedTitle': 'Modelos que el círculo puede usar aquí',
   'machines.allowedHelp':
     'Marca un modelo para que otras computadoras de tu círculo lo usen en esta máquina. Comparte solo modelos que tengas permiso de compartir.',

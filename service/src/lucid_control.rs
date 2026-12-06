@@ -20,8 +20,8 @@ use crate::accounts::require_admin;
 use crate::auth::{Session, StaffSession};
 use crate::join_code::{self, JoinCode};
 use crate::lucid_admin::{
-    bool_at, downloaded, member_model, models_on_device, number_at, os_name, require_staff_admin,
-    string_at, strip_latest,
+    bool_at, downloaded, member_model, models_on_device, number_at, on_this_computer, os_name,
+    require_staff_admin, string_at, strip_latest,
 };
 use crate::{AppError, AppState};
 
@@ -296,6 +296,7 @@ fn overview_models(models: Option<&Value>, member_model: &str) -> Vec<Value> {
                 "name": name,
                 "size_bytes": number_at(row, &["size_bytes"]),
                 "downloaded": downloaded(row),
+                "on_this_computer": on_this_computer(row),
                 "on_device": bool_at(row, &["on_device"]),
                 "fits_hardware": bool_at(row, &["fits_hardware"]),
                 "source": string_at(row, &["source"]),
