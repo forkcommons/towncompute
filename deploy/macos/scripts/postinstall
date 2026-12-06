@@ -20,7 +20,22 @@ chown root:wheel /Library/LaunchDaemons/org.towncompute.service.plist \
 chmod 644 /Library/LaunchDaemons/org.towncompute.service.plist \
     /Library/LaunchDaemons/org.towncompute.lucid.plist 2>/dev/null || true
 
+postgres_present() {
+    command -v psql >/dev/null 2>&1 && return 0
+    for dir in /opt/homebrew/opt/postgresql@17/bin /opt/homebrew/opt/postgresql/bin \
+        /usr/local/opt/postgresql@17/bin /usr/local/opt/postgresql/bin; do
+        [ -x "$dir/pg_isready" ] && return 0
+    done
+    return 1
+}
+
 if ! /usr/local/towncompute/bin/towncompute-configure; then
+    if postgres_present; then
+        # PostgreSQL is installed, so this is a real configuration failure.
+        # Failing the install is correct: a hub cannot run without its database.
+        echo "TownCompute: configuration failed. See the installer log above." >&2
+        exit 1
+    fi
     echo "TownCompute: installation files are in place but configuration did not complete." >&2
     echo "TownCompute: install PostgreSQL, then run:" >&2
     echo "    sudo /usr/local/towncompute/bin/towncompute-configure" >&2

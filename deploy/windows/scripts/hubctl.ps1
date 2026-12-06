@@ -35,6 +35,32 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+function Test-Administrator {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    return (New-Object Security.Principal.WindowsPrincipal $identity).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# Service and scheduled-task control needs administrator rights. The Start and
+# Stop menu shortcuts run unelevated, so ask for elevation instead of failing
+# with "Access Denied". The installer and the boot task already run elevated and
+# skip this.
+if ($Action -in @('start', 'stop', 'update-prep') -and -not (Test-Administrator)) {
+    $self = $MyInvocation.MyCommand.Path
+    $shell = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
+    $argumentList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$self`"", $Action)
+    if ($Target) { $argumentList += "`"$Target`"" }
+    try {
+        $elevated = Start-Process -FilePath $shell -Verb RunAs -ArgumentList $argumentList -Wait -PassThru
+        exit $elevated.ExitCode
+    }
+    catch {
+        Write-Output 'TownCompute needs administrator rights to start or stop the hub.'
+        Write-Output 'Right-click the shortcut and choose "Run as administrator".'
+        exit 1
+    }
+}
+
 $TaskName = 'TownComputeHub'
 $ServiceName = 'TownComputePostgres'
 $EnvFile = Join-Path $Root 'config\hub.env'
@@ -54,6 +80,51 @@ function Read-HubEnv {
 
 function Test-Listening([int]$Port) {
     return [bool](Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+}
+
+# The executable behind a listening port ('' when nothing is listening or the
+# owner cannot be read). Readiness must check this: the supervisor never starts
+# the service when a foreign program already holds the port.
+function Get-PortOwnerPath([int]$Port) {
+    $connection = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $connection) { return '' }
+    $process = Get-Process -Id $connection.OwningProcess -ErrorAction SilentlyContinue
+    if ($process -and $process.Path) { return [string]$process.Path }
+    return ''
+}
+
+function Test-PortHeldByOther([int]$Port) {
+    $owner = Get-PortOwnerPath $Port
+    if (-not $owner) { return $false }
+    return -not $owner.StartsWith($InstallDir, [StringComparison]::OrdinalIgnoreCase)
+}
+
+# With HTTPS on, the service listens on the port the setup wizard saved instead
+# of the BIND_ADDR port (see service listen_addr). `start` must wait on that
+# port too, the way status and url already read it.
+function Select-WaitPort([int]$BindPort, [int]$SavedHttpsPort) {
+    if ($SavedHttpsPort -ge 1 -and $SavedHttpsPort -le 65535) { return $SavedHttpsPort }
+    return $BindPort
+}
+
+# The setup wizard may save an HTTPS port other than 443 when 443 is busy. The
+# firewall rule configure.ps1 wrote then no longer matches the port the service
+# binds, so make sure it names every port the hub uses. Idempotent; needs admin
+# (start has already asked for it).
+function Sync-HubFirewallRule([int]$BindPort, [int]$SavedHttpsPort) {
+    if ($Mode -ne 'hub') { return }
+    $ports = "$BindPort,443"
+    if ($SavedHttpsPort -ge 1 -and $SavedHttpsPort -notin @($BindPort, 443)) {
+        $ports += ",$SavedHttpsPort"
+    }
+    $serviceExe = Join-Path $InstallDir 'service\towncompute-service.exe'
+    & netsh advfirewall firewall delete rule name='TownCompute service' | Out-Null
+    & netsh advfirewall firewall add rule name='TownCompute service' dir=in action=allow `
+        protocol=TCP localport="$ports" profile=private,domain | Out-Null
+    & netsh advfirewall firewall delete rule name='TownCompute service (public network)' | Out-Null
+    & netsh advfirewall firewall add rule name='TownCompute service (public network)' dir=in action=allow `
+        protocol=TCP localport="$ports" profile=public remoteip=LocalSubnet program="$serviceExe" | Out-Null
 }
 
 # Stop a process and everything it started. A child (llama-server,
@@ -77,7 +148,14 @@ function Stop-ProcessTree([int]$ProcessId) {
 function Stop-FromPidFile([string]$Name, [string]$ExpectedPathPrefix) {
     $pidFile = Join-Path $RunDir "$Name.pid"
     if (-not (Test-Path $pidFile)) { return }
-    $processId = [int](Get-Content -Path $pidFile | Select-Object -First 1)
+    # A blank or truncated pid file used to throw under -ErrorAction Stop and
+    # leave the process running; treat it as "nothing to stop".
+    $processId = 0
+    $text = ([string](Get-Content -Path $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)).Trim()
+    if (-not [int]::TryParse($text, [ref]$processId)) {
+        Remove-Item -Path $pidFile -Force -ErrorAction SilentlyContinue
+        return
+    }
     $process = Get-Process -Id $processId -ErrorAction SilentlyContinue
     if ($process -and $process.Path -and $process.Path.StartsWith($ExpectedPathPrefix, [StringComparison]::OrdinalIgnoreCase)) {
         if ($Name -eq 'lucid') { Stop-ProcessTree $processId }
@@ -92,6 +170,10 @@ function Stop-LucidLeftovers {
         Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith((Join-Path $InstallDir 'lucid'), [StringComparison]::OrdinalIgnoreCase) } |
         ForEach-Object { Stop-Process -Id ([int]$_.ProcessId) -Force -ErrorAction SilentlyContinue }
 }
+
+# Tests dot-source this file with TOWNCOMPUTE_HUBCTL_LIB=1 to load the functions
+# without reading an installed configuration or running an action.
+if ($env:TOWNCOMPUTE_HUBCTL_LIB -eq '1') { return }
 
 $envValues = Read-HubEnv
 if (-not $envValues.ContainsKey('TOWNCOMPUTE_INSTALL_DIR')) { throw "missing $EnvFile; run the installer" }
@@ -827,7 +909,17 @@ switch ($Action) {
                 }
                 Start-Sleep -Seconds 3
             }
-            $ServicePort = ([Uri]('http://' + $envValues['BIND_ADDR'])).Port
+            # HTTPS binds the wizard's saved port, not BIND_ADDR. Read it from
+            # the database, exactly as status and url do.
+            $bindPort = ([Uri]('http://' + $envValues['BIND_ADDR'])).Port
+            $savedHttpsPort = Get-SavedHttpsPort
+            $ServicePort = Select-WaitPort $bindPort $savedHttpsPort
+            Sync-HubFirewallRule $bindPort $savedHttpsPort
+            if (Test-PortHeldByOther $ServicePort) {
+                throw ("port $ServicePort is already used by another program (" +
+                    (Get-PortOwnerPath $ServicePort) +
+                    "); stop it and run TownCompute again. See $Root\logs")
+            }
             while (-not (Test-Listening $ServicePort)) {
                 if ((Get-Date) -gt $deadline) {
                     throw "hub did not open port $ServicePort within $TimeoutSeconds s; see $Root\logs"

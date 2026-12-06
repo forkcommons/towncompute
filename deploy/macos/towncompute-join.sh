@@ -9,8 +9,10 @@
 
 set -eu
 
-ENV_FILE=/usr/local/etc/towncompute/hub.env
-PLIST=/Library/LaunchDaemons/org.towncompute.lucid.plist
+# The two paths are overridable so the join logic can be tested without a
+# macOS install; the defaults are the installed locations.
+ENV_FILE=${TOWNCOMPUTE_ENV_FILE:-/usr/local/etc/towncompute/hub.env}
+PLIST=${TOWNCOMPUTE_PLIST:-/Library/LaunchDaemons/org.towncompute.lucid.plist}
 LABEL=org.towncompute.lucid
 
 usage() {
@@ -64,9 +66,30 @@ HUB_URL=$(json_field hub_url)
 
 BOOTSTRAP=$(printf '%s' "$JSON" | sed -n 's/.*"bootstrap":\[\([^]]*\)\].*/\1/p' | sed 's/"//g; s/ //g')
 [ -n "$BOOTSTRAP" ] || die "That join code has no hub address. Ask the hub for a new one."
-BOOTSTRAP_FLAGS=$(printf '%s' "$BOOTSTRAP" | awk -F, '{
-    for (i = 1; i <= NF; i++) if ($i != "") printf " --bootstrap-peer %s", $i
-}')
+
+# Every address comes from an untrusted code and ends up in hub.env and in the
+# launchd plist, which launchd runs through /bin/sh -c. Accept only a libp2p
+# multiaddr with a host and a TCP port; anything else is rejected before a file
+# is touched.
+valid_multiaddr() {
+    printf '%s' "$1" | grep -Eq \
+        '^/(ip4/[0-9]{1,3}(\.[0-9]{1,3}){3}|ip6/[0-9A-Fa-f:]+|dns4?/[A-Za-z0-9.-]+|dns6/[A-Za-z0-9.-]+)/tcp/[0-9]{1,5}$'
+}
+BOOTSTRAP_FLAGS=""
+set -f
+OLD_IFS=$IFS
+IFS=','
+for address in $BOOTSTRAP; do
+    IFS=$OLD_IFS
+    [ -n "$address" ] || continue
+    valid_multiaddr "$address" || die "That join code has an invalid hub address. Ask the hub for a new one."
+    BOOTSTRAP_FLAGS="$BOOTSTRAP_FLAGS --bootstrap-peer \"$address\""
+    BOOTSTRAP_OK="${BOOTSTRAP_OK:+$BOOTSTRAP_OK,}$address"
+done
+IFS=$OLD_IFS
+set +f
+[ -n "${BOOTSTRAP_OK:-}" ] || die "That join code has no hub address. Ask the hub for a new one."
+BOOTSTRAP=$BOOTSTRAP_OK
 
 if [ ! -f "$ENV_FILE" ]; then
     die "TownCompute is not configured on this computer."
@@ -79,6 +102,26 @@ command -v curl >/dev/null 2>&1 || die "curl is not installed."
 [ -f "$PLIST" ] || die "The LUCID service file is missing. Reinstall TownCompute."
 
 # --- Save the hub's addresses and restart LUCID with them -------------------
+# Keep a backup of both files the join changes (the Linux join keeps one for
+# its drop-in). A failed join puts them back, so LUCID never keeps hunting a hub
+# this computer did not join.
+ENV_BACKUP=$(mktemp)
+PLIST_BACKUP=$(mktemp)
+cp "$ENV_FILE" "$ENV_BACKUP"
+cp "$PLIST" "$PLIST_BACKUP"
+ENV_CHANGED=0
+PLIST_CHANGED=0
+restore_on_failure() {
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        if [ "$ENV_CHANGED" = 1 ]; then cp "$ENV_BACKUP" "$ENV_FILE"; fi
+        if [ "$PLIST_CHANGED" = 1 ]; then cp "$PLIST_BACKUP" "$PLIST"; fi
+    fi
+    rm -f "$ENV_BACKUP" "$PLIST_BACKUP" "${BODY_FILE:-}"
+    exit "$status"
+}
+trap restore_on_failure EXIT
+
 TMP_ENV=$(mktemp)
 awk -v k=LUCIDD_BOOTSTRAP_PEERS -v v="$BOOTSTRAP" '
     BEGIN { done = 0 }
@@ -87,15 +130,19 @@ awk -v k=LUCIDD_BOOTSTRAP_PEERS -v v="$BOOTSTRAP" '
     END { if (!done) print k "=" v }
 ' "$ENV_FILE" >"$TMP_ENV"
 cat "$TMP_ENV" >"$ENV_FILE"
+ENV_CHANGED=1
 rm -f "$TMP_ENV"
 
-# Replace any bootstrap flags from an earlier join, then add these.
+# Replace any bootstrap flags from an earlier join, then add these. The
+# addresses passed the multiaddr check above, so the sed text cannot carry a
+# quote, space or shell metacharacter into the plist.
 TMP_PLIST=$(mktemp)
 sed -E 's/ --bootstrap-peer [^ <]+//g' "$PLIST" >"$TMP_PLIST"
 sed "s|--no-default-bootstrap|--no-default-bootstrap$BOOTSTRAP_FLAGS|" \
     "$TMP_PLIST" >"$TMP_PLIST.new"
-mv "$TMP_PLIST.new" "$PLIST"
-rm -f "$TMP_PLIST"
+cat "$TMP_PLIST.new" >"$PLIST"
+PLIST_CHANGED=1
+rm -f "$TMP_PLIST" "$TMP_PLIST.new"
 
 launchctl bootout system "$PLIST" 2>/dev/null || true
 launchctl bootstrap system "$PLIST" 2>/dev/null || launchctl load -w "$PLIST" ||
@@ -129,7 +176,6 @@ lucid_get() {
 
 # --- Enroll, and re-send once if a restart put it back to idle --------------
 BODY_FILE=$(mktemp)
-trap 'rm -f "$BODY_FILE"' EXIT
 ESCAPED_INVITATION=$(printf '%s' "$INVITATION" | sed 's/\\/\\\\/g; s/"/\\"/g')
 HTTP=$(lucid_post /enroll "{\"invitation\":\"$ESCAPED_INVITATION\"}" || true)
 [ -n "$HTTP" ] || HTTP=000

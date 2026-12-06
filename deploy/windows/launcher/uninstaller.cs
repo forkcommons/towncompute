@@ -43,6 +43,19 @@ static class Uninstaller
             psi.WindowStyle = ProcessWindowStyle.Hidden;
             Process stop = Process.Start(psi);
             stop.WaitForExit();
+            // A failed stop/cleanup is a failed uninstall: report it and leave
+            // the files and Add/Remove Programs entry in place for a retry.
+            if (stop.ExitCode != 0)
+            {
+                if (!silent)
+                {
+                    MessageBox.Show(
+                        "TownCompute could not be stopped cleanly, so it was not removed." + Environment.NewLine +
+                        "See C:\\ProgramData\\TownCompute\\logs and try again.",
+                        "TownCompute", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                return stop.ExitCode;
+            }
         }
 
         try { Registry.LocalMachine.DeleteSubKeyTree(AppKey, false); } catch { }

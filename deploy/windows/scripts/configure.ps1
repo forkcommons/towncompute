@@ -46,6 +46,7 @@ $P2pPort = $DefaultP2pPort
 $ServiceName = 'TownComputePostgres'
 $TaskName = 'TownComputeHub'
 $FirewallRule = 'TownCompute service'
+$HubPublicFirewallRule = 'TownCompute service (public network)'
 $LucidFirewallRule = 'TownCompute LUCID'
 # Many home networks are marked "Public" by Windows. Helpers still have to
 # reach the hub's peer port, so this rule allows it from the local subnet only.
@@ -339,6 +340,15 @@ if ($Mode -eq 'hub') {
 }
 else {
     # --- Convert to helper: stop and drop the hub-only pieces --------------
+    # Stop the running hub before its configuration changes. Otherwise the
+    # supervisor keeps serving the dashboard from the mode it read at start-up
+    # until the next reboot.
+    $wasHub = $existing.ContainsKey('TOWNCOMPUTE_MODE') -and
+        ([string]$existing['TOWNCOMPUTE_MODE']).Trim().ToLower() -eq 'hub'
+    $prep = Join-Path $InstallDir 'scripts\update-prep.ps1'
+    if ($wasHub -and (Test-Path $prep)) {
+        & $prep -InstallDir $InstallDir -Root $Root | Out-Null
+    }
     $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if ($service) {
         if ($service.Status -ne 'Stopped') { Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue }
@@ -346,6 +356,7 @@ else {
         if (Test-Path $pgCtlExe) { & $pgCtlExe unregister -N $ServiceName 2>&1 | Out-Null }
     }
     & netsh advfirewall firewall delete rule name="$FirewallRule" | Out-Null
+    & netsh advfirewall firewall delete rule name="$HubPublicFirewallRule" | Out-Null
 
     $envLines = @(
         'TOWNCOMPUTE_MODE=helper',
@@ -384,14 +395,53 @@ if ($LASTEXITCODE -ne 0) { throw 'could not restrict access to the config direct
 
 # --- Firewall ---------------------------------------------------------------
 # The hub rule covers the plain HTTP port and 443 (the default port once the
-# setup wizard turns HTTPS on). The LUCID rule opens the peer-to-peer port so
-# helpers and the hub can reach each other on the local network. Both are
-# Private and Domain profiles only.
+# setup wizard turns HTTPS on). If the wizard had to choose a different HTTPS
+# port (443 busy), read it from the settings and open that too. The LUCID rule
+# opens the peer-to-peer port so helpers and the hub can reach each other on the
+# local network.
+function Get-SavedPublicPort {
+    if (-not (Test-Path $Psql)) { return 0 }
+    $previousPassword = $env:PGPASSWORD
+    $env:PGPASSWORD = $pgPassword
+    try {
+        $row = & $Psql -h 127.0.0.1 -p $PgPort -U postgres -d towncompute -tAc `
+            "SELECT COALESCE(public_port::text, '') || '|' || COALESCE(tls_mode, 'none') FROM org_settings WHERE id" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $row) {
+            $parts = ([string]($row | Select-Object -First 1)).Trim() -split '\|'
+            $saved = 0
+            if ([int]::TryParse($parts[0].Trim(), [ref]$saved) -and
+                $saved -ge 1 -and $saved -le 65535 -and
+                $parts[1].Trim() -in @('cert', 'self_signed')) {
+                return $saved
+            }
+        }
+    }
+    catch { }
+    finally {
+        if ($null -eq $previousPassword) { Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue }
+        else { $env:PGPASSWORD = $previousPassword }
+    }
+    return 0
+}
+
 if ($Mode -eq 'hub') {
+    $firewallPorts = "$ServicePort,443"
+    $savedHttpsPort = Get-SavedPublicPort
+    if ($savedHttpsPort -ge 1 -and $savedHttpsPort -notin @($ServicePort, 443)) {
+        $firewallPorts += ",$savedHttpsPort"
+    }
     & netsh advfirewall firewall delete rule name="$FirewallRule" | Out-Null
     & netsh advfirewall firewall add rule name="$FirewallRule" dir=in action=allow `
-        protocol=TCP localport="$ServicePort,443" profile=private,domain | Out-Null
+        protocol=TCP localport="$firewallPorts" profile=private,domain | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'could not add the hub firewall rule' }
+    # Windows marks many home networks "Public". Members must still reach the
+    # dashboard, so mirror the LUCID public rule: local subnet only, and only
+    # for this install's own service binary.
+    & netsh advfirewall firewall delete rule name="$HubPublicFirewallRule" | Out-Null
+    & netsh advfirewall firewall add rule name="$HubPublicFirewallRule" dir=in action=allow `
+        protocol=TCP localport="$firewallPorts" profile=public remoteip=LocalSubnet `
+        program="$(Join-Path $InstallDir 'service\towncompute-service.exe')" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'could not add the public-network hub firewall rule' }
 }
 & netsh advfirewall firewall delete rule name="$LucidFirewallRule" | Out-Null
 & netsh advfirewall firewall add rule name="$LucidFirewallRule" dir=in action=allow `
@@ -440,6 +490,10 @@ if ($JoinCode) {
 }
 
 if ($Mode -eq 'helper') {
+    # A conversion stopped the supervisor above; start it again so it reads the
+    # helper configuration now, not at the next boot.
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($task) { Start-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue }
     Write-Output 'TownCompute helper configured. This computer adds its AI power to a hub.'
 }
 else {

@@ -48,6 +48,33 @@ purge)
         runuser -u postgres -- "$PG_BIN/dropuser" --if-exists towncompute >/dev/null 2>&1 || true
     fi
 
+    # Close the ports configure opened (dashboard, HTTPS, LUCID peer-to-peer).
+    # Read them from hub.env now: the directory is removed just below. macOS has
+    # no equivalent step: its configure opens no inbound port (the launchd jobs
+    # listen only on the local machine and the LAN peer port, and the macOS
+    # application firewall is left to the administrator).
+    env_value() {
+        sed -n "s/^$1=//p" /etc/towncompute/hub.env 2>/dev/null | head -n 1
+    }
+    dash_port=$(env_value BIND_ADDR)
+    if [ -n "$dash_port" ]; then
+        dash_port=${dash_port##*:}
+    fi
+    p2p_port=$(env_value LUCIDD_P2P_PORT)
+    ports="443 $dash_port $p2p_port"
+    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+        for port in $ports; do
+            [ -n "$port" ] || continue
+            ufw delete allow "$port/tcp" >/dev/null 2>&1 || true
+        done
+    elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+        for port in $ports; do
+            [ -n "$port" ] || continue
+            firewall-cmd --permanent --remove-port="$port/tcp" >/dev/null 2>&1 || true
+        done
+        firewall-cmd --reload >/dev/null 2>&1 || true
+    fi
+
     # The join command writes a drop-in with the hub's bootstrap addresses.
     rm -rf /etc/systemd/system/towncompute-lucid.service.d
     rm -rf /var/lib/towncompute /etc/towncompute

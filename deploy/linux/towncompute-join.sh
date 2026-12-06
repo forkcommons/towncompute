@@ -106,6 +106,11 @@ fi
 [ -n "$EXEC_LINE" ] || die "The LUCID service file is missing. Reinstall TownCompute."
 
 # --- Save the hub's addresses and restart LUCID with them -------------------
+# Keep the old environment file too: if the join fails, the next LUCID start
+# must not hunt a hub this computer never joined.
+ENV_BACKUP=$(mktemp)
+cp "$ENV_FILE" "$ENV_BACKUP"
+ENV_CHANGED=0
 TMP_ENV=$(mktemp)
 awk -v k=LUCIDD_BOOTSTRAP_PEERS -v v="$BOOTSTRAP" '
     BEGIN { done = 0 }
@@ -114,6 +119,7 @@ awk -v k=LUCIDD_BOOTSTRAP_PEERS -v v="$BOOTSTRAP" '
     END { if (!done) print k "=" v }
 ' "$ENV_FILE" >"$TMP_ENV"
 cat "$TMP_ENV" >"$ENV_FILE"
+ENV_CHANGED=1
 rm -f "$TMP_ENV"
 
 # Keep the old drop-in (if any) so a failed restart puts LUCID back as it was.
@@ -123,7 +129,15 @@ if [ -f "$DROP_IN" ]; then
     cp "$DROP_IN" "$OLD_DROP_IN"
     DROP_IN_EXISTED=1
 fi
-trap 'rm -f "$OLD_DROP_IN"' EXIT
+restore_on_failure() {
+    status=$?
+    if [ "$status" -ne 0 ] && [ "$ENV_CHANGED" = 1 ]; then
+        cp "$ENV_BACKUP" "$ENV_FILE"
+    fi
+    rm -f "$OLD_DROP_IN" "$ENV_BACKUP"
+    exit "$status"
+}
+trap restore_on_failure EXIT
 
 mkdir -p "$DROP_IN_DIR"
 {

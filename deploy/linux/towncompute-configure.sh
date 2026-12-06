@@ -18,6 +18,10 @@
 
 set -eu
 
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=/dev/null
+. "$here/towncompute-units.sh"
+
 ROOT=/var/lib/towncompute
 CONFIG_DIR=/etc/towncompute
 ENV_FILE=$CONFIG_DIR/hub.env
@@ -192,11 +196,6 @@ if port_open 443; then
     echo "towncompute: port 443 is already in use by $(port_holder_desc 443); the setup wizard will need a different HTTPS port"
 fi
 
-postgres_units() {
-    systemctl list-units --type=service --all --no-legend 'postgresql*.service' 2>/dev/null |
-        awk '{ print $1 }'
-}
-
 # --- User and directories ---------------------------------------------------
 if ! getent group towncompute >/dev/null 2>&1; then
     addgroup --system towncompute
@@ -289,11 +288,12 @@ if [ "$MODE" = helper ]; then
         systemctl --system daemon-reload >/dev/null 2>&1 || true
         systemctl disable towncompute.service >/dev/null 2>&1 || true
         systemctl stop towncompute.service >/dev/null 2>&1 || true
-        # A helper keeps no database service.
-        for unit in $(postgres_units); do
-            systemctl disable "$unit" >/dev/null 2>&1 || true
-            systemctl stop "$unit" >/dev/null 2>&1 || true
-        done
+        # A helper keeps no database service. Stop only the units this package
+        # enabled when it configured the hub; another cluster on this machine is
+        # not ours to take down.
+        if ! stop_recorded_postgres_units "$ROOT/postgres-units"; then
+            echo "towncompute: no record of the PostgreSQL units this package started; leaving them running" >&2
+        fi
     fi
 
     umask 077
@@ -320,12 +320,7 @@ EOF
 
     # LUCID's peer-to-peer port must be reachable on the local network. Open it
     # when the distribution firewall is active; do nothing when there is none.
-    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-        ufw allow "$LUCID_P2P_PORT/tcp" >/dev/null 2>&1 || true
-    elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-        firewall-cmd --permanent --add-port="$LUCID_P2P_PORT/tcp" >/dev/null 2>&1 || true
-        firewall-cmd --reload >/dev/null 2>&1 || true
-    fi
+    open_tcp_ports "$LUCID_P2P_PORT"
 
     if [ -d /run/systemd/system ]; then
         systemctl enable towncompute-lucid.service >/dev/null 2>&1 || true
@@ -354,11 +349,16 @@ fi
 # --- Hub: PostgreSQL --------------------------------------------------------
 if [ -d /run/systemd/system ]; then
     systemctl enable postgresql.service >/dev/null 2>&1 || true
-    for unit in $(systemctl list-unit-files --type=service --no-legend 'postgresql@*.service' 2>/dev/null | awk '{ print $1 }'); do
+    postgres_instance_units=$(systemctl list-unit-files --type=service --no-legend 'postgresql@*.service' 2>/dev/null | awk '{ print $1 }')
+    for unit in $postgres_instance_units; do
         systemctl enable "$unit" >/dev/null 2>&1 || true
         systemctl start "$unit" >/dev/null 2>&1 || true
     done
     systemctl start postgresql.service >/dev/null 2>&1 || true
+    # Remember exactly what this package enabled, so a later helper conversion
+    # touches only these units (postrm and a shared server depend on it).
+    # shellcheck disable=SC2086
+    record_postgres_units "$ROOT/postgres-units" postgresql.service $postgres_instance_units
 fi
 
 PG_BIN=$(pg_bin_dir)
@@ -429,14 +429,9 @@ chown root:towncompute "$tmp"
 chmod 600 "$tmp"
 mv -f "$tmp" "$ENV_FILE"
 
-# The hub firewall port is opened by the service itself listening on 0.0.0.0;
-# LUCID's peer-to-peer port is opened here when a distribution firewall is on.
-if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-    ufw allow "$LUCID_P2P_PORT/tcp" >/dev/null 2>&1 || true
-elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-    firewall-cmd --permanent --add-port="$LUCID_P2P_PORT/tcp" >/dev/null 2>&1 || true
-    firewall-cmd --reload >/dev/null 2>&1 || true
-fi
+# Listening on 0.0.0.0 does not open a distribution firewall. Open the dashboard
+# port, the HTTPS port the wizard uses by default, and LUCID's peer-to-peer port.
+open_tcp_ports "$SERVICE_PORT" "$LUCID_P2P_PORT" 443
 
 if [ -d /run/systemd/system ]; then
     systemctl --system daemon-reload >/dev/null 2>&1 || true
