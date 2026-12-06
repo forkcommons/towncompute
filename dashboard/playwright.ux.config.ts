@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { delimiter } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from '@playwright/test'
 
@@ -79,7 +80,14 @@ export default defineConfig({
         TOWNCOMPUTE_LUCID_URL: STUB_LUCID_URL,
         TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE: TOKEN_FILE,
         // So the backup record is made by the real pg_dump, not an error.
-        PATH: `C:/Users/scott/scoop/apps/postgresql/current/bin;${process.env.PATH ?? ''}`,
+        // Use the platform's path separator so this also runs on Linux CI.
+        PATH: [
+          process.env.TOWNCOMPUTE_PG_BIN_DIR,
+          'C:/Users/scott/scoop/apps/postgresql/current/bin',
+          process.env.PATH,
+        ]
+          .filter(Boolean)
+          .join(delimiter),
       },
     },
     {
