@@ -161,7 +161,8 @@ export function Machines() {
 
   const overview = data?.overview
   const ok = overview && overview.reachable ? (overview as LucidOverviewOk) : null
-  const lucidDisk = lucidDiskLabel(ok?.this_machine?.disk_free_path)
+  // LUCID's free-space number is for the disk that holds its model folder.
+  const lucidDisk = lucidDiskLabel(ok?.model_dirs?.[0] ?? ok?.this_machine?.disk_free_path)
   const settings = ok?.settings
   const cluster: LucidCluster | null = ok?.cluster ?? null
   const progress = data?.progress
