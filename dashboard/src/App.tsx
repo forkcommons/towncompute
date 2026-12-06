@@ -33,6 +33,7 @@ import { SignIn } from './SignIn'
 import { Staff } from './Staff'
 import { TOWNCOMPUTE_SOURCE } from './sourceLinks'
 import { Status } from './Status'
+import { Tour } from './Tour'
 import { UpdateNotice } from './Updates'
 import { useApiData } from './useApiData'
 import { Welcome } from './Welcome'
@@ -136,6 +137,7 @@ function Layout() {
   const { t } = useT()
   const admin = me?.staff_role === 'admin'
   const [menuOpen, setMenuOpen] = useState(false)
+  const [tourStart, setTourStart] = useState(0)
 
   return (
     <div className={menuOpen ? 'app menu-open' : 'app'}>
@@ -193,6 +195,13 @@ function Layout() {
           >
             LUCID source
           </a>
+          <button
+            type="button"
+            className="btn-link tour-start"
+            onClick={() => setTourStart((count) => count + 1)}
+          >
+            {t('tour.open')}
+          </button>
           <ReportProblem />
         </div>
       </aside>
@@ -226,6 +235,11 @@ function Layout() {
           <Outlet />
         </main>
       </div>
+      <Tour
+        key={tourStart}
+        userId={me?.id ?? 'staff'}
+        startSignal={tourStart}
+      />
     </div>
   )
 }

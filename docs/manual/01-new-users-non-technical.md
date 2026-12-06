@@ -56,6 +56,12 @@ You need:
 If nobody has set up the organization yet, the first person to open the
 dashboard sees the setup screen.
 
+The first time you sign in, a short guided tour opens on the staff dashboard. It
+walks through Activity, People, the monthly allowance, your computers, backup AI
+services and System status. Use **Next**, **Back** or **Skip** to move through
+it. It does not open by itself again, but you can restart it at any time with
+the **Take the tour** link at the bottom of the staff menu.
+
 ## Installing on Windows
 
 The Windows installer is **not published yet**. Someone technical builds one
