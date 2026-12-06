@@ -172,7 +172,7 @@ export function MemberAcceptInvite() {
           ) : null}
         </div>
 
-        {error ? <p className="form-error">{error}</p> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
 
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? t('invite.joining') : t('invite.create')}

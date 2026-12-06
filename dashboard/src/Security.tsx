@@ -91,7 +91,7 @@ export function Security() {
     return (
       <section className="stack">
         <PageHead title="Sign-in security" intro="Two-step sign-in for your account." />
-        {error ? <p className="error-text">{error}</p> : null}
+        {error ? <p className="error-text" role="alert">{error}</p> : null}
         {loading ? <p className="muted">Loading…</p> : null}
       </section>
     )
@@ -124,7 +124,11 @@ export function Security() {
               I saved my codes
             </button>
           </div>
-          {copyNote ? <p className="small muted">{copyNote}</p> : null}
+          {copyNote ? (
+            <p className="small muted" role="status">
+              {copyNote}
+            </p>
+          ) : null}
         </section>
       </section>
     )
@@ -238,7 +242,7 @@ export function Security() {
           </form>
         ) : null}
 
-        {formError ? <p className="form-error">{formError}</p> : null}
+        {formError ? <p className="form-error" role="alert">{formError}</p> : null}
       </section>
 
       <p className="muted small">

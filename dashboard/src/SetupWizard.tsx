@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api } from './api'
 import { bytes } from './format'
@@ -57,6 +57,16 @@ export function SetupWizard() {
   const [state, setState] = useState<SetupWizardState | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [step, setStep] = useState(1)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const shownStep = useRef(step)
+
+  // When Continue or Skip changes the step, move focus to the new heading so
+  // keyboard and screen-reader users land on the new content.
+  useEffect(() => {
+    if (shownStep.current === step) return
+    shownStep.current = step
+    headingRef.current?.focus()
+  }, [step])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -428,10 +438,12 @@ export function SetupWizard() {
         </nav>
 
         <section className="wizard-main" aria-labelledby="wizard-heading">
-          <p className="wizard-progress">
+          <p className="wizard-progress" role="status" aria-live="polite">
             Step {step} of {STEP_COUNT}: {WIZARD_STEPS[step - 1].title}
           </p>
-          <h1 id="wizard-heading">{WIZARD_STEPS[step - 1].title}</h1>
+          <h1 id="wizard-heading" ref={headingRef} tabIndex={-1}>
+            {WIZARD_STEPS[step - 1].title}
+          </h1>
 
           {step === 1 ? (
             <div className="stack">
@@ -674,7 +686,7 @@ export function SetupWizard() {
           {step === 4 ? (
             <div className="stack">
               <p>Pick the AI model that answers members on this computer.</p>
-              {modelsError ? <p className="error-text">{modelsError}</p> : null}
+              {modelsError ? <p className="error-text" role="alert">{modelsError}</p> : null}
               {models && !models.reachable ? (
                 <div className="notice notice-danger" role="alert">
                   <strong>The AI service on this computer is not answering.</strong>

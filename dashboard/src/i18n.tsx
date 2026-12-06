@@ -91,12 +91,14 @@ export const en = {
 
   'guest.title': 'Join {org} as a guest',
   'guest.intro':
-    'Enter your name and email, then start chatting. Your invite works once and gives you up to 200 credits for 60 days.',
+    'Enter your name and email, then start chatting. Your invite works once and gives you up to 200 questions for 60 days.',
   'guest.name': 'Your name',
   'guest.email': 'Email',
   'guest.redeem': 'Start chatting',
   'guest.redeeming': 'Redeeming…',
   'guest.error': 'Could not redeem this invite',
+  'guest.errName': 'Enter your name.',
+  'guest.errEmail': 'Enter a valid email address.',
 
   'reset.title': 'Choose a new password',
   'reset.intro':
@@ -126,6 +128,7 @@ export const en = {
   'chat.emptyBody':
     "Your answers come from this organization's own computers.",
   'chat.chatsHint': 'Your chats will appear here.',
+  'chat.loadingChats': 'Loading your chats…',
   'chat.signOut': 'Sign out',
   'chat.copyReply': 'Copy reply',
   'chat.regenerate': 'Regenerate',
@@ -141,22 +144,22 @@ export const en = {
   'chat.stop': 'Stop',
   'chat.source': 'Source code',
   'chat.license': 'TownCompute is free software under AGPL-3.0-or-later.',
-  'chat.lucidSource': 'LUCID source',
+  'chat.lucidSource': 'The software that runs this',
   'chat.privacy': 'Privacy and terms',
-  'chat.balance': '{amount} credits left this month',
-  'chat.balanceStaff': '{dollars} ({credits} credits) left this month',
+  'chat.balance': '{amount} asks left this month',
+  'chat.balanceStaff': '{dollars} ({credits} asks) left this month',
   'chat.opening': 'Opening chat…',
   'chat.loadError': 'Your chats could not be loaded.',
   'chat.openError': 'That chat could not be opened.',
   'chat.newChatError': 'A new chat could not be started.',
-  'chat.receipt': 'Receipt',
-  'chat.model': 'Model',
+  'chat.receipt': 'Answer record',
+  'chat.model': 'AI model',
   'chat.notRecorded': 'not recorded',
   'chat.answeredLocal': "Answered on: this organization's computers",
   'chat.answeredPeer': 'Answered by: a computer in your group (receipt verified)',
   'chat.answeredBackup': 'Answered by: backup provider {name}',
   'chat.stoppedEarly': 'The answer stopped early. Please try again.',
-  'chat.waitingForSlot': 'Waiting for a free AI slot...',
+  'chat.waitingForSlot': 'Waiting for the AI to be ready…',
   'chat.genericError':
     'The AI is not reachable right now. Please try again in a minute.',
   'models.recommended': 'Recommended',
@@ -192,9 +195,9 @@ export const en = {
   'error.notice_required': 'Please read and accept the notice first.',
   'error.account_paused': 'Your account is paused. Please contact your organization.',
   'error.allowance_exceeded':
-    "You have used this month's AI allowance. Ask {org} staff for more.",
+    'You have used all the AI time for this month. Ask {org} staff for more.',
   'error.allowance_exceeded_reset':
-    "You have used this month's AI allowance. It resets on {date}. Ask {org} staff for more.",
+    'You have used all the AI time for this month. It starts again on {date}. Ask {org} staff for more.',
   'org.this': 'this organization',
   'error.guest_limit': 'This guest invite has reached its limit.',
   'error.ai_busy': 'The AI is busy right now. Please try again in a minute.',
@@ -296,12 +299,14 @@ export const es: Record<MessageKey, string> = {
 
   'guest.title': 'Únete a {org} como invitado',
   'guest.intro':
-    'Escribe tu nombre y correo, y empieza a chatear. Tu invitación funciona una vez y te da hasta 200 créditos por 60 días.',
+    'Escribe tu nombre y correo, y empieza a chatear. Tu invitación funciona una vez y te da hasta 200 preguntas por 60 días.',
   'guest.name': 'Tu nombre',
   'guest.email': 'Correo electrónico',
   'guest.redeem': 'Empezar a chatear',
   'guest.redeeming': 'Canjeando…',
   'guest.error': 'No se pudo canjear esta invitación',
+  'guest.errName': 'Escribe tu nombre.',
+  'guest.errEmail': 'Escribe un correo electrónico válido.',
 
   'reset.title': 'Elige una contraseña nueva',
   'reset.intro':
@@ -331,6 +336,7 @@ export const es: Record<MessageKey, string> = {
   'chat.emptyBody':
     'Las respuestas vienen de las computadoras de esta organización.',
   'chat.chatsHint': 'Tus chats aparecerán aquí.',
+  'chat.loadingChats': 'Cargando tus chats…',
   'chat.signOut': 'Cerrar sesión',
   'chat.copyReply': 'Copiar respuesta',
   'chat.regenerate': 'Generar de nuevo',
@@ -348,23 +354,23 @@ export const es: Record<MessageKey, string> = {
   'chat.stop': 'Detener',
   'chat.source': 'Código fuente',
   'chat.license': 'TownCompute es software libre bajo AGPL-3.0-or-later.',
-  'chat.lucidSource': 'Código fuente de LUCID',
+  'chat.lucidSource': 'El software que hace esto posible',
   'chat.privacy': 'Privacidad y condiciones',
-  'chat.balance': 'Quedan {amount} créditos este mes',
-  'chat.balanceStaff': 'Quedan {dollars} ({credits} créditos) este mes',
+  'chat.balance': 'Quedan {amount} preguntas este mes',
+  'chat.balanceStaff': 'Quedan {dollars} ({credits} preguntas) este mes',
   'chat.opening': 'Abriendo el chat…',
   'chat.loadError': 'No se pudieron cargar tus chats.',
   'chat.openError': 'No se pudo abrir ese chat.',
   'chat.newChatError': 'No se pudo empezar un chat nuevo.',
-  'chat.receipt': 'Recibo',
-  'chat.model': 'Modelo',
+  'chat.receipt': 'Registro de la respuesta',
+  'chat.model': 'Modelo de IA',
   'chat.notRecorded': 'no registrado',
   'chat.answeredLocal': 'Respondido en: las computadoras de esta organización',
   'chat.answeredPeer':
     'Respondido por: una computadora de tu grupo (recibo verificado)',
   'chat.answeredBackup': 'Respondido por: proveedor de respaldo {name}',
   'chat.stoppedEarly': 'La respuesta se cortó. Inténtalo de nuevo.',
-  'chat.waitingForSlot': 'Esperando un hueco libre de IA...',
+  'chat.waitingForSlot': 'Esperando a que la IA esté lista…',
   'chat.genericError':
     'La IA no está disponible ahora. Inténtalo de nuevo en un minuto.',
   'models.recommended': 'Recomendado',
@@ -401,9 +407,9 @@ export const es: Record<MessageKey, string> = {
   'error.account_paused':
     'Tu cuenta está en pausa. Ponte en contacto con tu organización.',
   'error.allowance_exceeded':
-    'Has usado el límite de IA de este mes. Pide más al personal de {org}.',
+    'Has usado todo el tiempo de IA de este mes. Pide más al personal de {org}.',
   'error.allowance_exceeded_reset':
-    'Has usado el límite de IA de este mes. Se renueva el {date}. Pide más al personal de {org}.',
+    'Has usado todo el tiempo de IA de este mes. Vuelve a empezar el {date}. Pide más al personal de {org}.',
   'org.this': 'esta organización',
   'error.guest_limit': 'Esta invitación de invitado ha alcanzado su límite.',
   'error.ai_busy': 'La IA está ocupada ahora. Inténtalo de nuevo en un minuto.',
