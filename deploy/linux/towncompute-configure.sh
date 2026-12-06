@@ -34,6 +34,7 @@ LUCID_P2P_PORT=4002
 
 MODE=
 JOIN=
+DRY_RUN=0
 
 usage() {
     sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
@@ -43,6 +44,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
     --mode) MODE=${2:?--mode needs hub or helper}; shift 2 ;;
     --join) JOIN=${2:?--join needs the invitation code}; shift 2 ;;
+    --dry-run) DRY_RUN=1; shift ;;
     -h | --help) usage; exit 0 ;;
     *) echo "towncompute-configure: unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -71,6 +73,102 @@ case "$MODE" in
 hub | helper) ;;
 *) echo "towncompute-configure: unknown mode '$MODE'; use hub or helper" >&2; exit 2 ;;
 esac
+
+# --- Power and clock --------------------------------------------------------
+# A hub or helper has to stay awake and keep the right time: a sleeping computer
+# drops out of the circle, and a drifting clock breaks the tokens the computers
+# exchange. systemd lets the machine sleep through its sleep targets, so a
+# TownCompute install masks them. Clock sync is turned on with the service the
+# system already uses (chrony or systemd-timesyncd). Both are printed to the
+# install log; postrm puts the sleep targets and clock sync back.
+TUNING_STATE=$ROOT/system-tuning.state
+
+systemd_available() {
+    [ -d "${TOWNCOMPUTE_SYSTEMD_DIR:-/run/systemd/system}" ]
+}
+
+unit_exists() {
+    systemctl list-unit-files --no-legend "$1" 2>/dev/null |
+        awk '{ print $1 }' | grep -qx "$1"
+}
+
+configure_system_tuning() {
+    if ! systemd_available; then
+        echo "towncompute: systemd is not running here; skipping the sleep and clock-sync settings"
+        return 0
+    fi
+
+    state=""
+
+    sleep_units=
+    for unit in sleep.target suspend.target hibernate.target hybrid-sleep.target; do
+        if unit_exists "$unit"; then
+            sleep_units="$sleep_units $unit"
+        fi
+    done
+    sleep_units=${sleep_units# }
+
+    if [ -n "$sleep_units" ]; then
+        if [ "$DRY_RUN" = 1 ]; then
+            echo "towncompute: would run: systemctl mask $sleep_units"
+        else
+            unmask_later=
+            for unit in $sleep_units; do
+                [ "$(systemctl is-enabled "$unit" 2>/dev/null || true)" = masked ] ||
+                    unmask_later="$unmask_later $unit"
+            done
+            # shellcheck disable=SC2086
+            if systemctl mask $sleep_units >/dev/null 2>&1; then
+                echo "towncompute: masked the sleep targets so this computer stays awake: $sleep_units"
+                state="$state
+SLEEP_UNITS_TO_UNMASK='${unmask_later# }'"
+            else
+                echo "towncompute: could not mask the sleep targets: $sleep_units" >&2
+            fi
+        fi
+    else
+        echo "towncompute: no sleep targets found; leaving the sleep settings alone"
+    fi
+
+    if unit_exists chronyd.service; then
+        ntp_kind=chrony
+        ntp_command="systemctl enable --now chronyd.service"
+        ntp_prior=$(systemctl is-enabled chronyd.service 2>/dev/null || true)
+    elif command -v timedatectl >/dev/null 2>&1; then
+        ntp_kind=timedatectl
+        ntp_command="timedatectl set-ntp true"
+        ntp_prior=$(timedatectl show -p NTP --value 2>/dev/null || true)
+    else
+        echo "towncompute: no network time service found; skipping clock sync"
+        ntp_kind=
+    fi
+
+    if [ -n "$ntp_kind" ]; then
+        if [ "$DRY_RUN" = 1 ]; then
+            echo "towncompute: would run: $ntp_command"
+        else
+            # shellcheck disable=SC2086
+            if $ntp_command >/dev/null 2>&1; then
+                echo "towncompute: clock sync on ($ntp_command)"
+                state="$state
+NTP_KIND=$ntp_kind
+NTP_PRIOR='$ntp_prior'"
+            else
+                echo "towncompute: could not turn on clock sync ($ntp_command)" >&2
+            fi
+        fi
+    fi
+
+    if [ "$DRY_RUN" != 1 ] && [ -n "$state" ]; then
+        umask 077
+        printf '%s\n' "$state" >"$TUNING_STATE"
+    fi
+}
+
+if [ "$DRY_RUN" = 1 ]; then
+    configure_system_tuning
+    exit 0
+fi
 
 pg_bin_dir() {
     find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -type d -name bin 2>/dev/null |
@@ -322,6 +420,8 @@ EOF
     # when the distribution firewall is active; do nothing when there is none.
     open_tcp_ports "$LUCID_P2P_PORT"
 
+    configure_system_tuning
+
     if [ -d /run/systemd/system ]; then
         systemctl enable towncompute-lucid.service >/dev/null 2>&1 || true
         systemctl restart towncompute-lucid.service >/dev/null 2>&1 || true
@@ -433,6 +533,8 @@ mv -f "$tmp" "$ENV_FILE"
 # Listening on 0.0.0.0 does not open a distribution firewall. Open the dashboard
 # port, the HTTPS port the wizard uses by default, and LUCID's peer-to-peer port.
 open_tcp_ports "$SERVICE_PORT" "$LUCID_P2P_PORT" 443
+
+configure_system_tuning
 
 if [ -d /run/systemd/system ]; then
     systemctl --system daemon-reload >/dev/null 2>&1 || true
