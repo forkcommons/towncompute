@@ -580,6 +580,18 @@ pub(crate) fn downloaded(row: &Value) -> bool {
     bool_at(row, &["available_locally"])
 }
 
+/// A model LUCID found in an Ollama or LM Studio folder (or a folder someone
+/// added) has its files on this computer even though LUCID has not imported
+/// it yet. `source` says where it was found and `local_path` is the file.
+pub(crate) fn on_this_computer(row: &Value) -> bool {
+    if downloaded(row) {
+        return true;
+    }
+    let source = string_at(row, &["source"]).unwrap_or_default();
+    matches!(source.as_str(), "ollama" | "lmstudio" | "local")
+        && string_at(row, &["local_path"]).is_some()
+}
+
 /// Same model with or without a `:latest` suffix.
 pub(crate) fn strip_latest(model: &str) -> &str {
     model.strip_suffix(":latest").unwrap_or(model)
@@ -731,6 +743,7 @@ pub async fn models(
                 "name": name,
                 "size_bytes": number_at(row, &["size_bytes"]),
                 "downloaded": downloaded(row),
+                "on_this_computer": on_this_computer(row),
                 "on_device": bool_at(row, &["on_device"]),
                 "fits_hardware": bool_at(row, &["fits_hardware"]),
                 "in_use_for_members": false,

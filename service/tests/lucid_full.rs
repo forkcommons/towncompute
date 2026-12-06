@@ -744,6 +744,51 @@ async fn provide_requires_confirmation_and_forwards_exactly() {
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn models_in_ollama_folders_are_on_this_computer() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset(env, &pool).await;
+    let admin = seed_admin(env, &pool).await;
+
+    let (status, body) = get_json(env, "/admin/lucid/overview", &admin).await;
+    assert_eq!(status, 200, "overview: {body}");
+    let models = body["models"].as_array().expect("models");
+
+    // LUCID imported phi4-mini, so it is downloaded and on this computer.
+    let local = models
+        .iter()
+        .find(|model| model["name"] == "phi4-mini")
+        .expect("phi4-mini");
+    assert_eq!(local["downloaded"], true);
+    assert_eq!(local["on_this_computer"], true);
+
+    // gemma4:12b sits in an Ollama folder. LUCID has not imported it yet, so
+    // it is not downloaded, but its files are still on this computer.
+    let ollama = models
+        .iter()
+        .find(|model| model["name"] == "gemma4:12b")
+        .expect("gemma4:12b");
+    assert_eq!(ollama["source"], "ollama");
+    assert_eq!(ollama["downloaded"], false, "LUCID has not imported it");
+    assert!(ollama["local_path"].as_str().is_some(), "the file is known");
+    assert_eq!(ollama["on_this_computer"], true);
+
+    // The model list behind the chooser says the same, without changing what
+    // "downloaded" means there.
+    let (status, body) = get_json(env, "/admin/models", &admin).await;
+    assert_eq!(status, 200, "models: {body}");
+    let models = body["models"].as_array().expect("models");
+    let ollama = models
+        .iter()
+        .find(|model| model["name"] == "gemma4:12b")
+        .expect("gemma4:12b");
+    assert_eq!(ollama["downloaded"], false);
+    assert_eq!(ollama["on_this_computer"], true);
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn folders_add_remove_and_validation_message() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
