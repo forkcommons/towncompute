@@ -186,7 +186,7 @@
         <li class="card">
           <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8 2 2-3 3 2 2-2 2-2-2-3 3"/></svg></span>
           <h3>A private account for each person</h3>
-          <p>Each member gets an invite link and their own password, so one person never shares another's access. Optional tool keys are stored encrypted (AES-256-GCM).</p>
+          <p>Each member gets an invite link and their own password, so one person never shares another's access. For optional tool keys, only a one-way hash is stored; the key itself is shown once.</p>
         </li>
         <li class="card">
           <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg></span>
@@ -201,7 +201,7 @@
         <li class="card">
           <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20V8"/></svg></span>
           <h3>Usage and energy reports</h3>
-          <p>See who answered what and what it cost, with a daily estimate of the energy used. Reporting is built for staff, not for snooping.</p>
+          <p>See who answered what and what it cost, with a daily energy estimate. The energy figure is a rough placeholder, not a measured or published number, so do not report it as one. Reporting is built for staff, not for snooping.</p>
         </li>
         <li class="card">
           <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 21V9"/></svg></span>
@@ -227,21 +227,20 @@
             <li>Invite links, guest codes and a privacy notice at first sign-in</li>
             <li>People, allowances, guest invites and problem reports</li>
             <li>Backup providers in a priority order, plus local-only mode</li>
-            <li>Your machines: models, GPU, memory and disk</li>
+            <li>Your machines: models, GPU, memory, disk and joining other computers</li>
             <li>System status with email alerts and nightly backups</li>
             <li>Seven-step setup wizard with your certificate or a test one</li>
+            <li>Records screens for retention, export and deletion</li>
+            <li>Staff two-factor sign-in, lockout and audit log</li>
+            <li>Updates and a support bundle from the dashboard</li>
+            <li>Automatic HTTPS with Let's Encrypt (port 80 or Hostinger DNS)</li>
           </ul>
         </div>
         <div class="readiness-col">
           <h3>Not built yet</h3>
           <ul class="next-list" role="list">
-            <li>A macOS installer (Windows and Linux installers are built but not published yet)</li>
-            <li>Automatic HTTPS certificates</li>
-            <li>Records screens for retention, export and deletion</li>
-            <li>Staff two-factor sign-in, lockout and audit log</li>
-            <li>Joining other machines from the dashboard</li>
-            <li>Updates from the dashboard</li>
-            <li>A support bundle</li>
+            <li>A published installer. Windows, Linux and a macOS test package are built and tested but not published.</li>
+            <li>Automatic HTTPS with a DNS provider other than Hostinger</li>
             <li>Library-card sign-in</li>
           </ul>
         </div>
@@ -258,8 +257,8 @@
         </header>
         <ul class="checklist" role="list">
           <li><strong>Chat requests stay on your machines</strong> by default. A backup provider only sees a request when your own machines cannot answer and staff have enabled that provider.</li>
-          <li><strong>Chat history stays on your computer.</strong> Members' chats are stored in your database so they can return to them. Staff screens show counts, cost and daily energy estimates, not the text.</li>
-          <li><strong>Optional tool keys are stored encrypted</strong> with AES-256-GCM and shown once, when they are made. Members sign in with a password.</li>
+          <li><strong>Chat history stays on your computer.</strong> Members' chats are stored in your database so they can return to them. Staff screens show counts, cost and a rough daily energy estimate, not the text.</li>
+          <li><strong>Optional tool keys are stored as a one-way hash</strong> and shown once, when they are made. Provider keys and email passwords are sealed with AES-256-GCM. Members sign in with a password.</li>
           <li><strong>Routed answers carry a signed receipt</strong> from the machine that answered, so you can check that an answer came from where it claims. Local answers record where they ran.</li>
           <li><strong>The design is open.</strong> Built with ideas from the Inference Cooperative's member portal. The source is public under the AGPL-3.0-or-later at <a href="https://github.com/forkcommons/towncompute">github.com/forkcommons/towncompute</a>.</li>
         </ul>
@@ -328,7 +327,7 @@
       <div class="faq">
         <details>
           <summary>Is it ready?</summary>
-          <p>It is early, and we will not call it finished before it is. The chat page, staff dashboard, setup wizard and backups work today. A Windows installer is built and Sandbox-tested but unsigned and not published; a Linux package is built and tested in CI but not published; a macOS installer is not built. The <a href="#readiness">readiness list</a> names what is still missing.</p>
+          <p>It is early, and we will not call it finished before it is. The chat page, staff dashboard, setup wizard and backups work today. A Windows installer is built and Sandbox-tested but unsigned and not published; a Linux package is built and tested in CI but not published; a macOS test package is built and tested in CI, with a signed, notarized copy from the signing workflow; none is published. The <a href="#readiness">readiness list</a> names what is still missing.</p>
         </details>
         <details>
           <summary>Where does the AI actually run?</summary>
@@ -340,7 +339,7 @@
         </details>
         <details>
           <summary>Do you read our conversations?</summary>
-          <p>No. Members' chat history stays on your organization's computer so they can return to it. Staff screens show usage: counts and cost per request, plus daily energy estimates, not the text. Whoever looks after the computer or its backups can read the database, so your organization should say who that is.</p>
+          <p>No. Members' chat history stays on your organization's computer so they can return to it. Staff screens show usage: counts and cost per request, plus a rough daily energy estimate, not the text. Whoever looks after the computer or its backups can read the database, so your organization should say who that is.</p>
         </details>
         <details>
           <summary>What if our machines are busy or down?</summary>
