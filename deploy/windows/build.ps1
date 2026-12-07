@@ -158,6 +158,13 @@ $LucidOut = Join-Path $Stage 'lucid'
 New-Item -ItemType Directory -Force (Join-Path $LucidOut 'runtime') | Out-Null
 Copy-Item $LuciddExe (Join-Path $LucidOut 'lucidd.exe') -Force
 Copy-Item (Join-Path $RuntimeDir '*') (Join-Path $LucidOut 'runtime') -Recurse -Force
+# The official CUDA build ships beside the Vulkan one. Older archives have no
+# runtime-cuda folder; then the install keeps the Vulkan runtime as before.
+$CudaRuntimeDir = Join-Path $DepsDir 'runtime-cuda'
+if (Test-Path $CudaRuntimeDir) {
+    New-Item -ItemType Directory -Force (Join-Path $LucidOut 'runtime-cuda') | Out-Null
+    Copy-Item (Join-Path $CudaRuntimeDir '*') (Join-Path $LucidOut 'runtime-cuda') -Recurse -Force
+}
 # Provenance for the installed build (LUCID commit, llama.cpp release).
 Copy-Item (Join-Path $DepsDir 'SOURCE.txt') (Join-Path $LucidOut 'SOURCE.txt') -Force
 
@@ -224,6 +231,7 @@ New-Item -ItemType Directory -Force $LicOut | Out-Null
 Copy-Item (Join-Path $RepoRoot 'LICENSE') $LicOut -Force
 Copy-Item (Join-Path $RepoRoot 'NOTICE') $LicOut -Force
 Copy-Item (Join-Path $RuntimeDir 'LICENSE-LLVM-OpenMP') (Join-Path $LicOut 'LICENSE-LLVM-OpenMP.txt') -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $CudaRuntimeDir 'LICENSE-LLVM-OpenMP') (Join-Path $LicOut 'LICENSE-LLVM-OpenMP-CUDA.txt') -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $DepsDir 'LICENSES\*') $LicOut -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $PSScriptRoot 'licenses\*') $LicOut -Force
 

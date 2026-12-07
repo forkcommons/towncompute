@@ -165,9 +165,10 @@ The check reads:
 - free disk space on the drive that holds the data folder,
 - the operating system version, and
 - the graphics devices the bundled `llama-server --list-devices` reports
-  (Vulkan on Windows and Linux, Metal on macOS). CPU math-library backends
-  (`BLAS`, `CPU`) and devices that report 0 MiB are not counted as graphics
-  cards.
+  (Vulkan on Windows and Linux, Metal on macOS; a Windows hub whose NVIDIA
+  driver also supports the bundled CUDA build reports its CUDA device). CPU
+  math-library backends (`BLAS`, `CPU`) and devices that report 0 MiB are not
+  counted as graphics cards.
 
 It prints plain advice, for example:
 
@@ -310,7 +311,8 @@ installer before publishing.
 | `C:\Program Files\TownCompute\service\towncompute-service.exe` | The Rust service. |
 | `C:\Program Files\TownCompute\dashboard\` | The built dashboard (the service serves it). |
 | `C:\Program Files\TownCompute\lucid\lucidd.exe` | LUCID. |
-| `C:\Program Files\TownCompute\lucid\runtime\` | The llama.cpp runtime (`llama-server` and DLLs). |
+| `C:\Program Files\TownCompute\lucid\runtime\` | The Vulkan llama.cpp runtime (`llama-server` and DLLs). |
+| `C:\Program Files\TownCompute\lucid\runtime-cuda\` | The CUDA llama.cpp runtime, used only when the installer's device check finds a CUDA device (official CUDA 13.5 build). |
 | `C:\Program Files\TownCompute\postgres\` | PostgreSQL 17.6 binaries and tools. |
 | `C:\Program Files\TownCompute\scripts\` | `configure.ps1`, `hub-host.ps1`, `hubctl.ps1`, `uninstall.ps1`. |
 | `C:\Program Files\TownCompute\licenses\` | `LICENSE`, `NOTICE` and third-party license texts. |

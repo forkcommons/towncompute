@@ -413,10 +413,10 @@ if ($Mode -eq 'hub') {
     }
     $hasRole = Invoke-Psql "SELECT 1 FROM pg_roles WHERE rolname = 'towncompute'"
     if ($hasRole -ne '1') {
-        Invoke-Psql "CREATE ROLE towncompute LOGIN PASSWORD '$dbPassword'" | Out-Null
+        Invoke-Psql "CREATE ROLE towncompute LOGIN CREATEDB PASSWORD '$dbPassword'" | Out-Null
     }
     else {
-        Invoke-Psql "ALTER ROLE towncompute WITH LOGIN PASSWORD '$dbPassword'" | Out-Null
+        Invoke-Psql "ALTER ROLE towncompute WITH LOGIN CREATEDB PASSWORD '$dbPassword'" | Out-Null
     }
     $hasDb = Invoke-Psql "SELECT 1 FROM pg_database WHERE datname = 'towncompute'"
     if ($hasDb -ne '1') {
@@ -487,8 +487,11 @@ Set-Content -Path $EnvFile -Value $envLines -Encoding ASCII
 # this file with --node-config, so LUCID reports the binary it will run on
 # /api/lucid/runtime (status "ready" plus its SHA-256) instead of
 # "not_installed". The CLI flag alone is not reflected by that endpoint.
-$LlamaServer = Join-Path $InstallDir 'lucid\runtime\llama-server.exe'
+$runtimePicker = Join-Path $PSScriptRoot 'select-llama-runtime.ps1'
+$runtimeChoice = & $runtimePicker -InstallDir $InstallDir
+$LlamaServer = $runtimeChoice.Path
 if (-not (Test-Path $LlamaServer)) { throw "missing llama.cpp runtime $LlamaServer" }
+Write-Output $runtimeChoice.LogLine
 $llamaSha = (Get-FileHash $LlamaServer -Algorithm SHA256).Hash.ToLower()
 $tomlPath = $LlamaServer.Replace('\', '\\')
 $nodeToml = Join-Path $LucidDir 'node.toml'

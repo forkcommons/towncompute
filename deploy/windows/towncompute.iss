@@ -52,6 +52,10 @@ CloseApplications=no
 RestartApplications=no
 
 [Files]
+; staging\lucid\runtime-cuda\* ships when the deps archive has the CUDA build,
+; and is installed by the recursive entry below; a deps archive without it
+; installs only the Vulkan runtime\lucid\runtime as before. The custom
+; uninstaller removes the whole {app} folder, so runtime-cuda goes too.
 Source: "{#StagingDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; Carried inside the installer and run from {tmp} in PrepareToInstall. The copy
 ; of hubctl.ps1 already on disk belongs to the old version and has no

@@ -66,11 +66,26 @@ $env:LUCIDD_HOST = '127.0.0.1'
 $env:LUCIDD_PORT = "$LucidPort"
 
 $LucidExe = Join-Path $InstallDir 'lucid\lucidd.exe'
+# configure.ps1 records the llama.cpp build it picked (the Vulkan runtime, or
+# runtime-cuda when it listed a CUDA device) in node.toml. Follow that here so
+# the supervisor, the CLI flag and the PATH all point at the same build.
+$NodeToml = Join-Path $Root 'lucid\node.toml'
 $LlamaServer = Join-Path $InstallDir 'lucid\runtime\llama-server.exe'
+if (Test-Path -LiteralPath $NodeToml) {
+    foreach ($line in Get-Content -LiteralPath $NodeToml) {
+        if ($line -match '^\s*llama_server_binary\s*=\s*"(.*)"\s*$') {
+            $recorded = $Matches[1] -replace '\\\\', '\'
+            if (Test-Path -LiteralPath $recorded) { $LlamaServer = $recorded }
+            break
+        }
+    }
+}
+$LlamaDir = Split-Path -Parent $LlamaServer
 # LUCID imports VCRUNTIME140.dll, which the installer ships beside the bundled
 # PostgreSQL because a clean Windows machine has no Visual C++ runtime. Both
 # modes start LUCID, so both need that directory on PATH.
 $env:PATH = @(
+    $LlamaDir,
     (Join-Path $InstallDir 'lucid\runtime'),
     (Join-Path $InstallDir 'postgres\bin'),
     $env:PATH
@@ -79,7 +94,6 @@ $env:PATH = @(
 $IdentityPath = Join-Path $Root 'lucid\identity.key'
 $ControlToken = Join-Path $Root 'lucid\identity.key.control-token'
 $ModelsDir = Join-Path $Root 'models'
-$NodeToml = Join-Path $Root 'lucid\node.toml'
 $RestartFlag = Join-Path $RunDir 'restart.flag'
 $LucidDir = Join-Path $InstallDir 'lucid'
 
