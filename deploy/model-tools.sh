@@ -161,8 +161,10 @@ tc_local_models() {
 # not network) and that fits it (fits_local). When the circle pools memory
 # (pool.cluster_enabled true), a model that fits the pool (fits_pool) counts.
 # A local model that does not fit gets one "Not offered:" line on stderr, so a
-# caller that reads the names from stdout still gets a clean list.
+# caller that reads the names from stdout still gets a clean list. Names in the
+# optional first argument are not reported again (the caller already said so).
 tc_offerable_models_from() {
+    reported=${1:-}
     json=$(cat)
     cluster=false
     case "$json" in
@@ -191,7 +193,9 @@ tc_offerable_models_from() {
         if [ "$fits" = true ]; then
             printf '%s\n' "$name"
         else
-            printf 'Not offered: %s is larger than this computer can run.\n' "$name" >&2
+            if [ -z "$reported" ] || ! printf '%s\n' "$reported" | grep -Fxq "$name"; then
+                printf 'Not offered: %s is larger than this computer can run.\n' "$name" >&2
+            fi
         fi
     done
 }
@@ -262,6 +266,111 @@ tc_offer_all() {
     done <<EOF
 $names
 EOF
+}
+
+# How many models LUCID imports from this computer's model folder: the *.gguf
+# files directly in it, not vision projectors, and a split model
+# ("name-00001-of-00004.gguf") counts once. Mirrors import_local_models.
+tc_model_file_count() {
+    count=0
+    split_seen='
+'
+    for file in "$TC_MODEL_DIR"/*.gguf; do
+        [ -f "$file" ] || continue
+        base=${file##*/}
+        stem=${base%.gguf}
+        lower=$(printf '%s' "$stem" | tr '[:upper:]' '[:lower:]')
+        case "$lower" in
+        mmproj | mmproj-* | mmproj_* | mmproj.* | *-mmproj* | *_mmproj*) continue ;;
+        esac
+        split=$(printf '%s\n' "$stem" |
+            sed -n 's/^\(.*\)-[0-9][0-9][0-9][0-9][0-9]-of-[0-9][0-9][0-9][0-9][0-9]$/\1/p')
+        if [ -n "$split" ]; then
+            case "$split_seen" in
+            *"
+$split
+"*) continue ;;
+            esac
+            split_seen="$split_seen$split
+"
+        fi
+        count=$((count + 1))
+    done
+    printf '%s\n' "$count"
+}
+
+# The engine opens its API first and imports its model files in the background,
+# so one /models read right after a start often shows nothing. Poll until every
+# model file has been imported or the time limit passes, offering each model as
+# soon as it appears. TOWNCOMPUTE_OFFER_POLL_SECONDS and
+# TOWNCOMPUTE_OFFER_WAIT_SECONDS let tests shorten the wait.
+tc_wait_offer() {
+    poll=${TOWNCOMPUTE_OFFER_POLL_SECONDS:-5}
+    limit=${TOWNCOMPUTE_OFFER_WAIT_SECONDS:-600}
+    target=$(tc_model_file_count)
+    offered=''
+    reported=''
+    elapsed=0
+    while :; do
+        json=$(tc_get /models)
+        err=$(mktemp)
+        names=$(printf '%s' "$json" | tc_offerable_models_from "$reported" 2>"$err")
+        if [ -s "$err" ]; then
+            while IFS= read -r line; do
+                [ -n "$line" ] || continue
+                tc_msg "$line" >&2
+                not_fit=${line#Not offered: }
+                not_fit=${not_fit%% is larger than this computer can run.*}
+                reported="$reported$not_fit
+"
+            done <"$err"
+        fi
+        rm -f "$err"
+        if [ -n "$names" ]; then
+            while read -r name; do
+                [ -n "$name" ] || continue
+                case "
+$offered
+" in
+                *"
+$name
+"*) continue ;;
+                esac
+                if tc_offer_one "$name"; then
+                    offered="$offered$name
+"
+                else
+                    tc_msg "Could not offer $name: $(tc_body_message)"
+                fi
+            done <<EOF
+$names
+EOF
+        fi
+        on_device=$(printf '%s' "$json" | tc_on_device_models_from | sed '/^$/d' | wc -l | tr -d ' ')
+        if [ "$on_device" -ge "$target" ]; then
+            list=$(printf '%s\n' "$offered" | sed '/^$/d' |
+                awk 'NR == 1 { out = $0; next } { out = out ", " $0 } END { print out }')
+            if [ -n "$list" ]; then
+                tc_msg "This computer offers: $list"
+            else
+                tc_msg "This computer has no models to offer yet."
+            fi
+            return 0
+        fi
+        if [ "$elapsed" -ge "$limit" ]; then
+            list=$(printf '%s\n' "$offered" | sed '/^$/d' |
+                awk 'NR == 1 { out = $0; next } { out = out ", " $0 } END { print out }')
+            [ -n "$list" ] || list=none
+            tc_msg "Offer check stopped after 10 minutes; offered: $list"
+            return 0
+        fi
+        if [ "$poll" -gt 0 ]; then
+            sleep "$poll"
+            elapsed=$((elapsed + poll))
+        else
+            elapsed=$((elapsed + 1))
+        fi
+    done
 }
 
 # --- Download ---------------------------------------------------------------

@@ -196,6 +196,92 @@ try {
     $global:provided = @()
     $offered = @(Enable-LocalModels)
     Check 'a model that fits the cluster pool is offered' 'pool-model' ($offered -join ',')
+
+    # --- B2: the automatic offer waits for the engine's model import ---------
+    # LUCID opens its API before it imports its model files, so -Auto must poll
+    # /models and offer a model as soon as it appears.
+    $emptyModels = [pscustomobject]@{
+        pool   = [pscustomobject]@{ cluster_enabled = $false }
+        models = @()
+    }
+    $importedModels = [pscustomobject]@{
+        pool   = [pscustomobject]@{ cluster_enabled = $false }
+        models = @(
+            [pscustomobject]@{ name = 'granite4.2-3b'; on_device = $true; source = 'local'; available_locally = $true; fits_local = $true },
+            [pscustomobject]@{ name = 'too-big'; on_device = $true; source = 'local'; available_locally = $true; fits_local = $false }
+        )
+    }
+    function global:Get-LucidControl {
+        [CmdletBinding()]
+        param([string]$Path)
+        if ($Path -eq '/models') {
+            $global:modelPolls++
+            $index = $global:modelPolls - 1
+            if ($index -ge $global:pollResponses.Count) { $index = $global:pollResponses.Count - 1 }
+            return $global:pollResponses[$index]
+        }
+        return $null
+    }
+    function global:Test-LucidApi { return $true }
+    function global:Test-Joined { return $true }
+    $env:TOWNCOMPUTE_OFFER_POLL_SECONDS = '0'
+    $env:TOWNCOMPUTE_OFFER_WAIT_SECONDS = '20'
+    $script:Mode = 'helper'
+
+    $modelDir = Join-Path $tmp 'models'
+    New-Item -ItemType Directory -Path $modelDir | Out-Null
+    Set-Content -Path (Join-Path $modelDir 'granite4.2-3b.gguf') -Value ''
+    Set-Content -Path (Join-Path $modelDir 'too-big.gguf') -Value ''
+    $script:envValues = @{ TOWNCOMPUTE_MODEL_DIR = $modelDir }
+
+    $global:pollResponses = @($emptyModels, $emptyModels, $importedModels)
+    $global:modelPolls = 0
+    $global:provided = @()
+    # $auto would collide with the dot-sourced script's [switch]$Auto parameter.
+    $autoResult = @(Invoke-OfferModels ([bool]$true) 6>&1)
+    $autoOut = @($autoResult | Where-Object { $_ -is [string] })
+    $autoMessages = @($autoResult | Where-Object { $_ -isnot [string] } | ForEach-Object { [string]$_ })
+    Check 'the automatic offer polls until the model import finishes' 3 $global:modelPolls
+    Check 'the model that appears after two empty polls is offered once' 'granite4.2-3b' ($global:provided -join ',')
+    Check 'the offered model is listed in the summary' $true `
+        ([bool]($autoOut -match 'This computer offers: granite4\.2-3b'))
+    Check 'a model that is too large is reported once while polling' 1 `
+        (@($autoMessages | Where-Object { $_ -match 'Not offered: too-big is larger than this computer can run\.' }).Count)
+    Remove-Item Env:TOWNCOMPUTE_OFFER_POLL_SECONDS, Env:TOWNCOMPUTE_OFFER_WAIT_SECONDS -ErrorAction SilentlyContinue
+
+    # A split model counts once and a vision projector is not a model.
+    $splitDir = Join-Path $tmp 'split-models'
+    New-Item -ItemType Directory -Path $splitDir | Out-Null
+    foreach ($name in @('model-00001-of-00002.gguf', 'model-00002-of-00002.gguf', 'mmproj-model.gguf', 'single.gguf')) {
+        Set-Content -Path (Join-Path $splitDir $name) -Value ''
+    }
+    $script:envValues = @{ TOWNCOMPUTE_MODEL_DIR = $splitDir }
+    Check 'a split model counts once and a vision projector is not counted' 2 (Get-ModelFileCount)
+
+    # --- B3: the time limit stops the wait and reports what was offered ------
+    $oneModel = [pscustomobject]@{
+        pool   = [pscustomobject]@{ cluster_enabled = $false }
+        models = @(
+            [pscustomobject]@{ name = 'granite4.2-3b'; on_device = $true; source = 'local'; available_locally = $true; fits_local = $true }
+        )
+    }
+    $slowDir = Join-Path $tmp 'slow-models'
+    New-Item -ItemType Directory -Path $slowDir | Out-Null
+    foreach ($name in @('granite4.2-3b.gguf', 'second.gguf', 'third.gguf')) {
+        Set-Content -Path (Join-Path $slowDir $name) -Value ''
+    }
+    $script:envValues = @{ TOWNCOMPUTE_MODEL_DIR = $slowDir }
+    $env:TOWNCOMPUTE_OFFER_POLL_SECONDS = '0'
+    $env:TOWNCOMPUTE_OFFER_WAIT_SECONDS = '2'
+    $global:pollResponses = @($oneModel)
+    $global:modelPolls = 0
+    $global:provided = @()
+    $timeout = @(Invoke-OfferModels $true 6>&1)
+    $timeoutOut = @($timeout | Where-Object { $_ -is [string] })
+    Check 'the offer check stops at the time limit and names what was offered' $true `
+        ([bool]($timeoutOut -match 'Offer check stopped after 10 minutes; offered: granite4\.2-3b'))
+    Check 'the model found before the time limit was offered' 'granite4.2-3b' ($global:provided -join ',')
+    Remove-Item Env:TOWNCOMPUTE_OFFER_POLL_SECONDS, Env:TOWNCOMPUTE_OFFER_WAIT_SECONDS -ErrorAction SilentlyContinue
 }
 finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

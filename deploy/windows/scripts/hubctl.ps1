@@ -225,20 +225,63 @@ function Stop-LucidLeftovers {
         ForEach-Object { Stop-Process -Id ([int]$_.ProcessId) -Force -ErrorAction SilentlyContinue }
 }
 
+# True for a multimodal vision projector, which LUCID does not import as a
+# model of its own. Mirrors is_mmproj_filename in the engine.
+function Test-MmprojName([string]$Stem) {
+    $lower = $Stem.ToLowerInvariant()
+    return ($lower -eq 'mmproj' -or $lower.StartsWith('mmproj-') -or
+        $lower.StartsWith('mmproj_') -or $lower.StartsWith('mmproj.') -or
+        $lower.Contains('-mmproj') -or $lower.Contains('_mmproj'))
+}
+
+# How many models LUCID will import from this computer's model folder: the
+# *.gguf files directly in it, not vision projectors, and a split model
+# ("name-00001-of-00004.gguf") counts once. Mirrors import_local_models.
+function Get-ModelFileCount {
+    $folder = Get-ModelFolder
+    $count = 0
+    $splitSeen = @{}
+    if (-not (Test-Path -LiteralPath $folder)) { return 0 }
+    foreach ($file in @(Get-ChildItem -LiteralPath $folder -Filter '*.gguf' -File -ErrorAction SilentlyContinue)) {
+        $stem = [System.IO.Path]::GetFileNameWithoutExtension($file.Name)
+        if (Test-MmprojName $stem) { continue }
+        if ($stem -match '^(?<base>.+)-[0-9]{5}-of-[0-9]{5}$') {
+            $base = $Matches['base']
+            if (-not $splitSeen.ContainsKey($base)) {
+                $splitSeen[$base] = $true
+                $count++
+            }
+        }
+        else {
+            $count++
+        }
+    }
+    return $count
+}
+
+# How many on-device, non-network models LUCID reports right now.
+function Get-OnDeviceModelCount($Models) {
+    if (-not $Models -or -not $Models.models) { return 0 }
+    return @($Models.models | Where-Object { $_.on_device -eq $true -and $_.source -ne 'network' }).Count
+}
+
 # Offer every model that is actually on this computer and fits it. LUCID also
 # sets available_locally for network models it can ask another computer for, so
 # that flag alone put models here that this computer does not have. A model too
 # large for this computer is never offered; if the circle pools memory and the
 # model fits the pool, it can still be offered.
+# -Skip holds names already offered in this run; -Reported remembers models
+# already reported as too large so each line is printed once.
 function Enable-LocalModels {
+    param($Models, [string[]]$Skip = @(), [hashtable]$Reported = $null)
     $names = @()
-    $models = Get-LucidControl '/models'
+    if ($null -eq $Models) { $Models = Get-LucidControl '/models' }
     $clusterEnabled = $false
-    if ($models -and $models.PSObject.Properties['pool'] -and $models.pool.cluster_enabled -eq $true) {
+    if ($Models -and $Models.PSObject.Properties['pool'] -and $Models.pool.cluster_enabled -eq $true) {
         $clusterEnabled = $true
     }
-    if ($models -and $models.models) {
-        foreach ($row in $models.models) {
+    if ($Models -and $Models.models) {
+        foreach ($row in $Models.models) {
             if ($row.on_device -ne $true) { continue }
             if ($row.source -eq 'network') { continue }
             $fits = $row.fits_local -eq $true
@@ -246,9 +289,13 @@ function Enable-LocalModels {
             $name = if ($row.name) { [string]$row.name } else { [string]$row.id }
             if (-not $name) { continue }
             if (-not $fits) {
-                Write-Host ("Not offered: {0} is larger than this computer can run." -f $name)
+                if ($null -eq $Reported -or -not $Reported.ContainsKey($name)) {
+                    Write-Host ("Not offered: {0} is larger than this computer can run." -f $name)
+                    if ($null -ne $Reported) { $Reported[$name] = $true }
+                }
                 continue
             }
+            if ($Skip -contains $name) { continue }
             try {
                 Invoke-LucidControl '/provide' @{
                     model_name = $name
@@ -265,8 +312,98 @@ function Enable-LocalModels {
     return $names
 }
 
+# The engine opens its API first and imports its model files in the background,
+# so a single /models read right after a start often shows nothing. Poll until
+# every model file has been imported or the time limit passes, offering each
+# model as soon as it appears. The interval and limit can be overridden by
+# tests through TOWNCOMPUTE_OFFER_POLL_SECONDS and TOWNCOMPUTE_OFFER_WAIT_SECONDS.
+function Wait-OfferModels {
+    $interval = 5
+    if ($env:TOWNCOMPUTE_OFFER_POLL_SECONDS) { $interval = [int]$env:TOWNCOMPUTE_OFFER_POLL_SECONDS }
+    $limit = 600
+    if ($env:TOWNCOMPUTE_OFFER_WAIT_SECONDS) { $limit = [int]$env:TOWNCOMPUTE_OFFER_WAIT_SECONDS }
+    $target = Get-ModelFileCount
+    $offered = @()
+    $reported = @{}
+    $elapsed = 0
+    while ($true) {
+        $models = Get-LucidControl '/models'
+        $new = @(Enable-LocalModels -Models $models -Skip $offered -Reported $reported)
+        foreach ($name in $new) {
+            if (-not ($offered -contains $name)) { $offered += $name }
+        }
+        if ((Get-OnDeviceModelCount $models) -ge $target) {
+            return [pscustomobject]@{ Offered = @($offered); TimedOut = $false }
+        }
+        if ($elapsed -ge $limit) {
+            return [pscustomobject]@{ Offered = @($offered); TimedOut = $true }
+        }
+        if ($interval -gt 0) {
+            Start-Sleep -Seconds $interval
+            $elapsed += $interval
+        }
+        else { $elapsed += 1 }
+    }
+}
+
+function Get-ModelFolder {
+    if ($envValues.ContainsKey('TOWNCOMPUTE_MODEL_DIR') -and $envValues['TOWNCOMPUTE_MODEL_DIR']) {
+        return $envValues['TOWNCOMPUTE_MODEL_DIR']
+    }
+    return (Join-Path $Root 'models')
+}
+
+# Offer every local model. -Auto is the supervisor's quiet call when LUCID
+# starts: it does nothing unless this is a helper, offering is not turned off
+# in hub.env and the computer has joined a hub.
+function Invoke-OfferModels([bool]$AutoMode) {
+    if ($Mode -ne 'helper') {
+        if ($AutoMode) { return }
+        throw 'This computer is a main hub. Its models are offered from the dashboard.'
+    }
+    if ($AutoMode) {
+        $setting = ''
+        if ($envValues.ContainsKey('TOWNCOMPUTE_OFFER_MODELS')) {
+            $setting = ([string]$envValues['TOWNCOMPUTE_OFFER_MODELS']).Trim().ToLower()
+        }
+        if ($setting -in @('0', 'false', 'no', 'off')) { return }
+        # LUCID restores its enrollment a few seconds after a start.
+        $deadline = (Get-Date).AddSeconds(90)
+        while ((Get-Date) -lt $deadline) {
+            if ((Test-LucidApi) -and (Test-Joined)) { break }
+            Start-Sleep -Seconds 2
+        }
+        if (-not (Test-Joined)) { return }
+    }
+    elseif (-not (Test-LucidApi)) {
+        throw 'LUCID is not running on this computer. Start TownCompute first.'
+    }
+
+    if ($AutoMode) {
+        # The engine imports its model files after its API opens; wait for that
+        # import instead of reading /models once and seeing nothing yet.
+        $result = Wait-OfferModels
+        if ($result.TimedOut) {
+            $list = if ($result.Offered.Count -gt 0) { $result.Offered -join ', ' } else { 'none' }
+            Write-Output ("Offer check stopped after 10 minutes; offered: " + $list)
+            return
+        }
+        $offered = @($result.Offered)
+    }
+    else {
+        $offered = @(Enable-LocalModels)
+    }
+    if ($offered.Count -gt 0) {
+        Write-Output ("This computer offers: " + ($offered -join ', '))
+    }
+    else {
+        Write-Output 'This computer has no models to offer yet.'
+    }
+}
+
 # Tests dot-source this file with TOWNCOMPUTE_HUBCTL_LIB=1 to load the functions
 # without reading an installed configuration or running an action.
+$envValues = @{}
 if ($env:TOWNCOMPUTE_HUBCTL_LIB -eq '1') { return }
 
 $envValues = Read-HubEnv
@@ -477,13 +614,6 @@ function Find-ModelEntry($Catalog, [string]$Name) {
         if ((Get-ModelKey ([string]$entry.name)) -eq $wanted) { return $entry }
     }
     return $null
-}
-
-function Get-ModelFolder {
-    if ($envValues.ContainsKey('TOWNCOMPUTE_MODEL_DIR') -and $envValues['TOWNCOMPUTE_MODEL_DIR']) {
-        return $envValues['TOWNCOMPUTE_MODEL_DIR']
-    }
-    return (Join-Path $Root 'models')
 }
 
 function Get-ProvidingModels {
@@ -743,41 +873,6 @@ function Invoke-GetModel([string]$Name) {
     }
     else {
         Write-Output ("{0} is ready. If this computer has not joined a hub yet, it is not offered." -f $modelName)
-    }
-}
-
-# Offer every local model. -Auto is the supervisor's quiet call when LUCID
-# starts: it does nothing unless this is a helper, offering is not turned off
-# in hub.env and the computer has joined a hub.
-function Invoke-OfferModels([bool]$AutoMode) {
-    if ($Mode -ne 'helper') {
-        if ($AutoMode) { return }
-        throw 'This computer is a main hub. Its models are offered from the dashboard.'
-    }
-    if ($AutoMode) {
-        $setting = ''
-        if ($envValues.ContainsKey('TOWNCOMPUTE_OFFER_MODELS')) {
-            $setting = ([string]$envValues['TOWNCOMPUTE_OFFER_MODELS']).Trim().ToLower()
-        }
-        if ($setting -in @('0', 'false', 'no', 'off')) { return }
-        # LUCID restores its enrollment a few seconds after a start.
-        $deadline = (Get-Date).AddSeconds(90)
-        while ((Get-Date) -lt $deadline) {
-            if ((Test-LucidApi) -and (Test-Joined)) { break }
-            Start-Sleep -Seconds 2
-        }
-        if (-not (Test-Joined)) { return }
-    }
-    elseif (-not (Test-LucidApi)) {
-        throw 'LUCID is not running on this computer. Start TownCompute first.'
-    }
-
-    $offered = @(Enable-LocalModels)
-    if ($offered.Count -gt 0) {
-        Write-Output ("This computer offers: " + ($offered -join ', '))
-    }
-    else {
-        Write-Output 'This computer has no models to offer yet.'
     }
 }
 

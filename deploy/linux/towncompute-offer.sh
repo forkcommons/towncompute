@@ -60,9 +60,12 @@ if [ "$AUTO" = 1 ]; then
     if [ $i -ge 45 ]; then
         exit 0
     fi
-else
-    tc_api_up || tc_die "LUCID is not running on this computer. Start TownCompute first."
+    # LUCID imports its model files after the API is up; wait for that import.
+    tc_wait_offer
+    exit 0
 fi
+
+tc_api_up || tc_die "LUCID is not running on this computer. Start TownCompute first."
 
 names=$(tc_offerable_models)
 if [ -z "$names" ]; then
