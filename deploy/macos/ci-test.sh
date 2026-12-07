@@ -392,8 +392,9 @@ else
     fail helper_join_invalid_plain_error "exit=$helper_join_rc output=$helper_join_out"
 fi
 
-# A well-formed tcjoin1 code must get past the decoder and make the launchd job
-# start LUCID with the hub's address, even when LUCID refuses the invitation.
+# A well-formed tcjoin1 code must get past the decoder. LUCID refuses this fake
+# invitation, so the join fails and must put the launchd job back as it was
+# (audit OPS-3): no bootstrap flag for a hub this computer did not join.
 join_code=$(python3 - <<'PY'
 import base64, json
 payload = {
@@ -415,11 +416,12 @@ if printf '%s' "$helper_join_code_out" | grep -q 'not a TownCompute join code'; 
 else
     pass helper_join_code_decoded
 fi
-if grep -q -- '--bootstrap-peer "/ip4/127.0.0.1/tcp/4002/p2p/12D3KooWFAKEHUB"' \
-    /Library/LaunchDaemons/org.towncompute.lucid.plist 2>/dev/null; then
-    pass helper_join_bootstrap_flag
+if grep -q -- '12D3KooWFAKEHUB' /Library/LaunchDaemons/org.towncompute.lucid.plist 2>/dev/null; then
+    fail helper_join_failed_restores_plist "a refused join left the hub address in the launchd job"
+elif grep -q -- '--no-default-bootstrap' /Library/LaunchDaemons/org.towncompute.lucid.plist 2>/dev/null; then
+    pass helper_join_failed_restores_plist
 else
-    fail helper_join_bootstrap_flag "the launchd job does not start LUCID with the hub address"
+    fail helper_join_failed_restores_plist "the launchd job is missing after a refused join"
 fi
 if wait_tcp "$LUCID_PORT"; then pass helper_join_lucid_back; else fail helper_join_lucid_back "LUCID did not come back after the join restart"; fi
 
