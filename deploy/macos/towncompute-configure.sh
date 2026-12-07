@@ -188,6 +188,7 @@ wait_lucid() {
 # next free port in the range. A port held by this install's own processes does
 # not count on a re-install, and a port already saved in hub.env is kept when it
 # is still usable. macOS has no ss; lsof lists the listeners.
+# --- port selection (deploy/tests/macos-port-pid-exe.test.sh runs this) ---
 port_open() {
     if command -v lsof >/dev/null 2>&1; then
         lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | grep -q .
@@ -204,7 +205,10 @@ port_pid_exe() {
     if [ -e "/proc/$1/exe" ]; then
         readlink "/proc/$1/exe" 2>/dev/null || true
     elif command -v lsof >/dev/null 2>&1; then
-        lsof -p "$1" -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1 || true
+        # Ask for the text (executable) descriptor only: the plain `lsof -p`
+        # lists the process's cwd first, so its first n-line is "/" for a
+        # launchd job, never the program path.
+        lsof -a -p "$1" -d txt -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1 || true
     fi
 }
 
@@ -255,6 +259,7 @@ select_port() {
     echo "towncompute: $label port: no free port from $first to $last; port $default is held by $(port_holder_desc "$default")" >&2
     return 1
 }
+# --- end port selection ---
 
 saved_service_port=""
 saved_bind=$(existing BIND_ADDR)
