@@ -10,24 +10,24 @@
 # PENDING_RELEASE and the installers refuse to use the archive.
 
 repo = "https://github.com/forkcommons/towncompute-third-party"
-tag = "deps-3fbdb48-llama-b12651"
-lucid_commit = "3fbdb48"
+tag = "deps-1e875d2-llama-b12651"
+lucid_commit = "1e875d2"
 llama_build = "b12651"
 
 [[archive]]
 system = "windows-x64"
-file = "towncompute-deps-deps-3fbdb48-llama-b12651-windows-x64.zip"
-sha256 = "25e300373d436b9745d21e9f223f2856821863fbc70ba885e68453970c47b4ab"
-size_bytes = 49749543
+file = "towncompute-deps-deps-1e875d2-llama-b12651-windows-x64.zip"
+sha256 = "f6fb149aa908a7440fd93bc0c9206a33d555691173da9b14d416735052b0274f"
+size_bytes = 49762524
 
 [[archive]]
 system = "linux-x64"
-file = "towncompute-deps-deps-3fbdb48-llama-b12651-linux-x64.tar.gz"
-sha256 = "8780dd300965343e41287baf28cc30f684f997c605d2977a14c67c8e890105d8"
-size_bytes = 93698644
+file = "towncompute-deps-deps-1e875d2-llama-b12651-linux-x64.tar.gz"
+sha256 = "dbedabc5ebc105cebedc27355e532b0270f591c245b4531a402017babc014cd9"
+size_bytes = 93699113
 
 [[archive]]
 system = "macos-arm64"
-file = "towncompute-deps-deps-3fbdb48-llama-b12651-macos-arm64.tar.gz"
-sha256 = "733e0f64f9ac26e2b4784ae14eb120d2293efe25190a359c759f46617ca41668"
-size_bytes = 39485794
+file = "towncompute-deps-deps-1e875d2-llama-b12651-macos-arm64.tar.gz"
+sha256 = "838f439630f0bf0e3f59fc7979cf3dad7f60d00a8adfcd2cdfa63938055d9f3a"
+size_bytes = 39492757

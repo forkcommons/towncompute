@@ -176,7 +176,7 @@ flowchart LR
 ```
 
 - **LUCID** is a separate peer-to-peer inference project (our fork, commit
-  `3fbdb48`). It runs as-is and is licensed AGPL-3.0-or-later. The Windows
+  `1e875d2`). It runs as-is and is licensed AGPL-3.0-or-later. The Windows
   installer and Linux package bundle `lucidd` and its llama.cpp runtime.
 - **TownCompute service** is the Rust + Postgres backend in `service/`. It owns
   people, accounts, allowances, encrypted keys, chat routing and the receipt
