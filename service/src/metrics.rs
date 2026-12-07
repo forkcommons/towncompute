@@ -25,7 +25,23 @@ pub struct DailyMetricRow {
     pub peer_routed: i64,
     pub energy_wh_est: f64,
     pub served_by: Value,
+    /// The published factor behind `energy_wh_est`, in Wh per 1,000 output
+    /// tokens. Shown on the Activity page so the estimate is traceable.
+    #[sqlx(default)]
+    pub energy_factor_wh_per_1k: Option<f64>,
+    /// Where that factor comes from.
+    #[sqlx(default)]
+    pub energy_source_url: Option<String>,
 }
+
+/// The reviewed published figure, used when the factors table has no `*` row.
+///
+/// Husom et al., "The Price of Prompting: Profiling Energy Use in Large
+/// Language Models Inference" (MELODI), arXiv 2407.16893, Table III: llama3-8b
+/// averages 1.34e-4 kWh per response over 255.2 response tokens, i.e. 0.525Wh
+/// per 1,000 output tokens.
+const DEFAULT_WH_PER_1K_OUTPUT_TOKENS: f64 = 0.525;
+const DEFAULT_ENERGY_SOURCE_URL: &str = "https://arxiv.org/abs/2407.16893";
 
 struct Factor {
     model_pattern: String,
@@ -33,7 +49,8 @@ struct Factor {
 }
 
 /// Pick the factor for a model: an exact match, then a `prefix*` pattern, then
-/// the `*` default. Falls back to the placeholder figure if the table is empty.
+/// the `*` default. Falls back to the cited published figure if the table is
+/// empty.
 fn factor_for(model: &str, factors: &[Factor]) -> f64 {
     if let Some(factor) = factors.iter().find(|f| f.model_pattern == model) {
         return factor.wh_per_1k_output_tokens;
@@ -50,7 +67,24 @@ fn factor_for(model: &str, factors: &[Factor]) -> f64 {
         .iter()
         .find(|f| f.model_pattern == "*")
         .map(|f| f.wh_per_1k_output_tokens)
-        .unwrap_or(0.3)
+        .unwrap_or(DEFAULT_WH_PER_1K_OUTPUT_TOKENS)
+}
+
+/// The factor and source shown next to the estimate: the `*` row when present,
+/// otherwise the cited fallback.
+async fn energy_source(pool: &PgPool) -> Result<(f64, String), AppError> {
+    let row: Option<(f64, String)> = sqlx::query_as(
+        "SELECT wh_per_1k_output_tokens::float8, source_url FROM energy_factors \
+         WHERE model_pattern = '*'",
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.unwrap_or_else(|| {
+        (
+            DEFAULT_WH_PER_1K_OUTPUT_TOKENS,
+            DEFAULT_ENERGY_SOURCE_URL.to_string(),
+        )
+    }))
 }
 
 /// Convert a calendar day in the machine's local time zone to UTC bounds.
@@ -131,7 +165,7 @@ pub async fn run_for_day(pool: &PgPool, day: NaiveDate) -> Result<DailyMetricRow
         .sum();
 
     let tokens = tokens_in + tokens_out;
-    let row: DailyMetricRow = sqlx::query_as(
+    let mut row: DailyMetricRow = sqlx::query_as(
         "INSERT INTO daily_metrics \
          (day, requests, tokens, tokens_in, tokens_out, spend_cents, peer_routed, \
           energy_wh_est, served_by, updated_at) \
@@ -157,6 +191,9 @@ pub async fn run_for_day(pool: &PgPool, day: NaiveDate) -> Result<DailyMetricRow
     .bind(Value::Object(served_by))
     .fetch_one(pool)
     .await?;
+    let (factor, source_url) = energy_source(pool).await?;
+    row.energy_factor_wh_per_1k = Some(factor);
+    row.energy_source_url = Some(source_url);
     Ok(row)
 }
 
@@ -171,7 +208,15 @@ pub async fn list_daily(pool: &PgPool, days: i64) -> Result<Vec<DailyMetricRow>,
     .bind(days.clamp(1, 90))
     .fetch_all(pool)
     .await?;
-    Ok(rows)
+    let (factor, source_url) = energy_source(pool).await?;
+    Ok(rows
+        .into_iter()
+        .map(|mut row| {
+            row.energy_factor_wh_per_1k = Some(factor);
+            row.energy_source_url = Some(source_url.clone());
+            row
+        })
+        .collect())
 }
 
 const TICK_SECS: u64 = 300;
@@ -204,5 +249,24 @@ pub async fn run_scheduler(state: AppState) {
             Err(error) => tracing::error!(%error, "guest expiry sweep failed"),
         }
         last_run = Some(today);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_factor_table_uses_the_cited_figure() {
+        assert_eq!(factor_for("some-model", &[]), 0.525);
+    }
+
+    #[test]
+    fn a_configured_default_row_wins_over_the_fallback() {
+        let factors = vec![Factor {
+            model_pattern: "*".to_string(),
+            wh_per_1k_output_tokens: 0.4,
+        }];
+        assert_eq!(factor_for("some-model", &factors), 0.4);
     }
 }

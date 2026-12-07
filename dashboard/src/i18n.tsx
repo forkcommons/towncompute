@@ -169,6 +169,12 @@ export const en = {
   'models.downloading': 'Getting {model}…',
   'models.ready': 'The model is ready.',
   'models.failed': 'The download failed: {message}',
+  'models.useFromOllama': 'Use from Ollama',
+  'models.useFromLmStudio': 'Use from LM Studio',
+  'machines.allowedTitle': 'Models the circle may run here',
+  'machines.allowedHelp':
+    'Tick a model to let other computers in your circle use it on this machine. Only share models you are allowed to share.',
+  'machines.allowedEmpty': 'No AI models are ready on this computer yet.',
 
   'code.copy': 'Copy',
   'code.copied': 'Copied',
@@ -209,6 +215,34 @@ export const en = {
   'error.two_step_bad_code': 'That code did not match. Try again.',
   'error.two_step_setup_required': 'Set up two-step sign-in before using the dashboard.',
   'error.generic': 'Something went wrong. Please try again.',
+  'activity.energyEstimate':
+    'Estimate: {factor} Wh per 1,000 words of answer, from published measurements',
+  'activity.energySource': 'Source of the energy figure',
+
+  'tour.open': 'Take the tour',
+  'tour.step': 'Step {current} of {total}',
+  'tour.skip': 'Skip',
+  'tour.back': 'Back',
+  'tour.next': 'Next',
+  'tour.done': 'Done',
+  'tour.activity.title': 'Activity',
+  'tour.activity.body':
+    'This page shows what people asked this month and how much AI time was used. Start here to see how busy things are.',
+  'tour.people.title': 'People',
+  'tour.people.body':
+    'Add the people who may use the AI here, and see who is asking questions.',
+  'tour.allowance.title': 'Monthly allowance',
+  'tour.allowance.body':
+    'Set how much AI time each person can use each month. When it runs out, they wait for the next month.',
+  'tour.machines.title': 'Your computers',
+  'tour.machines.body':
+    'This list shows the computers that answer questions. Check that they are on and in your group.',
+  'tour.providers.title': 'Backup AI services',
+  'tour.providers.body':
+    'If your own computers are busy, a backup service can answer instead. You can add one here.',
+  'tour.status.title': 'System status',
+  'tour.status.body':
+    'This page says if something is broken. A coloured bar at the top also warns you.',
 } as const
 
 export type MessageKey = keyof typeof en
@@ -381,6 +415,12 @@ export const es: Record<MessageKey, string> = {
   'models.downloading': 'Descargando {model}…',
   'models.ready': 'El modelo está listo.',
   'models.failed': 'La descarga falló: {message}',
+  'models.useFromOllama': 'Usar desde Ollama',
+  'models.useFromLmStudio': 'Usar desde LM Studio',
+  'machines.allowedTitle': 'Modelos que el círculo puede usar aquí',
+  'machines.allowedHelp':
+    'Marca un modelo para que otras computadoras de tu círculo lo usen en esta máquina. Comparte solo modelos que tengas permiso de compartir.',
+  'machines.allowedEmpty': 'Todavía no hay modelos de IA listos en esta computadora.',
 
   'code.copy': 'Copiar',
   'code.copied': 'Copiado',
@@ -424,6 +464,34 @@ export const es: Record<MessageKey, string> = {
   'error.two_step_setup_required':
     'Configura el inicio de sesión en dos pasos antes de usar el panel.',
   'error.generic': 'Algo salió mal. Inténtalo de nuevo.',
+  'activity.energyEstimate':
+    'Estimación: {factor} Wh por cada 1.000 palabras de respuesta, a partir de mediciones publicadas',
+  'activity.energySource': 'Fuente de la cifra de energía',
+
+  'tour.open': 'Hacer el recorrido',
+  'tour.step': 'Paso {current} de {total}',
+  'tour.skip': 'Omitir',
+  'tour.back': 'Atrás',
+  'tour.next': 'Siguiente',
+  'tour.done': 'Listo',
+  'tour.activity.title': 'Actividad',
+  'tour.activity.body':
+    'Esta página muestra qué preguntó la gente este mes y cuánto tiempo de IA se usó. Empieza aquí para ver cómo va todo.',
+  'tour.people.title': 'Personas',
+  'tour.people.body':
+    'Aquí añades a las personas que pueden usar la IA y ves quién hace preguntas.',
+  'tour.allowance.title': 'Límite mensual',
+  'tour.allowance.body':
+    'Configura cuánto tiempo de IA puede usar cada persona al mes. Cuando se acaba, esperan al mes siguiente.',
+  'tour.machines.title': 'Tus computadoras',
+  'tour.machines.body':
+    'Esta lista muestra las computadoras que responden preguntas. Comprueba que estén encendidas y en tu grupo.',
+  'tour.providers.title': 'Servicios de IA de respaldo',
+  'tour.providers.body':
+    'Si tus computadoras están ocupadas, un servicio de respaldo puede responder en su lugar. Puedes añadir uno aquí.',
+  'tour.status.title': 'Estado del sistema',
+  'tour.status.body':
+    'Esta página dice si algo está roto. Una barra de color en la parte superior también te avisa.',
 }
 
 const STORAGE_KEY = 'tc_lang'

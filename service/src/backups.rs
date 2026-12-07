@@ -203,6 +203,29 @@ pub async fn list(pool: &PgPool, limit: i64) -> Result<Vec<BackupRow>, AppError>
     .await?)
 }
 
+/// The dump file for a saved backup, once it is known to be usable: the row
+/// finished cleanly and the file is still in the folder. Going back to the
+/// previous version uses this to find the backup taken before the update.
+pub async fn path_for(pool: &PgPool, id: Uuid) -> Result<PathBuf, AppError> {
+    let row = one(pool, id).await?;
+    if !row.ok {
+        return Err(AppError::BadRequest(
+            "that backup did not finish, so it cannot be put back".into(),
+        ));
+    }
+    let settings = settings(pool).await?;
+    let folder = settings
+        .folder
+        .ok_or_else(|| AppError::BadRequest("Choose a folder for backups first.".into()))?;
+    let path = Path::new(&folder).join(&row.file_name);
+    if !path.is_file() {
+        return Err(AppError::BadRequest(
+            "that backup file is no longer in the folder".into(),
+        ));
+    }
+    Ok(path)
+}
+
 async fn one(pool: &PgPool, id: Uuid) -> Result<BackupRow, AppError> {
     sqlx::query_as(
         "SELECT id, file_name, size_bytes, started_at, finished_at, ok, message \

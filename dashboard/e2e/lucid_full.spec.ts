@@ -53,6 +53,37 @@ test('admin_pauses_sharing', async ({ page }) => {
   expect(errors).toEqual([])
 })
 
+test('admin_sets_allowed_models', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/machines')
+  await expect(page.getByRole('heading', { name: 'Sharing rules' })).toBeVisible()
+
+  const allowed = page.getByTestId('allowed-models')
+  await expect(allowed).toBeVisible()
+  await expect(allowed.getByText('phi4-mini')).toBeVisible()
+
+  // Offering a model is the explicit consent LUCID asks for.
+  await allowed.getByRole('checkbox', { name: /phi4-mini/ }).click()
+  await expect(page.getByRole('dialog', { name: /Offer phi4-mini/ })).toBeVisible()
+  await page.getByTestId('confirm-action').click()
+  await expect(page.getByTestId('lucid-message')).toContainText(/now offered/i)
+
+  // The choice stays after the page reloads it from LUCID.
+  await page.getByRole('button', { name: 'Refresh' }).click()
+  await expect(allowed.getByRole('checkbox', { name: /phi4-mini/ })).toBeChecked()
+
+  await page.screenshot({ path: `${SCREENS}/admin_sets_allowed_models.png`, fullPage: true })
+
+  // Put the stub back as the other tests expect it: nothing offered.
+  await allowed.getByRole('checkbox', { name: /phi4-mini/ }).click()
+  await expect(page.getByRole('dialog', { name: /Stop offering phi4-mini/ })).toBeVisible()
+  await page.getByTestId('confirm-action').click()
+  await expect(page.getByTestId('lucid-message')).toContainText(/no longer offered/i)
+  await expect(allowed.getByRole('checkbox', { name: /phi4-mini/ })).not.toBeChecked()
+
+  expect(errors).toEqual([])
+})
+
 test('admin_invites_a_computer', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/machines')
@@ -108,6 +139,39 @@ test('admin_offers_a_model', async ({ page }) => {
   await page.getByTestId('confirm-action').click()
   await expect(row.getByText('Offered to your group')).toBeVisible()
   await page.screenshot({ path: `${SCREENS}/admin_offers_a_model.png`, fullPage: true })
+  expect(errors).toEqual([])
+})
+
+test('admin_uses_a_model_from_ollama', async ({ page }) => {
+  const errors = watchConsole(page)
+  await page.goto('/machines')
+
+  // gemma4:12b sits in an Ollama folder. It is on this computer even though
+  // LUCID has not imported it, so it is listed here rather than as a download.
+  const onDevice = page.getByTestId('models-on-device')
+  const row = onDevice.locator('li').filter({ hasText: 'gemma4:12b' })
+  await expect(row).toBeVisible()
+  await expect(row).toContainText('found in Ollama')
+  await expect(
+    page.getByTestId('models-to-download').getByText('gemma4:12b'),
+  ).toHaveCount(0)
+  await expect(row.getByRole('button', { name: 'Download' })).toHaveCount(0)
+
+  await row.getByRole('button', { name: 'Use from Ollama' }).click()
+  await expect(
+    page.getByRole('dialog', { name: /Use gemma4:12b from Ollama/ }),
+  ).toBeVisible()
+  await page.getByTestId('confirm-action').click()
+  await expect(page.getByTestId('lucid-message')).toContainText(
+    /ready to use from Ollama/,
+  )
+
+  await page.screenshot({ path: `${SCREENS}/admin_uses_a_model_from_ollama.png`, fullPage: true })
+
+  // Put the stub back as the other tests expect it: nothing offered.
+  await page.request.post('/admin/lucid/provide', {
+    data: { model_name: 'gemma4:12b', enable: false },
+  })
   expect(errors).toEqual([])
 })
 

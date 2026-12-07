@@ -576,9 +576,15 @@ The design follows the plan in
 
 ## 12. Known limits
 
-- LUCID is not a drop-in replacement for every Ollama client. It rejects
-  `think`, `keep_alive` and `num_ctx`. Clients that require them, such as
-  CivicCast Brief, do not work today.
+- Ollama-style clients can use the OpenAI-compatible
+  `POST /v1/chat/completions` route. The service accepts the Ollama fields
+  `think`, `keep_alive` and `options.num_ctx` instead of rejecting them.
+  `think: false` removes reasoning fields and thinking-tag markup from
+  the answer; `think: true` (or no `think`) keeps reasoning. `keep_alive` and
+  `options.num_ctx` are dropped: LUCID manages model loading and context size
+  itself. Ollama's native `/api/chat` route is not served. Clients that call it
+  directly, such as CivicCast Brief, must be pointed at the OpenAI-compatible
+  route instead.
 - `X-Lucid-Receipt-Verified` appears only on peer-routed answers. Local answers
   have no verified receipt.
 - The live allowance check and the listing both read period-scoped

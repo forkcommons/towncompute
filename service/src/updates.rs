@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tokio::io::AsyncWriteExt;
+use uuid::Uuid;
 
 use crate::accounts::require_admin;
 use crate::auth::StaffSession;
@@ -86,6 +87,18 @@ struct StatusRow {
     update_latest_version: Option<String>,
     update_notes_url: Option<String>,
     update_last_message: Option<String>,
+    previous_version: Option<String>,
+    previous_installer: Option<String>,
+    previous_installer_sha256: Option<String>,
+    pre_update_backup_id: Option<Uuid>,
+}
+
+#[derive(Debug, Default, sqlx::FromRow)]
+struct RollbackRow {
+    previous_version: Option<String>,
+    previous_installer: Option<String>,
+    previous_installer_sha256: Option<String>,
+    pre_update_backup_id: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize)]
@@ -98,6 +111,13 @@ pub struct UpdateStatus {
     pub latest_version: Option<String>,
     pub notes_url: Option<String>,
     pub message: Option<String>,
+    /// The version kept for "Go back", when one was recorded.
+    pub previous_version: Option<String>,
+    /// True only on Windows, with a verified previous installer and a
+    /// pre-update backup still on disk, so the button can safely run.
+    pub can_go_back: bool,
+    /// Windows only; other systems say going back is not available yet.
+    pub rollback_supported: bool,
 }
 
 /// Read the release address: the saved setting, then the environment, then the
@@ -129,7 +149,9 @@ pub async fn status(
     require_admin(&state.pool, &staff).await?;
     let row: Option<StatusRow> = sqlx::query_as(
         "SELECT update_check_enabled, update_last_checked_at, update_last_state, \
-                    update_latest_version, update_notes_url, update_last_message \
+                    update_latest_version, update_notes_url, update_last_message, \
+                    previous_version, previous_installer, previous_installer_sha256, \
+                    pre_update_backup_id \
              FROM org_settings WHERE id",
     )
     .fetch_optional(&state.pool)
@@ -141,7 +163,19 @@ pub async fn status(
         update_latest_version: None,
         update_notes_url: None,
         update_last_message: None,
+        previous_version: None,
+        previous_installer: None,
+        previous_installer_sha256: None,
+        pre_update_backup_id: None,
     });
+    let can_go_back = cfg!(windows)
+        && row.previous_installer_sha256.is_some()
+        && row.pre_update_backup_id.is_some()
+        && row
+            .previous_installer
+            .as_deref()
+            .map(|path| Path::new(path).is_file())
+            .unwrap_or(false);
     Ok(Json(UpdateStatus {
         check_enabled: row.update_check_enabled,
         current_version: current_version(),
@@ -153,6 +187,9 @@ pub async fn status(
         latest_version: row.update_latest_version,
         notes_url: row.update_notes_url,
         message: row.update_last_message,
+        previous_version: row.previous_version,
+        can_go_back,
+        rollback_supported: cfg!(windows),
     }))
 }
 
@@ -443,11 +480,13 @@ fn read_verified(dir: &Path, file_name: &str) -> Option<VerifiedInstaller> {
     serde_json::from_str::<VerifiedInstaller>(&text).ok()
 }
 
-/// The file already downloaded and verified for this system, if any.
-pub fn downloaded_installer(data_dir: &Path) -> Option<PathBuf> {
-    let dir = updates_dir(data_dir);
-    let entries = std::fs::read_dir(&dir).ok()?;
-    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
+/// Every verified installer in the updates folder, newest first. Only a file
+/// whose checksum was recorded at download time can run.
+fn verified_installers(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
@@ -456,28 +495,44 @@ pub fn downloaded_installer(data_dir: &Path) -> Option<PathBuf> {
         if name.ends_with(".part") || name.ends_with(".verified.json") || !asset_matches(name) {
             continue;
         }
-        // Only a file whose checksum was recorded at download time can run.
-        if read_verified(&dir, name).is_none() {
+        if read_verified(dir, name).is_none() {
             continue;
         }
         let modified = entry
             .metadata()
             .and_then(|meta| meta.modified())
             .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-        if newest
-            .as_ref()
-            .map(|(time, _)| modified > *time)
-            .unwrap_or(true)
-        {
-            newest = Some((modified, path));
-        }
+        found.push((modified, path));
     }
-    newest.map(|(_, path)| path)
+    found.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+    found.into_iter().map(|(_, path)| path).collect()
 }
 
-/// Keep only the installer just verified; older installers and their sidecars
-/// are deleted so a stale or dropped .exe cannot be picked by mistake.
-fn prune_old_installers(dir: &Path, keep: &Path) {
+/// The file already downloaded and verified for this system, if any.
+pub fn downloaded_installer(data_dir: &Path) -> Option<PathBuf> {
+    verified_installers(&updates_dir(data_dir))
+        .into_iter()
+        .next()
+}
+
+/// The older verified installer kept beside `current`, which is the copy
+/// "Go back" would reinstall.
+pub fn previous_installer(dir: &Path, current: &Path) -> Option<PathBuf> {
+    verified_installers(dir)
+        .into_iter()
+        .find(|path| path != current)
+}
+
+/// Keep the installer just verified and one older one, the previous version
+/// that "Go back" needs. Older installers and their sidecars are deleted so a
+/// stale or dropped .exe cannot be picked by mistake.
+pub fn prune_old_installers(dir: &Path, keep: &Path) {
+    let previous = previous_installer(dir, keep);
+    let previous_sidecar = previous.as_ref().and_then(|path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| verified_path(dir, name))
+    });
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -486,12 +541,15 @@ fn prune_old_installers(dir: &Path, keep: &Path) {
         if path == keep {
             continue;
         }
+        if previous.as_ref() == Some(&path) || previous_sidecar.as_ref() == Some(&path) {
+            continue;
+        }
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
         let sidecar = name.ends_with(".verified.json");
         let installer = asset_matches(name) && !name.ends_with(".part") && !sidecar;
-        if installer || sidecar {
+        if installer || sidecar || name.ends_with(".part") {
             let _ = std::fs::remove_file(&path);
         }
     }
@@ -674,6 +732,101 @@ pub async fn download(
     }))
 }
 
+/// What an update records before it installs: the backup taken right before,
+/// and the older verified installer that "Go back" will reinstall.
+#[derive(Debug, Clone, Serialize)]
+pub struct PreparedUpdate {
+    pub version: String,
+    pub previous_version: Option<String>,
+    pub previous_installer: Option<String>,
+    pub pre_update_backup_id: Option<Uuid>,
+}
+
+/// Take the pre-update backup and remember the previous installer, before the
+/// new installer is scheduled. A failed backup is logged but does not block
+/// the update; without a good backup "Go back" stays unavailable.
+pub async fn prepare_for_update(
+    state: &AppState,
+    installer: &Path,
+) -> Result<PreparedUpdate, AppError> {
+    let dir = updates_dir(&state.data_dir);
+    // Name the backup after the installer that is about to run, falling back
+    // to the checked release and then the running version.
+    let file_name = installer
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let version = read_verified(&dir, file_name)
+        .map(|entry| entry.version)
+        .or(latest_version(&state.pool).await)
+        .unwrap_or_else(current_version);
+    let version = version.trim().trim_start_matches(['v', 'V']).to_string();
+
+    let backup_id = match crate::backups::run_backup(state).await {
+        Ok(row) if row.ok => {
+            let label = format!("Before update to {version} ({}).", row.file_name);
+            let _ = sqlx::query("UPDATE backups SET message = $2 WHERE id = $1")
+                .bind(row.id)
+                .bind(&label)
+                .execute(&state.pool)
+                .await;
+            Some(row.id)
+        }
+        Ok(row) => {
+            tracing::warn!(message = ?row.message, "pre-update backup failed");
+            None
+        }
+        Err(error) => {
+            tracing::warn!(%error, "pre-update backup did not run");
+            None
+        }
+    };
+
+    let previous = previous_installer(&dir, installer);
+    let (previous_version, previous_path, previous_hash) = match previous {
+        Some(path) => {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_string();
+            let verified = read_verified(&dir, &name);
+            let version = verified.as_ref().map(|entry| {
+                entry
+                    .version
+                    .trim()
+                    .trim_start_matches(['v', 'V'])
+                    .to_string()
+            });
+            (
+                version,
+                Some(path.to_string_lossy().to_string()),
+                verified.map(|entry| entry.sha256),
+            )
+        }
+        None => (None, None, None),
+    };
+
+    sqlx::query(
+        "UPDATE org_settings SET previous_version = $1, previous_installer = $2, \
+             previous_installer_sha256 = $3, pre_update_backup_id = $4, updated_at = now() \
+         WHERE id",
+    )
+    .bind(&previous_version)
+    .bind(&previous_path)
+    .bind(&previous_hash)
+    .bind(backup_id)
+    .execute(&state.pool)
+    .await?;
+
+    Ok(PreparedUpdate {
+        version,
+        previous_version,
+        previous_installer: previous_path,
+        pre_update_backup_id: backup_id,
+    })
+}
+
 #[derive(Debug, Serialize)]
 pub struct InstallResult {
     pub state: String,
@@ -811,14 +964,14 @@ pub fn task_started(status: Option<&str>) -> bool {
 
 /// Ask Task Scheduler whether the update task has started. `/Run` only asks
 /// for the task to start, so poll until it shows a running status.
-fn wait_for_task_start() -> bool {
+fn wait_for_task_start(task_name: &str) -> bool {
     let deadline = std::time::Instant::now() + START_WAIT;
     // The loop asks again every half second; log the first failure only so a
     // persistent error does not flood the log.
     let mut logged_failure = false;
     loop {
         let query = std::process::Command::new("schtasks")
-            .args(["/Query", "/TN", "TownComputeUpdate", "/FO", "CSV", "/NH"])
+            .args(["/Query", "/TN", task_name, "/FO", "CSV", "/NH"])
             .output();
         match query {
             Ok(out) if out.status.success() => {
@@ -881,6 +1034,9 @@ pub async fn install(
     }
 
     if cfg!(windows) {
+        // Keep the previous installer and take the pre-update backup before
+        // the installer is scheduled; "Go back" needs both.
+        prepare_for_update(&state, &path).await?;
         let time = (chrono::Local::now() + chrono::Duration::minutes(5))
             .format("%H:%M")
             .to_string();
@@ -929,7 +1085,7 @@ pub async fn install(
         // `/Run` only asks Task Scheduler to start the task. Wait until it
         // reports the task running; deleting it too soon stops the installer
         // before it ever starts.
-        let running = start_ok && wait_for_task_start();
+        let running = start_ok && wait_for_task_start("TownComputeUpdate");
         // The task is one-time; remove it so it cannot run again later.
         let _ = std::process::Command::new("schtasks")
             .args(["/Delete", "/TN", "TownComputeUpdate", "/F"])
@@ -955,6 +1111,202 @@ pub async fn install(
         state: "manual".into(),
         message: "Run this command in a terminal to install the update.".into(),
         command: Some(command),
+    }))
+}
+
+/// The scheduled-task arguments for going back. PowerShell runs the shipped
+/// script, which stops the hub, restores the pre-update backup and runs the
+/// previous installer silently.
+pub fn rollback_task_args(
+    script: &Path,
+    install_dir: &Path,
+    installer: &Path,
+    backup: &Path,
+    time: &str,
+) -> (Vec<String>, Vec<String>) {
+    let create = vec![
+        "/Create".to_string(),
+        "/TN".to_string(),
+        "TownComputeRollback".to_string(),
+        "/TR".to_string(),
+        format!(
+            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{}\" \
+             -InstallDir \"{}\" -InstallerPath \"{}\" -BackupFile \"{}\"",
+            script.display(),
+            install_dir.display(),
+            installer.display(),
+            backup.display()
+        ),
+        "/SC".to_string(),
+        "ONCE".to_string(),
+        "/ST".to_string(),
+        time.to_string(),
+        "/RL".to_string(),
+        "HIGHEST".to_string(),
+        "/RU".to_string(),
+        "SYSTEM".to_string(),
+        "/F".to_string(),
+    ];
+    let run = vec![
+        "/Run".to_string(),
+        "/TN".to_string(),
+        "TownComputeRollback".to_string(),
+    ];
+    (create, run)
+}
+
+/// The install folder the service runs from (`<install>\service\...exe`).
+fn install_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    exe.parent()?.parent().map(Path::to_path_buf)
+}
+
+/// `POST /admin/updates/revert` (admin session): reinstall the previous
+/// version and restore the backup taken just before that update. Windows only;
+/// the admin has already confirmed that changes since the backup are lost.
+pub async fn revert(
+    State(state): State<AppState>,
+    staff: StaffSession,
+) -> Result<Json<InstallResult>, AppError> {
+    require_admin(&state.pool, &staff).await?;
+    if !cfg!(windows) {
+        return Err(AppError::PlainBadRequest(
+            "Going back is only available on Windows for now.".into(),
+        ));
+    }
+    let row: Option<RollbackRow> = sqlx::query_as(
+        "SELECT previous_version, previous_installer, previous_installer_sha256, \
+                pre_update_backup_id \
+         FROM org_settings WHERE id",
+    )
+    .fetch_optional(&state.pool)
+    .await?;
+    let row = row.unwrap_or_default();
+
+    let version = row.previous_version.ok_or_else(|| {
+        AppError::PlainBadRequest(
+            "There is no previous version to go back to. Nothing was changed.".into(),
+        )
+    })?;
+    let installer = row.previous_installer.ok_or_else(|| {
+        AppError::PlainBadRequest(
+            "The previous version's installer was not kept, so there is nothing to reinstall. \
+             Nothing was changed."
+                .into(),
+        )
+    })?;
+    let hash = row.previous_installer_sha256.ok_or_else(|| {
+        AppError::PlainBadRequest(
+            "The previous installer has no checksum record, so it will not be started. \
+             Nothing was changed."
+                .into(),
+        )
+    })?;
+    let installer_path = PathBuf::from(&installer);
+    if !installer_path.is_file() {
+        return Err(AppError::PlainBadRequest(
+            "The previous installer is no longer on this computer, so there is nothing to \
+             reinstall. Nothing was changed."
+                .into(),
+        ));
+    }
+    // Verify the previous installer is the file that passed its checksum at
+    // download time; a replaced or edited .exe is refused.
+    let actual = sha256_file(&installer_path).map_err(AppError::PlainBadRequest)?;
+    if !actual.eq_ignore_ascii_case(&hash) {
+        return Err(AppError::PlainBadRequest(
+            "The previous installer no longer matches its checksum, so it was not started. \
+             Nothing was changed."
+                .into(),
+        ));
+    }
+
+    let backup_id = row.pre_update_backup_id.ok_or_else(|| {
+        AppError::PlainBadRequest(
+            "There is no backup from before the update, so the database cannot be put back. \
+             Going back was not started."
+                .into(),
+        )
+    })?;
+    let backup_path = crate::backups::path_for(&state.pool, backup_id)
+        .await
+        .map_err(|error| {
+            AppError::PlainBadRequest(format!(
+                "The backup taken before the update cannot be used: {error}. \
+                 Going back was not started."
+            ))
+        })?;
+
+    let install_dir = install_dir().ok_or_else(|| {
+        AppError::PlainBadRequest(
+            "TownCompute cannot find its install folder, so going back was not started.".into(),
+        )
+    })?;
+    let script = install_dir.join("scripts").join("update-rollback.ps1");
+    if !script.is_file() {
+        return Err(AppError::PlainBadRequest(
+            "The going-back script is missing. Install the update again, then try. \
+             Nothing was changed."
+                .into(),
+        ));
+    }
+
+    let time = (chrono::Local::now() + chrono::Duration::minutes(5))
+        .format("%H:%M")
+        .to_string();
+    let (create, run) =
+        rollback_task_args(&script, &install_dir, &installer_path, &backup_path, &time);
+    let created = std::process::Command::new("schtasks")
+        .args(&create)
+        .output();
+    match created {
+        Ok(out) if out.status.success() => {}
+        Ok(out) => {
+            log_schtasks_failure("create rollback", &out);
+            return Err(AppError::PlainBadRequest(format!(
+                "Windows could not schedule going back.{}",
+                windows_said(&out)
+            )));
+        }
+        Err(err) => {
+            tracing::warn!(action = "create rollback", error = %err, "schtasks could not run");
+            return Err(AppError::PlainBadRequest(
+                "Windows could not schedule going back.".into(),
+            ));
+        }
+    }
+    let started = std::process::Command::new("schtasks").args(&run).output();
+    let mut said = String::new();
+    let start_ok = match started {
+        Ok(out) if out.status.success() => true,
+        Ok(out) => {
+            log_schtasks_failure("run rollback", &out);
+            said = windows_said(&out);
+            false
+        }
+        Err(err) => {
+            tracing::warn!(action = "run rollback", error = %err, "schtasks could not run");
+            false
+        }
+    };
+    let running = start_ok && wait_for_task_start("TownComputeRollback");
+    // One-time task; remove it so it cannot run again later.
+    let _ = std::process::Command::new("schtasks")
+        .args(["/Delete", "/TN", "TownComputeRollback", "/F"])
+        .output();
+    if !running {
+        return Err(AppError::PlainBadRequest(format!(
+            "Windows could not start going back.{said}"
+        )));
+    }
+    Ok(Json(InstallResult {
+        state: "starting".into(),
+        message: format!(
+            "TownCompute will stop for a few minutes and go back to version {version}. \
+             The database goes back to the backup taken before that update, so chats and \
+             other changes made since then are lost."
+        ),
+        command: None,
     }))
 }
 

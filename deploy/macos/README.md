@@ -105,13 +105,15 @@ Mac). It signs in as the cluster owner (the Homebrew user, `postgres`, the
 console user, or `root`, whichever works), then creates the `towncompute` role
 and database and writes `hub.env` with a generated password and encryption key.
 
-If PostgreSQL is missing or stopped, the package still installs its files,
-prints what to install, and skips starting the daemons. After installing
-PostgreSQL, run:
+If PostgreSQL is missing, the package still installs its files, starts no
+daemon, and prints exactly one command to run:
 
 ```sh
-sudo /usr/local/towncompute/bin/towncompute-configure
+brew install postgresql@17 && brew services start postgresql@17 && sudo /usr/local/towncompute/bin/towncompute-configure
 ```
+
+If PostgreSQL is installed but stopped, the package fails the install and
+`towncompute-configure` prints how to start it.
 
 `TOWNCOMPUTE_PG_BIN_DIR` in `hub.env` lets the dashboard's backup feature find
 `pg_dump` and `pg_restore`.
@@ -135,6 +137,26 @@ The database password and encryption key are generated on the machine and never
 printed. Because the package is unsigned, macOS may refuse it until you allow it
 in **System Settings > Privacy & Security**, or run `xattr -d com.apple.quarantine`
 on the downloaded file.
+
+### Install as a helper
+
+A helper adds only its AI power to a hub: it runs LUCID and its launchd job and
+needs no PostgreSQL and no TownCompute service. The macOS installer does not
+forward the caller's environment, so choose the mode with a file written just
+before the install:
+
+```sh
+printf '%s\n' helper | sudo tee /var/tmp/towncompute-install-mode
+sudo installer -pkg TownCompute-0.1.0-arm64.pkg -target /
+```
+
+The post-install script then runs `towncompute-configure --mode helper`, writes
+`hub.env` with `TOWNCOMPUTE_MODE=helper`, loads only `org.towncompute.lucid`,
+and never creates the database, role or hub job. Join a hub with
+`sudo towncompute-join '<code>'`. The marker file is removed after it is read.
+An existing `hub.env` keeps its mode, so an upgrade never changes the role;
+the marker decides only a fresh install. Convert an installed hub with
+`towncompute-configure --mode helper` instead.
 
 Re-run configuration at any time (it keeps existing secrets and data):
 

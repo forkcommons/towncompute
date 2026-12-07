@@ -30,6 +30,7 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
   const [formError, setFormError] = useState<string | null>(null)
   const [downloaded, setDownloaded] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const [confirmingRollback, setConfirmingRollback] = useState(false)
   const [command, setCommand] = useState<string | null>(null)
 
   async function toggle(enabled: boolean) {
@@ -91,6 +92,22 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
       setCommand(result.command)
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : 'The update could not be started')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  async function revert() {
+    if (busy) return
+    setBusy('revert')
+    setFormError(null)
+    setConfirmingRollback(false)
+    try {
+      const result = await api.revertUpdate()
+      setNote(result.message)
+      setCommand(result.command)
+    } catch (cause) {
+      setFormError(cause instanceof Error ? cause.message : 'Going back could not be started')
     } finally {
       setBusy(null)
     }
@@ -177,6 +194,58 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
       </div>
       {!downloaded ? (
         <p className="muted small">Press Download first. The installer is checked before it is kept.</p>
+      ) : null}
+
+      {status.previous_version ? (
+        status.rollback_supported ? (
+          status.can_go_back ? (
+            <div className="btn-row">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy !== null}
+                onClick={() => setConfirmingRollback(true)}
+                data-testid="update-revert"
+              >
+                {busy === 'revert' ? 'Going back…' : `Go back to version ${status.previous_version}`}
+              </button>
+            </div>
+          ) : null
+        ) : (
+          <p className="muted small">Going back is only available on Windows for now.</p>
+        )
+      ) : null}
+
+      {confirmingRollback ? (
+        <Modal
+          title={`Go back to version ${status.previous_version}?`}
+          onClose={() => setConfirmingRollback(false)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setConfirmingRollback(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void revert()}
+                data-testid="update-revert-confirm"
+              >
+                Go back now
+              </button>
+            </>
+          }
+        >
+          <p>
+            TownCompute will stop for a few minutes and go back to version{' '}
+            {status.previous_version}. The database goes back to the backup taken before that
+            update, so chats and other changes made since then are lost.
+          </p>
+        </Modal>
       ) : null}
 
       {confirming ? (

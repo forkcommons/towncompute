@@ -380,7 +380,7 @@ async fn metrics_run_writes_a_row_with_an_energy_estimate() {
         .get("energy_wh_est")
         .and_then(Value::as_f64)
         .expect("energy");
-    assert!((energy - 0.45).abs() < 1e-6, "energy {energy}");
+    assert!((energy - 0.7875).abs() < 1e-6, "energy {energy}");
 
     let stored: (i64, f64) = sqlx::query_as(
         "SELECT requests, energy_wh_est::float8 FROM daily_metrics WHERE day = '2020-01-02'",
@@ -389,7 +389,7 @@ async fn metrics_run_writes_a_row_with_an_energy_estimate() {
     .await
     .expect("daily row");
     assert_eq!(stored.0, 2);
-    assert!((stored.1 - 0.45).abs() < 1e-6);
+    assert!((stored.1 - 0.7875).abs() < 1e-6);
 }
 
 #[tokio::test]

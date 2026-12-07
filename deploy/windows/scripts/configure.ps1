@@ -23,7 +23,10 @@ param(
     # value is validated below rather than with ValidateSet so a silent
     # repair install can pass -Mode "".
     [string]$Mode = '',
-    [string]$Join = ''
+    [string]$Join = '',
+    # Print the power and clock changes this script would make and exit before
+    # touching anything. Used by the installer tests.
+    [switch]$DryRun
 )
 
 $ErrorActionPreference = 'Stop'
@@ -64,6 +67,114 @@ $LogDir = Join-Path $Root 'logs'
 $RunDir = Join-Path $Root 'run'
 $EnvFile = Join-Path $ConfigDir 'hub.env'
 $JoinFile = Join-Path $ConfigDir 'join.code'
+$TuningStateFile = Join-Path $ConfigDir 'system-tuning.json'
+
+# --- Power and time ---------------------------------------------------------
+# A hub or helper has to stay awake and keep the right time: a sleeping computer
+# drops out of the circle, and a drifting clock breaks the tokens the computers
+# exchange. Only the plugged-in (AC) settings change; a laptop keeps its battery
+# sleep settings. Every change is printed to the install log, and uninstall.ps1
+# puts the saved values back.
+$PowerSubSleep = '238c9fa8-0aad-41ed-83f4-97be242c8f20'
+$PowerStandbyIdle = '29f6c1db-86da-48c5-9fdb-f2b67b1f44da'
+$PowerHibernateIdle = '9d7815a6-7ee4-497e-8888-515a05f02364'
+
+function Get-ActivePowerSchemeGuid {
+    $out = (& powercfg.exe /getactivescheme) -join "`n"
+    if ($out -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})') {
+        return $Matches[1]
+    }
+    return ''
+}
+
+function Get-AcTimeOutSeconds([string]$Scheme, [string]$Subgroup, [string]$Setting) {
+    if (-not $Scheme) { return $null }
+    $path = "HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\$Scheme\$Subgroup\$Setting"
+    try {
+        return [int](Get-ItemProperty -Path $path -Name 'ACSettingIndex' -ErrorAction Stop).ACSettingIndex
+    }
+    catch { return $null }
+}
+
+function Set-SystemTuning {
+    if ($DryRun) {
+        Write-Output 'TownCompute: would run: powercfg /change standby-timeout-ac 0 (never sleep on AC)'
+        Write-Output 'TownCompute: would run: powercfg /change hibernate-timeout-ac 0 (never hibernate on AC)'
+        Write-Output 'TownCompute: would run: Set-Service -Name w32time -StartupType Automatic'
+        Write-Output 'TownCompute: would run: Start-Service -Name w32time'
+        Write-Output 'TownCompute: would leave any configured time server as it is'
+        return
+    }
+
+    # Keep the first saved values: a re-configure must not overwrite the ones the
+    # uninstaller has to put back.
+    if (-not (Test-Path $TuningStateFile)) {
+        $scheme = Get-ActivePowerSchemeGuid
+        $timeService = Get-Service -Name w32time -ErrorAction SilentlyContinue
+        $state = [ordered]@{
+            powerScheme      = $scheme
+            standbySeconds   = Get-AcTimeOutSeconds $scheme $PowerSubSleep $PowerStandbyIdle
+            hibernateSeconds = Get-AcTimeOutSeconds $scheme $PowerSubSleep $PowerHibernateIdle
+            w32timeStartType = if ($timeService) { [string]$timeService.StartType } else { '' }
+            w32timeRunning   = if ($timeService) { $timeService.Status -eq 'Running' } else { $false }
+        }
+        try {
+            New-Item -ItemType Directory -Force $ConfigDir | Out-Null
+            $state | ConvertTo-Json | Set-Content -Path $TuningStateFile -Encoding ASCII
+        }
+        catch {
+            Write-Output ("TownCompute: could not save the power settings for uninstall ({0})" -f $_.Exception.Message)
+        }
+    }
+
+    foreach ($pair in @(
+            @('standby', 'standby-timeout-ac'),
+            @('hibernate', 'hibernate-timeout-ac'))) {
+        & powercfg.exe /change $pair[1] 0 | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            Write-Output ("TownCompute: {0} timeout on AC set to 0 (never) [powercfg /change {1} 0]" -f $pair[0], $pair[1])
+        }
+        else {
+            Write-Output ("TownCompute: could not set the {0} timeout on AC (powercfg exit {1})" -f $pair[0], $LASTEXITCODE)
+        }
+    }
+
+    $timeService = Get-Service -Name w32time -ErrorAction SilentlyContinue
+    if (-not $timeService) {
+        Write-Output 'TownCompute: the Windows Time service (w32time) is not installed; clock sync unchanged'
+        return
+    }
+    if ($timeService.StartType -ne 'Automatic') {
+        try {
+            Set-Service -Name w32time -StartupType Automatic
+            Write-Output 'TownCompute: Windows Time service (w32time) set to start automatically'
+        }
+        catch {
+            Write-Output ("TownCompute: could not set w32time to automatic ({0})" -f $_.Exception.Message)
+        }
+    }
+    else {
+        Write-Output 'TownCompute: Windows Time service (w32time) already starts automatically'
+    }
+    if ($timeService.Status -ne 'Running') {
+        try {
+            Start-Service -Name w32time
+            Write-Output 'TownCompute: Windows Time service (w32time) started'
+        }
+        catch {
+            Write-Output ("TownCompute: could not start w32time ({0})" -f $_.Exception.Message)
+        }
+    }
+    else {
+        Write-Output 'TownCompute: Windows Time service (w32time) is already running'
+    }
+    Write-Output 'TownCompute: the configured time server was left as it is'
+}
+
+if ($DryRun) {
+    Set-SystemTuning
+    exit 0
+}
 
 function New-RandomBytes([int]$Count) {
     $buffer = New-Object byte[] $Count
@@ -470,6 +581,9 @@ if ($Mode -eq 'hub') {
         Write-Output '  mark the network Private in Windows Settings.'
     }
 }
+
+# --- Power and time ---------------------------------------------------------
+Set-SystemTuning
 
 # --- Boot-time task ---------------------------------------------------------
 $hostScript = Join-Path $InstallDir 'scripts\hub-host.ps1'

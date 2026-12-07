@@ -356,6 +356,22 @@ fn disk_space(path: &Path) -> Option<(u64, u64)> {
         })
 }
 
+/// A short name for the disk that holds `path`: `C:` on Windows, else the
+/// path itself, so the page can say which disk a free-space number measures.
+fn disk_label(path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        use std::path::Component;
+        if let Some(Component::Prefix(prefix)) = path.components().next() {
+            let text = prefix.as_os_str().to_string_lossy();
+            if let Some(colon) = text.find(':') {
+                return text[..=colon].to_string();
+            }
+        }
+    }
+    path.display().to_string()
+}
+
 async fn disk_part(state: &AppState) -> HealthPart {
     let backup_folder = crate::backups::settings(&state.pool)
         .await
@@ -366,13 +382,13 @@ async fn disk_part(state: &AppState) -> HealthPart {
     // from. Make it absolute so the drive is found and shown in full.
     let data_dir = std::path::absolute(&state.data_dir).unwrap_or_else(|_| state.data_dir.clone());
 
-    let mut checked: Vec<(String, u64, u64)> = Vec::new();
+    let mut checked: Vec<(&'static str, PathBuf, u64, u64)> = Vec::new();
     if let Some((free, total)) = disk_space(&data_dir) {
-        checked.push((format!("Data folder ({})", data_dir.display()), free, total));
+        checked.push(("data folder", data_dir.clone(), free, total));
     }
     if let Some(folder) = backup_folder.as_deref() {
         if let Some((free, total)) = disk_space(folder) {
-            checked.push((format!("Backup folder ({})", folder.display()), free, total));
+            checked.push(("backup folder", folder.to_path_buf(), free, total));
         }
     }
     if checked.is_empty() {
@@ -390,28 +406,46 @@ async fn disk_part(state: &AppState) -> HealthPart {
     let previous = previous_disk_state(&state.pool).await;
     let worst = checked
         .iter()
-        .map(|(_, free, total)| disk_state_with_previous(*free, *total, previous))
+        .map(|(_, _, free, total)| disk_state_with_previous(*free, *total, previous))
         .fold(PartState::Ok, |acc, state| match (acc, state) {
             (PartState::Problem, _) | (_, PartState::Problem) => PartState::Problem,
             (PartState::Warning, _) | (_, PartState::Warning) => PartState::Warning,
             _ => PartState::Ok,
         });
-    let free = checked.iter().map(|(_, free, _)| *free).min().unwrap_or(0);
+    let (kind, path, free, _) = checked
+        .iter()
+        .min_by_key(|(_, _, free, _)| *free)
+        .expect("checked has at least one entry");
+    // Say which disk and which folder the number is about, so it cannot look
+    // like the number on the Machines page disagrees with this one.
+    let on_disk = format!("{} (the {kind} is there)", disk_label(path));
     let message = match worst {
         PartState::Problem => {
             format!(
-                "There is very little free space left ({})",
-                human_bytes(free)
+                "There is very little free space left on {on_disk}: {}",
+                human_bytes(*free)
             )
         }
         PartState::Warning => {
-            format!("Free space is getting low ({})", human_bytes(free))
+            format!(
+                "Free space is getting low on {on_disk}: {}",
+                human_bytes(*free)
+            )
         }
-        PartState::Ok => format!("There is plenty of free space ({})", human_bytes(free)),
+        PartState::Ok => format!(
+            "There is plenty of free space on {on_disk}: {}",
+            human_bytes(*free)
+        ),
     };
     let detail = checked
         .iter()
-        .map(|(label, free, _)| format!("{label}: {} free", human_bytes(*free)))
+        .map(|(kind, path, free, _)| {
+            format!(
+                "The {kind} ({}): {} free",
+                path.display(),
+                human_bytes(*free)
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n");
     HealthPart::new("disk", "Disk space", worst, message, Some(detail))

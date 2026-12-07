@@ -56,6 +56,12 @@ You need:
 If nobody has set up the organization yet, the first person to open the
 dashboard sees the setup screen.
 
+The first time you sign in, a short guided tour opens on the staff dashboard. It
+walks through Activity, People, the monthly allowance, your computers, backup AI
+services and System status. Use **Next**, **Back** or **Skip** to move through
+it. It does not open by itself again, but you can restart it at any time with
+the **Take the tour** link at the bottom of the staff menu.
+
 ## Installing on Windows
 
 The Windows installer is **not published yet**. Someone technical builds one
@@ -322,7 +328,9 @@ The top bar shows the organization name and your name.
 
 The top of the screen shows **Daily totals** for the last 14 days: requests,
 tokens, spend, estimated energy, and the share answered by LUCID, peers and
-backup providers. A row is written each day after midnight.
+backup providers. A row is written each day after midnight. The energy figure
+is an estimate from published measurements: 0.525 Wh per 1,000 answer tokens
+(Husom et al., arXiv 2407.16893), not a meter reading.
 
 Below that is a list of recent chats. It shows the newest 50 across all
 accounts.
@@ -435,7 +443,7 @@ per account below.
 
 | Setting | What it does |
 | --- | --- |
-| Monthly allowance per person | The dollar amount each account may spend in a month. |
+| Monthly allowance per person | The dollar amount each account may spend in a month. Set it to 0 for no limit: with no allowance and no credit, chats are never cut off and the account shows **No limit**. |
 | Mode | **Just report** records what would happen without blocking anyone. **Enforce limits** actually blocks chats when an account runs out. |
 | Remind at (% used) | When to record a reminder. The default is 80% of the allowance plus credit. |
 | Grace period (days) | How many days an account may keep working after its balance reaches zero. The default is 3. |
@@ -669,6 +677,9 @@ plain staff see the same page without the buttons.
     stops helping. Leave it blank for no limit.
   - **Serve model files to the circle** lets other computers in your circle use
     the AI model files on this computer.
+  - **Models the circle may run here** lists the AI models ready on this
+    computer. Tick one to let other computers in your circle use it here;
+    untick it to stop. Only share a model you are allowed to share.
   - **Outside jobs at once** is set by the AI engine and is shown for
     information.
   - Some changes show **Restart needed**. Close and reopen the AI engine, or
@@ -694,6 +705,10 @@ plain staff see the same page without the buttons.
     share. You are asked to confirm. **Stop offering** takes it back.
   - **Found elsewhere** lists models that fit but are not here yet. Click
     **Download** to get one.
+  - A model already in an Ollama or LM Studio folder shows under **On this
+    computer** as "found in Ollama" or "found in LM Studio". Click **Use from
+    Ollama** or **Use from LM Studio** to use that copy without downloading it
+    again.
   - **Model folders** lets you add a folder of AI model files already on this
     computer. The AI engine checks the folder and says plainly if it cannot use
     it.
@@ -865,6 +880,15 @@ chats in progress will stop." On Linux and macOS the screen shows the one
 command to run instead. The daily check switch is on by default and only ever
 looks; nothing is downloaded or installed unless you press the button. A small
 **Update available** line at the top of the page reminds admins when one exists.
+
+**Go back to version X** (Windows) appears after an update that TownCompute made
+from this screen. Before the update installs, TownCompute keeps the previous
+installer and takes a database backup. Going back asks you to confirm first,
+because the database goes back to that backup: chats and other changes made
+since the update are lost. The older version cannot read a database that the
+newer version changed, so the backup is restored before the older version
+starts. On Linux and macOS the screen says going back is only available on
+Windows for now.
 
 **Support** is also at the bottom of Settings. **Download support bundle** makes
 one file for whoever helps you run TownCompute. It has the version, the AI

@@ -16,7 +16,7 @@ import { joinCodeFor, offersText } from './join'
 import { useApiData } from './useApiData'
 import { Modal, PageHead, Pill } from './ui'
 import { useT } from './i18n'
-import { downloadPercent, starterModels } from './models'
+import { downloadPercent, onDiskSource, starterModels } from './models'
 import { bigModels as bigModelRows, engineHelp, engineLine } from './strata'
 import type {
   DownloadProgress,
@@ -69,6 +69,13 @@ const STATE_WORDS: Record<string, string> = {
 function plainState(value: string | null | undefined): string {
   if (!value) return STATE_WORDS.unknown
   return STATE_WORDS[value.toLowerCase()] ?? value.replace(/_/g, ' ')
+}
+
+/** Which disk LUCID's free-space number is about, e.g. "C: (LUCID models)". */
+function lucidDiskLabel(path: string | null | undefined): string | null {
+  if (!path) return null
+  const drive = /^([A-Za-z]:)/.exec(path)
+  return `${drive ? drive[1] : path} (LUCID models)`
 }
 
 function stateTone(state: string | undefined): 'ready' | 'warn' | 'danger' | 'off' {
@@ -154,6 +161,8 @@ export function Machines() {
 
   const overview = data?.overview
   const ok = overview && overview.reachable ? (overview as LucidOverviewOk) : null
+  // LUCID's free-space number is for the disk that holds its model folder.
+  const lucidDisk = lucidDiskLabel(ok?.model_dirs?.[0] ?? ok?.this_machine?.disk_free_path)
   const settings = ok?.settings
   const cluster: LucidCluster | null = ok?.cluster ?? null
   const progress = data?.progress
@@ -254,6 +263,34 @@ export function Machines() {
           return (
             restartNotice(result.restart_required) ??
             `${model.name} is now offered to your group.`
+          )
+        })
+      },
+    })
+  }
+
+  // LUCID can use a model that already sits in an Ollama or LM Studio folder
+  // without copying it again: `/provide` imports the file it found there.
+  const takeModelFromFolder = (model: LucidModel, source: 'ollama' | 'lmstudio') => {
+    const place = source === 'ollama' ? 'Ollama' : 'LM Studio'
+    setConfirm({
+      title: `Use ${model.name} from ${place}?`,
+      body: `LUCID will use the copy already in your ${place} folder and offer it to your group. Nothing is downloaded.`,
+      label:
+        source === 'ollama'
+          ? t('models.useFromOllama')
+          : t('models.useFromLmStudio'),
+      run: async () => {
+        await act(`use ${model.name} from ${place}`, async () => {
+          const result = await api.provideModel({
+            model_name: model.name,
+            enable: true,
+            confirm_permission: true,
+            local_path: model.local_path ?? undefined,
+          })
+          return (
+            restartNotice(result.restart_required) ??
+            `${model.name} is ready to use from ${place}.`
           )
         })
       },
@@ -383,11 +420,11 @@ export function Machines() {
   const bigModels = bigModelRows(ok?.models ?? [])
   const onThisComputer =
     ok?.models.filter(
-      (model) => model.downloaded && model.engine !== 'strata',
+      (model) => model.on_this_computer && model.engine !== 'strata',
     ) ?? []
   const { all: starters } = starterModels(ok?.starter_models ?? [], ok?.models ?? [])
   const elsewhere =
-    ok?.models.filter((model) => !model.downloaded && model.fits_hardware) ?? []
+    ok?.models.filter((model) => !model.on_this_computer && model.fits_hardware) ?? []
   const progressPercent = downloadPercent(progress)
   const downloading =
     progress?.state === 'downloading' ||
@@ -458,7 +495,10 @@ export function Machines() {
                 </dd>
               </div>
               <div>
-                <dt>Free disk space</dt>
+                <dt>
+                  Free disk space
+                  {lucidDisk ? ` on ${lucidDisk}` : ''}
+                </dt>
                 <dd>{bytes(ok.this_machine.disk_free_bytes)}</dd>
               </div>
               <div>
@@ -644,6 +684,26 @@ export function Machines() {
               />
               <span>Serve model files to your group</span>
             </label>
+            <div data-testid="allowed-models">
+              <h3>{t('machines.allowedTitle')}</h3>
+              <p className="muted small">{t('machines.allowedHelp')}</p>
+              {onThisComputer.length === 0 ? (
+                <p className="muted small">{t('machines.allowedEmpty')}</p>
+              ) : (
+                onThisComputer.map((model) => (
+                  <label className="check-row" key={model.id}>
+                    <input
+                      type="checkbox"
+                      checked={model.provided}
+                      disabled={!isAdmin || busy !== null}
+                      onChange={() => toggleProvide(model)}
+                      data-testid={`allow-model-${model.id}`}
+                    />
+                    <span>{model.name}</span>
+                  </label>
+                ))
+              )}
+            </div>
             <p className="muted small">
               Jobs from other computers at once: {settings.max_concurrent_remote_jobs ?? 'not reported'}.
               This is set by the AI engine, not here.
@@ -860,42 +920,62 @@ export function Machines() {
               <p className="muted">No AI models are on this computer yet.</p>
             ) : (
               <ul className="model-list" data-testid="models-on-device">
-                {onThisComputer.map((model) => (
-                  <li className="model-row" key={model.id}>
-                    <span className="model-name">
-                      <strong>{model.name}</strong>
-                      <span className="muted small">
-                        {bytes(model.size_bytes)}
-                        {model.source ? ` · ${model.source}` : ''}
+                {onThisComputer.map((model) => {
+                  // A model still sitting in an Ollama or LM Studio folder is
+                  // labelled with where it was found instead of a download.
+                  const diskSource = onDiskSource(model)
+                  return (
+                    <li className="model-row" key={model.id}>
+                      <span className="model-name">
+                        <strong>{model.name}</strong>
+                        <span className="muted small">
+                          {bytes(model.size_bytes)}
+                          {diskSource
+                            ? ` · found in ${diskSource === 'ollama' ? 'Ollama' : 'LM Studio'}`
+                            : model.source
+                              ? ` · ${model.source}`
+                              : ''}
+                        </span>
                       </span>
-                    </span>
-                    <span className="btn-row">
-                      {model.provided ? <Pill tone="ready">Offered to your group</Pill> : null}
-                      {model.in_use_for_members ? (
-                        <Pill tone="ready">In use for members</Pill>
-                      ) : isAdmin ? (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          disabled={busy !== null}
-                          onClick={() => void chooseForMembers(model.id)}
-                        >
-                          Use for members
-                        </button>
-                      ) : null}
-                      {isAdmin ? (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          disabled={busy !== null}
-                          onClick={() => toggleProvide(model)}
-                        >
-                          {model.provided ? 'Stop offering' : 'Offer to your group'}
-                        </button>
-                      ) : null}
-                    </span>
-                  </li>
-                ))}
+                      <span className="btn-row">
+                        {model.provided ? <Pill tone="ready">Offered to your group</Pill> : null}
+                        {model.in_use_for_members ? (
+                          <Pill tone="ready">In use for members</Pill>
+                        ) : isAdmin && !diskSource ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={busy !== null}
+                            onClick={() => void chooseForMembers(model.id)}
+                          >
+                            Use for members
+                          </button>
+                        ) : null}
+                        {isAdmin && diskSource ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={busy !== null}
+                            onClick={() => takeModelFromFolder(model, diskSource)}
+                          >
+                            {diskSource === 'ollama'
+                              ? t('models.useFromOllama')
+                              : t('models.useFromLmStudio')}
+                          </button>
+                        ) : isAdmin ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={busy !== null}
+                            onClick={() => toggleProvide(model)}
+                          >
+                            {model.provided ? 'Stop offering' : 'Offer to your group'}
+                          </button>
+                        ) : null}
+                      </span>
+                    </li>
+                  )
+                })}
               </ul>
             )}
 

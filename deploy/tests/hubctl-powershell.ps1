@@ -62,6 +62,18 @@ try {
         $true ([bool]($text -match '(?s)Get-SavedHttpsPort.*Select-WaitPort'))
     Check 'the start re-opens the firewall for the saved HTTPS port' `
         $true ([bool]($text -match '(?s)Select-WaitPort.*Sync-HubFirewallRule'))
+
+    # Automatic HTTPS saves tls_mode = 'acme'. Both hubctl filters (the saved
+    # port and the dashboard url) and hub-host's service port must accept it,
+    # or the shortcut falls back to http (OPS-25).
+    $acmeFilter = "-in @\('cert', 'self_signed', 'acme'\)"
+    Check 'the saved-port filter accepts automatic HTTPS' 2 `
+        ([regex]::Matches($text, $acmeFilter)).Count
+    # Dot-sourcing hubctl.ps1 overwrites $root with its own -Root parameter.
+    $hubHost = Join-Path $here '..\..\deploy\windows\scripts\hub-host.ps1'
+    $hubHostText = Get-Content -LiteralPath $hubHost -Raw
+    Check 'hub-host accepts automatic HTTPS for the service port' 1 `
+        ([regex]::Matches($hubHostText, $acmeFilter)).Count
 }
 finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

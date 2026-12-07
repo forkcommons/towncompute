@@ -351,9 +351,7 @@ export function Allowance() {
                       <td data-label="Spent">{moneyWithCredits(row.spend_cents)}</td>
                       <td data-label="Left">{moneyWithCredits(row.balance_cents)}</td>
                       <td data-label="Status">
-                        {row.state === 'grace' &&
-                        row.allowance_cents === 0 &&
-                        row.topup_cents === 0 ? (
+                        {row.allowance_cents === 0 && row.topup_cents === 0 ? (
                           <Pill tone="off">No limit</Pill>
                         ) : (
                           <Pill tone={STATE[row.state].tone}>

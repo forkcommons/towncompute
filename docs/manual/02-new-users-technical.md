@@ -7,9 +7,9 @@ variables, Postgres and HTTP.
 It describes the code in this repository on Dec 4 2026. Where a part is not
 built, it says so. A Windows installer is built by `deploy\windows\build.ps1`
 (see [Windows installer](#windows-installer)) and a Linux `.deb` is built by
-`deploy/linux/build-deb.sh` (see [Linux package](#linux-package-deb)) and an
-unsigned macOS test `.pkg` by `deploy/macos/build-pkg.sh` (see
-[macOS package](#macos-package-pkg---unsigned-test-build)). None of them is
+`deploy/linux/build-deb.sh` (see [Linux package](#linux-package-deb)) and a macOS
+`.pkg` by `deploy/macos/build-pkg.sh` (see
+[macOS package](#macos-package-pkg)). None of them is
 published yet. Everything below also works as a developer setup without an
 installer.
 
@@ -417,12 +417,23 @@ sudo apt-get install -y ./towncompute_0.1.0_amd64.deb
 ```
 
 `Recommends:` installs `postgresql` and `postgresql-client`, and a default
-`apt install` pulls recommended packages in, so a hub is unchanged. A helper
-can be installed without them using `apt install --no-install-recommends`;
-if a hub ends up without PostgreSQL, `towncompute-configure` stops with a
-clear message saying to install it. The post-install
-script creates the system user `towncompute`, creates the PostgreSQL role and
-database `towncompute` with `runuser -u postgres psql`, writes
+`apt install` pulls recommended packages in, so a hub is unchanged. To install
+a helper, ask for it at install time and skip the recommended PostgreSQL
+packages:
+
+```sh
+sudo TOWNCOMPUTE_INSTALL_MODE=helper apt-get install -y --no-install-recommends \
+  ./towncompute_0.1.0_amd64.deb
+```
+
+The post-install script then runs `towncompute-configure --mode helper` and
+starts only `towncompute-lucid.service`; no PostgreSQL role, database or hub
+service is created. An existing `hub.env` keeps its mode, so an upgrade never
+changes the role. If a hub ends up without PostgreSQL,
+`towncompute-configure` stops with a clear message saying to install it. The
+post-install script creates the system user `towncompute` and its data
+directory; for a hub it also creates the PostgreSQL role and database
+`towncompute` with `runuser -u postgres psql`, writes
 `/etc/towncompute/hub.env` (mode 600, owner root:towncompute) with the generated
 encryption key and database password, enables `towncompute-lucid.service` and
 `towncompute.service`, starts them, and prints:
@@ -435,8 +446,9 @@ The wizard's HTTPS step can add TLS later; the service reads the saved
 certificate on its next start. No AI model is bundled; the wizard downloads one
 through LUCID.
 
-A package install is a main hub. Convert it to a helper, optionally joining a
-hub in the same command:
+A package install is a main hub unless `TOWNCOMPUTE_INSTALL_MODE=helper` is set
+as above. Convert an installed hub to a helper, optionally joining a hub in the
+same command:
 
 ```sh
 sudo /opt/towncompute/bin/towncompute-configure --mode helper --join 'tcjoin1....'
@@ -522,18 +534,21 @@ A remove keeps `/var/lib/towncompute`, `/etc/towncompute/hub.env`, the
 organization and secrets. A purge drops the database and role, deletes the data
 and configuration directories, and removes the system user and group.
 
-## macOS package (.pkg) - unsigned test build
+## macOS package (.pkg)
 
 `deploy/macos/build-pkg.sh` builds one `.pkg` for Apple Silicon Macs from parts
 that are already built. It installs the same four things as the Linux package,
 run by launchd instead of systemd, and uses a Homebrew PostgreSQL server instead
 of bundling one.
 
-**This package is unsigned and not notarized.** It is a test build. Gatekeeper
-warns on it. A separate public workflow,
+The `.pkg` this repository builds is unsigned and not notarized, so Gatekeeper
+warns on it. That file is the input to a separate public workflow,
 [scottconverse-apps/towncompute-macos-signing](https://github.com/scottconverse-apps/towncompute-macos-signing),
-signs and notarizes it with an Apple Developer ID; run 47411865701 finished with
-`Notarization status: Accepted`. Nothing here is a release.
+which signs every Mach-O binary with an Apple Developer ID, notarizes it with
+Apple, staples the ticket and uploads `TownCompute-<version>-arm64-signed.pkg`.
+That signed, notarized copy is the Mac package: run 47411865701 finished with
+`Notarization status: Accepted` and `source=Notarized Developer ID` on
+`TownCompute-0.1.1-arm64.pkg`. Neither package is published as a release.
 
 ```sh
 deploy/macos/build-pkg.sh \
@@ -561,10 +576,28 @@ sudo installer -pkg towncompute_0.1.0_arm64.pkg -target /
 
 The post-install script creates the hidden user `_towncompute`, writes
 `hub.env` with a generated password and encryption key (kept on upgrades), loads
-both launchd jobs and prints the setup address. If PostgreSQL is missing it
-installs its files, prints what to install, and skips starting the jobs; run
-`sudo /usr/local/towncompute/bin/towncompute-configure` afterwards, or make it
-a helper. Logs are in `/Library/Logs/TownCompute/`.
+both launchd jobs and prints the setup address. If PostgreSQL is missing, the
+package keeps its files, starts no daemon, and prints exactly one command to
+run:
+
+```sh
+brew install postgresql@17 && brew services start postgresql@17 && sudo /usr/local/towncompute/bin/towncompute-configure
+```
+
+Logs are in `/Library/Logs/TownCompute/`.
+
+To install a helper instead, write the mode before installing (the macOS
+installer does not forward the caller's environment):
+
+```sh
+printf '%s\n' helper | sudo tee /var/tmp/towncompute-install-mode
+sudo installer -pkg towncompute_0.1.0_arm64.pkg -target /
+```
+
+The post-install script then runs `towncompute-configure --mode helper`, loads
+only `org.towncompute.lucid`, and needs no PostgreSQL. The marker file is
+removed once read, and an existing `hub.env` keeps its mode, so an upgrade never
+changes the role.
 
 Convert a Mac to a helper, optionally joining a hub in the same command:
 
@@ -605,6 +638,29 @@ certificate or makes a test one; **System status** checks each part afterward.
 ![System status, with one card per part and the recent alerts list](../img/status.png)
 
 ## Setting up each part
+
+### Staying awake and keeping the right time
+
+Each installer keeps the computer in the circle: a sleeping computer drops out,
+and a drifting clock breaks the tokens the computers exchange. Every change is
+printed to the install log, and the uninstaller puts the original values back.
+Only plugged-in (AC) sleep settings change; a laptop keeps its battery sleep
+settings.
+
+- **Windows**: `configure.ps1` sets the AC standby and hibernate timeouts to
+  never (`powercfg /change standby-timeout-ac 0` and
+  `hibernate-timeout-ac 0`), starts the Windows Time service and sets it to
+  automatic. It does not change a time server that is already configured.
+- **Linux**: `towncompute-configure` masks `sleep.target`, `suspend.target`,
+  `hibernate.target` and `hybrid-sleep.target` when systemd provides them, so
+  systemd cannot put the machine to sleep, and turns on clock sync with chrony
+  when it is installed or `timedatectl set-ntp true` otherwise. It skips both
+  cleanly when systemd is not running (a container, for example).
+- **macOS**: `towncompute-configure` turns off plugged-in sleep
+  (`pmset -c sleep 0`), turns on network time
+  (`systemsetup -setusingnetworktime on`), and adds LUCID and the TownCompute
+  service to the application firewall with
+  `socketfilterfw --add` and `--unblockapp`.
 
 ### 1. Postgres
 
@@ -951,6 +1007,23 @@ Admins update from the dashboard: **Settings > Updates**.
   Linux and macOS the screen shows the one command to run, for example
   `sudo dpkg -i "<file>"`.
 
+- **Go back to version X** (Windows only, staff admin only) reinstalls the
+  previous version and restores the database from the backup taken just before
+  the update. Before scheduling an install, the service runs `pg_dump` and
+  records the backup (marked "Before update to X") plus the older verified
+  installer in `org_settings` (`previous_version`, `previous_installer`,
+  `previous_installer_sha256`, `pre_update_backup_id`). The updates folder
+  keeps exactly two installers: the new one and the previous one. Going back
+  asks for confirmation because chats and other changes made since the backup
+  are lost. A scheduled task runs `scripts\update-rollback.ps1`, which stops
+  the hub, starts Postgres, restores the backup with `pg_restore` and then
+  runs the previous installer silently. The restore must finish before the
+  older service starts: an older version cannot read a database that newer
+  migrations changed, which is why the pre-update backup is required. Without
+  a previous installer or a usable backup the button refuses and changes
+  nothing. On Linux and macOS the screen says going back is only available on
+  Windows for now.
+
 The daily check is on by default (**Check for updates once a day**). It only
 reads the release page and shows a small **Update available** line to admins.
 Nothing is ever downloaded or installed automatically.
@@ -1098,10 +1171,10 @@ and depended-on third-party parts and their licenses.
 
 ## What is not built yet
 
-- A signed, notarized and published macOS installer. The Windows installer
+- A published installer. The Windows installer
   (`deploy\windows\build.ps1`), the Linux package (`deploy/linux/build-deb.sh`)
-  and an unsigned macOS test `.pkg` (`deploy/macos/build-pkg.sh`) are built but
-  not published yet.
+  and the macOS `.pkg` are built, and the Mac package is signed and notarized by
+  Apple in the separate signing workflow, but none of them is published yet.
 - Automatic HTTPS certificates with a DNS provider other than Hostinger.
   Cloudflare is not supported yet; use the port 80 http-01 challenge or
   Hostinger DNS.

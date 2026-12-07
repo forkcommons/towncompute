@@ -277,6 +277,10 @@ export interface DailyMetric {
   spend_cents: number
   peer_routed: number
   energy_wh_est: number
+  /** Published factor behind the estimate, Wh per 1,000 output tokens. */
+  energy_factor_wh_per_1k?: number | null
+  /** Where that factor comes from. */
+  energy_source_url?: string | null
   served_by: Record<string, number>
 }
 
@@ -342,6 +346,7 @@ export interface ThisMachine {
   memory_total_bytes: number | null
   memory_free_bytes: number | null
   disk_free_bytes: number | null
+  disk_free_path?: string | null
   busy: boolean
   queued: number
   max_slots: number
@@ -433,6 +438,9 @@ export interface DownloadProgress {
 /** One model on the "Your machines" page. */
 export interface LucidModel extends AiModel {
   source: string | null
+  /** The files are on this computer, even if LUCID has not imported them
+   * yet (a model in an Ollama or LM Studio folder, or a folder you added). */
+  on_this_computer: boolean
   provided: boolean
   local_path: string | null
   quantization: string | null
@@ -761,6 +769,12 @@ export interface UpdateStatus {
   latest_version: string | null
   notes_url: string | null
   message: string | null
+  /** The version kept for "Go back", when one was recorded. */
+  previous_version: string | null
+  /** True with a verified previous installer and a pre-update backup on disk. */
+  can_go_back: boolean
+  /** Windows only; other systems say going back is not available yet. */
+  rollback_supported: boolean
 }
 
 export interface UpdateCheck {

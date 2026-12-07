@@ -1,0 +1,369 @@
+//! Going back to the previous version after a dashboard update.
+//!
+//! Requires Postgres at TEST_DATABASE_URL (see .env). Each test creates its own
+//! throwaway database and its own data folder under the system temp directory.
+//! No test installs anything or restores a real database: the Windows install
+//! step is only reached after every refusal, and `prepare_for_update` only
+//! takes a backup and records files.
+
+mod common;
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime};
+
+use axum::http::StatusCode;
+use reqwest::Client;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use towncompute_service::auth::create_staff;
+use towncompute_service::{AppState, TlsChoice};
+
+const PASSWORD: &str = "correct horse battery staple";
+
+static NEXT_DIR: AtomicUsize = AtomicUsize::new(0);
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+fn installer_name(version: &str) -> String {
+    if cfg!(windows) {
+        format!("TownCompute-{version}.exe")
+    } else if cfg!(target_os = "macos") {
+        format!("TownCompute-{version}.pkg")
+    } else {
+        format!("towncompute-{version}.deb")
+    }
+}
+
+/// Write an installer and the sidecar the service requires before it will use
+/// it. `age_secs` sets the modified time so "newest first" is deterministic.
+fn write_installer(dir: &Path, version: &str, bytes: &[u8], age_secs: u64) -> PathBuf {
+    std::fs::create_dir_all(dir).expect("updates dir");
+    let name = installer_name(version);
+    let path = dir.join(&name);
+    std::fs::write(&path, bytes).expect("write installer");
+    let modified = SystemTime::now() - Duration::from_secs(age_secs);
+    let file = std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .expect("open installer");
+    file.set_modified(modified).expect("set modified time");
+    let sidecar = dir.join(format!("{name}.verified.json"));
+    std::fs::write(
+        sidecar,
+        serde_json::to_vec(&json!({
+            "file": name,
+            "sha256": sha256_hex(bytes),
+            "version": format!("v{version}"),
+            "verified_at": "2026-12-06T12:00:00Z",
+        }))
+        .expect("sidecar json"),
+    )
+    .expect("write sidecar");
+    path
+}
+
+fn temp_dir(label: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "towncompute-rollback-{label}-{}-{}",
+        std::process::id(),
+        NEXT_DIR.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("temp dir");
+    root
+}
+
+fn use_test_pg_tools() {
+    if std::env::var("TOWNCOMPUTE_PG_BIN_DIR")
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let known = PathBuf::from(r"C:\dev\tc-build\pgtest\pkg\bin");
+    if known.join("pg_dump.exe").is_file() && known.join("pg_restore.exe").is_file() {
+        std::env::set_var("TOWNCOMPUTE_PG_BIN_DIR", known);
+    }
+}
+
+/// A served service with an admin signed in, for the refusal tests.
+async fn served_env() -> (SocketAddr, PgPool, PathBuf, String) {
+    dotenvy::dotenv().ok();
+    use_test_pg_tools();
+    let test_url = common::env_var("TEST_DATABASE_URL");
+    let (pool, _db_url) = common::fresh_database(&test_url).await;
+    let mut state = common::state(&pool, "http://127.0.0.1:1/v1");
+    let root = temp_dir("served");
+    let data_dir = root.join("data");
+    std::fs::create_dir_all(&data_dir).expect("data dir");
+    state.data_dir = data_dir.clone();
+    state.database_url = None;
+    state.tls = TlsChoice::None;
+    let addr = common::serve(state).await;
+    create_staff(&pool, "boss@example.test", "Boss", PASSWORD)
+        .await
+        .expect("create staff");
+    let cookie = login_cookie(addr, "boss@example.test").await;
+    (addr, pool, data_dir, cookie)
+}
+
+async fn login_cookie(addr: SocketAddr, email: &str) -> String {
+    let response = Client::new()
+        .post(format!("http://{addr}/auth/login"))
+        .json(&json!({ "email": email, "password": PASSWORD }))
+        .send()
+        .await
+        .expect("POST /auth/login");
+    assert_eq!(response.status(), StatusCode::OK, "sign-in should succeed");
+    response
+        .headers()
+        .get(reqwest::header::SET_COOKIE)
+        .expect("Set-Cookie")
+        .to_str()
+        .expect("ASCII cookie")
+        .split(';')
+        .next()
+        .expect("cookie pair")
+        .to_string()
+}
+
+async fn post(addr: SocketAddr, cookie: &str, path: &str) -> (StatusCode, Value) {
+    let response = Client::new()
+        .post(format!("http://{addr}{path}"))
+        .header(reqwest::header::COOKIE, cookie)
+        .json(&json!({}))
+        .send()
+        .await
+        .expect("POST");
+    let status = response.status();
+    let value = response.json().await.unwrap_or(Value::Null);
+    (status, value)
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn prune_keeps_the_previous_installer() {
+    let dir = temp_dir("prune").join("updates");
+    write_installer(&dir, "0.1.2", b"old installer", 30);
+    write_installer(&dir, "0.1.3", b"previous installer", 20);
+    let keep = write_installer(&dir, "0.1.4", b"new installer", 10);
+
+    towncompute_service::updates::prune_old_installers(&dir, &keep);
+
+    let mut installers: Vec<String> = std::fs::read_dir(&dir)
+        .expect("read dir")
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .filter(|name| !name.ends_with(".verified.json"))
+        .collect();
+    installers.sort();
+    assert_eq!(
+        installers,
+        vec![installer_name("0.1.3"), installer_name("0.1.4")],
+        "the new installer and the one before it stay"
+    );
+    assert!(
+        dir.join(format!("{}.verified.json", installer_name("0.1.3")))
+            .is_file(),
+        "the previous installer keeps its checksum record"
+    );
+    assert!(
+        !dir.join(installer_name("0.1.2")).exists(),
+        "older installers are removed"
+    );
+    assert!(
+        !dir.join(format!("{}.verified.json", installer_name("0.1.2")))
+            .exists(),
+        "their sidecars are removed too"
+    );
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn install_records_a_backup_before_the_update() {
+    common::runtime().block_on(async {
+        dotenvy::dotenv().ok();
+        use_test_pg_tools();
+        let test_url = common::env_var("TEST_DATABASE_URL");
+        let (pool, db_url) = common::fresh_database(&test_url).await;
+        let root = temp_dir("prepare");
+        let data_dir = root.join("data");
+        let updates = data_dir.join("updates");
+        // The previous version is the older verified installer still kept.
+        write_installer(&updates, "0.1.3", b"previous installer", 20);
+        let current = write_installer(&updates, "0.1.4", b"new installer", 10);
+
+        let backup_folder = root.join("backups");
+        std::fs::create_dir_all(&backup_folder).expect("backup folder");
+        sqlx::query("UPDATE org_settings SET backup_folder = $1, update_latest_version = '0.1.4'")
+            .bind(backup_folder.to_string_lossy().to_string())
+            .execute(&pool)
+            .await
+            .expect("settings");
+
+        let mut state: AppState = common::state(&pool, "http://127.0.0.1:1/v1");
+        state.data_dir = data_dir.clone();
+        state.database_url = Some(db_url.clone());
+
+        let prepared = towncompute_service::updates::prepare_for_update(&state, &current)
+            .await
+            .expect("prepare for update");
+
+        let backup_id = prepared
+            .pre_update_backup_id
+            .expect("a pre-update backup is recorded");
+        assert_eq!(prepared.previous_version.as_deref(), Some("0.1.3"));
+        let previous = prepared
+            .previous_installer
+            .expect("previous installer path");
+        assert!(Path::new(&previous).is_file(), "the copy is still there");
+
+        let row: (bool, Option<String>, String) =
+            sqlx::query_as("SELECT ok, message, file_name FROM backups WHERE id = $1")
+                .bind(backup_id)
+                .fetch_one(&pool)
+                .await
+                .expect("backup row");
+        assert!(row.0, "the backup finished");
+        let message = row.1.unwrap_or_default();
+        assert!(
+            message.contains("Before update to 0.1.4"),
+            "the backup is marked: {message}"
+        );
+        assert!(backup_folder.join(&row.2).is_file(), "the dump file exists");
+
+        let saved: (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT previous_version, previous_installer FROM org_settings WHERE id",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("settings row");
+        assert_eq!(saved.0.as_deref(), Some("0.1.3"));
+        assert!(saved.1.is_some());
+        pool.close().await;
+    });
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn revert_refuses_without_a_previous_installer() {
+    common::runtime().block_on(async {
+        let (addr, pool, _data_dir, cookie) = served_env().await;
+        // A version is recorded, but its installer was not kept.
+        sqlx::query("UPDATE org_settings SET previous_version = '0.1.3' WHERE id")
+            .execute(&pool)
+            .await
+            .expect("settings");
+        let (status, body) = post(addr, &cookie, "/admin/updates/revert").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("installer"),
+            "the message names the missing installer: {body}"
+        );
+        pool.close().await;
+    });
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn revert_refuses_without_a_pre_update_backup() {
+    common::runtime().block_on(async {
+        let (addr, pool, data_dir, cookie) = served_env().await;
+        // A real, unchanged installer, but no backup from before the update.
+        let bytes = b"previous installer";
+        let path = write_installer(&data_dir.join("updates"), "0.1.3", bytes, 5);
+        sqlx::query(
+            "UPDATE org_settings SET previous_version = '0.1.3', previous_installer = $1, \
+                 previous_installer_sha256 = $2 WHERE id",
+        )
+        .bind(path.to_string_lossy().to_string())
+        .bind(sha256_hex(bytes))
+        .execute(&pool)
+        .await
+        .expect("settings");
+        let (status, body) = post(addr, &cookie, "/admin/updates/revert").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("backup"),
+            "the message names the missing backup: {body}"
+        );
+        pool.close().await;
+    });
+}
+
+#[cfg(not(windows))]
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn revert_refuses_outside_windows() {
+    common::runtime().block_on(async {
+        let (addr, pool, data_dir, cookie) = served_env().await;
+        // A real previous installer and backup are not enough on Linux or macOS:
+        // going back is Windows-only, so the handler refuses before it looks at
+        // either one.
+        let bytes = b"previous installer";
+        let path = write_installer(&data_dir.join("updates"), "0.1.3", bytes, 5);
+        sqlx::query(
+            "UPDATE org_settings SET previous_version = '0.1.3', previous_installer = $1, \
+                 previous_installer_sha256 = $2 WHERE id",
+        )
+        .bind(path.to_string_lossy().to_string())
+        .bind(sha256_hex(bytes))
+        .execute(&pool)
+        .await
+        .expect("settings");
+        let (status, body) = post(addr, &cookie, "/admin/updates/revert").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("only available on Windows"),
+            "the message says going back is Windows-only: {body}"
+        );
+        pool.close().await;
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn revert_is_admin_only() {
+    common::runtime().block_on(async {
+        let (addr, pool, _data_dir, _admin) = served_env().await;
+        // A staff member who is not an admin: the dashboard lets them in, but
+        // going back is an admin action.
+        create_staff(&pool, "helper@example.test", "Helper", PASSWORD)
+            .await
+            .expect("create staff");
+        sqlx::query("UPDATE people SET staff_role = 'staff' WHERE email = 'helper@example.test'")
+            .execute(&pool)
+            .await
+            .expect("demote to staff member");
+        let helper = login_cookie(addr, "helper@example.test").await;
+
+        let (status, body) = post(addr, &helper, "/admin/updates/revert").await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "a staff member who is not an admin may not go back: {body}"
+        );
+        pool.close().await;
+    });
+}

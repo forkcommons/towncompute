@@ -3,22 +3,60 @@
 #
 # Fixes the launchd job permissions and runs towncompute-configure, which
 # writes the configuration (secrets generated once, kept on upgrade) and
-# loads the jobs for its mode (a package install is a main hub). A missing or
-# stopped PostgreSQL prints what to install and leaves the files in place;
-# everything else is fatal on purpose: a hub cannot run without its database
-# and secrets. Run towncompute-configure again after installing PostgreSQL, or
-# convert to a helper with:
+# loads the jobs for its mode. A package install is a main hub unless the
+# install says otherwise. The installer command does not forward the caller's
+# environment, so a helper install is chosen with a file written before it:
 #
-#   sudo /usr/local/towncompute/bin/towncompute-configure --mode helper
+#   printf '%s\n' helper | sudo tee /var/tmp/towncompute-install-mode
+#   sudo installer -pkg TownCompute-<version>-arm64.pkg -target /
 #
-# A helper install does not need PostgreSQL.
+# (TOWNCOMPUTE_INSTALL_MODE=helper also works when the installer forwards the
+# environment.) An existing hub.env keeps its mode, so an upgrade never changes
+# the role. A helper install does not need PostgreSQL: it runs only LUCID.
+#
+# A hub whose PostgreSQL is missing stops cleanly: the package still installs,
+# the files stay in place, and exactly one command is printed to finish setup.
 
 set -u
+
+CONFIG_DIR=${TOWNCOMPUTE_CONFIG_DIR:-/usr/local/etc/towncompute}
+CONFIGURE=${TOWNCOMPUTE_CONFIGURE:-/usr/local/towncompute/bin/towncompute-configure}
+INSTALL_MODE_FILE=${TOWNCOMPUTE_INSTALL_MODE_FILE:-/var/tmp/towncompute-install-mode}
 
 chown root:wheel /Library/LaunchDaemons/org.towncompute.service.plist \
     /Library/LaunchDaemons/org.towncompute.lucid.plist 2>/dev/null || true
 chmod 644 /Library/LaunchDaemons/org.towncompute.service.plist \
     /Library/LaunchDaemons/org.towncompute.lucid.plist 2>/dev/null || true
+
+# --- install mode (deploy/tests/macos-postinstall-mode.test.sh runs this) ---
+# Prints hub or helper. The saved mode wins (an upgrade keeps the computer's
+# role); otherwise the marker file or TOWNCOMPUTE_INSTALL_MODE decides, and
+# hub is the default.
+install_mode() {
+    requested=${TOWNCOMPUTE_INSTALL_MODE:-}
+    if [ -z "$requested" ] && [ -f "$INSTALL_MODE_FILE" ]; then
+        requested=$(tr -d '[:space:]' <"$INSTALL_MODE_FILE")
+    fi
+    case "$requested" in
+    "" | hub | helper) ;;
+    *)
+        echo "TownCompute: unknown install mode '$requested'; use hub or helper" >&2
+        exit 1
+        ;;
+    esac
+    if [ -f "$CONFIG_DIR/hub.env" ]; then
+        installed=$(sed -n 's/^TOWNCOMPUTE_MODE=//p' "$CONFIG_DIR/hub.env" | head -n 1)
+        case "$installed" in
+        hub | helper)
+            echo "$installed"
+            return 0
+            ;;
+        esac
+    fi
+    [ -n "$requested" ] || requested=hub
+    echo "$requested"
+}
+# --- end install mode ---
 
 postgres_present() {
     command -v psql >/dev/null 2>&1 && return 0
@@ -29,19 +67,39 @@ postgres_present() {
     return 1
 }
 
-if ! /usr/local/towncompute/bin/towncompute-configure; then
-    if postgres_present; then
-        # PostgreSQL is installed, so this is a real configuration failure.
-        # Failing the install is correct: a hub cannot run without its database.
-        echo "TownCompute: configuration failed. See the installer log above." >&2
-        exit 1
-    fi
-    echo "TownCompute: installation files are in place but configuration did not complete." >&2
-    echo "TownCompute: install PostgreSQL, then run:" >&2
-    echo "    sudo /usr/local/towncompute/bin/towncompute-configure" >&2
-    echo "TownCompute: or add this computer as a helper with:" >&2
-    echo "    sudo /usr/local/towncompute/bin/towncompute-configure --mode helper" >&2
-    exit 0
+# --- hub without PostgreSQL (deploy/tests/macos-postinstall-mode.test.sh runs this) ---
+# The one command that installs PostgreSQL and finishes the hub setup.
+postgres_install_command() {
+    printf '%s' 'brew install postgresql@17 && brew services start postgresql@17 && sudo /usr/local/towncompute/bin/towncompute-configure'
+}
+# --- end hub without PostgreSQL ---
+
+mode=$(install_mode)
+[ -f "$INSTALL_MODE_FILE" ] && rm -f "$INSTALL_MODE_FILE"
+
+configure_rc=0
+if [ "$mode" = helper ]; then
+    configure_output=$("$CONFIGURE" --mode helper 2>&1) || configure_rc=$?
+else
+    configure_output=$("$CONFIGURE" 2>&1) || configure_rc=$?
 fi
 
+if [ "$configure_rc" -ne 0 ]; then
+    if [ "$mode" != helper ] && ! postgres_present; then
+        # A hub cannot run without its database, but a missing PostgreSQL is
+        # not this install's failure: keep the files and print the one command
+        # that finishes setup.
+        echo "TownCompute: PostgreSQL is not installed, so the hub did not start." >&2
+        echo "TownCompute: the installed files are in place. Finish setup with:" >&2
+        echo "    $(postgres_install_command)" >&2
+        exit 0
+    fi
+    # PostgreSQL is installed (or this is a helper), so this is a real
+    # configuration failure and failing the install is correct.
+    printf '%s\n' "$configure_output" >&2
+    echo "TownCompute: configuration failed. See the installer log above." >&2
+    exit 1
+fi
+
+[ -z "$configure_output" ] || printf '%s\n' "$configure_output"
 exit 0

@@ -53,7 +53,7 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Settings: open the setup wizard again, Email/SMTP, member notice editor, backups | Works |
 | Seven-step setup wizard, with HTTPS from your certificate or a test certificate | Works |
 | Local LUCID inference | Works when LUCID is installed |
-| Daily totals and energy estimates on Activity | Works (energy is a rough placeholder estimate, not for reporting) |
+| Daily totals and energy estimates on Activity | Works (energy is an estimate from published measurements, 0.525 Wh per 1,000 answer tokens; Husom et al., arXiv 2407.16893) |
 | Automatic HTTPS certificates (ACME) | Works with Let's Encrypt: port 80 (http-01) or Hostinger DNS (dns-01) |
 | Records screens: retention setting UI, export, delete on request | Works: Settings > Records, People actions, read-only records log |
 | Staff two-factor sign-in, lockout and audit log | Works: Security screen and the staff activity log |
@@ -90,10 +90,9 @@ with pnpm, Postgres 18 and LUCID already installed.
    ```
 
    This starts Postgres on `127.0.0.1:5544` and LUCID on `127.0.0.1:11435`. The
-   script is idempotent: a port already listening is left alone. It also
-   starts an extra gateway process on `127.0.0.1:4100` that the service does
-   not use. `deploy/dev/README.md` explains the layout. The `-Root` default
-   keeps an existing beside-the-repo copy working.
+   script is idempotent: a port already listening is left alone.
+   `deploy/dev/README.md` explains the layout. The `-Root` default keeps an
+   existing beside-the-repo copy working.
 
 2. **Configure the service.** Create `.env` in the repo root. Variable names:
    `DATABASE_URL`, `TOWNCOMPUTE_KEY_ENC_KEY`, `BIND_ADDR`,

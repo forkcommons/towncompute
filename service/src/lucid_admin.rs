@@ -197,6 +197,13 @@ impl LucidAdmin {
         &self.catalog
     }
 
+    /// The model folder this service was told to use (`TOWNCOMPUTE_MODEL_DIR`),
+    /// if any. The free-disk number LUCID reports is for the disk this folder
+    /// lives on.
+    pub fn configured_model_dir(&self) -> Option<PathBuf> {
+        self.model_dir.clone()
+    }
+
     /// Forget the cached token (tests and a fresh start).
     pub async fn forget_token(&self) {
         *self.token.lock().await = None;
@@ -580,6 +587,18 @@ pub(crate) fn downloaded(row: &Value) -> bool {
     bool_at(row, &["available_locally"])
 }
 
+/// A model LUCID found in an Ollama or LM Studio folder (or a folder someone
+/// added) has its files on this computer even though LUCID has not imported
+/// it yet. `source` says where it was found and `local_path` is the file.
+pub(crate) fn on_this_computer(row: &Value) -> bool {
+    if downloaded(row) {
+        return true;
+    }
+    let source = string_at(row, &["source"]).unwrap_or_default();
+    matches!(source.as_str(), "ollama" | "lmstudio" | "local")
+        && string_at(row, &["local_path"]).is_some()
+}
+
 /// Same model with or without a `:latest` suffix.
 pub(crate) fn strip_latest(model: &str) -> &str {
     model.strip_suffix(":latest").unwrap_or(model)
@@ -639,6 +658,25 @@ pub async fn machines(
         .or_else(|| string_at(&status, &["device_name"]))
         .unwrap_or_else(|| "This computer".to_string());
 
+    // LUCID's free-disk number is for the disk that holds its model folder.
+    // Name that folder so the page can say which disk the number measures.
+    let disk_free_path = models
+        .as_ref()
+        .and_then(|value| value.get("model_dirs"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .find(|dir| !dir.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            state
+                .lucid_admin
+                .configured_model_dir()
+                .map(|dir| dir.display().to_string())
+        });
+
     let this_machine = json!({
         "name": name,
         "os": os_name(&string_at(&hardware, &["os"]).unwrap_or_default()),
@@ -647,6 +685,7 @@ pub async fn machines(
         "memory_total_bytes": number_at(&hardware, &["total_memory_bytes"]),
         "memory_free_bytes": number_at(&hardware, &["available_memory_bytes"]),
         "disk_free_bytes": number_at(&hardware, &["free_disk_bytes"]),
+        "disk_free_path": disk_free_path,
         "busy": number_at(&queue, &["active_slots"]).unwrap_or(0) > 0,
         "queued": number_at(&queue, &["queued"]).unwrap_or(0),
         "max_slots": number_at(&queue, &["max_slots"]).unwrap_or(0),
@@ -731,6 +770,7 @@ pub async fn models(
                 "name": name,
                 "size_bytes": number_at(row, &["size_bytes"]),
                 "downloaded": downloaded(row),
+                "on_this_computer": on_this_computer(row),
                 "on_device": bool_at(row, &["on_device"]),
                 "fits_hardware": bool_at(row, &["fits_hardware"]),
                 "in_use_for_members": false,
@@ -899,6 +939,14 @@ impl LucidAdmin {
         state: &AppState,
         starter: &StarterModel,
     ) -> Result<(), String> {
+        // LUCID already has its own copy, so there is nothing to download and
+        // no source file to keep.
+        if self.model_listed_locally(state, &starter.name).await {
+            self.set_progress(|progress| progress.bytes_done = starter.size_bytes);
+            return Ok(());
+        }
+
+        let our_folder = self.model_dir.is_some();
         let dir = self.model_dir(state).await.ok_or_else(|| {
             "I could not find the folder where this computer keeps AI models. \
                  Add a model folder in Your computers and try again."
@@ -915,11 +963,44 @@ impl LucidAdmin {
             Ok(_) => false,
             Err(_) => false,
         };
+        let mut we_wrote_it = false;
         if !already_there {
             self.download_file(state, starter, &target).await?;
+            we_wrote_it = true;
         }
         self.set_progress(|progress| progress.bytes_done = starter.size_bytes);
-        self.import_local(state, &starter.name).await.map(|_| ())
+        self.import_local(state, &starter.name).await?;
+        // LUCID has made its own copy, so our downloaded GGUF would only be a
+        // second copy of the same model. Remove it only after LUCID lists the
+        // model as available locally, and only when it is a file we wrote into
+        // our own download folder (never one in an Ollama/LM Studio folder or
+        // a folder the admin chose).
+        if we_wrote_it && our_folder && self.model_listed_locally(state, &starter.name).await {
+            if let Err(error) = tokio::fs::remove_file(&target).await {
+                tracing::warn!(%error, path = %target.display(), "could not remove the downloaded model copy");
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether LUCID lists this model with its files on this computer
+    /// (`available_locally`), not merely known or found in another folder.
+    async fn model_listed_locally(&self, state: &AppState, model: &str) -> bool {
+        let Ok(list) = self.get(state, "/models").await else {
+            return false;
+        };
+        list.get("models")
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter().any(|row| {
+                    downloaded(row)
+                        && string_at(row, &["name"])
+                            .or_else(|| string_at(row, &["id"]))
+                            .map(|name| strip_latest(&name) == strip_latest(model))
+                            .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false)
     }
 
     async fn download_file(
