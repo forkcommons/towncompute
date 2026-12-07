@@ -425,6 +425,34 @@ else
 fi
 if wait_tcp "$LUCID_PORT"; then pass helper_join_lucid_back; else fail helper_join_lucid_back "LUCID did not come back after the join restart"; fi
 
+# --- Upgrade keeps the ports and the hub address ----------------------------
+# A computer that joined a hub has its hub addresses in hub.env and one quoted
+# --bootstrap-peer in the LUCID job. A package upgrade installs the shipped job
+# again, so towncompute-configure must put the saved flag back, and must keep
+# the ports its own program holds. Simulate a joined helper, upgrade, and both
+# must survive.
+upgrade_lucid_before=$(hub_env_value LUCIDD_PORT)
+upgrade_p2p_before=$(hub_env_value LUCIDD_P2P_PORT)
+upgrade_peer=/ip4/127.0.0.1/tcp/4002/p2p/12D3KooWFAKEHUB
+if grep -q '^LUCIDD_BOOTSTRAP_PEERS=' "$CONFIG_DIR/hub.env"; then
+    sed -i.bak "s|^LUCIDD_BOOTSTRAP_PEERS=.*|LUCIDD_BOOTSTRAP_PEERS=$upgrade_peer|" "$CONFIG_DIR/hub.env"
+    rm -f "$CONFIG_DIR/hub.env.bak"
+else
+    printf 'LUCIDD_BOOTSTRAP_PEERS=%s\n' "$upgrade_peer" >>"$CONFIG_DIR/hub.env"
+fi
+upgrade_rc=0
+installer -pkg "$PKG" -target / >/tmp/tc-upgrade.log 2>&1 || upgrade_rc=$?
+check_eq upgrade_rc "$upgrade_rc" 0
+check_eq upgrade_keeps_lucid_port "$(hub_env_value LUCIDD_PORT)" "$upgrade_lucid_before"
+check_eq upgrade_keeps_p2p_port "$(hub_env_value LUCIDD_P2P_PORT)" "$upgrade_p2p_before"
+if grep -q -- "--bootstrap-peer \"$upgrade_peer\"" /Library/LaunchDaemons/org.towncompute.lucid.plist 2>/dev/null; then
+    pass upgrade_keeps_bootstrap_flag
+else
+    fail upgrade_keeps_bootstrap_flag "the launchd job lost the quoted hub address"
+fi
+read_ports
+if wait_tcp "$LUCID_PORT"; then pass upgrade_lucid_up; else fail upgrade_lucid_up "timeout after 300s"; fi
+
 # --- Helper models: download, verify, import and offer ----------------------
 # A small fake GGUF served from 127.0.0.1. The fake list is passed with
 # TOWNCOMPUTE_MODELS_LOCK, so the packaged models.lock is not touched.

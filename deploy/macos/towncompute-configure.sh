@@ -34,6 +34,7 @@ USER_NAME=_towncompute
 GROUP_NAME=_towncompute
 SERVICE_LABEL=org.towncompute.service
 LUCID_LABEL=org.towncompute.lucid
+LUCID_PLIST=/Library/LaunchDaemons/org.towncompute.lucid.plist
 
 MODE=
 JOIN=
@@ -261,6 +262,48 @@ select_port() {
 }
 # --- end port selection ---
 
+# --- bootstrap flags (deploy/tests/macos-bootstrap-flags.test.sh runs this) ---
+# towncompute-join saves the hub's addresses in hub.env and adds one
+# `--bootstrap-peer "<addr>"` to the LUCID job. A package upgrade installs the
+# shipped plist again, so put the saved addresses back before the job is
+# loaded. Same multiaddr check and same quoting as towncompute-join.
+valid_multiaddr() {
+    printf '%s' "$1" | grep -Eq \
+        '^/(ip4/[0-9]{1,3}(\.[0-9]{1,3}){3}|ip6/[0-9A-Fa-f:]+|dns4?/[A-Za-z0-9.-]+|dns6/[A-Za-z0-9.-]+)/tcp/[0-9]{1,5}(/p2p/[1-9A-HJ-NP-Za-km-z]+)?$'
+}
+
+apply_bootstrap_flags() {
+    plist=$1
+    peers=$2
+    [ -n "$peers" ] || return 0
+    [ -f "$plist" ] || return 0
+    flags=""
+    set -f
+    OLD_IFS=$IFS
+    IFS=','
+    for address in $peers; do
+        IFS=$OLD_IFS
+        [ -n "$address" ] || continue
+        if ! valid_multiaddr "$address"; then
+            echo "towncompute: skipping invalid hub address '$address'" >&2
+            continue
+        fi
+        flags="$flags --bootstrap-peer \"$address\""
+    done
+    IFS=$OLD_IFS
+    set +f
+    [ -n "$flags" ] || return 0
+    # Replace any flag from an earlier join, then add these. The addresses
+    # passed the multiaddr check, so the sed text cannot carry a quote, space
+    # or shell metacharacter into the plist.
+    tmp=$(mktemp "${plist}.XXXXXX")
+    sed -E 's/ --bootstrap-peer [^ <]+//g' "$plist" >"$tmp"
+    sed "s|--no-default-bootstrap|--no-default-bootstrap$flags|" "$tmp" >"$tmp.new"
+    cat "$tmp.new" >"$plist"
+    rm -f "$tmp" "$tmp.new"
+}
+# --- end bootstrap flags ---
+
 saved_service_port=""
 saved_bind=$(existing BIND_ADDR)
 if [ -n "$saved_bind" ]; then
@@ -377,6 +420,7 @@ EOF
     launchd_bootout "$SERVICE_LABEL"
     launchd_bootout "$LUCID_LABEL"
     launchctl enable "system/$LUCID_LABEL" >/dev/null 2>&1 || true
+    apply_bootstrap_flags "$LUCID_PLIST" "$BOOTSTRAP_PEERS"
     launchd_bootstrap "$LUCID_LABEL"
 
     configure_system_tuning
@@ -529,6 +573,7 @@ launchd_bootout "$SERVICE_LABEL"
 launchd_bootout "$LUCID_LABEL"
 launchctl enable "system/$LUCID_LABEL" >/dev/null 2>&1 || true
 launchctl enable "system/$SERVICE_LABEL" >/dev/null 2>&1 || true
+apply_bootstrap_flags "$LUCID_PLIST" "$BOOTSTRAP_PEERS"
 launchd_bootstrap "$LUCID_LABEL"
 launchd_bootstrap "$SERVICE_LABEL"
 

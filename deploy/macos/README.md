@@ -155,8 +155,11 @@ The post-install script then runs `towncompute-configure --mode helper`, writes
 and never creates the database, role or hub job. Join a hub with
 `sudo towncompute-join '<code>'`. The marker file is removed after it is read.
 An existing `hub.env` keeps its mode, so an upgrade never changes the role;
-the marker decides only a fresh install. Convert an installed hub with
-`towncompute-configure --mode helper` instead.
+the marker decides only a fresh install. An upgrade also keeps the chosen
+ports and, on a computer that joined a hub, the hub addresses: `hub.env` keeps
+`LUCIDD_BOOTSTRAP_PEERS`, and `towncompute-configure` puts one quoted
+`--bootstrap-peer` per address back into the LUCID job. Convert an installed
+hub with `towncompute-configure --mode helper` instead.
 
 Re-run configuration at any time (it keeps existing secrets and data):
 
