@@ -1114,29 +1114,36 @@ pub async fn install(
     }))
 }
 
-/// The scheduled-task arguments for going back. PowerShell runs the shipped
-/// script, which stops the hub, restores the pre-update backup and runs the
-/// previous installer silently.
-pub fn rollback_task_args(
+/// The command line the rollback task runs. It goes in a small `.cmd` file
+/// because schtasks refuses a `/TR` value longer than 261 characters, and the
+/// full PowerShell command with real install and backup paths is longer.
+pub fn rollback_command_line(
     script: &Path,
     install_dir: &Path,
     installer: &Path,
     backup: &Path,
-    time: &str,
-) -> (Vec<String>, Vec<String>) {
+) -> String {
+    format!(
+        "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{}\" \
+         -InstallDir \"{}\" -InstallerPath \"{}\" -BackupFile \"{}\"",
+        script.display(),
+        install_dir.display(),
+        installer.display(),
+        backup.display()
+    )
+}
+
+/// The scheduled-task arguments for going back. The task runs the small
+/// `.cmd` file written beside the updates, so `/TR` holds only that short
+/// path. PowerShell runs the shipped script, which stops the hub, restores
+/// the pre-update backup and runs the previous installer silently.
+pub fn rollback_task_args(cmd_file: &Path, time: &str) -> (Vec<String>, Vec<String>) {
     let create = vec![
         "/Create".to_string(),
         "/TN".to_string(),
         "TownComputeRollback".to_string(),
         "/TR".to_string(),
-        format!(
-            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{}\" \
-             -InstallDir \"{}\" -InstallerPath \"{}\" -BackupFile \"{}\"",
-            script.display(),
-            install_dir.display(),
-            installer.display(),
-            backup.display()
-        ),
+        format!("\"{}\"", cmd_file.display()),
         "/SC".to_string(),
         "ONCE".to_string(),
         "/ST".to_string(),
@@ -1254,8 +1261,22 @@ pub async fn revert(
     let time = (chrono::Local::now() + chrono::Duration::minutes(5))
         .format("%H:%M")
         .to_string();
-    let (create, run) =
-        rollback_task_args(&script, &install_dir, &installer_path, &backup_path, &time);
+    // schtasks limits `/TR` to 261 characters; the whole PowerShell command
+    // does not fit with real paths, so it goes in a small script file and the
+    // task runs that file.
+    let cmd_file = updates_dir(&state.data_dir).join("go-back.cmd");
+    let cmd_text = format!(
+        "@echo off\r\n{}\r\n",
+        rollback_command_line(&script, &install_dir, &installer_path, &backup_path)
+    );
+    if let Err(error) = std::fs::write(&cmd_file, cmd_text) {
+        tracing::warn!(action = "write rollback script", error = %error, "rollback script could not be written");
+        return Err(AppError::PlainBadRequest(format!(
+            "Going back was not started and nothing was changed: the rollback script could \
+             not be written ({error})."
+        )));
+    }
+    let (create, run) = rollback_task_args(&cmd_file, &time);
     let created = std::process::Command::new("schtasks")
         .args(&create)
         .output();
@@ -1348,8 +1369,84 @@ pub fn outcome_json(outcome: &CheckOutcome) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{first_error_line, install_task_args, task_started, task_status, version_for_file};
+    use super::{
+        first_error_line, install_task_args, rollback_command_line, rollback_task_args,
+        task_started, task_status, version_for_file,
+    };
     use std::path::Path;
+
+    const LONG_INSTALL: &str = r"C:\Program Files\TownCompute";
+    const LONG_INSTALLER: &str =
+        r"C:\ProgramData\TownCompute\data\updates\TownCompute-Setup-0.1.12-rc3.exe";
+    const LONG_BACKUP: &str = r"D:\TownCompute Backups\towncompute-20261207-170046.dump";
+    const LONG_LOG: &str = r"C:\ProgramData\TownCompute\data\updates\install-0.1.12-rc3.log";
+
+    fn task_arg(args: &[String], name: &str) -> String {
+        let at = args
+            .iter()
+            .position(|arg| arg == name)
+            .unwrap_or_else(|| panic!("{name} in the arguments"));
+        args[at + 1].clone()
+    }
+
+    #[test]
+    fn rollback_task_command_fits_the_schtasks_limit() {
+        let cmd_file = Path::new(r"C:\ProgramData\TownCompute\data\updates\go-back.cmd");
+        let (create, run) = rollback_task_args(cmd_file, "14:05");
+        let tr = task_arg(&create, "/TR");
+        assert!(
+            tr.chars().count() <= 261,
+            "/TR must be at most 261 characters, was {}: {tr}",
+            tr.chars().count()
+        );
+        assert_eq!(
+            tr,
+            r#""C:\ProgramData\TownCompute\data\updates\go-back.cmd""#
+        );
+        assert_eq!(run, vec!["/Run", "/TN", "TownComputeRollback"]);
+        assert_eq!(task_arg(&create, "/SC"), "ONCE");
+        assert_eq!(task_arg(&create, "/RL"), "HIGHEST");
+        assert_eq!(task_arg(&create, "/RU"), "SYSTEM");
+    }
+
+    #[test]
+    fn rollback_script_holds_the_quoted_command() {
+        let line = rollback_command_line(
+            Path::new(r"C:\Program Files\TownCompute\scripts\update-rollback.ps1"),
+            Path::new(LONG_INSTALL),
+            Path::new(LONG_INSTALLER),
+            Path::new(LONG_BACKUP),
+        );
+        assert!(
+            line.contains(r#"-File "C:\Program Files\TownCompute\scripts\update-rollback.ps1""#),
+            "{line}"
+        );
+        assert!(
+            line.contains(&format!(r#"-InstallDir "{LONG_INSTALL}""#)),
+            "{line}"
+        );
+        assert!(
+            line.contains(&format!(r#"-InstallerPath "{LONG_INSTALLER}""#)),
+            "{line}"
+        );
+        assert!(
+            line.contains(&format!(r#"-BackupFile "{LONG_BACKUP}""#)),
+            "{line}"
+        );
+        assert!(line.starts_with("powershell.exe -NoProfile -ExecutionPolicy Bypass -File "));
+    }
+
+    #[test]
+    fn install_task_command_fits_the_schtasks_limit() {
+        let (create, _) =
+            install_task_args(Path::new(LONG_INSTALLER), "14:05", Path::new(LONG_LOG));
+        let tr = task_arg(&create, "/TR");
+        assert!(
+            tr.chars().count() <= 261,
+            "/TR must be at most 261 characters, was {}: {tr}",
+            tr.chars().count()
+        );
+    }
 
     #[test]
     fn create_task_names_system_as_the_account() {
