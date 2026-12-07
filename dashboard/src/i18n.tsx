@@ -216,7 +216,7 @@ export const en = {
   'error.two_step_setup_required': 'Set up two-step sign-in before using the dashboard.',
   'error.generic': 'Something went wrong. Please try again.',
   'activity.energyEstimate':
-    'Estimate: {factor} Wh per 1,000 words of answer, from published measurements',
+    'Estimate: {factor} Wh per 1,000 tokens of answer (a token is about three quarters of a word), from published measurements',
   'activity.energySource': 'Source of the energy figure',
 
   'tour.open': 'Take the tour',
@@ -465,7 +465,7 @@ export const es: Record<MessageKey, string> = {
     'Configura el inicio de sesión en dos pasos antes de usar el panel.',
   'error.generic': 'Algo salió mal. Inténtalo de nuevo.',
   'activity.energyEstimate':
-    'Estimación: {factor} Wh por cada 1.000 palabras de respuesta, a partir de mediciones publicadas',
+    'Estimación: {factor} Wh por cada 1.000 tokens de respuesta (un token equivale a unas tres cuartas partes de una palabra), a partir de mediciones publicadas',
   'activity.energySource': 'Fuente de la cifra de energía',
 
   'tour.open': 'Hacer el recorrido',
