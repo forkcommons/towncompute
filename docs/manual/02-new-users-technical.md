@@ -295,7 +295,7 @@ powershell -ExecutionPolicy Bypass -File deploy\windows\build.ps1
 LUCID and llama.cpp are not built locally. `build.ps1` reads
 `deploy\third-party.lock` and downloads the Windows archive from the pinned
 `https://github.com/forkcommons/towncompute-third-party` release (tag
-`deps-28f6872-llama-b12651`: LUCID commit `28f6872`, llama.cpp release
+`deps-3fbdb48-llama-b12651`: LUCID commit `3fbdb48`, llama.cpp release
 `b12651`). The archive is cached in `C:\dev\tc-build\cache` and its SHA-256 is
 checked against the lock before it is used.
 
@@ -391,7 +391,7 @@ published** yet; distribute it only as a pre-release file with its checksum. It
 packages the TownCompute service, the dashboard, and the pinned `lucidd` and
 llama.cpp `llama-server` runtime from
 `https://github.com/forkcommons/towncompute-third-party` (release
-`deps-28f6872-llama-b12651`: LUCID commit `28f6872`, llama.cpp release
+`deps-3fbdb48-llama-b12651`: LUCID commit `3fbdb48`, llama.cpp release
 `b12651`). The archive's SHA-256 is checked against `deploy/third-party.lock`.
 The package uses the distribution's PostgreSQL instead of bundling one.
 
