@@ -415,7 +415,7 @@ if printf '%s' "$helper_join_code_out" | grep -q 'not a TownCompute join code'; 
 else
     pass helper_join_code_decoded
 fi
-if grep -q -- '--bootstrap-peer /ip4/127.0.0.1/tcp/4002/p2p/12D3KooWFAKEHUB' \
+if grep -q -- '--bootstrap-peer "/ip4/127.0.0.1/tcp/4002/p2p/12D3KooWFAKEHUB"' \
     /Library/LaunchDaemons/org.towncompute.lucid.plist 2>/dev/null; then
     pass helper_join_bootstrap_flag
 else
