@@ -69,11 +69,12 @@ BOOTSTRAP=$(printf '%s' "$JSON" | sed -n 's/.*"bootstrap":\[\([^]]*\)\].*/\1/p' 
 
 # Every address comes from an untrusted code and ends up in hub.env and in the
 # launchd plist, which launchd runs through /bin/sh -c. Accept only a libp2p
-# multiaddr with a host and a TCP port; anything else is rejected before a file
-# is touched.
+# multiaddr with a host, a TCP port and, optionally, the hub's peer ID
+# (/p2p/<base58>, which every real join code carries); anything else is
+# rejected before a file is touched.
 valid_multiaddr() {
     printf '%s' "$1" | grep -Eq \
-        '^/(ip4/[0-9]{1,3}(\.[0-9]{1,3}){3}|ip6/[0-9A-Fa-f:]+|dns4?/[A-Za-z0-9.-]+|dns6/[A-Za-z0-9.-]+)/tcp/[0-9]{1,5}$'
+        '^/(ip4/[0-9]{1,3}(\.[0-9]{1,3}){3}|ip6/[0-9A-Fa-f:]+|dns4?/[A-Za-z0-9.-]+|dns6/[A-Za-z0-9.-]+)/tcp/[0-9]{1,5}(/p2p/[1-9A-HJ-NP-Za-km-z]+)?$'
 }
 BOOTSTRAP_FLAGS=""
 set -f

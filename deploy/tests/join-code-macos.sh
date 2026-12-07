@@ -139,4 +139,31 @@ else
     check "a non-multiaddr hub address is rejected" "0" "0"
 fi
 
+# A real hub code carries the hub's peer ID after the port (/p2p/<base58>).
+dir=$tmp/withpeer
+setup "$dir"
+peer_addr=/ip4/192.168.0.12/tcp/4002/p2p/12D3KooWKuDJiugm72ub79ys12XfSDsA5TZVZsogH6QfNB4JaoYG
+code=$(make_code '{"invitation":"inv1","back_token":"bt","hub_url":"http://hub:8090","bootstrap":["'"$peer_addr"'"]}')
+if run_join "$dir" "$code"; then
+    check "a hub address with a peer ID is accepted" "0" "0"
+else
+    echo "not ok - a hub address with a peer ID is accepted"
+    sed 's/^/  /' "$dir/out"
+    failures=$((failures + 1))
+fi
+check "hub.env holds the address with its peer ID" \
+    "LUCIDD_BOOTSTRAP_PEERS=$peer_addr" \
+    "$(grep '^LUCIDD_BOOTSTRAP_PEERS=' "$dir/hub.env")"
+
+# A peer ID with characters outside base58 is rejected.
+dir=$tmp/badpeer
+setup "$dir"
+code=$(make_code '{"invitation":"inv1","back_token":"bt","hub_url":"http://hub:8090","bootstrap":["/ip4/10.0.0.5/tcp/4002/p2p/12D3Koo$(id)"]}')
+if run_join "$dir" "$code"; then
+    echo "not ok - a peer ID with bad characters is rejected"
+    failures=$((failures + 1))
+else
+    check "a peer ID with bad characters is rejected" "0" "0"
+fi
+
 exit "$failures"
