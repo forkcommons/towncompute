@@ -64,7 +64,7 @@ else
     tc_api_up || tc_die "LUCID is not running on this computer. Start TownCompute first."
 fi
 
-names=$(tc_local_models)
+names=$(tc_offerable_models)
 if [ -z "$names" ]; then
     tc_msg "This computer has no models to offer yet."
     exit 0

@@ -146,13 +146,58 @@ tc_safe_name() {
 }
 
 # --- LUCID model state ------------------------------------------------------
-# Models LUCID has available locally (what `offer` works from).
+# Models LUCID has available locally. Kept for callers that list state; this is
+# NOT a safe "what to offer" list (see tc_offerable_models_from).
 tc_local_models() {
     tc_get /models | tr '}' '\n' | grep '"available_locally":true' | while read -r row; do
         name=$(printf '%s' "$row" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p' | head -n 1)
         [ -n "$name" ] || name=$(printf '%s' "$row" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | head -n 1)
         [ -n "$name" ] && printf '%s\n' "$name"
     done
+}
+
+# Models this computer can really offer, from a /models JSON body on stdin.
+# Offer only a model whose files are on this computer (on_device true, source
+# not network) and that fits it (fits_local). When the circle pools memory
+# (pool.cluster_enabled true), a model that fits the pool (fits_pool) counts.
+# A local model that does not fit gets one "Not offered:" line on stderr, so a
+# caller that reads the names from stdout still gets a clean list.
+tc_offerable_models_from() {
+    json=$(cat)
+    cluster=false
+    case "$json" in
+    *'"cluster_enabled":true'* | *'"cluster_enabled": true'*) cluster=true ;;
+    esac
+    printf '%s' "$json" | tr '}' '\n' | while read -r row; do
+        case "$row" in
+        *'"on_device":true'* | *'"on_device": true'*) ;;
+        *) continue ;;
+        esac
+        case "$row" in
+        *'"source":"network"'* | *'"source": "network"'*) continue ;;
+        esac
+        name=$(printf '%s' "$row" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p' | head -n 1)
+        [ -n "$name" ] || name=$(printf '%s' "$row" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | head -n 1)
+        [ -n "$name" ] || continue
+        fits=false
+        case "$row" in
+        *'"fits_local":true'* | *'"fits_local": true'*) fits=true ;;
+        esac
+        if [ "$fits" != true ] && [ "$cluster" = true ]; then
+            case "$row" in
+            *'"fits_pool":true'* | *'"fits_pool": true'*) fits=true ;;
+            esac
+        fi
+        if [ "$fits" = true ]; then
+            printf '%s\n' "$name"
+        else
+            printf 'Not offered: %s is larger than this computer can run.\n' "$name" >&2
+        fi
+    done
+}
+
+tc_offerable_models() {
+    tc_get /models | tc_offerable_models_from
 }
 
 # Models whose files are on this computer. `on_device` is the honest signal;
@@ -206,9 +251,10 @@ tc_offer_one() {
     esac
 }
 
-# Offer every local model and print the names that were accepted.
+# Offer every model this computer can really run and print the names that were
+# accepted.
 tc_offer_all() {
-    names=$(tc_local_models)
+    names=$(tc_offerable_models)
     [ -n "$names" ] || return 0
     while read -r name; do
         [ -n "$name" ] || continue

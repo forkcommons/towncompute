@@ -4,8 +4,8 @@
 #   sudo /opt/towncompute/bin/towncompute-status
 #
 # Prints the mode (hub or helper), whether LUCID is running, whether its engine
-# is ready, how many peers are in the circle, and the TownCompute service state
-# on a hub.
+# is ready, how many approved peers are linked (and how many computers were seen
+# on the network), and the TownCompute service state on a hub.
 
 set -eu
 
@@ -61,7 +61,17 @@ if [ "$LUCID_UP" = 1 ] && [ -f "$TOKEN_FILE" ] && command -v curl >/dev/null 2>&
         "http://127.0.0.1:$PORT/api/lucid/peers" 2>/dev/null || true)
     COUNT=$(printf '%s' "$PEERS" | sed -n 's/.*"peer_count"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
     [ -n "$COUNT" ] || COUNT=unknown
-    echo "circle:    $COUNT peers"
+    # peer_count is every open link, including unapproved helpers that come and
+    # go; authorized_peer_count is the real circle. Fall back to the old line
+    # when LUCID does not report it.
+    STATUS=$(curl -s --max-time 15 -H "Authorization: Bearer $TOKEN" \
+        "http://127.0.0.1:$PORT/api/lucid/status" 2>/dev/null || true)
+    APPROVED=$(printf '%s' "$STATUS" | sed -n 's/.*"authorized_peer_count"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+    if [ -n "$APPROVED" ]; then
+        echo "circle:    $APPROVED approved peers linked ($COUNT computers seen)"
+    else
+        echo "circle:    $COUNT peers"
+    fi
 else
     if [ "$LUCID_UP" = 0 ]; then
         echo "engine:    unknown (LUCID is down)"

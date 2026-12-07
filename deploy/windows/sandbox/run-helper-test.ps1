@@ -230,7 +230,7 @@ try {
     }
     Record "status_has_mode=$([bool]($statusText -match "(?m)^mode:\s+helper"))"
     Record "status_has_engine=$([bool]($statusText -match "(?m)^engine:\s+ready"))"
-    Record "status_has_circle=$([bool]($statusText -match "(?m)^circle:\s+\d+ peers"))"
+    Record "status_has_circle=$([bool]($statusText -match "(?m)^circle:\s+(\d+ approved peers linked \(\d+ computers seen\)|\d+ peers)"))"
 
     # --- An invalid join code gives a plain error ---------------------------
     $joinText = ''

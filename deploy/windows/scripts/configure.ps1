@@ -505,6 +505,55 @@ icacls $ConfigDir /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' `
 if ($LASTEXITCODE -ne 0) { throw 'could not restrict access to the config directory' }
 
 # --- Firewall ---------------------------------------------------------------
+# Normalize a port list or profile list for comparison: order and spacing are
+# ignored, values are lowercased.
+function ConvertTo-NormalizedSet($Value) {
+    $items = @()
+    foreach ($piece in @($Value)) {
+        foreach ($part in ([string]$piece -split ',')) {
+            $item = $part.Trim().ToLower()
+            if ($item) { $items += $item }
+        }
+    }
+    return (($items | Sort-Object) -join ',')
+}
+
+# True when exactly one firewall rule with this name already has the direction,
+# action, protocol, ports, profiles, remote address and program we would add.
+# Deleting and re-adding an unchanged rule drops live connections and, on some
+# Windows 11 PCs, leaves stale copies that keep blocking traffic.
+function Test-FirewallRuleCurrent {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$Ports,
+        [Parameter(Mandatory = $true)][string]$Profiles,
+        [string]$RemoteAddress = '',
+        [string]$Program = ''
+    )
+    $rules = @(Get-NetFirewallRule -DisplayName $Name -ErrorAction SilentlyContinue)
+    if ($rules.Count -ne 1) { return $false }
+    $rule = $rules[0]
+    if ($null -eq $rule) { return $false }
+    if ([string]$rule.Direction -ne 'Inbound') { return $false }
+    if ([string]$rule.Action -ne 'Allow') { return $false }
+    if ((ConvertTo-NormalizedSet $rule.Profile) -ne (ConvertTo-NormalizedSet $Profiles)) { return $false }
+    $portFilter = Get-NetFirewallPortFilter -AssociatedNetFirewallRule $rule -ErrorAction SilentlyContinue
+    if (-not $portFilter) { return $false }
+    if ([string]$portFilter.Protocol -ne 'TCP') { return $false }
+    if ((ConvertTo-NormalizedSet $portFilter.LocalPort) -ne (ConvertTo-NormalizedSet $Ports)) { return $false }
+    if ($RemoteAddress) {
+        $addressFilter = Get-NetFirewallAddressFilter -AssociatedNetFirewallRule $rule -ErrorAction SilentlyContinue
+        if (-not $addressFilter) { return $false }
+        if ((ConvertTo-NormalizedSet $addressFilter.RemoteAddress) -ne (ConvertTo-NormalizedSet $RemoteAddress)) { return $false }
+    }
+    if ($Program) {
+        $appFilter = Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $rule -ErrorAction SilentlyContinue
+        if (-not $appFilter) { return $false }
+        if (-not ([string]$appFilter.Program).Equals($Program, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
+    return $true
+}
+
 # The hub rule covers the plain HTTP port and 443 (the default port once the
 # setup wizard turns HTTPS on). If the wizard had to choose a different HTTPS
 # port (443 busy), read it from the settings and open that too. The LUCID rule
@@ -541,32 +590,42 @@ if ($Mode -eq 'hub') {
     if ($savedHttpsPort -ge 1 -and $savedHttpsPort -notin @($ServicePort, 443)) {
         $firewallPorts += ",$savedHttpsPort"
     }
-    & netsh advfirewall firewall delete rule name="$FirewallRule" | Out-Null
-    & netsh advfirewall firewall add rule name="$FirewallRule" dir=in action=allow `
-        protocol=TCP localport="$firewallPorts" profile=private,domain | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'could not add the hub firewall rule' }
+    if (-not (Test-FirewallRuleCurrent -Name $FirewallRule -Ports $firewallPorts -Profiles 'private,domain')) {
+        & netsh advfirewall firewall delete rule name="$FirewallRule" | Out-Null
+        & netsh advfirewall firewall add rule name="$FirewallRule" dir=in action=allow `
+            protocol=TCP localport="$firewallPorts" profile=private,domain | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'could not add the hub firewall rule' }
+    }
     # Windows marks many home networks "Public". Members must still reach the
     # dashboard, so mirror the LUCID public rule: local subnet only, and only
     # for this install's own service binary.
-    & netsh advfirewall firewall delete rule name="$HubPublicFirewallRule" | Out-Null
-    & netsh advfirewall firewall add rule name="$HubPublicFirewallRule" dir=in action=allow `
-        protocol=TCP localport="$firewallPorts" profile=public remoteip=LocalSubnet `
-        program="$(Join-Path $InstallDir 'service\towncompute-service.exe')" | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'could not add the public-network hub firewall rule' }
+    if (-not (Test-FirewallRuleCurrent -Name $HubPublicFirewallRule -Ports $firewallPorts -Profiles 'public' `
+                -RemoteAddress 'LocalSubnet' -Program (Join-Path $InstallDir 'service\towncompute-service.exe'))) {
+        & netsh advfirewall firewall delete rule name="$HubPublicFirewallRule" | Out-Null
+        & netsh advfirewall firewall add rule name="$HubPublicFirewallRule" dir=in action=allow `
+            protocol=TCP localport="$firewallPorts" profile=public remoteip=LocalSubnet `
+            program="$(Join-Path $InstallDir 'service\towncompute-service.exe')" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'could not add the public-network hub firewall rule' }
+    }
 }
-& netsh advfirewall firewall delete rule name="$LucidFirewallRule" | Out-Null
-& netsh advfirewall firewall add rule name="$LucidFirewallRule" dir=in action=allow `
-    protocol=TCP localport=$P2pPort profile=private,domain | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'could not add the LUCID firewall rule' }
+if (-not (Test-FirewallRuleCurrent -Name $LucidFirewallRule -Ports "$P2pPort" -Profiles 'private,domain')) {
+    & netsh advfirewall firewall delete rule name="$LucidFirewallRule" | Out-Null
+    & netsh advfirewall firewall add rule name="$LucidFirewallRule" dir=in action=allow `
+        protocol=TCP localport=$P2pPort profile=private,domain | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'could not add the LUCID firewall rule' }
+}
 
 # Windows marks many home networks "Public". The peer port must still accept
 # the hub (or its helpers) from the local subnet only, and only for our own
 # LUCID, so the rule cannot be used to reach anything else.
-& netsh advfirewall firewall delete rule name="$LucidPublicFirewallRule" | Out-Null
-& netsh advfirewall firewall add rule name="$LucidPublicFirewallRule" dir=in action=allow `
-    protocol=TCP localport=$P2pPort profile=public remoteip=LocalSubnet `
-    program="$(Join-Path $InstallDir 'lucid\lucidd.exe')" | Out-Null
-if ($LASTEXITCODE -ne 0) { throw 'could not add the public-network LUCID firewall rule' }
+if (-not (Test-FirewallRuleCurrent -Name $LucidPublicFirewallRule -Ports "$P2pPort" -Profiles 'public' `
+            -RemoteAddress 'LocalSubnet' -Program (Join-Path $InstallDir 'lucid\lucidd.exe'))) {
+    & netsh advfirewall firewall delete rule name="$LucidPublicFirewallRule" | Out-Null
+    & netsh advfirewall firewall add rule name="$LucidPublicFirewallRule" dir=in action=allow `
+        protocol=TCP localport=$P2pPort profile=public remoteip=LocalSubnet `
+        program="$(Join-Path $InstallDir 'lucid\lucidd.exe')" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'could not add the public-network LUCID firewall rule' }
+}
 
 # A hub whose own network is Public still works with these rules, but say so:
 # Windows will not let this computer be found by name, and some routers block

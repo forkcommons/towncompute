@@ -108,10 +108,59 @@ function Select-WaitPort([int]$BindPort, [int]$SavedHttpsPort) {
     return $BindPort
 }
 
+# Normalize a port list or profile list for comparison: order and spacing are
+# ignored, values are lowercased.
+function ConvertTo-NormalizedSet($Value) {
+    $items = @()
+    foreach ($piece in @($Value)) {
+        foreach ($part in ([string]$piece -split ',')) {
+            $item = $part.Trim().ToLower()
+            if ($item) { $items += $item }
+        }
+    }
+    return (($items | Sort-Object) -join ',')
+}
+
+# True when exactly one firewall rule with this name already has the direction,
+# action, protocol, ports, profiles, remote address and program we would add.
+# Deleting and re-adding an unchanged rule drops live connections and, on some
+# Windows 11 PCs, leaves stale copies that keep blocking traffic.
+function Test-FirewallRuleCurrent {
+    param(
+        [Parameter(Mandatory = $true)][string]$Name,
+        [Parameter(Mandatory = $true)][string]$Ports,
+        [Parameter(Mandatory = $true)][string]$Profiles,
+        [string]$RemoteAddress = '',
+        [string]$Program = ''
+    )
+    $rules = @(Get-NetFirewallRule -DisplayName $Name -ErrorAction SilentlyContinue)
+    if ($rules.Count -ne 1) { return $false }
+    $rule = $rules[0]
+    if ($null -eq $rule) { return $false }
+    if ([string]$rule.Direction -ne 'Inbound') { return $false }
+    if ([string]$rule.Action -ne 'Allow') { return $false }
+    if ((ConvertTo-NormalizedSet $rule.Profile) -ne (ConvertTo-NormalizedSet $Profiles)) { return $false }
+    $portFilter = Get-NetFirewallPortFilter -AssociatedNetFirewallRule $rule -ErrorAction SilentlyContinue
+    if (-not $portFilter) { return $false }
+    if ([string]$portFilter.Protocol -ne 'TCP') { return $false }
+    if ((ConvertTo-NormalizedSet $portFilter.LocalPort) -ne (ConvertTo-NormalizedSet $Ports)) { return $false }
+    if ($RemoteAddress) {
+        $addressFilter = Get-NetFirewallAddressFilter -AssociatedNetFirewallRule $rule -ErrorAction SilentlyContinue
+        if (-not $addressFilter) { return $false }
+        if ((ConvertTo-NormalizedSet $addressFilter.RemoteAddress) -ne (ConvertTo-NormalizedSet $RemoteAddress)) { return $false }
+    }
+    if ($Program) {
+        $appFilter = Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $rule -ErrorAction SilentlyContinue
+        if (-not $appFilter) { return $false }
+        if (-not ([string]$appFilter.Program).Equals($Program, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
+    return $true
+}
+
 # The setup wizard may save an HTTPS port other than 443 when 443 is busy. The
 # firewall rule configure.ps1 wrote then no longer matches the port the service
 # binds, so make sure it names every port the hub uses. Idempotent; needs admin
-# (start has already asked for it).
+# (start has already asked for it). A rule that is already right is left alone.
 function Sync-HubFirewallRule([int]$BindPort, [int]$SavedHttpsPort) {
     if ($Mode -ne 'hub') { return }
     $ports = "$BindPort,443"
@@ -119,12 +168,17 @@ function Sync-HubFirewallRule([int]$BindPort, [int]$SavedHttpsPort) {
         $ports += ",$SavedHttpsPort"
     }
     $serviceExe = Join-Path $InstallDir 'service\towncompute-service.exe'
-    & netsh advfirewall firewall delete rule name='TownCompute service' | Out-Null
-    & netsh advfirewall firewall add rule name='TownCompute service' dir=in action=allow `
-        protocol=TCP localport="$ports" profile=private,domain | Out-Null
-    & netsh advfirewall firewall delete rule name='TownCompute service (public network)' | Out-Null
-    & netsh advfirewall firewall add rule name='TownCompute service (public network)' dir=in action=allow `
-        protocol=TCP localport="$ports" profile=public remoteip=LocalSubnet program="$serviceExe" | Out-Null
+    if (-not (Test-FirewallRuleCurrent -Name 'TownCompute service' -Ports $ports -Profiles 'private,domain')) {
+        & netsh advfirewall firewall delete rule name='TownCompute service' | Out-Null
+        & netsh advfirewall firewall add rule name='TownCompute service' dir=in action=allow `
+            protocol=TCP localport="$ports" profile=private,domain | Out-Null
+    }
+    if (-not (Test-FirewallRuleCurrent -Name 'TownCompute service (public network)' -Ports $ports -Profiles 'public' `
+                -RemoteAddress 'LocalSubnet' -Program $serviceExe)) {
+        & netsh advfirewall firewall delete rule name='TownCompute service (public network)' | Out-Null
+        & netsh advfirewall firewall add rule name='TownCompute service (public network)' dir=in action=allow `
+            protocol=TCP localport="$ports" profile=public remoteip=LocalSubnet program="$serviceExe" | Out-Null
+    }
 }
 
 # Stop a process and everything it started. A child (llama-server,
@@ -169,6 +223,46 @@ function Stop-LucidLeftovers {
     Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
         Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith((Join-Path $InstallDir 'lucid'), [StringComparison]::OrdinalIgnoreCase) } |
         ForEach-Object { Stop-Process -Id ([int]$_.ProcessId) -Force -ErrorAction SilentlyContinue }
+}
+
+# Offer every model that is actually on this computer and fits it. LUCID also
+# sets available_locally for network models it can ask another computer for, so
+# that flag alone put models here that this computer does not have. A model too
+# large for this computer is never offered; if the circle pools memory and the
+# model fits the pool, it can still be offered.
+function Enable-LocalModels {
+    $names = @()
+    $models = Get-LucidControl '/models'
+    $clusterEnabled = $false
+    if ($models -and $models.PSObject.Properties['pool'] -and $models.pool.cluster_enabled -eq $true) {
+        $clusterEnabled = $true
+    }
+    if ($models -and $models.models) {
+        foreach ($row in $models.models) {
+            if ($row.on_device -ne $true) { continue }
+            if ($row.source -eq 'network') { continue }
+            $fits = $row.fits_local -eq $true
+            if (-not $fits -and $clusterEnabled -and $row.fits_pool -eq $true) { $fits = $true }
+            $name = if ($row.name) { [string]$row.name } else { [string]$row.id }
+            if (-not $name) { continue }
+            if (-not $fits) {
+                Write-Host ("Not offered: {0} is larger than this computer can run." -f $name)
+                continue
+            }
+            try {
+                Invoke-LucidControl '/provide' @{
+                    model_name = $name
+                    enable = $true
+                    confirm_permission = $true
+                } | Out-Null
+                if (-not ($names -contains $name)) { $names += $name }
+            }
+            catch {
+                Write-Host ("Could not offer {0}: {1}" -f $name, $_.Exception.Message)
+            }
+        }
+    }
+    return $names
 }
 
 # Tests dot-source this file with TOWNCOMPUTE_HUBCTL_LIB=1 to load the functions
@@ -332,31 +426,6 @@ function Wait-Joined([string]$Invitation) {
         Start-Sleep -Seconds 2
     }
     return $false
-}
-
-# Offer every model already on this computer to the circle.
-function Enable-LocalModels {
-    $names = @()
-    $models = Get-LucidControl '/models'
-    if ($models -and $models.models) {
-        foreach ($row in $models.models) {
-            if (-not $row.available_locally) { continue }
-            $name = if ($row.name) { [string]$row.name } else { [string]$row.id }
-            if (-not $name) { continue }
-            try {
-                Invoke-LucidControl '/provide' @{
-                    model_name = $name
-                    enable = $true
-                    confirm_permission = $true
-                } | Out-Null
-                if (-not ($names -contains $name)) { $names += $name }
-            }
-            catch {
-                Write-Host ("Could not offer {0}: {1}" -f $name, $_.Exception.Message)
-            }
-        }
-    }
-    return $names
 }
 
 # --- Models without a dashboard ---------------------------------------------
@@ -868,10 +937,19 @@ switch ($Action) {
         elseif (-not $lucidUp) { $engine = 'unknown (LUCID is down)' }
         Write-Output ("engine:    " + $engine)
 
+        # peer_count is every open network link, including unapproved helpers
+        # that come and go; authorized_peer_count is the real circle.
         $peers = Get-LucidControl '/peers'
         $peerCount = 'unknown'
         if ($peers -and $null -ne $peers.peer_count) { $peerCount = [string]$peers.peer_count }
-        Write-Output ("circle:    " + $peerCount + " peers")
+        $lucidStatus = Get-LucidControl '/status'
+        if ($lucidStatus -and $null -ne $lucidStatus.authorized_peer_count) {
+            Write-Output ("circle:    " + [string]$lucidStatus.authorized_peer_count +
+                " approved peers linked (" + $peerCount + " computers seen)")
+        }
+        else {
+            Write-Output ("circle:    " + $peerCount + " peers")
+        }
 
         if ($Mode -eq 'hub') {
             if (Test-Listening $PgPort) {

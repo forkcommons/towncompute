@@ -2,6 +2,8 @@
 #   - start waits on the HTTPS port the wizard saved, not only BIND_ADDR (OPS-1)
 #   - the Start/Stop shortcuts request elevation (OPS-9)
 #   - a corrupt pid file is ignored instead of throwing (OPS-10)
+#   - firewall rules that already match are not deleted and re-added
+#   - only models on this computer that fit are offered
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File deploy\tests\hubctl-powershell.ps1
 
@@ -74,6 +76,126 @@ try {
     $hubHostText = Get-Content -LiteralPath $hubHost -Raw
     Check 'hub-host accepts automatic HTTPS for the service port' 1 `
         ([regex]::Matches($hubHostText, $acmeFilter)).Count
+
+    # --- A: firewall rules that already match are left alone -----------------
+    function global:netsh {
+        $global:netshCalls += @($args -join ' ')
+        $global:LASTEXITCODE = 0
+    }
+    function global:Get-NetFirewallRule {
+        [CmdletBinding()]
+        param([string]$DisplayName)
+        return @($global:stubRules[$DisplayName])
+    }
+    function global:Get-NetFirewallPortFilter {
+        [CmdletBinding()]
+        param($AssociatedNetFirewallRule)
+        return $AssociatedNetFirewallRule.PortFilter
+    }
+    function global:Get-NetFirewallAddressFilter {
+        [CmdletBinding()]
+        param($AssociatedNetFirewallRule)
+        return $AssociatedNetFirewallRule.AddressFilter
+    }
+    function global:Get-NetFirewallApplicationFilter {
+        [CmdletBinding()]
+        param($AssociatedNetFirewallRule)
+        return $AssociatedNetFirewallRule.ApplicationFilter
+    }
+    function global:New-StubRule([string]$Name, [string]$Ports, [string]$Profile, [string]$Remote, [string]$Program) {
+        return [pscustomobject]@{
+            DisplayName      = $Name
+            Direction        = 'Inbound'
+            Action           = 'Allow'
+            Profile          = $Profile
+            PortFilter       = [pscustomobject]@{ Protocol = 'TCP'; LocalPort = $Ports }
+            AddressFilter    = [pscustomobject]@{ RemoteAddress = $Remote }
+            ApplicationFilter = [pscustomobject]@{ Program = $Program }
+        }
+    }
+
+    $script:Mode = 'hub'
+    $script:InstallDir = $tmp
+    $serviceExe = Join-Path $tmp 'service\towncompute-service.exe'
+    $svcName = 'TownCompute service'
+    $pubName = 'TownCompute service (public network)'
+    $matchingService = New-StubRule $svcName '443, 8090' 'Domain, Private' '' ''
+    $matchingPublic = New-StubRule $pubName '8090,443' 'Public' 'LocalSubnet' $serviceExe
+
+    $global:stubRules = @{
+        $svcName = @($matchingService)
+        $pubName = @($matchingPublic)
+    }
+    $global:netshCalls = @()
+    Sync-HubFirewallRule 8090 0
+    Check 'a firewall rule that already matches is not deleted and re-added' 0 $global:netshCalls.Count
+
+    $global:stubRules = @{
+        $svcName = @((New-StubRule $svcName '9999' 'private,domain' '' ''))
+        $pubName = @((New-StubRule $pubName '9999' 'public' 'LocalSubnet' $serviceExe))
+    }
+    $global:netshCalls = @()
+    Sync-HubFirewallRule 8090 0
+    $adds = @($global:netshCalls | Where-Object { $_ -match 'add rule' })
+    $deletes = @($global:netshCalls | Where-Object { $_ -match 'delete rule' })
+    Check 'a rule with different ports is rebuilt (delete and add)' 2 $adds.Count
+    Check 'the old rules are deleted before they are re-added' 2 $deletes.Count
+
+    $global:stubRules = @{
+        $svcName = @($matchingService, $matchingService)
+        $pubName = @($matchingPublic, $matchingPublic)
+    }
+    $global:netshCalls = @()
+    Sync-HubFirewallRule 8090 0
+    $adds = @($global:netshCalls | Where-Object { $_ -match 'add rule' })
+    Check 'two copies of a rule are rebuilt as one (delete and add)' 2 $adds.Count
+
+    $global:stubRules = @{}
+    $global:netshCalls = @()
+    Sync-HubFirewallRule 8090 0
+    $adds = @($global:netshCalls | Where-Object { $_ -match 'add rule' })
+    Check 'a missing rule is added' 2 $adds.Count
+
+    # --- B: offer only models on this computer that fit ----------------------
+    function global:Get-LucidControl {
+        [CmdletBinding()]
+        param([string]$Path)
+        if ($Path -eq '/models') { return $global:lucidModels }
+        return $null
+    }
+    function global:Invoke-LucidControl([string]$Path, $Body) {
+        if ($Path -eq '/provide') { $global:provided += [string]$Body.model_name }
+    }
+
+    $global:lucidModels = [pscustomobject]@{
+        pool   = [pscustomobject]@{ cluster_enabled = $false }
+        models = @(
+            [pscustomobject]@{ name = 'here-model'; on_device = $true; source = 'local'; available_locally = $true; fits_local = $true },
+            [pscustomobject]@{ name = 'network-model'; on_device = $false; source = 'network'; available_locally = $true; fits_local = $true },
+            [pscustomobject]@{ name = 'toobig-model'; on_device = $true; source = 'local'; available_locally = $true; fits_local = $false },
+            [pscustomobject]@{ name = 'other-computer-file'; on_device = $false; source = 'local'; available_locally = $true; fits_local = $true }
+        )
+    }
+    $global:provided = @()
+    $all = @(Enable-LocalModels 6>&1)
+    $offered = @($all | Where-Object { $_ -is [string] })
+    $messages = @($all | Where-Object { $_ -isnot [string] } | ForEach-Object { [string]$_ })
+    Check 'only the model on this computer that fits is offered' 'here-model' ($offered -join ',')
+    Check 'the offered model was sent to LUCID once' 'here-model' ($global:provided -join ',')
+    Check 'a model that lives on another computer is not offered' $false ($offered -contains 'network-model')
+    Check 'a model not on this computer is not offered' $false ($offered -contains 'other-computer-file')
+    Check 'a model too big for this computer is reported once' 1 `
+        (@($messages | Where-Object { $_ -match 'Not offered: toobig-model is larger than this computer can run\.' }).Count)
+
+    $global:lucidModels = [pscustomobject]@{
+        pool   = [pscustomobject]@{ cluster_enabled = $true }
+        models = @(
+            [pscustomobject]@{ name = 'pool-model'; on_device = $true; source = 'local'; available_locally = $true; fits_local = $false; fits_pool = $true }
+        )
+    }
+    $global:provided = @()
+    $offered = @(Enable-LocalModels)
+    Check 'a model that fits the cluster pool is offered' 'pool-model' ($offered -join ',')
 }
 finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
