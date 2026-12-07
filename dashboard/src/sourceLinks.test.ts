@@ -9,14 +9,14 @@ import {
 
 describe('source links', () => {
   it('reads the pinned LUCID commit from the third-party lock', () => {
-    expect(parseLucidCommit(lock)).toBe('1e875d2')
+    expect(parseLucidCommit(lock)).toBe('0e9aef5')
   })
 
   it('links to the exact LUCID source tree that ships', () => {
     const commit = parseLucidCommit(lock)
     expect(commit).not.toBeNull()
     expect(lucidSourceUrl(commit as string)).toBe(
-      'https://github.com/scottconverse/phase/tree/towncompute-pin-1e875d2',
+      'https://github.com/scottconverse/phase/tree/towncompute-pin-0e9aef5',
     )
   })
 
@@ -24,7 +24,7 @@ describe('source links', () => {
     // A hard-coded address: comparing against lucidSourceUrl(commit) would
     // only prove the build wires one expression to itself.
     expect(import.meta.env.VITE_LUCID_SOURCE_URL).toBe(
-      'https://github.com/scottconverse/phase/tree/towncompute-pin-1e875d2',
+      'https://github.com/scottconverse/phase/tree/towncompute-pin-0e9aef5',
     )
   })
 
