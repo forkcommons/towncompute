@@ -488,10 +488,10 @@ role_exists=$(runuser -u postgres -- "$PG_BIN/psql" -v ON_ERROR_STOP=1 -tAq -d p
     -c "SELECT 1 FROM pg_roles WHERE rolname = 'towncompute'")
 if [ "$role_exists" = "1" ]; then
     runuser -u postgres -- "$PG_BIN/psql" -v ON_ERROR_STOP=1 -q -d postgres \
-        -c "ALTER ROLE towncompute WITH LOGIN PASSWORD '$DB_PASSWORD'"
+        -c "ALTER ROLE towncompute WITH LOGIN CREATEDB PASSWORD '$DB_PASSWORD'"
 else
     runuser -u postgres -- "$PG_BIN/psql" -v ON_ERROR_STOP=1 -q -d postgres \
-        -c "CREATE ROLE towncompute LOGIN PASSWORD '$DB_PASSWORD'"
+        -c "CREATE ROLE towncompute LOGIN CREATEDB PASSWORD '$DB_PASSWORD'"
 fi
 
 db_exists=$(runuser -u postgres -- "$PG_BIN/psql" -v ON_ERROR_STOP=1 -tAq -d postgres \

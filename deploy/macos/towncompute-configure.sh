@@ -531,9 +531,9 @@ DB_PASSWORD=$(existing PG_APP_PASSWORD)
 role_exists=$(run_psql -tAq -d postgres \
     -c "SELECT 1 FROM pg_roles WHERE rolname = 'towncompute'")
 if [ "$role_exists" = "1" ]; then
-    run_psql -q -d postgres -c "ALTER ROLE towncompute WITH LOGIN PASSWORD '$DB_PASSWORD'"
+    run_psql -q -d postgres -c "ALTER ROLE towncompute WITH LOGIN CREATEDB PASSWORD '$DB_PASSWORD'"
 else
-    run_psql -q -d postgres -c "CREATE ROLE towncompute LOGIN PASSWORD '$DB_PASSWORD'"
+    run_psql -q -d postgres -c "CREATE ROLE towncompute LOGIN CREATEDB PASSWORD '$DB_PASSWORD'"
 fi
 
 db_exists=$(run_psql -tAq -d postgres \
