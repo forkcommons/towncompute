@@ -3,31 +3,33 @@
 # Source repository: https://github.com/forkcommons/towncompute-third-party
 # Each archive holds the same pinned LUCID (`lucidd`) and the llama.cpp runtime
 # LUCID expects for that system, plus SOURCE.txt and LICENSES/. The linux-x64
-# archive ships both runtime-cpu/ and runtime-vulkan/; the installer picks one.
+# archive ships both runtime-cpu/ and runtime-vulkan/; the windows-x64 archive
+# ships runtime/ (Vulkan) and runtime-cuda/ (CUDA 13.5 + cudart). The installer
+# picks one.
 #
 # The coordinator fills `sha256` and `size_bytes` from the release's
 # SHA256SUMS after the deps-* release exists. Until then the value is
 # PENDING_RELEASE and the installers refuse to use the archive.
 
 repo = "https://github.com/forkcommons/towncompute-third-party"
-tag = "deps-6c8a2c9-llama-b12651"
-lucid_commit = "6c8a2c9"
-llama_build = "b12651"
+tag = "deps-cfd5845-llama-b12994"
+lucid_commit = "cfd5845"
+llama_build = "b12994"
 
 [[archive]]
 system = "windows-x64"
-file = "towncompute-deps-deps-6c8a2c9-llama-b12651-windows-x64.zip"
-sha256 = "5496a32d38deffca37c627fa362475dae1d8fb021f1957cf4ebefab49adad827"
-size_bytes = 49780289
+file = "towncompute-deps-deps-cfd5845-llama-b12994-windows-x64.zip"
+sha256 = "de88fbb6b5f9428d977d3282f59d2240a6c026eb4d0cf1e65a4db5ae42d43a76"
+size_bytes = 711681796
 
 [[archive]]
 system = "linux-x64"
-file = "towncompute-deps-deps-6c8a2c9-llama-b12651-linux-x64.tar.gz"
-sha256 = "e909e7d1b4c3f5a7637c081c110d9eca65026f160a049dd5bc8d3f48c805fcd8"
-size_bytes = 93705847
+file = "towncompute-deps-deps-cfd5845-llama-b12994-linux-x64.tar.gz"
+sha256 = "44bc2136520d2ca84468a52bd1143f871ce4242fb55edec1200b82da2f6201ca"
+size_bytes = 94625714
 
 [[archive]]
 system = "macos-arm64"
-file = "towncompute-deps-deps-6c8a2c9-llama-b12651-macos-arm64.tar.gz"
-sha256 = "ecccd8b99ea3ad5afcae0d8f32d8456a41e8af92ca8def920f3bfefb59f45ef4"
-size_bytes = 39498023
+file = "towncompute-deps-deps-cfd5845-llama-b12994-macos-arm64.tar.gz"
+sha256 = "44eb80cbb8225c6cb909e2dfafdb41e6a448e0e478faff53f5953dce89c53b26"
+size_bytes = 40502709
