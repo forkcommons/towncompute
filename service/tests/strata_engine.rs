@@ -634,6 +634,10 @@ async fn strata_stream_stall_falls_back_with_one_plain_line() {
         stream.contains("\"provider_kind\":\"lucid\""),
         "the receipt names the fallback: {stream}"
     );
+
+    // Put the plain answer back: this fake is shared by the other tests in
+    // this file, and a non-stream fallback cannot parse an SSE reply.
+    env.lucid.set_reply(Reply::chat_reply("hello from lucid"));
 }
 
 #[tokio::test]

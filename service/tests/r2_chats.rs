@@ -289,6 +289,10 @@ async fn chats_are_listed_newest_first_with_a_title() {
     let env = test_env().await;
     let pool = pool(env).await;
     reset_globals(&pool).await;
+    // This fake is shared by the tests in this file; do not rely on whichever
+    // reply an earlier test left behind.
+    env.lucid
+        .set_reply(Reply::chat_stream(&["Hello", " from lucid"]));
     let (cookie, _) = seed_member(env, &pool).await;
     let first = create_chat(env, &cookie).await;
     send_message(
