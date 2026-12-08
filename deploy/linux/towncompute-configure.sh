@@ -21,6 +21,14 @@ set -eu
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=/dev/null
 . "$here/towncompute-units.sh"
+# Shared with the macOS script: updates node.toml without losing its settings.
+if [ -r "$here/../node-toml-update.sh" ]; then
+    # shellcheck source=/dev/null
+    . "$here/../node-toml-update.sh"
+else
+    # shellcheck source=/dev/null
+    . "$here/towncompute-node-toml-lib"
+fi
 
 ROOT=/var/lib/towncompute
 CONFIG_DIR=/etc/towncompute
@@ -369,16 +377,11 @@ fi
 # --llama-server-binary flag. Pin the shipped runtime here and pass this file
 # with --node-config so the dashboard shows the engine as ready.
 llama_sha=$(sha256sum "$LLAMA_SERVER_BINARY" | awk '{ print $1 }')
-node_toml=$ROOT/lucid/node.toml
-tmp=$(mktemp "$ROOT/lucid/.node.toml.XXXXXX")
-cat >"$tmp" <<EOF
-schema = 1
-llama_server_binary = "$LLAMA_SERVER_BINARY"
-llama_server_sha256 = "$llama_sha"
-EOF
-chown towncompute:towncompute "$tmp"
-chmod 0640 "$tmp"
-mv -f "$tmp" "$node_toml"
+# Keep what LUCID and the admin saved there (model folders, approved models,
+# peer labels, cluster settings, [[model_profiles]]); only the runtime keys
+# change. On a fresh install the file is created as before.
+tc_node_toml_update "$ROOT/lucid/node.toml" "$LLAMA_SERVER_BINARY" "$llama_sha" \
+    towncompute:towncompute
 
 # --- Helper: LUCID only -----------------------------------------------------
 if [ "$MODE" = helper ]; then

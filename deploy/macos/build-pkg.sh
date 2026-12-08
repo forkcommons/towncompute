@@ -87,6 +87,7 @@ install -m 0755 "$here/towncompute-get-model.sh" "$install_dir/bin/towncompute-g
 install -m 0755 "$here/towncompute-offer.sh" "$install_dir/bin/towncompute-offer"
 install -m 0755 "$here/hardware-check.sh" "$install_dir/bin/hardware-check"
 install -m 0644 "$repo_root/deploy/model-tools.sh" "$install_dir/bin/towncompute-model-lib"
+install -m 0644 "$repo_root/deploy/node-toml-update.sh" "$install_dir/bin/towncompute-node-toml-lib"
 install -m 0644 "$repo_root/deploy/models.lock" "$install_dir/bin/models.lock"
 install -m 0755 "$here/uninstall.sh" "$install_dir/uninstall.sh"
 if [ -n "$provenance" ]; then

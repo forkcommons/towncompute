@@ -89,6 +89,8 @@ install -D -m 0755 "$here/towncompute-offer.sh" "$pkgroot/opt/towncompute/bin/to
 install -D -m 0755 "$here/hardware-check.sh" "$pkgroot/opt/towncompute/bin/hardware-check"
 install -D -m 0644 "$repo_root/deploy/model-tools.sh" \
     "$pkgroot/opt/towncompute/bin/towncompute-model-lib"
+install -D -m 0644 "$repo_root/deploy/node-toml-update.sh" \
+    "$pkgroot/opt/towncompute/bin/towncompute-node-toml-lib"
 install -D -m 0644 "$repo_root/deploy/models.lock" \
     "$pkgroot/opt/towncompute/bin/models.lock"
 

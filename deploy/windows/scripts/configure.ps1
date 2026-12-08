@@ -32,6 +32,9 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+# Keeps LUCID's node.toml settings on an upgrade; updates only the runtime keys.
+. (Join-Path $PSScriptRoot 'node-toml.ps1')
+
 # The installer passes "%~dp0.."; keep the stored path clean (no .. segments).
 $InstallDir = (Resolve-Path -LiteralPath $InstallDir).Path
 
@@ -493,13 +496,11 @@ $LlamaServer = $runtimeChoice.Path
 if (-not (Test-Path $LlamaServer)) { throw "missing llama.cpp runtime $LlamaServer" }
 Write-Output $runtimeChoice.LogLine
 $llamaSha = (Get-FileHash $LlamaServer -Algorithm SHA256).Hash.ToLower()
-$tomlPath = $LlamaServer.Replace('\', '\\')
 $nodeToml = Join-Path $LucidDir 'node.toml'
-Set-Content -Path $nodeToml -Encoding ASCII -Value @(
-    'schema = 1',
-    ('llama_server_binary = "{0}"' -f $tomlPath),
-    ('llama_server_sha256 = "{0}"' -f $llamaSha)
-)
+# Keep what LUCID and the admin saved there (model folders, approved models,
+# peer labels, cluster settings, [[model_profiles]]); only the runtime keys
+# change, and a fresh install gets the same three lines as before.
+Set-NodeToml -Path $nodeToml -Binary $LlamaServer -Sha256 $llamaSha
 
 # Only SYSTEM, Administrators and the installing user may read the secrets.
 icacls $ConfigDir /inheritance:r | Out-Null

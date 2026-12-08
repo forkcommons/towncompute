@@ -237,7 +237,9 @@ LUCID's peer-to-peer port (TCP 4002) open on the local network.
 In both modes LUCID's HTTP control API stays on `127.0.0.1`; only its
 peer-to-peer listener is on the LAN (`/ip4/0.0.0.0/tcp/4002`). Each installer
 writes LUCID's `node.toml` with the shipped `llama-server` path and SHA-256 and
-passes it with `--node-config`. That is what makes `GET /api/lucid/runtime`
+passes it with `--node-config`. An upgrade changes only those two runtime
+values and keeps every other setting already in the file (`model_dirs`,
+approved model lists, `peer_labels`, cluster settings, `[[model_profiles]]`). That is what makes `GET /api/lucid/runtime`
 report the engine as `ready`; the `--llama-server-binary` flag alone does not.
 
 Commands added in this release:

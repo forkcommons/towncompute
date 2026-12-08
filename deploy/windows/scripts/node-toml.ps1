@@ -1,0 +1,79 @@
+# Update the llama.cpp runtime keys in LUCID's node.toml without discarding the
+# settings LUCID and the admin saved there: model_dirs, approved model lists,
+# peer_labels, cluster_* settings, onboarding_completed and [[model_profiles]].
+#
+# Dot-sourced by configure.ps1 so the test calls the same code.
+#
+# A missing file is created with schema, binary and sha (a fresh install). An
+# existing file keeps every other line as it was; only the top-level
+# llama_server_binary and llama_server_sha256 values change. A missing key is
+# added before the first table header (in TOML a key after a table header
+# belongs to that table); a missing schema is added at the top. A key with the
+# same name inside a table is left alone.
+#
+# The file is written to a temporary file in the same folder and moved over the
+# old one. ASCII, no BOM, as before.
+
+function Set-NodeToml {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Binary,
+        [Parameter(Mandatory = $true)][string]$Sha256
+    )
+
+    $schemaLine = 'schema = 1'
+    # A TOML basic string needs backslashes doubled. Same form as before.
+    $binLine = 'llama_server_binary = "{0}"' -f $Binary.Replace('\', '\\')
+    $shaLine = 'llama_server_sha256 = "{0}"' -f $Sha256
+
+    $dir = Split-Path -Parent $Path
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+        $out = @($schemaLine, $binLine, $shaLine)
+    }
+    else {
+        $lines = @(Get-Content -LiteralPath $Path)
+
+        # Which top-level keys already exist? Stop at the first table header: a
+        # key with the same name inside a table belongs to that table.
+        $hasSchema = $false
+        $hasBin = $false
+        $hasSha = $false
+        foreach ($line in $lines) {
+            if ($line -match '^\s*\[') { break }
+            if ($line -match '^\s*schema\s*=') { $hasSchema = $true }
+            elseif ($line -match '^\s*llama_server_binary\s*=') { $hasBin = $true }
+            elseif ($line -match '^\s*llama_server_sha256\s*=') { $hasSha = $true }
+        }
+
+        $out = New-Object System.Collections.Generic.List[string]
+        if (-not $hasSchema) { $out.Add($schemaLine) }
+        $inTable = $false
+        foreach ($line in $lines) {
+            if (-not $inTable -and $line -match '^\s*\[') {
+                if (-not $hasBin) { $out.Add($binLine) }
+                if (-not $hasSha) { $out.Add($shaLine) }
+                $inTable = $true
+                $out.Add($line)
+                continue
+            }
+            if (-not $inTable -and $line -match '^\s*llama_server_binary\s*=') {
+                $out.Add($binLine)
+                continue
+            }
+            if (-not $inTable -and $line -match '^\s*llama_server_sha256\s*=') {
+                $out.Add($shaLine)
+                continue
+            }
+            $out.Add($line)
+        }
+        if (-not $inTable) {
+            if (-not $hasBin) { $out.Add($binLine) }
+            if (-not $hasSha) { $out.Add($shaLine) }
+        }
+    }
+
+    $tmp = Join-Path $dir ('.node.toml.' + [guid]::NewGuid().ToString('N'))
+    Set-Content -LiteralPath $tmp -Encoding ASCII -Value $out
+    Move-Item -LiteralPath $tmp -Destination $Path -Force
+}
