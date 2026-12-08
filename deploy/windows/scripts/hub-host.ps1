@@ -71,15 +71,11 @@ $LucidExe = Join-Path $InstallDir 'lucid\lucidd.exe'
 # the supervisor, the CLI flag and the PATH all point at the same build.
 $NodeToml = Join-Path $Root 'lucid\node.toml'
 $LlamaServer = Join-Path $InstallDir 'lucid\runtime\llama-server.exe'
-if (Test-Path -LiteralPath $NodeToml) {
-    foreach ($line in Get-Content -LiteralPath $NodeToml) {
-        if ($line -match '^\s*llama_server_binary\s*=\s*"(.*)"\s*$') {
-            $recorded = $Matches[1] -replace '\\\\', '\'
-            if (Test-Path -LiteralPath $recorded) { $LlamaServer = $recorded }
-            break
-        }
-    }
-}
+# The reader handles both TOML quote styles: configure.ps1 writes a basic
+# string, LUCID's own save writes a literal string.
+. (Join-Path $PSScriptRoot 'node-toml.ps1')
+$recorded = Get-NodeTomlLlamaBinary -Path $NodeToml
+if ($recorded -and (Test-Path -LiteralPath $recorded)) { $LlamaServer = $recorded }
 $LlamaDir = Split-Path -Parent $LlamaServer
 # LUCID imports VCRUNTIME140.dll, which the installer ships beside the bundled
 # PostgreSQL because a clean Windows machine has no Visual C++ runtime. Both

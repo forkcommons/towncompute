@@ -19,6 +19,39 @@
 # The file is written to a temporary file in the same folder and moved over the
 # old one. UTF-8, no BOM.
 
+# Read the top-level llama_server_binary from node.toml. LUCID saves the file
+# itself and writes the key as a TOML literal string ('C:\...'), while
+# configure.ps1 writes a basic string ("C:\\..."). Both forms must give the same
+# path. Returns $null when the key is missing or only inside a table.
+function Get-NodeTomlLlamaBinary {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    $lines = [System.IO.File]::ReadAllLines($Path, (New-Object System.Text.UTF8Encoding($false)))
+    $value = $null
+    foreach ($line in $lines) {
+        # A key after the first table header belongs to that table.
+        if ($line -match '^\s*\[') { break }
+        if ($line -match '^\s*llama_server_binary\s*=\s*"(.*)"\s*$') {
+            # TOML basic string: a doubled backslash is one backslash.
+            $value = $Matches[1] -replace '\\\\', '\'
+            break
+        }
+        if ($line -match "^\s*llama_server_binary\s*=\s*'(.*)'\s*$") {
+            # TOML literal string: taken exactly as written.
+            $value = $Matches[1]
+            break
+        }
+    }
+    if ($null -eq $value) { return $null }
+    # A \\?\ prefix makes long paths work; Test-Path -LiteralPath accepts it, but
+    # the plain path is what the CLI and PATH use.
+    if ($value.StartsWith('\\?\')) { $value = $value.Substring(4) }
+    return $value
+}
+
 function Set-NodeToml {
     param(
         [Parameter(Mandatory = $true)][string]$Path,
