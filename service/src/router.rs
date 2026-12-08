@@ -308,8 +308,10 @@ fn models_url(provider: &Provider) -> String {
 }
 
 /// How long a request may wait for a busy local engine before the member sees
-/// "the AI is busy".
-const BUSY_WAIT_TOTAL: Duration = Duration::from_secs(30);
+/// "the AI is busy". 90 seconds covers a burst of 24 member chats on a model
+/// with 8 slots: three rounds, and a cold model takes about 40 s per round, so
+/// the last group waits roughly 80 s before its own answer starts.
+const BUSY_WAIT_TOTAL: Duration = Duration::from_secs(90);
 
 /// LUCID answers 503 with `Retry-After` when its queue is full. Read the wait
 /// in seconds; anything missing or odd means the documented 5 seconds.

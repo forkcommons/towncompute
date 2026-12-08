@@ -442,6 +442,43 @@ fn chat_waits_through_503_then_answers() {
             started.elapsed()
         );
 
+        // A burst of 24 member chats on an 8-slot model can keep one member
+        // waiting about 80 s. Stay busy past the old 30-second cap: 32 more
+        // 503s at Retry-After 1 is roughly 32 seconds, then the answer.
+        let hits_before = busy.hits.load(Ordering::SeqCst);
+        busy.remaining_503.store(32, Ordering::SeqCst);
+        let started_long = Instant::now();
+        let response = client()
+            .post(format!("http://{}/v1/chat/completions", env.addr))
+            .header(reqwest::header::COOKIE, &cookie)
+            .json(&json!({
+                "model": "phi4-mini:latest",
+                "messages": [{"role": "user", "content": "hello again"}],
+            }))
+            .send()
+            .await
+            .expect("chat");
+        assert_eq!(
+            response.status(),
+            200,
+            "kept waiting past the old 30-second cap"
+        );
+        assert_eq!(
+            busy.remaining_503.load(Ordering::SeqCst),
+            0,
+            "drained every 503"
+        );
+        assert!(
+            started_long.elapsed() >= Duration::from_secs(31),
+            "waited more than 30 seconds, took {:?}",
+            started_long.elapsed()
+        );
+        assert_eq!(
+            busy.hits.load(Ordering::SeqCst) - hits_before,
+            33,
+            "32 503s then the answer"
+        );
+
         // Put the engine back for later tests in this file.
         sqlx::query("UPDATE org_settings SET lucid_base_url = $1 WHERE id")
             .bind(&env.stub_url)
