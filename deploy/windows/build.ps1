@@ -233,6 +233,16 @@ Copy-Item (Join-Path $RepoRoot 'NOTICE') $LicOut -Force
 Copy-Item (Join-Path $RuntimeDir 'LICENSE-LLVM-OpenMP') (Join-Path $LicOut 'LICENSE-LLVM-OpenMP.txt') -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $CudaRuntimeDir 'LICENSE-LLVM-OpenMP') (Join-Path $LicOut 'LICENSE-LLVM-OpenMP-CUDA.txt') -Force -ErrorAction SilentlyContinue
 Copy-Item (Join-Path $DepsDir 'LICENSES\*') $LicOut -Force -ErrorAction SilentlyContinue
+# The CUDA runtime ships proprietary NVIDIA files, so their notice must travel
+# with the DLLs. Copy it explicitly and fail rather than ship runtime-cuda
+# without its license.
+if (Test-Path $CudaRuntimeDir) {
+    $CudaNotice = Join-Path $DepsDir 'LICENSES\NVIDIA-CUDA-NOTICE.txt'
+    if (-not (Test-Path $CudaNotice)) {
+        throw "runtime-cuda ships but $CudaNotice is missing from $($Deps.File)"
+    }
+    Copy-Item $CudaNotice (Join-Path $LicOut 'NVIDIA-CUDA-NOTICE.txt') -Force
+}
 Copy-Item (Join-Path $PSScriptRoot 'licenses\*') $LicOut -Force
 
 # --- C# launcher and uninstaller -------------------------------------------

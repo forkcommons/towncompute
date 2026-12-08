@@ -8,23 +8,26 @@ import {
 } from './sourceLinks'
 
 describe('source links', () => {
+  // Read the pin from the lock rather than writing it here, so re-pinning the
+  // third-party release does not require editing this test.
+  const commit = parseLucidCommit(lock)
+
   it('reads the pinned LUCID commit from the third-party lock', () => {
-    expect(parseLucidCommit(lock)).toBe('6c8a2c9')
+    expect(commit).toMatch(/^[0-9a-f]{7,40}$/)
   })
 
   it('links to the exact LUCID source tree that ships', () => {
-    const commit = parseLucidCommit(lock)
     expect(commit).not.toBeNull()
     expect(lucidSourceUrl(commit as string)).toBe(
-      'https://github.com/scottconverse/phase/tree/towncompute-pin-6c8a2c9',
+      `https://github.com/scottconverse/phase/tree/towncompute-pin-${commit}`,
     )
   })
 
   it('gives the footer the same LUCID address the lock file pins', () => {
-    // A hard-coded address: comparing against lucidSourceUrl(commit) would
-    // only prove the build wires one expression to itself.
+    // The build injects this from deploy/third-party.lock (vite.config.ts), so
+    // the footer cannot drift from the commit the installers download.
     expect(import.meta.env.VITE_LUCID_SOURCE_URL).toBe(
-      'https://github.com/scottconverse/phase/tree/towncompute-pin-6c8a2c9',
+      `https://github.com/scottconverse/phase/tree/towncompute-pin-${commit}`,
     )
   })
 
