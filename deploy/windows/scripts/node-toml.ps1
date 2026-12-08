@@ -11,8 +11,13 @@
 # belongs to that table); a missing schema is added at the top. A key with the
 # same name inside a table is left alone.
 #
+# The file is read and written as UTF-8 without a BOM. LUCID writes node.toml
+# as UTF-8, and a model folder with a non-ASCII letter must survive the upgrade;
+# Windows PowerShell 5.1's Get-Content/Set-Content would read a no-BOM file as
+# the ANSI code page and write '?' for those characters.
+#
 # The file is written to a temporary file in the same folder and moved over the
-# old one. ASCII, no BOM, as before.
+# old one. UTF-8, no BOM.
 
 function Set-NodeToml {
     param(
@@ -32,7 +37,7 @@ function Set-NodeToml {
         $out = @($schemaLine, $binLine, $shaLine)
     }
     else {
-        $lines = @(Get-Content -LiteralPath $Path)
+        $lines = [System.IO.File]::ReadAllLines($Path, (New-Object System.Text.UTF8Encoding($false)))
 
         # Which top-level keys already exist? Stop at the first table header: a
         # key with the same name inside a table belongs to that table.
@@ -74,6 +79,6 @@ function Set-NodeToml {
     }
 
     $tmp = Join-Path $dir ('.node.toml.' + [guid]::NewGuid().ToString('N'))
-    Set-Content -LiteralPath $tmp -Encoding ASCII -Value $out
+    [System.IO.File]::WriteAllLines($tmp, [string[]]$out, (New-Object System.Text.UTF8Encoding($false)))
     Move-Item -LiteralPath $tmp -Destination $Path -Force
 }

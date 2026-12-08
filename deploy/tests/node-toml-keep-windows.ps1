@@ -31,6 +31,26 @@ function Write-Toml([string]$Path, [string]$Text) {
     [System.IO.File]::WriteAllText($Path, $Text, [System.Text.Encoding]::ASCII)
 }
 
+function Write-TomlUtf8([string]$Path, [string]$Text) {
+    [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Get-Utf8Bytes([string]$Text) {
+    return (New-Object System.Text.UTF8Encoding($false)).GetBytes($Text)
+}
+
+function Test-BytesContain([byte[]]$Haystack, [byte[]]$Needle) {
+    if ($Needle.Length -eq 0 -or $Needle.Length -gt $Haystack.Length) { return $false }
+    for ($i = 0; $i -le $Haystack.Length - $Needle.Length; $i++) {
+        $match = $true
+        for ($j = 0; $j -lt $Needle.Length; $j++) {
+            if ($Haystack[$i + $j] -ne $Needle[$j]) { $match = $false; break }
+        }
+        if ($match) { return $true }
+    }
+    return $false
+}
+
 function Check-Lines([string]$Label, [string[]]$Expected, [string[]]$Actual) {
     if ($Expected.Count -ne $Actual.Count) {
         Not-Ok $Label "expected $($Expected.Count) lines, got $($Actual.Count)"
@@ -189,6 +209,43 @@ llama_server_binary = "/in-table/llama-server.exe"
     }
     else {
         Not-Ok 'a missing schema is added at the top' "first line is [$first]"
+    }
+
+    # --- Non-ASCII text is kept byte for byte (UTF-8 without BOM) -----------
+    # LUCID writes node.toml as UTF-8. A model folder with a non-ASCII letter
+    # must not turn into '?' (Windows PowerShell 5.1 reads a no-BOM file as the
+    # ANSI code page) and the file must still have no BOM.
+    $unicode = Join-Path $tmp 'unicode\node.toml'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $unicode) | Out-Null
+    # Built from char codes so this script stays pure ASCII and Windows
+    # PowerShell 5.1 does not depend on the .ps1 file's own encoding.
+    $eDiaeresis = [char]0x00EB   # 'e' with diaeresis, as in Zoe
+    $eGrave = [char]0x00E8       # 'e' with grave, as in Modeles
+    $modelLine = "model_dirs = ['\\?\C:\Users\Zo" + $eDiaeresis + "\models', '\\?\D:\Mod" + $eGrave + "les']"
+    $unicodeText = "schema = 1`n$modelLine`nllama_server_binary = '/old/runtime/llama-server.exe'`nllama_server_sha256 = 'oldsha'`n"
+    Write-TomlUtf8 $unicode $unicodeText
+    Set-NodeToml -Path $unicode -Binary $binary -Sha256 'newsha'
+
+    $afterText = [System.IO.File]::ReadAllText($unicode, (New-Object System.Text.UTF8Encoding($false)))
+    if ($afterText.Contains($modelLine)) {
+        Ok 'the non-ASCII model_dirs line is unchanged (UTF-8 read)'
+    }
+    else {
+        Not-Ok 'the non-ASCII model_dirs line is unchanged (UTF-8 read)' "read back [$afterText]"
+    }
+
+    $afterBytes = [System.IO.File]::ReadAllBytes($unicode)
+    if (Test-BytesContain $afterBytes (Get-Utf8Bytes $modelLine)) {
+        Ok 'the non-ASCII model_dirs line is unchanged (raw bytes)'
+    }
+    else {
+        Not-Ok 'the non-ASCII model_dirs line is unchanged (raw bytes)' 'the UTF-8 bytes of the line are not in the file'
+    }
+    if ($afterBytes.Length -ge 3 -and $afterBytes[0] -eq 0xEF -and $afterBytes[1] -eq 0xBB -and $afterBytes[2] -eq 0xBF) {
+        Not-Ok 'the non-ASCII file has no BOM' 'the file starts with a UTF-8 BOM'
+    }
+    else {
+        Ok 'the non-ASCII file has no BOM'
     }
 }
 finally {
