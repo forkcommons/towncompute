@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  installInProgress,
+  installProgressText,
   installWarning,
   lastCheckedText,
   updateNotice,
@@ -58,5 +60,37 @@ describe('update state words', () => {
     expect(lastCheckedText(null)).toBe('Not checked yet')
     expect(lastCheckedText('not a date')).toBe('Not checked yet')
     expect(lastCheckedText('2026-12-05T09:00:00Z')).toMatch(/^Checked /)
+  })
+})
+
+describe('install progress', () => {
+  it('says nothing without a progress record', () => {
+    expect(installProgressText(status({}))).toBeNull()
+    expect(installInProgress(status({}))).toBe(false)
+  })
+
+  it('shows a running or failed install', () => {
+    const running = status({
+      install_progress: { state: 'running', message: 'Installing version 0.1.3.', version: '0.1.3' },
+    })
+    expect(installProgressText(running)).toBe('Installing version 0.1.3.')
+    expect(installInProgress(running)).toBe(true)
+    const failed = status({
+      install_progress: { state: 'failed', message: 'Nothing was installed.', version: '0.1.3' },
+    })
+    expect(installProgressText(failed)).toBe('Nothing was installed.')
+    expect(installInProgress(failed)).toBe(false)
+  })
+
+  it('shows a finished install only when the running version matches', () => {
+    const done = {
+      state: 'done' as const,
+      message: 'TownCompute 0.1.3 is installed.',
+      version: '0.1.3',
+    }
+    expect(installProgressText(status({ current_version: '0.1.3', install_progress: done }))).toBe(
+      'TownCompute 0.1.3 is installed.',
+    )
+    expect(installProgressText(status({ current_version: '0.1.2', install_progress: done }))).toBeNull()
   })
 })

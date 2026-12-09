@@ -784,6 +784,15 @@ export interface UpdateStatus {
   can_go_back: boolean
   /** Windows only; other systems say going back is not available yet. */
   rollback_supported: boolean
+  /** Linux and macOS: how an install started from the dashboard is going. */
+  install_progress?: InstallProgress | null
+}
+
+export interface InstallProgress {
+  /** waiting, running, done or failed. */
+  state: 'waiting' | 'running' | 'done' | 'failed'
+  message: string
+  version: string
 }
 
 export interface UpdateCheck {

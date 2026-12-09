@@ -2,7 +2,14 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from './api'
 import { useAuth } from './auth'
-import { installWarning, lastCheckedText, updateNotice, updateStateText } from './updateHelpers'
+import {
+  installInProgress,
+  installProgressText,
+  installWarning,
+  lastCheckedText,
+  updateNotice,
+  updateStateText,
+} from './updateHelpers'
 import { Modal } from './ui'
 import { useApiData } from './useApiData'
 import type { UpdateStatus } from './types'
@@ -32,6 +39,32 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
   const [confirming, setConfirming] = useState(false)
   const [confirmingRollback, setConfirmingRollback] = useState(false)
   const [command, setCommand] = useState<string | null>(null)
+  // True after an install was started on Linux or macOS: the page then asks
+  // for the progress every few seconds until it is done or has failed.
+  const [watching, setWatching] = useState(false)
+
+  useEffect(() => {
+    if (!watching) return
+    let stopped = false
+    const started = Date.now()
+    const timer = setInterval(() => {
+      void (async () => {
+        try {
+          const fresh = await api.updateStatus()
+          if (stopped) return
+          setStatus(fresh)
+          if (!installInProgress(fresh) && fresh.install_progress) setWatching(false)
+        } catch {
+          // The hub restarts during an update; keep asking.
+        }
+        if (Date.now() - started > 30 * 60 * 1000) setWatching(false)
+      })()
+    }, 5000)
+    return () => {
+      stopped = true
+      clearInterval(timer)
+    }
+  }, [watching])
 
   async function toggle(enabled: boolean) {
     if (busy) return
@@ -90,6 +123,7 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
       const result = await api.installUpdate()
       setNote(result.message)
       setCommand(result.command)
+      if (result.state === 'starting') setWatching(true)
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : 'The update could not be started')
     } finally {
@@ -157,6 +191,11 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
       {note ? (
         <p className="small" role="status" data-testid="update-note">
           {note}
+        </p>
+      ) : null}
+      {installProgressText(status) ? (
+        <p className="small" role="status" data-testid="update-progress">
+          {installProgressText(status)}
         </p>
       ) : null}
       {command ? (

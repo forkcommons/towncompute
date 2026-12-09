@@ -37,3 +37,31 @@ export function lastCheckedText(value: string | null): string {
   if (Number.isNaN(date.getTime())) return 'Not checked yet'
   return `Checked ${date.toLocaleString()}`
 }
+
+/**
+ * The plain sentence about an install that staff started on Linux or macOS,
+ * or null when there is nothing to say. A finished install is shown only when
+ * the running version is the one it installed.
+ */
+export function installProgressText(status: UpdateStatus): string | null {
+  const progress = status.install_progress
+  if (!progress) return null
+  switch (progress.state) {
+    case 'waiting':
+    case 'running':
+    case 'failed':
+      return progress.message
+    case 'done':
+      return progress.version && progress.version === status.current_version
+        ? progress.message
+        : null
+    default:
+      return null
+  }
+}
+
+/** True while an install started from the dashboard has not finished. */
+export function installInProgress(status: UpdateStatus): boolean {
+  const state = status.install_progress?.state
+  return state === 'waiting' || state === 'running'
+}
