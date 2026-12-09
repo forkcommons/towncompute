@@ -233,3 +233,13 @@ The join command saves the hub's addresses in
 The configure script opens LUCID's peer-to-peer port with `ufw` or
 `firewall-cmd` when either is active. If you use another firewall, allow that
 port (`LUCIDD_P2P_PORT` in `hub.env`, default 4002) from your local network.
+
+## Make web search lighter
+
+Every web search first asks a model for a short plan. By default that is the
+member's own model, so planning shares its queue with answers. Add
+`TOWNCOMPUTE_SEARCH_PLAN_MODEL=<a small model your helpers serve, e.g. granite4.2-3b>`
+to `/etc/towncompute/hub.env` and a re-configure keeps it; unset or empty keeps
+the member's model. With a small planner, one test hub served 72 members with
+every question searching (p95 47 s) where planning on the big model failed
+about 9% of questions at 72 members.

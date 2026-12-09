@@ -67,6 +67,9 @@ pub struct AppState {
     /// `TOWNCOMPUTE_SEARCH_URL`: base URL of the SearXNG server. Empty or
     /// unset turns web search off.
     pub search_url: Option<String>,
+    /// `TOWNCOMPUTE_SEARCH_PLAN_MODEL`: model that plans web searches. Unset
+    /// or empty uses the member's model.
+    pub search_plan_model: Option<String>,
     /// `TOWNCOMPUTE_LOCAL_ONLY=1`: force local-only mode on and make it
     /// read-only in the dashboard.
     pub local_only_forced: bool,
@@ -1428,6 +1431,9 @@ pub struct Config {
     pub lucid_base_url: String,
     /// `TOWNCOMPUTE_SEARCH_URL`: SearXNG base URL; empty or unset is off.
     pub search_url: Option<String>,
+    /// `TOWNCOMPUTE_SEARCH_PLAN_MODEL`: model that plans web searches; empty
+    /// or unset uses the member's model.
+    pub search_plan_model: Option<String>,
     pub local_only_forced: bool,
     pub dashboard_dir: Option<PathBuf>,
     pub tls_cert_path: Option<PathBuf>,
@@ -1463,6 +1469,10 @@ impl Config {
             lucid_base_url: std::env::var("TOWNCOMPUTE_LUCID_URL")
                 .unwrap_or_else(|_| LEGACY_LUCID_BASE_URL.into()),
             search_url: std::env::var("TOWNCOMPUTE_SEARCH_URL")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
+            search_plan_model: std::env::var("TOWNCOMPUTE_SEARCH_PLAN_MODEL")
                 .ok()
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty()),
@@ -1688,6 +1698,7 @@ mod automatic_tls_tests {
             http: reqwest::Client::new(),
             lucid_base_url: "http://127.0.0.1:1/v1".into(),
             search_url: None,
+            search_plan_model: None,
             local_only_forced: false,
             dashboard_dir: None,
             lucid_admin: crate::lucid_admin::LucidAdmin::from_env(),

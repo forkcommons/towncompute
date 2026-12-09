@@ -492,6 +492,10 @@ if ($Mode -eq 'hub') {
     )
     if ($BootstrapLine) { $envLines += $BootstrapLine }
     if ($OfferModelsLine) { $envLines += $OfferModelsLine }
+    # Set by whoever looks after the computer; never set here, kept on re-configure.
+    if ($existing.ContainsKey('TOWNCOMPUTE_SEARCH_PLAN_MODEL')) {
+        $envLines += "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$($existing['TOWNCOMPUTE_SEARCH_PLAN_MODEL'])"
+    }
 }
 else {
     # --- Convert to helper: stop and drop the hub-only pieces --------------
@@ -524,6 +528,9 @@ else {
     )
     if ($BootstrapLine) { $envLines += $BootstrapLine }
     if ($OfferModelsLine) { $envLines += $OfferModelsLine }
+    if ($existing.ContainsKey('TOWNCOMPUTE_SEARCH_PLAN_MODEL')) {
+        $envLines += "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$($existing['TOWNCOMPUTE_SEARCH_PLAN_MODEL'])"
+    }
 }
 Set-Content -Path $EnvFile -Value $envLines -Encoding ASCII
 

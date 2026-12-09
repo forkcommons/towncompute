@@ -75,6 +75,9 @@ BOOTSTRAP_PEERS=$(existing LUCIDD_BOOTSTRAP_PEERS)
 # Set by whoever looks after the computer: 0 turns automatic model offering
 # off. A re-configure keeps it.
 OFFER_MODELS=$(existing TOWNCOMPUTE_OFFER_MODELS)
+# Set by whoever looks after the computer: a small model that plans web
+# searches. Never set here; a re-configure keeps it.
+SEARCH_PLAN_MODEL=$(existing TOWNCOMPUTE_SEARCH_PLAN_MODEL)
 
 # The mode stays as installed unless --mode says otherwise.
 if [ -z "$MODE" ]; then
@@ -422,6 +425,9 @@ EOF
     if [ -n "$OFFER_MODELS" ]; then
         echo "TOWNCOMPUTE_OFFER_MODELS=$OFFER_MODELS" >>"$tmp"
     fi
+    if [ -n "$SEARCH_PLAN_MODEL" ]; then
+        echo "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$SEARCH_PLAN_MODEL" >>"$tmp"
+    fi
     chown root:towncompute "$tmp"
     chmod 600 "$tmp"
     mv -f "$tmp" "$ENV_FILE"
@@ -587,6 +593,9 @@ TOWNCOMPUTE_HOME=$ROOT
 TOWNCOMPUTE_SEARXNG_PORT=$SEARXNG_PORT
 TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:$SEARXNG_PORT
 EOF
+if [ -n "$SEARCH_PLAN_MODEL" ]; then
+    echo "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$SEARCH_PLAN_MODEL" >>"$tmp"
+fi
 chown root:towncompute "$tmp"
 chmod 600 "$tmp"
 mv -f "$tmp" "$ENV_FILE"

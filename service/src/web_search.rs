@@ -452,12 +452,16 @@ pub fn keyword_query(question: &str) -> Option<String> {
 }
 
 fn plan_system_prompt(today: &str) -> String {
+    let year = today.split('-').next().unwrap_or(today);
     format!(
         "Today's date is {today}. Decide whether answering the next chat message needs a web \
          search. Reply in plain text with exactly one line: either NO_SEARCH, or \
          SEARCH: <phrase 1> | <phrase 2>. Give one or two short search phrases, 2 to 120 \
-         characters each, no quotes and no site: operators. Search only when the answer needs \
-         current or time-sensitive facts."
+         characters each, no quotes and no site: operators. Search when the answer needs \
+         current or time-sensitive facts, or facts about a specific local place, person, \
+         office, business or organization (hours, names, addresses, events). Do not search \
+         for math, writing, general knowledge or how-to questions. Also search for events, \
+         results or news from {year} or later."
     )
 }
 
@@ -524,6 +528,7 @@ pub async fn plan(
     {
         Ok(Ok(routed)) => {
             tracing::info!(
+                model,
                 tokens_in = routed.tokens_in,
                 tokens_out = routed.tokens_out,
                 "web search plan"
@@ -595,8 +600,15 @@ pub async fn run(
     }
 
     let deadline = Instant::now() + TOTAL_BUDGET;
+    // A small model can plan while the member's model stays free for answers.
+    let plan_model = state
+        .search_plan_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .unwrap_or(model);
     let plan = plan(
-        state, model, messages, question, today, local_only, deadline,
+        state, plan_model, messages, question, today, local_only, deadline,
     )
     .await;
     let planner = Some(plan.planner);
@@ -1490,6 +1502,28 @@ mod tests {
             parse_plan("SEARCH: river | flood | weather"),
             Some(PlanReply::Search(vec!["river".into(), "flood".into()])),
             "at most two phrases"
+        );
+    }
+
+    #[test]
+    fn plan_prompt_asks_about_local_facts_and_this_year() {
+        let prompt = plan_system_prompt("2026-12-09");
+        assert!(prompt.contains("Today's date is 2026-12-09."), "{prompt}");
+        assert!(prompt.contains("specific local place"), "{prompt}");
+        assert!(
+            prompt.contains("events, results or news from 2026 or later"),
+            "{prompt}"
+        );
+    }
+
+    #[test]
+    fn plan_parser_takes_the_first_marker_when_extra_lines_follow() {
+        // Granite sometimes adds a second line after the answer.
+        assert_eq!(
+            parse_plan("SEARCH: Longmont library Saturday hours\n\nNO_SEARCH"),
+            Some(PlanReply::Search(vec![
+                "Longmont library Saturday hours".into()
+            ]))
         );
     }
 

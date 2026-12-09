@@ -888,6 +888,16 @@ When it is on:
 - The **Backup AI services** screen shows "Off: local-only mode" and cannot
   add providers; the API refuses provider create/update too.
 
+## Make web search lighter
+
+Every web search first asks a model for a short plan. By default that is the
+member's own model, so planning shares its queue with answers. Set
+`TOWNCOMPUTE_SEARCH_PLAN_MODEL` in the hub's env file to a small model your
+helpers serve, such as `granite4.2-3b`, and planning uses that model instead;
+unset or empty keeps the member's model. With a small planner, one test hub
+served 72 members with every question searching (p95 47 s) where planning on
+the big model failed about 9% of questions at 72 members.
+
 ## Allowance engine rules
 
 - Each account has a **join day**: the day of the month it was created.

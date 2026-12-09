@@ -302,13 +302,28 @@ struct Env {
 }
 
 async fn spawn_env(plan: PlanAnswer, results: Vec<Value>, point: SearchPoint) -> Env {
+    spawn_env_with_plan_model(plan, results, point, None).await
+}
+
+async fn spawn_env_with_plan_model(
+    plan: PlanAnswer,
+    results: Vec<Value>,
+    point: SearchPoint,
+    plan_model: Option<&str>,
+) -> Env {
+    let plan_model = plan_model.map(str::to_string);
     common::runtime()
-        .spawn(make_env(plan, results, point))
+        .spawn(make_env(plan, results, point, plan_model))
         .await
         .expect("test environment initialized")
 }
 
-async fn make_env(plan: PlanAnswer, results: Vec<Value>, point: SearchPoint) -> Env {
+async fn make_env(
+    plan: PlanAnswer,
+    results: Vec<Value>,
+    point: SearchPoint,
+    plan_model: Option<String>,
+) -> Env {
     dotenvy::dotenv().ok();
     // The rate window and cache are process-wide; each test starts clean.
     web_search::reset_for_test();
@@ -330,6 +345,7 @@ async fn make_env(plan: PlanAnswer, results: Vec<Value>, point: SearchPoint) -> 
     };
     let mut app_state = state(&pool, &model.url());
     app_state.search_url = search_url.clone();
+    app_state.search_plan_model = plan_model;
     let addr = serve(app_state).await;
     Env {
         addr,
@@ -868,6 +884,65 @@ async fn the_page_language_is_sent_to_searxng() {
             .expect("second search")
             .contains("language=en"),
         "English by default: {queries:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn the_plan_can_use_its_own_model_while_the_answer_keeps_the_members() {
+    let env = spawn_env_with_plan_model(
+        PlanAnswer::Text("SEARCH: river level".into()),
+        Vec::new(),
+        SearchPoint::Fake,
+        Some("granite4.2-3b"),
+    )
+    .await;
+    let pool = pool(&env).await;
+    reset_globals(&pool).await;
+    let cookie = seed_member(&env, &pool).await;
+    let chat_id = create_chat(&env, &cookie).await;
+
+    let response = send_message(&env, &cookie, chat_id, "What is the river level?").await;
+    let _ = response.text().await.expect("stream body");
+
+    let plans = env.model.plan_requests();
+    assert_eq!(plans.len(), 1, "one plan request");
+    assert_eq!(plans[0]["model"], "granite4.2-3b", "the plan model is used");
+    let answers = env.model.answer_requests();
+    assert_eq!(answers.len(), 1, "one answer request");
+    assert_eq!(
+        answers[0]["model"], "phi4-mini:latest",
+        "the answer keeps the member's model"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn an_unset_plan_model_plans_with_the_members_model() {
+    let env = spawn_env(
+        PlanAnswer::Text("SEARCH: river level".into()),
+        Vec::new(),
+        SearchPoint::Fake,
+    )
+    .await;
+    let pool = pool(&env).await;
+    reset_globals(&pool).await;
+    let cookie = seed_member(&env, &pool).await;
+    let chat_id = create_chat(&env, &cookie).await;
+
+    let response = send_message(&env, &cookie, chat_id, "What is the river level?").await;
+    let _ = response.text().await.expect("stream body");
+
+    let plans = env.model.plan_requests();
+    assert_eq!(plans.len(), 1, "one plan request");
+    assert_eq!(
+        plans[0]["model"], "phi4-mini:latest",
+        "unset plans with the member's model"
+    );
+    assert_eq!(
+        env.model.answer_requests()[0]["model"],
+        "phi4-mini:latest",
+        "the answer uses the member's model"
     );
 }
 
