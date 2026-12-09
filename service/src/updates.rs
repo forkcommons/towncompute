@@ -118,6 +118,8 @@ pub struct UpdateStatus {
     pub can_go_back: bool,
     /// Windows only; other systems say going back is not available yet.
     pub rollback_supported: bool,
+    /// Linux and macOS: how an install started from the dashboard is going.
+    pub install_progress: Option<InstallProgress>,
 }
 
 /// Read the release address: the saved setting, then the environment, then the
@@ -190,6 +192,11 @@ pub async fn status(
         previous_version: row.previous_version,
         can_go_back,
         rollback_supported: cfg!(windows),
+        install_progress: if cfg!(windows) {
+            None
+        } else {
+            read_install_progress(&install_status_dir(), &updates_dir(&state.data_dir))
+        },
     }))
 }
 
@@ -1000,8 +1007,121 @@ fn wait_for_task_start(task_name: &str) -> bool {
     }
 }
 
+/// The file the hub writes to ask the root-owned trigger to install.
+pub const INSTALL_REQUEST_FILE: &str = "install-request.json";
+/// The file the root script writes to say how the install is going.
+pub const INSTALL_RESULT_FILE: &str = "install-result.json";
+
+#[derive(Debug, Serialize)]
+struct InstallRequest<'a> {
+    file: &'a str,
+    sha256: &'a str,
+    version: &'a str,
+    requested_at: String,
+}
+
+/// Where the root script writes its result (a root-owned folder the hub can
+/// read but not change).
+fn install_status_dir() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        PathBuf::from("/var/run/towncompute-update")
+    } else {
+        PathBuf::from("/run/towncompute-update")
+    }
+}
+
+fn trigger_script_path() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        PathBuf::from("/usr/local/towncompute/bin/towncompute-apply-update")
+    } else {
+        PathBuf::from("/opt/towncompute/bin/towncompute-apply-update")
+    }
+}
+
+/// The trigger unit files this system uses; any one present counts.
+fn trigger_unit_paths() -> Vec<PathBuf> {
+    if cfg!(target_os = "macos") {
+        vec![PathBuf::from(
+            "/Library/LaunchDaemons/org.towncompute.update.plist",
+        )]
+    } else {
+        vec![
+            PathBuf::from("/lib/systemd/system/towncompute-update.path"),
+            PathBuf::from("/usr/lib/systemd/system/towncompute-update.path"),
+            PathBuf::from("/etc/systemd/system/towncompute-update.path"),
+        ]
+    }
+}
+
+/// True when the root script and its trigger unit are both installed. Older
+/// installs have neither and fall back to the manual command.
+pub fn trigger_installed(script: &Path, units: &[PathBuf]) -> bool {
+    script.is_file() && units.iter().any(|unit| unit.is_file())
+}
+
+/// Write the install request next to the downloaded file. The root script
+/// treats everything in it as a hint. It is written to a temporary name and
+/// renamed, so the trigger never sees half a file.
+pub fn write_install_request(
+    dir: &Path,
+    file: &str,
+    sha256: &str,
+    version: &str,
+) -> Result<PathBuf, String> {
+    let file = safe_file_name(file)?;
+    let request = InstallRequest {
+        file: &file,
+        sha256,
+        version,
+        requested_at: Utc::now().to_rfc3339(),
+    };
+    let text = serde_json::to_string_pretty(&request)
+        .map_err(|_| "The update request could not be written.".to_string())?;
+    let final_path = dir.join(INSTALL_REQUEST_FILE);
+    let temp_path = dir.join(format!("{INSTALL_REQUEST_FILE}.tmp"));
+    std::fs::write(&temp_path, text + "\n").map_err(|err| {
+        tracing::warn!(error = %err, "install request could not be written");
+        "TownCompute could not write the update request.".to_string()
+    })?;
+    std::fs::rename(&temp_path, &final_path).map_err(|err| {
+        tracing::warn!(error = %err, "install request could not be renamed");
+        "TownCompute could not write the update request.".to_string()
+    })?;
+    Ok(final_path)
+}
+
+/// How a Linux or macOS install started from the dashboard is going.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct InstallProgress {
+    /// `waiting` (asked, not picked up yet), `running`, `done` or `failed`.
+    pub state: String,
+    pub message: String,
+    #[serde(default)]
+    pub version: String,
+}
+
+/// Read the progress: a request still sitting in the updates folder means
+/// `waiting`; otherwise the root script's result file, when there is one.
+pub fn read_install_progress(status_dir: &Path, updates: &Path) -> Option<InstallProgress> {
+    if updates.join(INSTALL_REQUEST_FILE).exists() {
+        return Some(InstallProgress {
+            state: "waiting".into(),
+            message: "The update is about to start.".into(),
+            version: String::new(),
+        });
+    }
+    let text = std::fs::read_to_string(status_dir.join(INSTALL_RESULT_FILE)).ok()?;
+    let progress: InstallProgress = serde_json::from_str(&text).ok()?;
+    match progress.state.as_str() {
+        "running" | "done" | "failed" => Some(progress),
+        _ => None,
+    }
+}
+
 /// `POST /admin/updates/install` (admin session): start the downloaded
-/// installer. Windows only; Linux and macOS get the one command to run.
+/// installer. Windows runs it through Task Scheduler; Linux and macOS leave a
+/// request for the root-owned trigger (or, on an older install with no trigger,
+/// get the one command to run).
 pub async fn install(
     State(state): State<AppState>,
     staff: StaffSession,
@@ -1095,6 +1215,28 @@ pub async fn install(
                 "Windows could not start the update. Open the downloaded file by hand.{said}"
             )));
         }
+        return Ok(Json(InstallResult {
+            state: "starting".into(),
+            message: "TownCompute will stop for about a minute while it updates. Members' chats in progress will stop.".into(),
+            command: None,
+        }));
+    }
+
+    // Linux and macOS: the service has no root rights. When the root-owned
+    // trigger is installed, leave it a request; it checks the file again and
+    // installs. Older installs have no trigger and get the manual command.
+    if trigger_installed(&trigger_script_path(), &trigger_unit_paths()) {
+        let version = latest_version(&state.pool)
+            .await
+            .unwrap_or_else(current_version);
+        let pending = read_install_progress(&install_status_dir(), &dir);
+        if matches!(pending.as_ref().map(|p| p.state.as_str()), Some("waiting" | "running")) {
+            return Err(AppError::PlainBadRequest(
+                "An update is already being installed. Wait for it to finish.".into(),
+            ));
+        }
+        write_install_request(&dir, file_name, &actual, &version)
+            .map_err(AppError::PlainBadRequest)?;
         return Ok(Json(InstallResult {
             state: "starting".into(),
             message: "TownCompute will stop for about a minute while it updates. Members' chats in progress will stop.".into(),
@@ -1546,5 +1688,74 @@ mod tests {
             None
         );
         assert_eq!(task_status(""), None);
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("tc-updates-{name}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn install_request_holds_the_file_name_and_checksum() {
+        let dir = scratch("request");
+        let path = super::write_install_request(&dir, "towncompute_0.1.3_amd64.deb", "abc123", "0.1.3")
+            .unwrap();
+        assert_eq!(path, dir.join("install-request.json"));
+        let value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(value["file"], "towncompute_0.1.3_amd64.deb");
+        assert_eq!(value["sha256"], "abc123");
+        assert_eq!(value["version"], "0.1.3");
+        // No temporary file is left behind.
+        assert!(!dir.join("install-request.json.tmp").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn install_request_refuses_a_path_in_the_file_name() {
+        let dir = scratch("badname");
+        assert!(super::write_install_request(&dir, "../evil.deb", "a", "1").is_err());
+        assert!(super::write_install_request(&dir, "sub/evil.deb", "a", "1").is_err());
+        assert!(!dir.join("install-request.json").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn missing_trigger_falls_back_to_manual() {
+        let dir = scratch("trigger");
+        let script = dir.join("towncompute-apply-update");
+        let unit = dir.join("towncompute-update.path");
+        let units = vec![unit.clone()];
+        assert!(!super::trigger_installed(&script, &units));
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        // The script alone is not enough: the unit must be there too.
+        assert!(!super::trigger_installed(&script, &units));
+        std::fs::write(&unit, "[Path]\n").unwrap();
+        assert!(super::trigger_installed(&script, &units));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn progress_reads_a_waiting_request_then_the_result() {
+        let updates = scratch("progress-up");
+        let status = scratch("progress-st");
+        assert_eq!(super::read_install_progress(&status, &updates), None);
+        std::fs::write(updates.join("install-request.json"), "{}").unwrap();
+        let waiting = super::read_install_progress(&status, &updates).unwrap();
+        assert_eq!(waiting.state, "waiting");
+        std::fs::remove_file(updates.join("install-request.json")).unwrap();
+        std::fs::write(
+            status.join("install-result.json"),
+            r#"{"state":"done","message":"TownCompute 0.1.3 is installed.","version":"0.1.3"}"#,
+        )
+        .unwrap();
+        let done = super::read_install_progress(&status, &updates).unwrap();
+        assert_eq!(done.state, "done");
+        assert_eq!(done.version, "0.1.3");
+        std::fs::write(status.join("install-result.json"), "not json").unwrap();
+        assert_eq!(super::read_install_progress(&status, &updates), None);
+        std::fs::remove_dir_all(&updates).ok();
+        std::fs::remove_dir_all(&status).ok();
     }
 }
