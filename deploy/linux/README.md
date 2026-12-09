@@ -240,6 +240,9 @@ Every web search first asks a model for a short plan. By default that is the
 member's own model, so planning shares its queue with answers. Add
 `TOWNCOMPUTE_SEARCH_PLAN_MODEL=<a small model your helpers serve, e.g. granite4.2-3b>`
 to `/etc/towncompute/hub.env` and a re-configure keeps it; unset or empty keeps
-the member's model. With a small planner, one test hub served 72 members with
-every question searching (p95 47 s) where planning on the big model failed
-about 9% of questions at 72 members.
+the member's model.
+In a load test that sent every question through the planning step (the
+search itself was simulated), a small planner kept 72 members answered (p95
+47 s) where planning on the big model failed about 9% of questions. The hub
+runs at most 30 web searches per minute in total; a question over that limit
+is answered without search.
