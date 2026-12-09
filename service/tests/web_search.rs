@@ -299,6 +299,18 @@ struct Env {
     searx: FakeSearx,
     pages: FakePages,
     search_url: Option<String>,
+    /// Held for the whole test: the rate window and cache in `web_search` are
+    /// process-wide, so tests that use them must not overlap (cargo runs tests
+    /// in parallel).
+    _serial: tokio::sync::OwnedMutexGuard<()>,
+}
+
+/// One search test at a time (see `Env::_serial`).
+fn serial_lock() -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    static LOCK: std::sync::OnceLock<std::sync::Arc<tokio::sync::Mutex<()>>> =
+        std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
 }
 
 async fn spawn_env(plan: PlanAnswer, results: Vec<Value>, point: SearchPoint) -> Env {
@@ -312,8 +324,9 @@ async fn spawn_env_with_plan_model(
     plan_model: Option<&str>,
 ) -> Env {
     let plan_model = plan_model.map(str::to_string);
+    let serial = serial_lock().lock_owned().await;
     common::runtime()
-        .spawn(make_env(plan, results, point, plan_model))
+        .spawn(make_env(plan, results, point, plan_model, serial))
         .await
         .expect("test environment initialized")
 }
@@ -323,6 +336,7 @@ async fn make_env(
     results: Vec<Value>,
     point: SearchPoint,
     plan_model: Option<String>,
+    serial: tokio::sync::OwnedMutexGuard<()>,
 ) -> Env {
     dotenvy::dotenv().ok();
     // The rate window and cache are process-wide; each test starts clean.
@@ -355,6 +369,7 @@ async fn make_env(
         searx,
         pages,
         search_url,
+        _serial: serial,
     }
 }
 
