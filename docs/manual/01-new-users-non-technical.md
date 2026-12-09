@@ -942,10 +942,13 @@ entered again.
 **Updates** is at the bottom of Settings. **Check for updates** says whether a
 newer TownCompute is published, links to what changed, or says that no releases
 are published. **Download** gets the right installer for this computer and
-checks it before keeping it. **Install update** (on Windows) asks first, then
+checks it before keeping it. **Install update** asks first, then
 warns: "TownCompute will stop for about a minute while it updates. Members'
-chats in progress will stop." On Linux and macOS the screen shows the one
-command to run instead. The daily check switch is on by default and only ever
+chats in progress will stop." On Windows, and on Linux and macOS from the next
+version (after 0.1.2), TownCompute installs the update itself and the screen
+shows how it is going. On Linux and macOS, version 0.1.2 and earlier still show
+the one command to run instead: run it once, and every later update installs
+from this screen. The daily check switch is on by default and only ever
 looks; nothing is downloaded or installed unless you press the button. A small
 **Update available** line at the top of the page reminds admins when one exists.
 

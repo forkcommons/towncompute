@@ -1240,9 +1240,56 @@ Admins update from the dashboard: **Settings > Updates**.
   its path under the install folder, never by name alone. The installer starts
   everything again afterwards. If a part will not stop, the installer stops
   with "TownCompute could not stop its running parts" and
-  points to `%ProgramData%\TownCompute\logs\update-prep.log`. On
-  Linux and macOS the screen shows the one command to run, for example
-  `sudo dpkg -i "<file>"`.
+  points to `%ProgramData%\TownCompute\logs\update-prep.log`. 
+
+  **Linux and macOS: from the next version (after 0.1.2).** The service runs
+  as an unprivileged account and is never given root or sudo. Instead the
+  package installs a small root-owned trigger. The service verifies the
+  downloaded file as above, then writes a request,
+  `<data dir>/updates/install-request.json` (file name and expected SHA-256),
+  and the screen shows the same warning and then the progress. On Linux the
+  systemd path unit `towncompute-update.path` (enabled by the package) starts
+  the one-shot `towncompute-update.service`; on macOS the LaunchDaemon
+  `org.towncompute.update` (`WatchPaths` on the request file) does the same.
+  Both run `towncompute-apply-update` as root, which trusts nothing in the
+  request except as a hint:
+
+  1. It accepts only a plain file name (no slash, no `..`) of the right form
+     (`towncompute_<version>_<arch>.deb`, `TownCompute-<version>-<arch>.pkg`),
+     only in the updates folder, only a regular file (not a symlink).
+  2. It copies the file into a root-only temporary folder and checks that copy,
+     so the file cannot change between the check and the install.
+  3. It downloads `SHA256SUMS.txt` for that version itself, over HTTPS, from
+     the GitHub release (`https://github.com/forkcommons/towncompute/releases/download/v<version>/SHA256SUMS.txt`)
+     and compares the copy's SHA-256 with it.
+  4. Linux: the package must be named `towncompute` and be newer than the
+     installed one (`dpkg-deb -f`, `dpkg --compare-versions`); it installs
+     with `apt-get install -y`, so dependencies are fetched. macOS:
+     `pkgutil --check-signature` must show "Developer ID Installer: SCOTT
+     GREGORY CONVERSE", `spctl --assess --type install` must accept it
+     (notarized), and it must be newer than the installed package; it installs
+     with `installer -pkg <copy> -target /`.
+  5. It writes a result (`running`, `done` or `failed`, with one plain-English
+     line) to a root-owned folder the service can read
+     (`/run/towncompute-update/install-result.json` on Linux,
+     `/var/run/towncompute-update/install-result.json` on macOS). The
+     Settings > Updates screen reads it through `GET /admin/updates`
+     (`install_progress`). The request file is removed as soon as it is read.
+
+  The package upgrade runs from this root job, not from the service, so it is
+  not stopped when the hub restarts; the package scripts never stop or reload
+  the trigger. For testing before a release, a root-owned file
+  `/etc/towncompute/update-source` (macOS:
+  `/usr/local/etc/towncompute/update-source`) can hold another address for the
+  release downloads (https, or `http://127.0.0.1` for a local test). The script
+  ignores it unless root owns it and nobody else can write it, so the service
+  account cannot point it elsewhere. If the trigger is not installed (an older
+  install), **Install update** still shows the one command to run, for example
+  `sudo dpkg -i "<file>"`; version 0.1.2 installs update by hand once this way.
+  CI (`deploy/tests/apply-update.test.sh`, `deploy/linux/ci-test.sh`,
+  `deploy/macos/ci-test.sh`) proves the script refuses a bad name, a symlink, a
+  wrong checksum and an unsafe source file, and on Linux runs a real
+  older-to-newer upgrade through the trigger.
 
 - **Go back to version X** (Windows only, staff admin only) reinstalls the
   previous version and restores the database from the backup taken just before
