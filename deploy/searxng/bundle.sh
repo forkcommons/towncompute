@@ -56,7 +56,8 @@ _searxng_remove_links() {
 }
 
 searxng_prepare() {
-    platform=$1 cache=$2 out=$3
+    local platform=$1 cache=$2 out=$3
+    local searxng_here stage python_dir src_dir site_dir py py_archive py_sha py_tgz searx_tgz tmp url lock found have
     case "$platform" in
     linux-x86_64)
         py_archive=$PYTHON_LINUX_X86_64_ARCHIVE
