@@ -1,0 +1,34 @@
+# SearXNG settings for the bundled search server (TownCompute hub).
+#
+# configure.ps1 copies this file to <data dir>\searxng\settings.yml and replaces
+# the two placeholders: __SEARXNG_PORT__ (the loopback port the supervisor
+# starts SearXNG on) and __SEARXNG_SECRET__ (32 random bytes, hex). The file is
+# only rewritten on the first configure; later runs keep the saved secret.
+use_default_settings: true
+server:
+  secret_key: "__SEARXNG_SECRET__"
+  bind_address: "127.0.0.1"
+  port: __SEARXNG_PORT__
+  limiter: false
+general:
+  # Some engines (wikipedia, wikidata, openstreetmap) refuse to load without
+  # a contact URL. This server is loopback-only.
+  contact_url: "http://127.0.0.1"
+search:
+  formats: [html, json]
+engines:
+  # DuckDuckGo and Brave refuse automated queries; leave them off.
+  - name: duckduckgo
+    disabled: true
+  - name: brave
+    disabled: true
+  - name: bing
+    disabled: false
+  - name: yahoo
+    disabled: false
+  - name: mojeek
+    disabled: false
+  - name: startpage
+    disabled: false
+  - name: wikipedia
+    disabled: false

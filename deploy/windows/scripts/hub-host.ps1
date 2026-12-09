@@ -299,6 +299,54 @@ function Restart-Lucid {
     $script:lucid = Start-Lucid
 }
 
+# --- Web search (bundled SearXNG) ------------------------------------------
+# Everything runs out of <install>\searxng: its own Python, the SearXNG source
+# and the wheel folder. Stop it by ExecutablePath under that folder, never by
+# image name, exactly like lucidd.
+function Get-SearxngProcess {
+    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($SearxngDir, [StringComparison]::OrdinalIgnoreCase) } |
+        Select-Object -First 1
+}
+
+function Stop-Searxng {
+    $pidFile = Join-Path $RunDir 'searxng.pid'
+    if (Test-Path $pidFile) {
+        $searchPid = 0
+        if ([int]::TryParse(([string](Get-Content -Path $pidFile | Select-Object -First 1)).Trim(), [ref]$searchPid)) {
+            $process = Get-Process -Id $searchPid -ErrorAction SilentlyContinue
+            if ($process -and $process.Path -and
+                $process.Path.StartsWith($SearxngDir, [StringComparison]::OrdinalIgnoreCase)) {
+                Stop-ProcessTree $searchPid
+            }
+        }
+        Remove-Item -Path $pidFile -Force -ErrorAction SilentlyContinue
+    }
+    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($SearxngDir, [StringComparison]::OrdinalIgnoreCase) } |
+        ForEach-Object { Stop-Process -Id ([int]$_.ProcessId) -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 500
+}
+
+function Start-Searxng {
+    $log = Join-Path $LogDir ('searxng-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+    # PYTHONPATH points at the wheel folder shipped beside the interpreter; the
+    # settings file lives with the hub data so an upgrade keeps the secret.
+    $env:PYTHONPATH = $SearxngSite
+    $env:SEARXNG_SETTINGS_PATH = $SearxngSettings
+    $process = Start-Process -FilePath $SearxngPython -ArgumentList @('-m', 'searx.webapp') `
+        -WorkingDirectory $SearxngSrc -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
+    Set-Content -Path (Join-Path $RunDir 'searxng.pid') -Value $process.Id
+    return $process
+}
+
+function Start-SearxngIfNeeded {
+    if (Get-SearxngProcess) { return $null }
+    if (Test-Listening $SearxngPort) { Stop-Searxng }
+    return Start-Searxng
+}
+
 function Start-ServiceProcess {
     $log = Join-Path $LogDir ('service-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
     $process = Start-Process -FilePath $ServiceExe -PassThru -WindowStyle Hidden `
@@ -362,6 +410,15 @@ if ($Mode -eq 'helper') {
 $PgPort = [int]$env:PGPORT
 $ServicePort = ([Uri]('http://' + $env:BIND_ADDR)).Port
 
+# The bundled SearXNG (web search) runs on loopback only. These are hub-only;
+# helper mode never starts it.
+$SearxngPort = if ($env:TOWNCOMPUTE_SEARXNG_PORT) { [int]$env:TOWNCOMPUTE_SEARXNG_PORT } else { 18888 }
+$SearxngDir = Join-Path $InstallDir 'searxng'
+$SearxngPython = Join-Path $SearxngDir 'python\python.exe'
+$SearxngSrc = Join-Path $SearxngDir 'src'
+$SearxngSite = Join-Path $SearxngDir 'site'
+$SearxngSettings = Join-Path $Root 'searxng\settings.yml'
+
 # With HTTPS on the service listens on the port the setup wizard saved, not
 # the BIND_ADDR port. Read it from the settings once Postgres is up.
 function Get-ServicePort {
@@ -395,6 +452,37 @@ $ServicePort = Get-ServicePort
 
 $lucid = Start-LucidIfNeeded
 
+# Web search: start the bundled SearXNG after Postgres and before the service.
+# A port held by another program (or a missing install) turns search off with a
+# log line; the hub itself must keep running either way.
+$searxng = $null
+$searxngDelay = 5
+$searchOff = $false
+$searchPortWarned = $false
+if (-not (Test-Path $SearxngPython) -or -not (Test-Path $SearxngSettings)) {
+    Add-Content -Path $SupervisorLog -Value ("[{0}] web search is off: the bundled SearXNG is not installed ({1})" -f (Get-Date -Format o), $SearxngDir) -ErrorAction SilentlyContinue
+    $searchOff = $true
+}
+elseif (Test-Listening $SearxngPort) {
+    if (Test-PortHeldByOther $SearxngPort) {
+        Add-Content -Path $SupervisorLog -Value ("[{0}] port {1} is held by {2}, not this install; web search is off" -f (Get-Date -Format o), $SearxngPort, (Get-PortOwnerPath $SearxngPort)) -ErrorAction SilentlyContinue
+        $searchOff = $true
+    }
+}
+else {
+    $searxng = Start-Searxng
+    if (-not (Wait-Port $SearxngPort 30)) {
+        if (Test-PortHeldByOther $SearxngPort) {
+            Add-Content -Path $SupervisorLog -Value ("[{0}] port {1} is held by {2}, not this install; web search is off" -f (Get-Date -Format o), $SearxngPort, (Get-PortOwnerPath $SearxngPort)) -ErrorAction SilentlyContinue
+            $searchOff = $true
+            Stop-Searxng
+        }
+        else {
+            Add-Content -Path $SupervisorLog -Value ("[{0}] SearXNG has not opened port {1} yet; the hub continues and will keep trying" -f (Get-Date -Format o), $SearxngPort) -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 # Start the service now, before waiting for LUCID: it only needs Postgres, and
 # it answers "AI not answering yet" itself, so sign-in and the dashboard work
 # while LUCID verifies its models.
@@ -409,10 +497,11 @@ else {
 # Wait for LUCID at startup without a fixed give-up: it may take minutes on a
 # cold disk. Only the stop flag ends this early.
 if (-not (Wait-LucidStart)) {
-    foreach ($process in @($lucid, $service)) {
+    foreach ($process in @($lucid, $service, $searxng)) {
         if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
     }
     Stop-Lucid
+    Stop-Searxng
     exit 0
 }
 
@@ -465,13 +554,35 @@ while (-not (Test-Path $StopFlag)) {
         }
     }
 
+    # SearXNG: restart it with backoff if it exits, like lucidd. A foreign
+    # program on its port turns search off for this run instead.
+    if (-not $searchOff) {
+        if (-not (Test-Listening $SearxngPort)) {
+            if (Test-PortHeldByOther $SearxngPort) {
+                if (-not $searchPortWarned) {
+                    Add-Content -Path $SupervisorLog -Value ("[{0}] port {1} is held by {2}, not this install; web search is off" -f (Get-Date -Format o), $SearxngPort, (Get-PortOwnerPath $SearxngPort)) -ErrorAction SilentlyContinue
+                    $searchPortWarned = $true
+                }
+                $searchOff = $true
+            }
+            elseif ($searxng -and -not $searxng.HasExited) { }
+            else {
+                Start-Sleep -Seconds $searxngDelay
+                $searxngDelay = [Math]::Min($searxngDelay * 2, 60)
+                $searxng = Start-SearxngIfNeeded
+            }
+        }
+        else { $searxngDelay = 5 }
+    }
+
     Start-Sleep -Seconds 10
 }
 
-foreach ($process in @($lucid, $service)) {
+foreach ($process in @($lucid, $service, $searxng)) {
     if ($process -and -not $process.HasExited) {
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
     }
 }
 # Stop LUCID's whole tree last so no child keeps its listening socket.
 Stop-Lucid
+Stop-Searxng

@@ -38,6 +38,7 @@ $RestartFlag = Join-Path $RunDir 'restart.flag'
 $HostScript = Join-Path $InstallDir 'scripts\hub-host.ps1'
 $LucidDir = Join-Path $InstallDir 'lucid'
 $ServiceDir = Join-Path $InstallDir 'service'
+$SearxngDir = Join-Path $InstallDir 'searxng'
 $PostgresBin = Join-Path $InstallDir 'postgres\bin'
 $TaskName = 'TownComputeHub'
 $ServiceName = 'TownComputePostgres'
@@ -168,6 +169,10 @@ Stop-ProcessesUnder $LucidDir
 # 3. The dashboard service process.
 Stop-PidFile 'service' $ServiceDir
 Stop-ProcessesUnder $ServiceDir
+
+# 3b. The bundled SearXNG (web search), found by its path under the install.
+Stop-PidFile 'searxng' $SearxngDir
+Stop-ProcessesUnder $SearxngDir
 
 # 4. Anything else out of the install folder.
 Stop-ProcessesUnder $InstallDir

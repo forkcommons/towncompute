@@ -225,6 +225,13 @@ function Stop-LucidLeftovers {
         ForEach-Object { Stop-Process -Id ([int]$_.ProcessId) -Force -ErrorAction SilentlyContinue }
 }
 
+# The bundled SearXNG (web search) runs out of <install>\searxng.
+function Stop-SearxngLeftovers {
+    Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith((Join-Path $InstallDir 'searxng'), [StringComparison]::OrdinalIgnoreCase) } |
+        ForEach-Object { Stop-Process -Id ([int]$_.ProcessId) -Force -ErrorAction SilentlyContinue }
+}
+
 # True for a multimodal vision projector, which LUCID does not import as a
 # model of its own. Mirrors is_mmproj_filename in the engine.
 function Test-MmprojName([string]$Stem) {
@@ -1226,6 +1233,8 @@ switch ($Action) {
         Stop-FromPidFile 'lucid' (Join-Path $InstallDir 'lucid')
         Stop-LucidLeftovers
         Stop-FromPidFile 'service' (Join-Path $InstallDir 'service')
+        Stop-FromPidFile 'searxng' (Join-Path $InstallDir 'searxng')
+        Stop-SearxngLeftovers
         $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
         if ($service -and $service.Status -ne 'Stopped') { Stop-Service -Name $ServiceName -Force }
         Remove-Item -Path $StopFlag -Force -ErrorAction SilentlyContinue

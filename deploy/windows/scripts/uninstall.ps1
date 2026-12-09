@@ -72,6 +72,15 @@ if (Test-Path $ctl) {
     }
 }
 
+# The bundled SearXNG runs out of <install>\searxng. Stop only processes whose
+# executable lives under that folder, never by image name: other Python
+# programs may be running.
+$searxngDir = Join-Path $InstallDir 'searxng'
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+    Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($searxngDir, [StringComparison]::OrdinalIgnoreCase) } |
+    ForEach-Object { Stop-Process -Id ([int]$_.ProcessId) -Force -ErrorAction SilentlyContinue }
+Remove-Item -LiteralPath (Join-Path $Root 'run\searxng.pid') -Force -ErrorAction SilentlyContinue
+
 Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
 
 $pgCtl = Join-Path $InstallDir 'postgres\bin\pg_ctl.exe'

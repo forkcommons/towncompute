@@ -153,6 +153,187 @@ foreach ($dll in $RuntimeDlls) {
     if (Test-Path $source) { Copy-Item $source (Join-Path $PgBinDir $dll) -Force }
 }
 
+# --- SearXNG with its own Python -------------------------------------------
+# The hub runs a private SearXNG on 127.0.0.1 for the chat's web search. Public
+# instances refuse automated queries, so the installer carries its own server
+# and its own CPython. Both inputs are pinned by SHA-256 and cached beside the
+# PostgreSQL and LUCID downloads, like every other third-party input.
+$PythonTag = '20261208'
+$PythonArchive = 'cpython-3.12.16+20261208-x86_64-pc-windows-msvc-install_only.tar.gz'
+$PythonSha = 'a5cba4b190026e24b39c7c86393158f3efb13650ae082620470fdc8cdab7bd74'
+$PythonUrl = "https://github.com/astral-sh/python-build-standalone/releases/download/$PythonTag/" +
+    [Uri]::EscapeDataString($PythonArchive)
+$SearxCommit = '41017942909eb759cf3f0ed820d7b8001582ef0a'
+$SearxArchive = "searxng-$SearxCommit.tar.gz"
+$SearxSha = '326f52e4cf86b60771c19d005a0e9b8ed921be3d62e472942259eb852edc86c3'
+$SearxUrl = "https://github.com/searxng/searxng/archive/$SearxCommit.tar.gz"
+
+function Get-PinnedInput([string]$Url, [string]$Path, [string]$Sha) {
+    $want = $Sha.ToLower()
+    if (Test-Path $Path) {
+        $have = (Get-FileHash $Path -Algorithm SHA256).Hash.ToLower()
+        if ($have -ne $want) {
+            throw "cached $Path has sha256 $have, expected $want; remove it to download the pinned file"
+        }
+        return
+    }
+    Write-Host "downloading $Url"
+    New-Item -ItemType Directory -Force $CacheDir | Out-Null
+    Invoke-WebRequest -Uri $Url -OutFile $Path -UseBasicParsing
+    $got = (Get-FileHash $Path -Algorithm SHA256).Hash.ToLower()
+    if ($got -ne $want) {
+        Remove-Item $Path -Force
+        throw "SHA256 mismatch for $(Split-Path -Leaf $Path): got $got, expected $want"
+    }
+}
+
+$SearxStage = Join-Path $Stage 'searxng'
+$SearxPython = Join-Path $SearxStage 'python'
+$SearxSrc = Join-Path $SearxStage 'src'
+$SearxSite = Join-Path $SearxStage 'site'
+$SearxPythonExe = Join-Path $SearxPython 'python.exe'
+
+$PythonTgz = Join-Path $CacheDir $PythonArchive
+Get-PinnedInput $PythonUrl $PythonTgz $PythonSha
+$SearxTgz = Join-Path $CacheDir $SearxArchive
+Get-PinnedInput $SearxUrl $SearxTgz $SearxSha
+
+if (-not (Test-Path $SearxPythonExe)) {
+    $tmp = Join-Path $Work 'searx-python'
+    if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+    Invoke-Tar $PythonTgz $tmp
+    New-Item -ItemType Directory -Force $SearxStage | Out-Null
+    Move-Item (Join-Path $tmp 'python') $SearxPython
+    Remove-Item $tmp -Recurse -Force
+}
+if (-not (Test-Path (Join-Path $SearxSrc 'searx\webapp.py'))) {
+    $tmp = Join-Path $Work 'searx-src'
+    if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+    Invoke-Tar $SearxTgz $tmp
+    $folder = Join-Path $tmp "searxng-$SearxCommit"
+    if (-not (Test-Path $folder)) { throw "unexpected layout in $SearxArchive" }
+    if (Test-Path $SearxSrc) { Remove-Item $SearxSrc -Recurse -Force }
+    Move-Item $folder $SearxSrc
+    Remove-Item $tmp -Recurse -Force
+}
+
+# The GitHub archive carries a symlink (utils\templates\etc\apache2 -> httpd)
+# that Inno Setup cannot read on Windows ("Access is denied"). It is build
+# tooling only and never used at run time, so drop links from the staged tree.
+Get-ChildItem $SearxSrc -Recurse -Force -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } |
+    ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop }
+foreach ($link in @(Get-ChildItem $SearxSrc -Recurse -Force -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })) {
+    [System.IO.Directory]::Delete($link.FullName, $false)
+}
+
+# Windows has no pwd module. Apply the shipped patch with an exact text match
+# and stop the build if the upstream file has changed: a silently unpatched
+# valkeydb.py cannot start on Windows.
+function Invoke-ExactPatch([string]$Text, [string]$PatchText) {
+    $hunks = @()
+    $current = $null
+    foreach ($line in ($PatchText -split "`r?`n")) {
+        if ($line -match '^@@') {
+            if ($null -ne $current) { $hunks += , $current }
+            $current = @()
+            continue
+        }
+        if ($null -eq $current -or $line.Length -eq 0) { continue }
+        if ($line.Substring(0, 1) -in @(' ', '+', '-')) { $current += $line }
+    }
+    if ($null -ne $current) { $hunks += , $current }
+    if ($hunks.Count -eq 0) { throw 'the SearXNG pwd patch has no hunks' }
+    foreach ($hunk in $hunks) {
+        $old = (@($hunk | Where-Object { $_.Substring(0, 1) -in @(' ', '-') }) |
+                ForEach-Object { $_.Substring(1) }) -join "`n"
+        $new = (@($hunk | Where-Object { $_.Substring(0, 1) -in @(' ', '+') }) |
+                ForEach-Object { $_.Substring(1) }) -join "`n"
+        $at = $Text.IndexOf($old, [StringComparison]::Ordinal)
+        if ($at -lt 0) { throw 'the SearXNG pwd patch does not apply to searx\valkeydb.py' }
+        $Text = $Text.Substring(0, $at) + $new + $Text.Substring($at + $old.Length)
+    }
+    return $Text
+}
+
+$valkeydb = Join-Path $SearxSrc 'searx\valkeydb.py'
+$valkeyText = [System.IO.File]::ReadAllText($valkeydb)
+if ($valkeyText -notmatch 'if pwd is not None') {
+    $patchPath = Join-Path $PSScriptRoot 'searxng\valkeydb-pwd.patch'
+    $patched = Invoke-ExactPatch $valkeyText ([System.IO.File]::ReadAllText($patchPath))
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($valkeydb, $patched, $utf8NoBom)
+}
+
+# The GitHub source archive has no .git, so SearXNG cannot derive its version;
+# without git on PATH it stops at import. Write the same frozen version module
+# upstream's `python -m searx.version freeze` produces for this commit.
+$frozen = @"
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# pylint: disable=missing-module-docstring
+# generated by the TownCompute build for the pinned commit
+
+VERSION_STRING = "2026.12.6+4101794"
+VERSION_TAG = "2026.12.6+4101794"
+DOCKER_TAG = "2026.12.6-4101794"
+GIT_URL = "https://github.com/searxng/searxng"
+GIT_BRANCH = "master"
+"@
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText((Join-Path $SearxSrc 'searx\version_frozen.py'), $frozen, $utf8NoBom)
+
+# Install the Python packages from the pinned wheel list. On a first build the
+# lock file may not exist yet: resolve requirements.txt with wheels only, then
+# pin every downloaded wheel and its SHA-256 in the lock so later builds install
+# with --require-hashes and never resolve again.
+$SearxLock = Join-Path $PSScriptRoot 'searxng\requirements.lock'
+$SearxRequirements = Join-Path $SearxSrc 'requirements.txt'
+if (-not (Test-Path $SearxLock)) {
+    Write-Host 'pinning the SearXNG Python packages'
+    $wheelDir = Join-Path $Work 'searx-wheels'
+    if (Test-Path $wheelDir) { Remove-Item $wheelDir -Recurse -Force }
+    New-Item -ItemType Directory -Force $wheelDir | Out-Null
+    $strict = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $SearxPythonExe -m pip download --only-binary=:all: --no-cache-dir `
+            --disable-pip-version-check -d $wheelDir -r $SearxRequirements
+        $downloadCode = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $strict }
+    if ($downloadCode -ne 0) { throw 'pip download for SearXNG failed' }
+    $lockLines = @(Get-ChildItem -LiteralPath $wheelDir -Filter '*.whl' | Sort-Object Name | ForEach-Object {
+            $parts = $_.BaseName -split '-'
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$($parts[0])==$($parts[1]) --hash=sha256:$hash"
+        })
+    if ($lockLines.Count -eq 0) { throw 'pip downloaded no wheels for SearXNG' }
+    New-Item -ItemType Directory -Force (Split-Path -Parent $SearxLock) | Out-Null
+    Set-Content -LiteralPath $SearxLock -Value $lockLines -Encoding ASCII
+}
+$lockSha = (Get-FileHash $SearxLock -Algorithm SHA256).Hash.ToLower()
+$lockStamp = Join-Path $SearxSite '.lock-sha256'
+$siteCurrent = (Test-Path $lockStamp) -and
+    ((([string](Get-Content -LiteralPath $lockStamp -Raw)).Trim()) -eq $lockSha)
+if (-not $siteCurrent) {
+    Write-Host 'installing the SearXNG Python packages'
+    $strict = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $SearxPythonExe -m pip install --target $SearxSite --require-hashes `
+            --only-binary=:all: --no-cache-dir --disable-pip-version-check `
+            -r $SearxLock
+        $installCode = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $strict }
+    if ($installCode -ne 0) { throw 'pip install for SearXNG failed' }
+    Set-Content -LiteralPath $lockStamp -Value $lockSha -Encoding ASCII
+}
+# The hub only ever runs the staged Python; nothing here relies on a system
+# Python. Ship the settings template the installer fills in.
+Copy-Item (Join-Path $PSScriptRoot 'searxng\settings.template.yml') $SearxStage -Force
+
 # --- LUCID and its llama.cpp runtime ---------------------------------------
 $LucidOut = Join-Path $Stage 'lucid'
 New-Item -ItemType Directory -Force (Join-Path $LucidOut 'runtime') | Out-Null
@@ -244,6 +425,12 @@ if (Test-Path $CudaRuntimeDir) {
     Copy-Item $CudaNotice (Join-Path $LicOut 'NVIDIA-CUDA-NOTICE.txt') -Force
 }
 Copy-Item (Join-Path $PSScriptRoot 'licenses\*') $LicOut -Force
+# SearXNG is AGPL-3.0-or-later and its bundled Python is under the PSF license;
+# both texts travel with the install.
+Copy-Item (Join-Path $SearxSrc 'LICENSE') (Join-Path $LicOut 'SEARXNG.txt') -Force
+$PythonLicense = Join-Path $SearxPython 'LICENSE.txt'
+if (-not (Test-Path $PythonLicense)) { throw "the staged Python has no LICENSE.txt" }
+Copy-Item $PythonLicense (Join-Path $LicOut 'PYTHON.txt') -Force
 
 # --- C# launcher and uninstaller -------------------------------------------
 $Csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

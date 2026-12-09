@@ -69,6 +69,7 @@ Source: "{#StagingDir}\scripts\update-prep.ps1"; DestDir: "{app}\scripts"; Flags
 Type: filesandordirs; Name: "{app}\scripts"
 Type: filesandordirs; Name: "{app}\service"
 Type: filesandordirs; Name: "{app}\lucid"
+Type: filesandordirs; Name: "{app}\searxng"
 
 [Icons]
 Name: "{group}\TownCompute dashboard"; Filename: "{app}\scripts\open-dashboard.cmd"; IconFilename: "{app}\service\towncompute-service.exe"; Check: IsHubMode

@@ -45,6 +45,7 @@ $DefaultPgPort = 5545
 $DefaultServicePort = 8090
 $DefaultLucidPort = 11435
 $DefaultP2pPort = 4002
+$DefaultSearxngPort = 18888
 $PgPort = $DefaultPgPort
 $ServicePort = $DefaultServicePort
 $LucidPort = $DefaultLucidPort
@@ -427,6 +428,44 @@ if ($Mode -eq 'hub') {
     }
     Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue
 
+    # --- Bundled web search (SearXNG) ---------------------------------------
+    # The hub runs its own SearXNG on loopback. Its settings live with the hub
+    # data, not with the install folder, so an upgrade keeps them. The secret is
+    # generated once; later runs keep it. TOWNCOMPUTE_SEARXNG_PORT overrides the
+    # saved port for this run.
+    $SearxngPort = Get-SavedPort 'TOWNCOMPUTE_SEARXNG_PORT'
+    if ($SearxngPort -lt 1) { $SearxngPort = $DefaultSearxngPort }
+    if ($env:TOWNCOMPUTE_SEARXNG_PORT) {
+        $overridePort = 0
+        if (-not [int]::TryParse($env:TOWNCOMPUTE_SEARXNG_PORT, [ref]$overridePort) -or
+            $overridePort -lt 1 -or $overridePort -gt 65535) {
+            throw "TOWNCOMPUTE_SEARXNG_PORT must be a port number, not '$env:TOWNCOMPUTE_SEARXNG_PORT'"
+        }
+        $SearxngPort = $overridePort
+    }
+    $SearxngDataDir = Join-Path $Root 'searxng'
+    $SearxngSettings = Join-Path $SearxngDataDir 'settings.yml'
+    New-Item -ItemType Directory -Force $SearxngDataDir | Out-Null
+    if (-not (Test-Path $SearxngSettings)) {
+        $templatePath = Join-Path $InstallDir 'searxng\settings.template.yml'
+        if (-not (Test-Path $templatePath)) { throw "missing web search settings template $templatePath" }
+        $settingsText = Get-Content -Raw -LiteralPath $templatePath
+        if ($settingsText -notmatch '__SEARXNG_PORT__' -or $settingsText -notmatch '__SEARXNG_SECRET__') {
+            throw 'the web search settings template is missing its placeholders'
+        }
+        $settingsText = $settingsText.Replace('__SEARXNG_PORT__', [string]$SearxngPort)
+        $settingsText = $settingsText.Replace('__SEARXNG_SECRET__', (New-Hex 32))
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($SearxngSettings, $settingsText, $utf8NoBom)
+    }
+    else {
+        # Keep the secret and engines; follow a changed port.
+        $settingsText = [System.IO.File]::ReadAllText($SearxngSettings)
+        $settingsText = [regex]::Replace($settingsText, '(?m)^(\s*port:\s*)\d+', ('${1}' + $SearxngPort))
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($SearxngSettings, $settingsText, $utf8NoBom)
+    }
+
     # --- Config -------------------------------------------------------------
     $envLines = @(
         'TOWNCOMPUTE_MODE=hub',
@@ -442,6 +481,8 @@ if ($Mode -eq 'hub') {
         "TOWNCOMPUTE_LUCID_URL=http://127.0.0.1:$LucidPort/v1",
         "TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE=$(Join-Path $LucidDir 'identity.key.control-token')",
         "TOWNCOMPUTE_MODEL_DIR=$ModelsDir",
+        "TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:$SearxngPort",
+        "TOWNCOMPUTE_SEARXNG_PORT=$SearxngPort",
         "LUCIDD_PORT=$LucidPort",
         "LUCIDD_P2P_PORT=$P2pPort",
         "TOWNCOMPUTE_INSTALL_DIR=$InstallDir",
