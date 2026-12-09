@@ -24,7 +24,7 @@
 	<key>GroupName</key>
 	<string>_towncompute</string>
 	<key>WorkingDirectory</key>
-	<string>/usr/local/towncompute/searxng/src</string>>
+	<string>/usr/local/towncompute/searxng/src</string>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>

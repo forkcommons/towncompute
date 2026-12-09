@@ -48,6 +48,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: dashboard/pnpm-lock.yaml
 
+      # launchd refuses a malformed plist and the configure script hides that
+      # error, so check them first with Apple's own parser.
+      - name: Check the launchd files
+        run: plutil -lint deploy/macos/launchd/*.plist
+
       - name: Cache the pinned SearXNG inputs
         uses: actions/cache@v4
         with:
