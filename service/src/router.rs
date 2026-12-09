@@ -313,6 +313,48 @@ fn models_url(provider: &Provider) -> String {
 /// the last group waits roughly 80 s before its own answer starts.
 const BUSY_WAIT_TOTAL: Duration = Duration::from_secs(90);
 
+/// How long a provider may send no bytes before the request fails. It counts
+/// idle time only, so an answer that keeps streaming is never cut no matter
+/// how long it takes; only a stalled one is.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Hard ceiling for one provider request, so a runaway answer still ends.
+const REQUEST_CEILING: Duration = Duration::from_secs(15 * 60);
+
+/// Time allowed to open the connection to a provider.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The client used to forward chat requests. A dedicated client rather than
+/// `state.http` because these limits belong to the chat path: 10 s to connect,
+/// and (for a complete answer) 120 s without a byte. The streaming client has
+/// no read timeout: the stream's own stall setting is its idle limit, and the
+/// per-request [`REQUEST_CEILING`] ends a runaway answer.
+fn chat_client(streaming: bool) -> reqwest::Client {
+    use std::sync::OnceLock;
+    static COMPLETE: OnceLock<reqwest::Client> = OnceLock::new();
+    static STREAM: OnceLock<reqwest::Client> = OnceLock::new();
+    if streaming {
+        STREAM
+            .get_or_init(|| {
+                reqwest::Client::builder()
+                    .connect_timeout(CONNECT_TIMEOUT)
+                    .build()
+                    .expect("build streaming chat client")
+            })
+            .clone()
+    } else {
+        COMPLETE
+            .get_or_init(|| {
+                reqwest::Client::builder()
+                    .connect_timeout(CONNECT_TIMEOUT)
+                    .read_timeout(IDLE_TIMEOUT)
+                    .build()
+                    .expect("build chat client")
+            })
+            .clone()
+    }
+}
+
 /// LUCID answers 503 with `Retry-After` when its queue is full. Read the wait
 /// in seconds; anything missing or odd means the documented 5 seconds.
 fn retry_after(headers: &HeaderMap) -> Duration {
@@ -524,7 +566,7 @@ pub async fn chat(
         }
     }
 
-    let client = state.http.clone();
+    let client = chat_client(false);
     let mut last_error: Option<String> = None;
 
     for provider in providers {
@@ -606,7 +648,7 @@ pub async fn chat(
             let mut caller = client
                 .post(chat_url(&provider))
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .timeout(Duration::from_secs(120));
+                .timeout(REQUEST_CEILING);
             if let Some(key) = provider.api_key.as_deref() {
                 caller = if provider.kind == "azure_openai" {
                     caller.header("api-key", key)
@@ -852,11 +894,10 @@ pub async fn chat_stream(
         let body = prepare_body(&request, &provider);
         let deadline = Instant::now() + BUSY_WAIT_TOTAL;
         let response = loop {
-            let mut caller = state
-                .http
+            let mut caller = chat_client(true)
                 .post(chat_url(&provider))
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .timeout(Duration::from_secs(120));
+                .timeout(REQUEST_CEILING);
             if let Some(key) = provider.api_key.as_deref() {
                 caller = if provider.kind == "azure_openai" {
                     caller.header("api-key", key)
@@ -931,7 +972,8 @@ pub async fn chat_stream(
             phase_receipt: header_value(&headers, "x-phase-receipt"),
             first_chunk: None,
             strip_thinking: caller_wants_no_thinking(&request),
-            stall: None,
+            // No new chunk for the idle limit means the engine stalled.
+            stall: Some(IDLE_TIMEOUT),
             notice: strata_notice.take(),
             response,
         });

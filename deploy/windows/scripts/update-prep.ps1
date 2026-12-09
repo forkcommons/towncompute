@@ -29,6 +29,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Reinstall after "uninstall, keep my data": the data (and hub.env) are still
+# there, but the program folder is gone, so nothing of ours can be running.
+# Resolve-Path would throw here and stop the reinstall (exit 1).
+if (-not (Test-Path -LiteralPath $InstallDir)) {
+    $logDir = Join-Path $Root 'logs'
+    New-Item -ItemType Directory -Force $logDir | Out-Null
+    Add-Content -Path (Join-Path $logDir 'update-prep.log') -ErrorAction SilentlyContinue -Value (
+        "[{0}] update-prep: no program folder at {1}; nothing to stop" -f (Get-Date -Format o), $InstallDir)
+    exit 0
+}
+
 $InstallDir = (Resolve-Path -LiteralPath $InstallDir).Path
 $EnvFile = Join-Path $Root 'config\hub.env'
 $RunDir = Join-Path $Root 'run'

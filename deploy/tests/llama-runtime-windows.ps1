@@ -33,8 +33,14 @@ function New-FakeServer([string]$Name, [string[]]$Lines, [int]$ExitCode = 0) {
 
 $vulkan = New-FakeServer 'vulkan' @('  Vulkan0: AMD Radeon 8060S (24113 MiB, 23800 MiB free)')
 
-function Test-Choice([string]$Label, [string]$Cuda, [string]$WantRuntime, [string]$WantReason, [string]$WantDevice, [int]$TimeoutSeconds = 20) {
-    $choice = & $picker -VulkanServer $vulkan -CudaServer $Cuda -TimeoutSeconds $TimeoutSeconds
+# nvidia-smi prints the newest CUDA version the driver supports in its header.
+$smiOk = New-FakeServer 'nvidia-smi-135' @(
+    'NVIDIA-SMI 610.88   Driver Version: 610.88   CUDA Version: 13.5')
+$smiOld = New-FakeServer 'nvidia-smi-130' @(
+    'NVIDIA-SMI 610.88   Driver Version: 610.88   CUDA Version: 13.0')
+
+function Test-Choice([string]$Label, [string]$Cuda, [string]$WantRuntime, [string]$WantReason, [string]$WantDevice, [int]$TimeoutSeconds = 20, [string]$NvidiaSmi = $smiOk) {
+    $choice = & $picker -VulkanServer $vulkan -CudaServer $Cuda -NvidiaSmi $NvidiaSmi -TimeoutSeconds $TimeoutSeconds
     $problems = @()
     if ($choice.Runtime -ne $WantRuntime) { $problems += "runtime=$($choice.Runtime) want $WantRuntime" }
     if ($WantRuntime -eq 'cuda' -and $choice.Path -ne $Cuda) { $problems += "path=$($choice.Path) want $Cuda" }
@@ -76,6 +82,16 @@ try {
     [System.IO.File]::WriteAllText($cudaHang,
         "@echo off`r`necho starting`r`nping -n 20 127.0.0.1 >nul`r`nexit /b 0`r`n")
     Test-Choice 'a hung CUDA check times out and falls back' $cudaHang 'vulkan' 'timed out' '' 1
+
+    # The driver decides before --list-devices: a driver older than the CUDA
+    # toolchain the build used must not pick CUDA even when a device is listed.
+    $cudaWithDevice = New-FakeServer 'cuda-with-device' @(
+        '  CUDA0: NVIDIA GeForce GTX 1660 Ti (6144 MiB, 5000 MiB free)')
+    Test-Choice 'a driver with CUDA 13.5 picks runtime-cuda' $cudaWithDevice 'cuda' '' 'NVIDIA GeForce GTX 1660 Ti' 20 $smiOk
+    Test-Choice 'a driver with only CUDA 13.0 falls back to vulkan' $cudaWithDevice 'vulkan' 'driver supports CUDA 13.0, build needs 13.5' '' 20 $smiOld
+
+    $smiMissing = Join-Path $tmp 'no-such-smi\nvidia-smi.exe'
+    Test-Choice 'a missing nvidia-smi falls back to vulkan' $cudaWithDevice 'vulkan' 'nvidia-smi not found' '' 20 $smiMissing
 
     $missing = Join-Path $tmp 'no-such-cuda\llama-server.exe'
     Test-Choice 'a missing runtime-cuda falls back' $missing 'vulkan' 'not installed' ''

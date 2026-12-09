@@ -112,6 +112,9 @@ jobs:
       - name: Hardware check (Windows script)
         if: runner.os == 'Windows'
         run: powershell -NoProfile -ExecutionPolicy Bypass -File deploy/tests/hardware-check-windows.ps1
+      - name: Update prep (Windows script)
+        if: runner.os == 'Windows'
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File deploy/tests/update-prep-windows.ps1
       - name: Model tools (Linux and macOS)
         if: runner.os != 'Windows'
         run: sh deploy/tests/model-tools.test.sh
