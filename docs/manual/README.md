@@ -10,7 +10,8 @@ You use a web browser and the staff dashboard. You do not need a terminal.
 - **Staff:** [TownCompute for new users without a technical background](01-new-users-non-technical.md)
   walks through every dashboard screen: people and invites, guest codes, the
   monthly allowance, backup providers, your machines, system status, problem
-  reports and settings. It also covers the seven-step setup wizard.
+  reports and settings. It also covers the seven-step setup wizard and
+  [web search](01-new-users-non-technical.md#web-search).
 - **Members:** the same guide's [Chatting as a member](01-new-users-non-technical.md#chatting-as-a-member)
   and [What members see](01-new-users-non-technical.md#what-members-see)
   sections explain the chat page: signing in, invite links, guest codes, the
@@ -25,10 +26,13 @@ You run commands, edit `.env` files, or install and repair the parts.
 
 - **Install and configure:** [TownCompute for technical users and operators](02-new-users-technical.md)
   covers prerequisites, ports, environment variables, the Windows installer,
-  the Linux `.deb`, the developer setup, HTTPS, backups and restore,
+  the Linux `.deb`, the macOS `.pkg`, the developer setup, web search, the
+  engine choice (CUDA, Vulkan or Metal), HTTPS, backups and restore, updates,
   troubleshooting and the security model.
 - **How the parts fit together:** the [architecture document](../architecture.md)
-  has diagrams, the data model and request flows.
+  has diagrams of the parts, web search and its plan step, the engine choice,
+  the data model and request flows. The technical guide has a short
+  [Architecture](02-new-users-technical.md#architecture) overview.
 
 ![The seven-step setup wizard](../img/wizard.png)
 

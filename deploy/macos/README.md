@@ -2,7 +2,7 @@
 
 A `.pkg` for Apple Silicon Macs that installs the whole hub: the TownCompute
 service (dashboard and chat page), LUCID (`lucidd` plus the llama.cpp
-`llama-server` with Metal), two launchd daemons, and the configuration that uses
+`llama-server` with Metal), the launchd daemons (service, LUCID and web search), and the configuration that uses
 a Homebrew PostgreSQL server. No PostgreSQL binaries are bundled.
 
 The `.pkg` this repository builds is **unsigned and not notarized**, so
@@ -130,7 +130,7 @@ sudo installer -pkg TownCompute-0.1.0-arm64.pkg -target /
 
 The post-install script creates the `_towncompute` user, writes
 `/usr/local/etc/towncompute/hub.env` (generating the encryption key and database
-password once and keeping them on later installs), loads both launchd jobs and
+password once and keeping them on later installs), loads the launchd jobs and
 prints the address to open:
 
 ```
@@ -192,7 +192,7 @@ sudo /usr/local/towncompute/uninstall.sh           # keeps data and configuratio
 sudo /usr/local/towncompute/uninstall.sh --purge   # removes everything
 ```
 
-A plain uninstall unloads both jobs and deletes the program files and launchd
+A plain uninstall unloads the jobs and deletes the program files and launchd
 plists. It keeps `/Library/Application Support/TownCompute`, `hub.env`, the
 `towncompute` PostgreSQL role and database, and the `_towncompute` user, so a
 reinstall resumes with the same organization and secrets. `--purge` also drops
@@ -216,8 +216,9 @@ The `test` job installs and starts Homebrew `postgresql@17`, installs the
 package, and runs `ci-test.sh`. It writes one fact per line as `name=value` to
 `macos-result.txt` and uploads it as an artifact. `ci-test.sh` checks:
 
-- both launchd jobs are `running` and ports 8090 and 11435 open within five
-  minutes;
+- the launchd jobs are `running` and ports 8090, 11435 and the web search port
+  open within five minutes, and SearXNG answers `/search?q=test&format=json`
+  with 200;
 - `GET /`, `GET /setup` and `GET /health` return 200;
 - `POST /setup` (organization plus first admin) returns 200;
 - `GET /admin/machines` returns 200 with `"reachable":true`;
@@ -265,6 +266,29 @@ The join command saves the hub's addresses in
 `org.towncompute.lucid`. macOS has no firewall profiles; if the `pf` packet
 filter or a third-party firewall is active, allow LUCID's peer-to-peer port
 (`LUCIDD_P2P_PORT` in `hub.env`, default 4002) from your local network.
+
+## Check that web search works
+
+On a hub, the web search job is `org.towncompute.searxng`. It binds
+`127.0.0.1:18888` (or `TOWNCOMPUTE_SEARXNG_PORT` in `hub.env`) and is never
+opened to the network. Check it:
+
+```sh
+sudo launchctl print system/org.towncompute.searxng
+sudo grep -E '^TOWNCOMPUTE_SEARCH' /usr/local/etc/towncompute/hub.env
+curl -s -o /dev/null -w '%{http_code}
+' 'http://127.0.0.1:18888/search?q=test&format=json'   # 200
+tail -n 50 /Library/Logs/TownCompute/searxng.log
+```
+
+Then ask the chat page a question that needs current facts; the answer lists
+its sources. The service plans each search with one model line (`NO_SEARCH` or
+`SEARCH:` and one or two phrases), opens up to three pages through an SSRF guard
+(loopback and private addresses are refused) and logs `web search plan chosen`
+lines. The technical manual's
+[Web search](../../docs/manual/02-new-users-technical.md#web-search) section has
+the details. Local-only mode does not turn web search off; leave
+`TOWNCOMPUTE_SEARCH_URL` empty to run without it.
 
 ## Make web search lighter
 

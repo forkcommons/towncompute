@@ -53,6 +53,8 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Settings: open the setup wizard again, Email/SMTP, member notice editor, backups | Works |
 | Seven-step setup wizard, with HTTPS from your certificate or a test certificate | Works |
 | Local LUCID inference | Works when LUCID is installed |
+| Web search: automatic, with a Sources list under the answer; the hub's own SearXNG, at most 30 searches a minute | Works on a hub made with an installer, or with `TOWNCOMPUTE_SEARCH_URL` set; local-only mode does not turn it off |
+| Engine choice: CUDA (Windows, NVIDIA driver with CUDA 13.5 or newer) or Vulkan; Vulkan or CPU on Linux; Metal on macOS | Works; picked at install and re-checked on each configure run |
 | Daily totals and energy estimates on Activity | Works (energy is an estimate from published measurements, 0.525 Wh per 1,000 answer tokens; Husom et al., arXiv 2407.16893) |
 | Automatic HTTPS certificates (ACME) | Works with Let's Encrypt: port 80 (http-01) or Hostinger DNS (dns-01) |
 | Records screens: retention setting UI, export, delete on request | Works: Settings > Records, People actions, read-only records log |
@@ -98,7 +100,8 @@ with pnpm, Postgres 18 and LUCID already installed.
    `DATABASE_URL`, `TOWNCOMPUTE_KEY_ENC_KEY`, `BIND_ADDR`,
    `TOWNCOMPUTE_DEFAULT_MODEL`, `TOWNCOMPUTE_LUCID_URL`,
    `TOWNCOMPUTE_COOKIE_SECURE`, and optionally `TOWNCOMPUTE_DATA_DIR` and
-   `TOWNCOMPUTE_PG_BIN_DIR` for backups. Never commit `.env`.
+   `TOWNCOMPUTE_PG_BIN_DIR` for backups, and `TOWNCOMPUTE_SEARCH_URL` (a
+   SearXNG server) with `TOWNCOMPUTE_SEARCH_PLAN_MODEL` for web search. Never commit `.env`.
 
 3. **Run the service.** It applies migrations at startup.
 
@@ -167,17 +170,23 @@ flowchart LR
     Service["TownCompute service<br/>Rust + Postgres<br/>router, sign-in, allowance"]
     Local["LUCID on this computer<br/>local machines and peers"]
     Backup["Backup providers<br/>Co-op, Ollama,<br/>OpenAI-compatible, Azure"]
+    Search["SearXNG on this computer<br/>web search, loopback only"]
 
     Member -->|"chat request"| Service
     Staff -->|"manage people,<br/>allowance, providers"| Service
     Service -->|"local first"| Local
     Service -.->|"fallback in order"| Backup
+    Service -->|"search phrases"| Search
     Local -.->|"receipt headers"| Service
 ```
 
 - **LUCID** is a separate peer-to-peer inference project (our fork, commit
-  `6c8a2c9`). It runs as-is and is licensed AGPL-3.0-or-later. The Windows
-  installer and Linux package bundle `lucidd` and its llama.cpp runtime.
+  `a45561d`). It runs as-is and is licensed AGPL-3.0-or-later. The Windows,
+  Linux and macOS installers bundle `lucidd` and its llama.cpp runtime.
+- **SearXNG** is the private search server a hub uses for web search. The
+  installers bundle a pinned copy with its own Python; it listens on loopback
+  only. The service plans each search, reads the pages and shows the sources.
+  See [docs/architecture.md](docs/architecture.md).
 - **TownCompute service** is the Rust + Postgres backend in `service/`. It owns
   people, accounts, allowances, encrypted keys, chat routing and the receipt
   fields. It routes chats itself; there is no separate gateway.
@@ -205,6 +214,9 @@ deploy/             developer setup scripts and installers
   dev/              start/stop scripts
   windows/          Windows installer build and scripts
   linux/            Linux .deb build
+  macos/            macOS .pkg build
+  searxng/          pins, settings and locked packages for the bundled search server
+  tests/            installer and script tests
 website/            landing page (static HTML and CSS)
 ```
 
