@@ -2,7 +2,7 @@
 
 This document describes how the parts fit together, how a request moves through
 them, what data is stored, and what is not built yet. It matches the code in this
-repository on Dec 4 2026, after redesign step R1.
+repository on Dec 9 2026.
 
 > **R1 change:** the external LiteLLM gateway is gone. The service now routes
 > chats itself, prices tokens from its own `prices` table, issues and checks its
@@ -46,15 +46,22 @@ flowchart LR
     subgraph Server["Organization server"]
         Service["TownCompute service<br/>Rust, axum"]
         Router["Router<br/>in-process"]
+        Search["Web search code<br/>plan step and page reader"]
         DB[("Postgres<br/>service data")]
         Lucid["LUCID<br/>local inference"]
+        Searx["SearXNG<br/>bundled, loopback only"]
     end
 
-    Peers["Trusted peer machines<br/>LUCID circle"]
+    Peers["Helper computers<br/>LUCID circle"]
     Providers["Backup providers"]
+    Web["Public search engines<br/>and web pages"]
 
     Chat -->|"session cookie or tc_ key"| Service
     Service --> Router
+    Service --> Search
+    Search -->|"phrases"| Searx
+    Searx --> Web
+    Search -->|"pages"| Web
     Router -->|"OpenAI /v1/chat/completions"| Lucid
     Router -.->|"fallback"| Providers
     Service --> DB
@@ -67,12 +74,14 @@ flowchart LR
 | --- | --- | --- |
 | TownCompute service | Rust, axum, sqlx, Postgres, rustls | Staff and member auth, first-run setup, people and accounts, `tc_` keys, allowance engine, chat router, receipts, member `/me` routes, HTTPS and static dashboard |
 | Dashboard / chat page | React 19, TypeScript, Vite, react-router | Staff screens plus the member chat page and sign-in |
+| Web search | Rust, `service/src/web_search.rs`, called from `service/src/chats.rs` | The plan step, SearXNG queries, the rate limit, the SSRF-guarded page reader and passage picking |
+| SearXNG | Python (bundled CPython), pinned commit | Private search server on 127.0.0.1 for the hub; Windows, Linux and macOS installers ship it |
 | Router | Rust, in `service/src/router.rs` | Provider order (LUCID first, then enabled backups), field allowlists, fallback on connect error/5xx/timeout, pricing, budget caps |
 | LUCID | Rust (separate project, AGPL) | Local and peer inference, signed receipts |
 | Postgres | Database | All service data |
 
 One process serves everything. The dashboard talks only to the service; the
-service talks to LUCID and to backup providers directly.
+service talks to LUCID, to SearXNG and to backup providers directly.
 
 ## 3. Request flows
 
@@ -193,6 +202,90 @@ sequenceDiagram
     D-->>A: Show the code in a one-time window
     Note over S,P: The guest opens /guest/<code>, enters a name and email, and POST /guest/redeem creates a person and a 60-day guest session
 ```
+
+### 3.6 Web search and the plan step
+
+When the hub has a SearXNG server (`TOWNCOMPUTE_SEARCH_URL`), every message sent
+through the chat page's own route (`POST /me/chats/:id/messages`) first gets a
+short plan. A client that calls `/v1/chat/completions` directly gets no search.
+
+```mermaid
+flowchart TB
+    Q["Member question"]
+    Plan["Plan step<br/>one line from a model"]
+    Fallback["Keyword rule<br/>no model"]
+    No["NO_SEARCH<br/>answer as usual"]
+    Yes["SEARCH with one or two phrases"]
+    Rate{"Under 30 searches<br/>per minute?"}
+    Cache["Ten-minute cache"]
+    Searx["SearXNG<br/>127.0.0.1 only"]
+    Guard["Page fetch<br/>SSRF guard"]
+    Pick["Best short passages<br/>for this request only"]
+    Ans["Model answers with [n] citations"]
+    Plain["Answer without search"]
+
+    Q --> Plan
+    Plan -->|"fails, slow or unreadable"| Fallback
+    Plan --> No
+    Plan --> Yes
+    Fallback --> Yes
+    Yes --> Cache
+    Cache -->|"miss"| Rate
+    Rate -->|"yes"| Searx
+    Rate -->|"no"| Plain
+    Cache -->|"hit"| Pick
+    Searx --> Guard
+    Guard --> Pick
+    Pick --> Ans
+    No --> Plain
+```
+
+The plan is one line: `NO_SEARCH`, or `SEARCH:` followed by one or two short
+phrases split by a vertical bar. The planner is the member's own model unless
+`TOWNCOMPUTE_SEARCH_PLAN_MODEL` names a small one. The plan call goes through
+the router (so local-only mode keeps it local), has a 12-second limit and
+writes no usage receipt.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S as TownCompute service
+    participant R as Router
+    participant X as SearXNG
+    participant W as Web pages
+    participant D as LUCID
+
+    S->>R: Plan request, small model if set
+    R-->>S: One line plan
+    S->>X: Search each phrase, 8 s limit, top 5 results
+    X-->>S: Titles, links and snippets
+    S->>W: Open up to 3 top pages, SSRF guard on every hop
+    W-->>S: Page text, 1.5 MB at most each
+    S->>S: Keep the best short passages as untrusted data
+    S->>R: Question plus passages
+    R->>D: Chat request
+    D-->>S: Streamed answer with [n] citations
+    S-->>S: Save the answer with titles, links and snippets only
+```
+
+Rules in the code:
+
+- The hub makes at most 30 searches per minute in total. A phrase found in the
+  ten-minute cache does not count. Over the limit, the answer comes without
+  search and the page says so.
+- The whole search has a 20-second budget.
+- Passages go into this one request only and are never stored. The saved answer
+  keeps only the source titles, links and short snippets.
+- The page fetch accepts only `http` and `https`, resolves the host once and
+  pins the connection to that address, refuses loopback, private, link-local,
+  carrier-grade NAT and unique-local addresses, checks every redirect (at most
+  three) the same way and reads only `text/html` and `text/plain`.
+- Search phrases leave from the hub's own internet address, through SearXNG's
+  public search engines. Local-only mode does not stop this; leave
+  `TOWNCOMPUTE_SEARCH_URL` empty to run with no web search.
+- Capacity note: the 72-member load test simulated the search itself. With a
+  small planner model, 72 members were answered (slowest 5% took 47 seconds);
+  planning on the big model failed about 9% of questions.
 
 ## 4. Data model
 
@@ -366,8 +459,9 @@ Notes:
 
 - `daily_metrics` is written by the service scheduler once per local day after
   00:05, and the Activity screen reads it. The energy column uses the
-  `energy_factors` table; the shipped default factor is a rough placeholder
-  (0.3 Wh per 1,000 output tokens) that is not meant for reporting.
+  `energy_factors` table. The default factor is 0.525 Wh per 1,000 output tokens,
+  from Husom et al. (arXiv 2407.16893); migration 0032 replaced the older
+  placeholder. It is an estimate, not a measurement of this hub.
 - `provider_settings` existed in migration 0005 and was dropped in 0006 when the
   ordered `overflow_providers` table replaced it.
 - `encrypted_keys.person_id` is the key used by the injector. Account-level keys
@@ -443,26 +537,34 @@ tokens and the priced cost in `spend_cents`.
 `org_settings.local_only` (or `TOWNCOMPUTE_LOCAL_ONLY=1`, which pins it on)
 makes the router add `X-Lucid-Local-Only: 1` to the local request, try no backup
 provider, and refuse a model that belongs to a backup provider with HTTP 403.
-Usage rows then record `served_by = 'lucid'`. Nothing sent during a chat leaves
-the machine.
+Usage rows then record `served_by = 'lucid'`. The chat itself never leaves the
+machine. Web search is separate: if the hub has a search server, the search
+phrases and page fetches still use the internet (see section 3.6).
 
 ## 7. Deployment view
 
-### Today: one machine
+### One hub computer
+
+The installers (Windows, Linux, macOS) put everything on one computer.
 
 ```mermaid
 flowchart TB
-    subgraph Machine["One organization machine"]
-        PG[("Postgres 5544")]
-        LU["LUCID 11435"]
-        SV["Service + router<br/>HTTPS 8443"]
+    subgraph Hub["Hub computer"]
+        PG[("Postgres")]
+        LU["LUCID 127.0.0.1:11435<br/>peer port TCP 4002"]
+        SV["Service and router<br/>port 8090, or the HTTPS port"]
+        SX["SearXNG 127.0.0.1:18888<br/>own Python"]
     end
-    Users["Staff and members<br/>on the local network"]
+    Users["Staff and members<br/>on the network"]
     Net["Backup providers<br/>over the internet"]
+    Web["Public search engines<br/>and web pages"]
 
-    Users -->|"HTTPS"| SV
+    Users -->|"HTTPS or HTTP"| SV
     SV --> PG
     SV -->|"OpenAI /v1"| LU
+    SV -->|"search phrases"| SX
+    SX --> Web
+    SV -->|"page fetch with SSRF guard"| Web
     SV -.-> Net
 ```
 
@@ -480,14 +582,14 @@ Cookies are `Secure` when TLS is on, and cookie-authenticated POSTs with an
 `Origin` must match the request's `Host`.
 With no TLS paths it listens on plain HTTP, as in the developer setup.
 
-### Later: a circle of machines
+### Hub and helpers
 
 ```mermaid
 flowchart LR
-    Hub["Hub machine<br/>service + router + LUCID"]
-    M1["Member machine 1<br/>LUCID peer"]
-    M2["Member machine 2<br/>LUCID peer"]
-    M3["Member machine 3<br/>LUCID peer"]
+    Hub["Hub computer<br/>service, router, LUCID, SearXNG"]
+    M1["Helper 1<br/>LUCID only"]
+    M2["Helper 2<br/>LUCID only"]
+    M3["Helper 3<br/>LUCID only"]
     Coop["Inference Co-op<br/>overflow"]
 
     Hub <-->|"signed receipts"| M1
@@ -496,9 +598,41 @@ flowchart LR
     Hub -.->|"fallback"| Coop
 ```
 
-LUCID's trusted circle spreads work across machines the organization controls.
-The router only talks to the LUCID on its own machine; LUCID handles peer
-routing. This split is why the router does not need to know the circle.
+A helper runs only LUCID and its supervisor: no Postgres, no service, no
+dashboard, no web search. It joins with one code made on the hub's **Your
+computers** page. LUCID's trusted circle spreads work across the machines the
+organization controls. The router only talks to the LUCID on its own machine;
+LUCID handles peer routing. This split is why the router does not need to know
+the circle.
+
+### Which engine runs
+
+Each installer picks the llama.cpp engine LUCID uses, and writes the choice
+into LUCID's settings.
+
+```mermaid
+flowchart TB
+    Start["Installer or configure run"]
+    OS{"Operating system"}
+    Win{"NVIDIA driver reports<br/>CUDA 13.5 or newer<br/>and CUDA lists a device?"}
+    Lin{"Vulkan loader and<br/>a real GPU found?"}
+    Cuda["CUDA engine"]
+    Vk["Vulkan engine"]
+    Cpu["CPU engine"]
+    Metal["Metal engine"]
+
+    Start --> OS
+    OS -->|"Windows"| Win
+    OS -->|"Linux"| Lin
+    OS -->|"macOS Apple Silicon"| Metal
+    Win -->|"yes"| Cuda
+    Win -->|"no"| Vk
+    Lin -->|"yes"| Vk
+    Lin -->|"no"| Cpu
+```
+
+On Windows the check runs again on every configure run, so a driver update can
+switch the engine. Linux has no CUDA build.
 
 ## 8. Security model
 
@@ -513,6 +647,7 @@ routing. This split is why the router does not need to know the circle.
 | Key material exposure | No route returns a key; the dashboard shows only existence and last four characters |
 | Network exposure | `BIND_ADDR` + TLS; HTTP remains available for local development |
 | Non-staff access to `/admin` | Member and guest sessions are refused by the staff extractor |
+| Web search | SearXNG binds 127.0.0.1 only. Page fetches pass an SSRF guard (http and https only, one DNS lookup pinned to the connection, private and loopback addresses refused, every redirect re-checked). Fetched text goes into one request as untrusted data and is never stored. At most 30 searches per minute hub-wide. |
 
 Trust boundaries:
 
@@ -523,7 +658,8 @@ Trust boundaries:
 
 A backup provider sees the prompt in plain text. So does a LUCID peer that serves
 a request. For material that must not leave the machine, turn on local-only mode:
-it tries no fallbacks and marks every request so LUCID stays local.
+it tries no fallbacks and marks every request so LUCID stays local. A hub with
+web search on still sends the short search phrases out through SearXNG.
 
 ## 9. Failure modes
 
@@ -535,6 +671,9 @@ it tries no fallbacks and marks every request so LUCID stays local.
 | Postgres down | Service cannot start or serve | Startup fails; running requests error |
 | Receipt write fails | Usage row missing | Logged; the chat still succeeds |
 | Spend lookup fails | Allowance check has no spend | Treated as 0, so the request is not blocked |
+| SearXNG down or slow, or no web results | No sources | The answer comes without search and the page says "No web results; answered without search." |
+| More than 30 searches in a minute | Search skipped | Same as above; the chat itself is not blocked |
+| Plan call fails or cannot be read | No model plan | A keyword rule decides whether to search |
 | Account over limit | Cutoff | HTTP 402 in enforce mode; allowed in report-only |
 | Guest past the cap | Cutoff | HTTP 402 |
 | Bad or unknown `tc_` key | Injector refuses | HTTP 401 |
@@ -561,7 +700,9 @@ The design follows the plan in
 | Log every allowance decision | Report-only mode is only useful if you can review what enforcement would have done. |
 | Fall back inside the service, per request | The service already knows the provider order and each provider's budget, so no external routing layer is needed. |
 | Read receipts from response headers | LUCID emits them; saving them with the usage row ties every metered request to evidence. |
-| Bind everything to localhost | The hub is meant to run on organization hardware, not as a public service. |
+| Bind the helper services to localhost | LUCID's control API, Postgres and SearXNG listen on loopback; only the service (and LUCID's peer port) face the network. The hub is meant to run on organization hardware, not as a public service. |
+| Bundle a private search server | Public SearXNG instances refuse automated queries, so each hub carries its own with a pinned Python and locked packages. |
+| Let a plan step decide when to search | One short model line (or a keyword rule) keeps the model from calling tools; our code does the searching and the reading. |
 | Keep the co-op routes as an adapter | Existing clients keep working while the dashboard moves to the general provider list. |
 
 ## 11. What is not built yet
@@ -569,9 +710,10 @@ The design follows the plan in
 | Item | State |
 | --- | --- |
 | Installers | Windows: built, tested in Windows Sandbox, not signed or published. Linux (.deb): built and tested in CI, not published. macOS: unsigned `.pkg` built and tested in CI; a signed, notarized copy exists from the signing workflow; none is published. |
+| Web search switch for members | Search is automatic; members cannot turn it off. |
 | Member sign-in for the chat page | Member password sign-in, invite acceptance and guest sign-in are built. Library-card sign-in is not built. |
 | A member-facing dashboard | Members use the chat page only. |
-| Scheduled jobs | Membership sweep, service sync and daily snapshot are not in this branch. |
+| Scheduled jobs | Built: daily metrics and guest expiry, system status checks, nightly backup, chat retention, staff activity cleanup and a daily update check. A membership sweep and a service sync are not built. |
 | VS Code Copilot plugin | Plan step 10; not built. |
 
 ## 12. Known limits
@@ -594,6 +736,11 @@ The design follows the plan in
   the owner.
 - Automatic HTTPS certificates work with Let's Encrypt and, for the DNS
   challenge, only Hostinger. Cloudflare and other DNS providers are not
-  supported yet. Email delivery is not built yet.
-- The current setup is a developer setup. There is no installer, service manager
-  or upgrade path for non-technical operators.
+  supported yet.
+- Email (invites, resets, alerts) needs SMTP settings; without them the
+  dashboard shows the link to copy instead.
+- Installers exist for Windows, Linux and macOS but none is published, signed
+  (Windows) or ready for a general release; updates run from Settings > Updates,
+  and going back to the previous version works on Windows only.
+- Web search runs only on the chat page's own route, not for `tc_` key clients,
+  and not when the organization keeps no chat history.
