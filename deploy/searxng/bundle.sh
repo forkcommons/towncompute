@@ -74,7 +74,7 @@ searxng_prepare() {
         ;;
     esac
 
-    here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+    searxng_here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
     stage=$out/searxng
     python_dir=$stage/python
     src_dir=$stage/src
@@ -137,10 +137,10 @@ EOF
             "$py" -m ensurepip --default-pip >/dev/null 2>&1 || return 1
         "$py" -m pip install --quiet --disable-pip-version-check --no-cache-dir \
             --target "$site_dir" --require-hashes --only-binary=:all: \
-            -r "$here/$lock" || return 1
+            -r "$searxng_here/$lock" || return 1
         : >"$site_dir/.installed"
     fi
 
-    cp "$here/settings.template.yml" "$stage/settings.template.yml" || return 1
+    cp "$searxng_here/settings.template.yml" "$stage/settings.template.yml" || return 1
     return 0
 }
