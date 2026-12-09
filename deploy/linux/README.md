@@ -37,6 +37,7 @@ The inputs are:
 | `--llama-runtime` | The CPU build: a directory holding `llama-server` and its shared libraries. Installed as `runtime-cpu/`. |
 | `--llama-runtime-vulkan` | Optional Vulkan build, installed as `runtime-vulkan/`. |
 | `--licenses` | Optional third-party license texts (default `deploy/windows/licenses`). |
+| `--searxng-cache` | Optional cache for the pinned SearXNG and CPython archives (default `build/searxng-cache`). The build downloads them from `deploy/searxng/pins.env` and checks every SHA-256. |
 | `--out` | Output directory (default `build/linux`). |
 | `--version` | Optional; defaults to the version in `service/Cargo.toml`. |
 | `--arch` | Optional; defaults to `amd64`. |
@@ -53,9 +54,11 @@ The output is `build/linux/towncompute_<version>_amd64.deb` and `SHA256SUMS`.
 | `/opt/towncompute/lucid/runtime-cpu/` | The CPU `llama-server` and its shared libraries. |
 | `/opt/towncompute/lucid/runtime-vulkan/` | The Vulkan `llama-server` and its shared libraries. |
 | `/opt/towncompute/bin/towncompute-configure` | Creates the database, role and `hub.env`. |
+| `/opt/towncompute/searxng/` | The bundled SearXNG web search server: `python/` (its own CPython), `src/`, `site/` (locked wheels) and `settings.template.yml`. |
 | `/opt/towncompute/licenses/` | `LICENSE`, `NOTICE` and third-party license texts. |
 | `/lib/systemd/system/towncompute.service` | The hub service unit. |
 | `/lib/systemd/system/towncompute-lucid.service` | The LUCID unit. |
+| `/lib/systemd/system/towncompute-searxng.service` | The web search unit (hub mode only). |
 
 Runtime state lives outside the package so a remove can keep it:
 
@@ -66,7 +69,8 @@ Runtime state lives outside the package so a remove can keep it:
 | `/var/lib/towncompute/lucid/` | LUCID identity key and its `.control-token` file. |
 | `/var/lib/towncompute/models/` | Models downloaded by the wizard. |
 | `/var/lib/towncompute/backups/` | Default place for database backups. |
-| `/etc/towncompute/hub.env` | Secrets and settings; mode 600, owner root:towncompute. |
+| `/var/lib/towncompute/searxng/settings.yml` | SearXNG settings, including its generated secret; hub mode only. |
+| `/etc/towncompute/hub.env` | Secrets and settings; mode 600, owner root:towncompute. In hub mode it sets `TOWNCOMPUTE_SEARCH_URL` and `TOWNCOMPUTE_SEARXNG_PORT`. |
 
 Logs go to journald: `journalctl -u towncompute -u towncompute-lucid`.
 

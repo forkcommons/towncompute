@@ -1,0 +1,37 @@
+[Unit]
+Description=TownCompute web search (bundled SearXNG)
+Documentation=https://github.com/searxng/searxng
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=towncompute
+Group=towncompute
+# The bundled CPython and the locked wheels; no system Python is used. The
+# settings file is written by towncompute-configure in hub mode.
+Environment=PYTHONPATH=/opt/towncompute/searxng/site
+Environment=SEARXNG_SETTINGS_PATH=/var/lib/towncompute/searxng/settings.yml
+Environment=HOME=/var/lib/towncompute
+WorkingDirectory=/opt/towncompute/searxng/src
+ExecStart=/opt/towncompute/searxng/python/bin/python3 -m searx.webapp
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+# Hardening. SearXNG only reads /opt and writes its cache under the data
+# directory. It binds 127.0.0.1:18888 through its settings file.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/towncompute
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

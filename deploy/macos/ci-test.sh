@@ -40,6 +40,7 @@ INSTALL_DIR=/usr/local/towncompute
 USER_NAME=_towncompute
 SERVICE_LABEL=org.towncompute.service
 LUCID_LABEL=org.towncompute.lucid
+SEARXNG_LABEL=org.towncompute.searxng
 
 # The installer and towncompute-configure write the chosen ports to hub.env.
 # Read them after every install, restart and conversion: the helper conversion
@@ -179,6 +180,44 @@ BUSY_DASH_PID=
 
 check_eq launchd_lucid_state "$(launch_state "$LUCID_LABEL")" running
 check_eq launchd_service_state "$(launch_state "$SERVICE_LABEL")" running
+
+# --- Bundled web search (SearXNG) ------------------------------------------
+# The hub runs its own SearXNG on loopback from the bundled Python. It must
+# answer a JSON search, and stopping it must leave no bundled Python behind.
+SEARXNG_PORT=$(hub_env_value TOWNCOMPUTE_SEARXNG_PORT)
+[ -n "$SEARXNG_PORT" ] || SEARXNG_PORT=18888
+record searxng_port "$SEARXNG_PORT"
+check_eq launchd_searxng_state "$(launch_state "$SEARXNG_LABEL")" running
+if wait_tcp "$SEARXNG_PORT"; then pass searxng_port_open; else fail searxng_port_open "timeout after 300s"; fi
+searxng_pid=$(launchctl print "system/$SEARXNG_LABEL" 2>/dev/null |
+    awk -F'= ' '/^[[:space:]]*pid = /{ print $2; exit }')
+searxng_cmd=$(ps -p "${searxng_pid:-0}" -o command= 2>/dev/null || true)
+record searxng_command "$(printf '%s' "$searxng_cmd" | cut -c1-200)"
+case "$searxng_cmd" in
+/usr/local/towncompute/searxng/python/*) pass searxng_bundled_python ;;
+*) fail searxng_bundled_python "command=[$searxng_cmd]" ;;
+esac
+check_eq searxng_search_status \
+    "$(code "http://127.0.0.1:$SEARXNG_PORT/search?q=test&format=json")" 200
+if grep -q '"results"' "$BODY"; then
+    pass searxng_search_results
+else
+    fail searxng_search_results "body=$(tr -d '\n' <"$BODY" | cut -c1-200)"
+fi
+check_eq hub_env_search_url "$(hub_env_value TOWNCOMPUTE_SEARCH_URL)" \
+    "http://127.0.0.1:$SEARXNG_PORT"
+launchctl bootout "system/$SEARXNG_LABEL" >/dev/null 2>&1 || true
+searxng_left=-1
+i=0
+while [ "$i" -lt 20 ]; do
+    searxng_left=$(ps -axo command= 2>/dev/null |
+        awk '$1 ~ /^\/usr\/local\/towncompute\/searxng\/python\// { n++ } END { print n + 0 }')
+    [ "$searxng_left" = 0 ] && break
+    i=$((i + 1))
+    sleep 1
+done
+check_eq searxng_no_process_after_stop "$searxng_left" 0
+launchctl bootstrap system "/Library/LaunchDaemons/org.towncompute.searxng.plist" >/dev/null 2>&1 || true
 record lucid_log "$(tail -n 20 /Library/Logs/TownCompute/lucid.log 2>/dev/null | tr '\n' ' ' | cut -c1-400)"
 
 # The installer's hardware check saved plain advice for the dashboard.
@@ -278,6 +317,11 @@ else
     fail stopped_on_uninstall "still loaded"
 fi
 if [ ! -e "$INSTALL_DIR" ]; then pass programs_removed_on_uninstall; else fail programs_removed_on_uninstall "still present"; fi
+if [ -z "$(launch_state "$SEARXNG_LABEL")" ]; then
+    pass searxng_stopped_on_uninstall
+else
+    fail searxng_stopped_on_uninstall "still loaded"
+fi
 
 # --- Reinstall reuses the data, the secrets and the admin account -----------
 reinstall_rc=0
@@ -362,6 +406,18 @@ if [ -z "$helper_service_state" ]; then
     pass helper_no_towncompute_service
 else
     fail helper_no_towncompute_service "state=[$helper_service_state]"
+fi
+helper_searxng_state=$(launch_state "$SEARXNG_LABEL")
+record helper_searxng_state "$helper_searxng_state"
+if [ -z "$helper_searxng_state" ]; then
+    pass helper_no_searxng
+else
+    fail helper_no_searxng "state=[$helper_searxng_state]"
+fi
+if grep -q '^TOWNCOMPUTE_SEARCH_URL=' "$CONFIG_DIR/hub.env" 2>/dev/null; then
+    fail helper_no_search_url "hub.env still sets TOWNCOMPUTE_SEARCH_URL"
+else
+    pass helper_no_search_url
 fi
 if wait_tcp "$LUCID_PORT"; then pass helper_lucid_port_open; else fail helper_lucid_port_open "timeout after 300s"; fi
 if wait_tcp "$DASHBOARD_PORT"; then fail helper_no_dashboard_port "$DASHBOARD_PORT is still open"; else pass helper_no_dashboard_port; fi

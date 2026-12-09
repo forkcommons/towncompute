@@ -10,10 +10,12 @@
 #           directories, generates the secrets once (a re-run keeps them),
 #           creates the PostgreSQL role and database through the Homebrew
 #           PostgreSQL server that is already running, writes
-#           /usr/local/etc/towncompute/hub.env, and loads both launchd jobs.
-#   helper  Only LUCID and its launchd job: no PostgreSQL role or database is
-#           created, and the TownCompute service job is unloaded. --join sends
-#           the code to this computer's LUCID once it is listening.
+#           /usr/local/etc/towncompute/hub.env, and loads the launchd jobs,
+#           including the bundled SearXNG web search server on 127.0.0.1.
+#   helper  Only LUCID and its launchd job: no PostgreSQL role or database,
+#           no web search server, and the TownCompute service job is
+#           unloaded. --join sends the code to this computer's LUCID once it
+#           is listening.
 # Secrets are never printed.
 #
 # PostgreSQL is not bundled. A hub install needs a running Homebrew PostgreSQL;
@@ -44,7 +46,9 @@ USER_NAME=_towncompute
 GROUP_NAME=_towncompute
 SERVICE_LABEL=org.towncompute.service
 LUCID_LABEL=org.towncompute.lucid
+SEARXNG_LABEL=org.towncompute.searxng
 LUCID_PLIST=/Library/LaunchDaemons/org.towncompute.lucid.plist
+SEARXNG_PORT=18888
 
 MODE=
 JOIN=
@@ -323,6 +327,10 @@ fi
 LUCID_PORT=$(select_port 'LUCID API' "$(existing LUCIDD_PORT)" 11435 11436 11455)
 SERVICE_PORT=$(select_port 'Dashboard' "$saved_service_port" 8090 8091 8110)
 LUCID_P2P_PORT=$(select_port 'LUCID peer-to-peer' "$(existing LUCIDD_P2P_PORT)" 4002 4003 4022)
+if [ "$MODE" = hub ]; then
+    SEARXNG_PORT=$(select_port 'web search' "$(existing TOWNCOMPUTE_SEARXNG_PORT)" \
+        18888 18889 18908)
+fi
 
 # HTTPS is turned on later by the setup wizard. Record a busy 443 now; do not
 # fail the install over it.
@@ -421,9 +429,11 @@ EOF
     chmod 640 "$tmp"
     mv -f "$tmp" "$ENV_FILE"
 
-    # A helper keeps no TownCompute service, at boot either.
+    # A helper keeps no TownCompute service or web search, at boot either.
     launchctl disable "system/$SERVICE_LABEL" >/dev/null 2>&1 || true
+    launchctl disable "system/$SEARXNG_LABEL" >/dev/null 2>&1 || true
     launchd_bootout "$SERVICE_LABEL"
+    launchd_bootout "$SEARXNG_LABEL"
     launchd_bootout "$LUCID_LABEL"
     launchctl enable "system/$LUCID_LABEL" >/dev/null 2>&1 || true
     apply_bootstrap_flags "$LUCID_PLIST" "$BOOTSTRAP_PEERS"
@@ -448,6 +458,43 @@ EOF
     echo "TownCompute helper configured. This computer adds its AI power to a hub."
     echo "Add it to a hub with: sudo towncompute-join <code>"
     exit 0
+fi
+
+# --- Hub: bundled web search (SearXNG) -------------------------------------
+# The hub runs its own SearXNG on loopback with the bundled Python. Its
+# settings and launchd job are hub-only; a helper never loads them.
+searxng_available() { [ -x "$INSTALL_DIR/searxng/python/bin/python3" ]; }
+
+configure_searxng() {
+    searxng_dir=$ROOT/searxng
+    settings=$searxng_dir/settings.yml
+    template=$INSTALL_DIR/searxng/settings.template.yml
+    if [ ! -f "$template" ]; then
+        echo "towncompute: the bundled SearXNG settings template is missing; web search is off" >&2
+        return 1
+    fi
+    install -d -o "$USER_NAME" -g "$GROUP_NAME" -m 0750 "$searxng_dir"
+    umask 077
+    tmp=$searxng_dir/.settings.yml.$$
+    if [ -f "$settings" ]; then
+        # Keep the saved secret and the rest of the file; only the port
+        # follows a port that moved.
+        sed -E 's/^([[:space:]]*port:[[:space:]]*)[0-9]+/\1'"$SEARXNG_PORT"'/' \
+            "$settings" >"$tmp"
+    else
+        sed -e "s/__SEARXNG_PORT__/$SEARXNG_PORT/g" \
+            -e "s/__SEARXNG_SECRET__/$(random_hex 32)/g" "$template" >"$tmp"
+    fi
+    chown "$USER_NAME:$GROUP_NAME" "$tmp"
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$settings"
+}
+
+SEARXNG_OK=0
+if searxng_available && configure_searxng; then
+    SEARXNG_OK=1
+else
+    echo "towncompute: the bundled web search server is not available; the hub runs without web search" >&2
 fi
 
 # --- Hub: Homebrew PostgreSQL ----------------------------------------------
@@ -570,6 +617,8 @@ LUCIDD_P2P_PORT=$LUCID_P2P_PORT
 LUCIDD_BOOTSTRAP_PEERS=$BOOTSTRAP_PEERS
 TOWNCOMPUTE_INSTALL_DIR=$INSTALL_DIR
 TOWNCOMPUTE_HOME="$ROOT"
+TOWNCOMPUTE_SEARXNG_PORT=$SEARXNG_PORT
+TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:$SEARXNG_PORT
 EOF
 chown "root:$GROUP_NAME" "$tmp"
 chmod 640 "$tmp"
@@ -577,11 +626,20 @@ mv -f "$tmp" "$ENV_FILE"
 
 launchd_bootout "$SERVICE_LABEL"
 launchd_bootout "$LUCID_LABEL"
+launchd_bootout "$SEARXNG_LABEL"
 launchctl enable "system/$LUCID_LABEL" >/dev/null 2>&1 || true
 launchctl enable "system/$SERVICE_LABEL" >/dev/null 2>&1 || true
+if [ "$SEARXNG_OK" = 1 ]; then
+    launchctl enable "system/$SEARXNG_LABEL" >/dev/null 2>&1 || true
+fi
 apply_bootstrap_flags "$LUCID_PLIST" "$BOOTSTRAP_PEERS"
 launchd_bootstrap "$LUCID_LABEL"
 launchd_bootstrap "$SERVICE_LABEL"
+if [ "$SEARXNG_OK" = 1 ]; then
+    launchd_bootstrap "$SEARXNG_LABEL"
+else
+    launchctl disable "system/$SEARXNG_LABEL" >/dev/null 2>&1 || true
+fi
 
 configure_system_tuning
 
@@ -602,4 +660,5 @@ address=$(ipconfig getifaddr en0 2>/dev/null || true)
 echo "towncompute: LUCID API port: $LUCID_PORT"
 echo "towncompute: LUCID peer-to-peer port: $LUCID_P2P_PORT"
 echo "towncompute: dashboard port: $SERVICE_PORT"
+echo "towncompute: web search port: $SEARXNG_PORT"
 echo "TownCompute configured. Open http://$address:$SERVICE_PORT/setup"

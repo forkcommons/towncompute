@@ -1,7 +1,7 @@
 # SearXNG settings for the bundled search server (TownCompute hub).
 #
-# configure.ps1 copies this file to <data dir>\searxng\settings.yml and replaces
-# the two placeholders: __SEARXNG_PORT__ (the loopback port the supervisor
+# Every installer's configure step copies this file beside the hub data and
+# replaces the two placeholders: __SEARXNG_PORT__ (the loopback port the hub
 # starts SearXNG on) and __SEARXNG_SECRET__ (32 random bytes, hex). The file is
 # only rewritten on the first configure; later runs keep the saved secret.
 use_default_settings: true

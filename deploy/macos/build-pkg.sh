@@ -9,10 +9,14 @@
 #     --dashboard build/dashboard \
 #     --lucidd   build/lucidd \
 #     --llama-runtime build/llama-runtime \
-#     [--provenance FILE] [--licenses DIR] [--out DIR] [--version X.Y.Z]
+#     [--provenance FILE] [--licenses DIR] [--out DIR] [--version X.Y.Z] \
+#     [--searxng-cache DIR]
 #
-# No downloads: every input is a path the caller produced. The version defaults
-# to the one in service/Cargo.toml. Writes TownCompute-<version>-arm64.pkg and
+# The service, dashboard, LUCID and llama.cpp runtime are paths the caller
+# produced. The one download is the bundled SearXNG web search server and its
+# own CPython, pinned in deploy/searxng/pins.env and cached in
+# build/searxng-cache (override with --searxng-cache). The version defaults to
+# the one in service/Cargo.toml. Writes TownCompute-<version>-arm64.pkg and
 # SHA256SUMS to --out. --provenance copies FILE into the payload as
 # BUILD-PROVENANCE.txt. The package is not signed or notarized.
 
@@ -29,9 +33,10 @@ licenses=
 provenance=
 out=$repo_root/build/macos
 version=
+searxng_cache=$repo_root/build/searxng-cache
 
 usage() {
-    sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() { echo "build-pkg: $*" >&2; exit 1; }
@@ -46,6 +51,7 @@ while [ $# -gt 0 ]; do
     --provenance) provenance=${2:?--provenance needs a path}; shift 2 ;;
     --out) out=${2:?--out needs a path}; shift 2 ;;
     --version) version=${2:?--version needs a value}; shift 2 ;;
+    --searxng-cache) searxng_cache=${2:?--searxng-cache needs a path}; shift 2 ;;
     -h | --help) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
     esac
@@ -75,6 +81,14 @@ trap 'rm -rf "$work"' EXIT
 pkgroot=$work/root
 install_dir=$pkgroot/usr/local/towncompute
 
+# The hub runs its own SearXNG on loopback with its own CPython: public search
+# instances refuse automated queries. Both inputs are pinned and cached.
+# shellcheck source=deploy/searxng/bundle.sh
+. "$repo_root/deploy/searxng/bundle.sh"
+searxng_stage=$work/searxng-stage
+mkdir -p "$searxng_stage"
+searxng_prepare macos-arm64 "$searxng_cache" "$searxng_stage"
+
 install -d -m 0755 "$install_dir/service" "$install_dir/lucid/runtime" \
     "$install_dir/dashboard" "$install_dir/bin" "$install_dir/licenses"
 install -m 0755 "$service" "$install_dir/service/towncompute-service"
@@ -90,6 +104,7 @@ install -m 0644 "$repo_root/deploy/model-tools.sh" "$install_dir/bin/towncompute
 install -m 0644 "$repo_root/deploy/node-toml-update.sh" "$install_dir/bin/towncompute-node-toml-lib"
 install -m 0644 "$repo_root/deploy/models.lock" "$install_dir/bin/models.lock"
 install -m 0755 "$here/uninstall.sh" "$install_dir/uninstall.sh"
+cp -a "$searxng_stage/searxng" "$install_dir/searxng"
 if [ -n "$provenance" ]; then
     [ -f "$provenance" ] || die "provenance file not found: $provenance"
     install -m 0644 "$provenance" "$install_dir/BUILD-PROVENANCE.txt"
@@ -102,6 +117,8 @@ install -m 0644 "$here/launchd/org.towncompute.service.plist" \
     "$pkgroot/Library/LaunchDaemons/org.towncompute.service.plist"
 install -m 0644 "$here/launchd/org.towncompute.lucid.plist" \
     "$pkgroot/Library/LaunchDaemons/org.towncompute.lucid.plist"
+install -m 0644 "$here/launchd/org.towncompute.searxng.plist" \
+    "$pkgroot/Library/LaunchDaemons/org.towncompute.searxng.plist"
 
 license_dir=$install_dir/licenses
 install -m 0644 "$repo_root/LICENSE" "$license_dir/LICENSE"

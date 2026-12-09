@@ -7,9 +7,13 @@
 #     --lucidd   build/lucidd \
 #     --llama-runtime build/runtime-cpu \
 #     [--llama-runtime-vulkan build/runtime-vulkan] \
-#     [--licenses DIR] [--out DIR] [--version X.Y.Z] [--arch amd64]
+#     [--licenses DIR] [--out DIR] [--version X.Y.Z] [--arch amd64] \
+#     [--searxng-cache DIR]
 #
-# No downloads: every input is a path the caller produced. --llama-runtime is
+# The service, dashboard, LUCID and llama.cpp runtime are paths the caller
+# produced. The one download is the bundled SearXNG web search server and its
+# own CPython, pinned in deploy/searxng/pins.env and cached in
+# build/searxng-cache (override with --searxng-cache). --llama-runtime is
 # the CPU llama.cpp build and is installed as runtime-cpu/; the optional
 # --llama-runtime-vulkan build is installed as runtime-vulkan/. The version
 # defaults to the one in service/Cargo.toml. Writes the .deb and SHA256SUMS to
@@ -29,9 +33,10 @@ licenses=
 out=$repo_root/build/linux
 version=
 arch=amd64
+searxng_cache=$repo_root/build/searxng-cache
 
 usage() {
-    sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() { echo "build-deb: $*" >&2; exit 1; }
@@ -47,6 +52,7 @@ while [ $# -gt 0 ]; do
     --out) out=${2:?--out needs a path}; shift 2 ;;
     --version) version=${2:?--version needs a value}; shift 2 ;;
     --arch) arch=${2:?--arch needs a value}; shift 2 ;;
+    --searxng-cache) searxng_cache=${2:?--searxng-cache needs a path}; shift 2 ;;
     -h | --help) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
     esac
@@ -77,6 +83,16 @@ trap 'rm -rf "$work"' EXIT
 pkgroot=$work/towncompute_${version}_${arch}
 mkdir -p "$pkgroot/DEBIAN"
 
+# The hub runs its own SearXNG on loopback with its own CPython: public search
+# instances refuse automated queries. Both inputs are pinned and cached.
+# shellcheck source=deploy/searxng/bundle.sh
+. "$repo_root/deploy/searxng/bundle.sh"
+searxng_stage=$work/searxng-stage
+mkdir -p "$searxng_stage"
+searxng_prepare linux-x86_64 "$searxng_cache" "$searxng_stage"
+install -d -m 0755 "$pkgroot/opt/towncompute/searxng"
+cp -a "$searxng_stage/searxng/." "$pkgroot/opt/towncompute/searxng/"
+
 install -D -m 0755 "$service" "$pkgroot/opt/towncompute/service/towncompute-service"
 install -D -m 0755 "$lucidd" "$pkgroot/opt/towncompute/lucid/lucidd"
 install -D -m 0755 "$here/towncompute-configure.sh" "$pkgroot/opt/towncompute/bin/towncompute-configure"
@@ -106,6 +122,8 @@ install -D -m 0644 "$here/systemd/towncompute.service" \
     "$pkgroot/lib/systemd/system/towncompute.service"
 install -D -m 0644 "$here/systemd/towncompute-lucid.service" \
     "$pkgroot/lib/systemd/system/towncompute-lucid.service"
+install -D -m 0644 "$here/systemd/towncompute-searxng.service" \
+    "$pkgroot/lib/systemd/system/towncompute-searxng.service"
 
 install -D -m 0755 "$here/debian/postinst" "$pkgroot/DEBIAN/postinst"
 install -D -m 0755 "$here/debian/prerm" "$pkgroot/DEBIAN/prerm"

@@ -13,6 +13,7 @@ on:
       - 'feat/linux-*'
     paths: &package-paths
       - 'deploy/linux/**'
+      - 'deploy/searxng/**'
       - 'deploy/models.lock'
       - 'deploy/model-tools.sh'
       - 'deploy/third-party.lock'
@@ -63,9 +64,16 @@ jobs:
           /tmp/deps/unpacked/runtime-cpu/llama-server --version 2>&1 | head -n 3 || true
           cat /tmp/deps/unpacked/SOURCE.txt
 
+      - name: Cache the pinned SearXNG inputs
+        uses: actions/cache@v4
+        with:
+          path: build/searxng-cache
+          key: searxng-pins-${{ hashFiles('deploy/searxng/pins.env') }}
+
       - name: Build the .deb
         run: |
           deploy/linux/build-deb.sh \
+            --searxng-cache build/searxng-cache \
             --service target/service/release/towncompute-service \
             --dashboard dashboard/dist \
             --lucidd /tmp/deps/unpacked/lucidd \

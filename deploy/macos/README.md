@@ -54,6 +54,7 @@ The inputs are:
 | `--lucidd` | The release `lucidd` binary from our fork. |
 | `--llama-runtime` | A directory holding `llama-server` and its dylibs. |
 | `--licenses` | Optional third-party license texts (default `deploy/windows/licenses`). |
+| `--searxng-cache` | Optional cache for the pinned SearXNG and CPython archives (default `build/searxng-cache`). The build downloads them from `deploy/searxng/pins.env` and checks every SHA-256. |
 | `--provenance` | Optional file copied into the payload as `BUILD-PROVENANCE.txt`. |
 | `--out` | Output directory (default `build/macos`). |
 | `--version` | Optional; defaults to the version in `service/Cargo.toml`. |
@@ -71,10 +72,12 @@ would put a service with no window in the wrong place.
 | `/usr/local/towncompute/lucid/lucidd` | LUCID. |
 | `/usr/local/towncompute/lucid/runtime/` | `llama-server` and its dylibs. |
 | `/usr/local/towncompute/bin/towncompute-configure` | Creates the user, database, role and `hub.env`. |
+| `/usr/local/towncompute/searxng/` | The bundled SearXNG web search server: `python/` (its own CPython), `src/`, `site/` (locked wheels) and `settings.template.yml`. |
 | `/usr/local/towncompute/uninstall.sh` | Uninstall, keeping or removing data. |
 | `/usr/local/towncompute/licenses/` | `LICENSE`, `NOTICE` and third-party license texts. |
 | `/Library/LaunchDaemons/org.towncompute.service.plist` | The hub service job. |
 | `/Library/LaunchDaemons/org.towncompute.lucid.plist` | The LUCID job. |
+| `/Library/LaunchDaemons/org.towncompute.searxng.plist` | The web search job (hub mode only). |
 
 Runtime state lives outside the program files so an uninstall can keep it:
 
@@ -85,10 +88,11 @@ Runtime state lives outside the program files so an uninstall can keep it:
 | `/Library/Application Support/TownCompute/lucid/` | LUCID identity key and its `.control-token` file. |
 | `/Library/Application Support/TownCompute/models/` | Models downloaded by the wizard. |
 | `/Library/Application Support/TownCompute/backups/` | Default place for database backups. |
-| `/usr/local/etc/towncompute/hub.env` | Secrets and settings; mode 640, owner root:_towncompute. |
-| `/Library/Logs/TownCompute/` | `service.log` and `lucid.log` (`log show` also works). |
+| `/Library/Application Support/TownCompute/searxng/settings.yml` | SearXNG settings, including its generated secret; hub mode only. |
+| `/usr/local/etc/towncompute/hub.env` | Secrets and settings; mode 640, owner root:_towncompute. In hub mode it sets `TOWNCOMPUTE_SEARCH_URL` and `TOWNCOMPUTE_SEARXNG_PORT`. |
+| `/Library/Logs/TownCompute/` | `service.log`, `lucid.log` and `searxng.log` (`log show` also works). |
 
-Both daemons run as the hidden user `_towncompute`, created on first configure.
+All three daemons run as the hidden user `_towncompute`, created on first configure.
 
 ## Homebrew PostgreSQL 17
 

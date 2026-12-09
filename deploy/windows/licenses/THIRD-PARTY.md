@@ -9,8 +9,8 @@ TownCompute itself is AGPL-3.0-or-later; see `LICENSE` and `NOTICE`.
 | NVIDIA CUDA runtime (`cudart64_13.dll`, `cublas64_13.dll`, `cublasLt64_13.dll`) | CUDA 13.5 redistributable files from the llama.cpp `cudart-llama-bin-win-cuda-13.5-x64` asset | NVIDIA CUDA Toolkit EULA (redistributable files) | `lucid\runtime-cuda\` |
 | PostgreSQL | 17.6 | PostgreSQL License | `postgres\` |
 | LLVM OpenMP runtime | bundled with llama.cpp | Apache-2.0 WITH LLVM-exception | `licenses\LICENSE-LLVM-OpenMP.txt` |
-| SearXNG | commit 41017942909eb759cf3f0ed820d7b8001582ef0a (version 2026.12.6+4101794), https://github.com/searxng/searxng/commit/41017942909eb759cf3f0ed820d7b8001582ef0a | AGPL-3.0-or-later | `searxng\src\`; full text in `SEARXNG.txt`. We change `searx/valkeydb.py` with the patch file `deploy\windows\searxng\valkeydb-pwd.patch` (Windows has no `pwd` module) and apply it during the build. |
-| CPython (python-build-standalone) | 3.12.16, release 20261208 | PSF-2.0 | `searxng\python\`; full text in `PYTHON.txt` |
+| SearXNG | commit 41017942909eb759cf3f0ed820d7b8001582ef0a (version 2026.12.6+4101794), https://github.com/searxng/searxng/commit/41017942909eb759cf3f0ed820d7b8001582ef0a | AGPL-3.0-or-later | `searxng/src/` in the Windows installer, the Linux `.deb` and the macOS `.pkg`; full text in `SEARXNG.txt`. On Windows we change `searx/valkeydb.py` with the patch file `deploy/searxng/valkeydb-pwd.patch` (Windows has no `pwd` module) and apply it during the build. |
+| CPython (python-build-standalone) | 3.12.16, release 20261208 | PSF-2.0 | `searxng/python/` in the Windows installer, the Linux `.deb` and the macOS `.pkg`; full text in `PYTHON.txt` |
 
 The LUCID fork is AGPL-3.0-or-later, the same license as TownCompute; the full
 text is in `LICENSE`. The PostgreSQL and MIT texts follow in
@@ -21,8 +21,11 @@ https://docs.nvidia.com/cuda/eula/index.html.
 
 ## Python packages bundled for SearXNG
 
-`searxng\site\` holds the wheels in `deploy\windows\searxng\requirements.lock`,
-installed with `--require-hashes` into the bundled Python.
+`searxng/site/` holds the wheels from `deploy/searxng/requirements-windows-x64.lock`,
+`deploy/searxng/requirements-linux-x86_64.lock` or
+`deploy/searxng/requirements-macos-arm64.lock`, installed with
+`--require-hashes` into the bundled Python. The same packages ship on every
+platform.
 
 | Package | Version | License |
 |---|---|---|

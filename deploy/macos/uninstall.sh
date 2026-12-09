@@ -23,11 +23,12 @@ USER_NAME=_towncompute
 GROUP_NAME=_towncompute
 
 # --- Stop and unload --------------------------------------------------------
-for label in org.towncompute.service org.towncompute.lucid; do
+for label in org.towncompute.service org.towncompute.lucid org.towncompute.searxng; do
     launchctl bootout "system/$label" 2>/dev/null || true
 done
 rm -f /Library/LaunchDaemons/org.towncompute.service.plist \
-    /Library/LaunchDaemons/org.towncompute.lucid.plist
+    /Library/LaunchDaemons/org.towncompute.lucid.plist \
+    /Library/LaunchDaemons/org.towncompute.searxng.plist
 
 # --- Put back the power, clock and firewall settings ------------------------
 # towncompute-configure saved what it changed in config/system-tuning.state.

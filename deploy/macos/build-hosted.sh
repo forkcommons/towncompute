@@ -6,7 +6,9 @@
 #
 # Builds the service and the dashboard, downloads the pinned third-party
 # release (LUCID plus the llama.cpp runtime, SHA-256 verified), records
-# BUILD-PROVENANCE.txt in the payload, then calls build-pkg.sh. Writes:
+# BUILD-PROVENANCE.txt in the payload, then calls build-pkg.sh, which also
+# downloads and verifies the pinned SearXNG and CPython archives (cached in
+# build/searxng-cache). Writes:
 #
 #   <out_dir>/TownCompute-<version>-arm64.pkg
 #   <out_dir>/SHA256SUMS

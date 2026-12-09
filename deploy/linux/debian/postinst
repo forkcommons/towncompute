@@ -70,8 +70,10 @@ configure)
             deb-systemd-helper enable towncompute-lucid.service >/dev/null || true
             deb-systemd-helper unmask towncompute-lucid.service >/dev/null || true
             deb-systemd-helper unmask towncompute.service >/dev/null || true
+            deb-systemd-helper unmask towncompute-searxng.service >/dev/null || true
             if [ "$mode" = hub ]; then
                 deb-systemd-helper enable towncompute.service >/dev/null || true
+                deb-systemd-helper enable towncompute-searxng.service >/dev/null || true
             fi
         fi
         if [ "$mode" = hub ]; then
@@ -79,8 +81,9 @@ configure)
                 deb-systemd-invoke restart towncompute.service >/dev/null || true
             fi
         else
-            # A helper keeps no TownCompute service.
-            systemctl disable --now towncompute.service >/dev/null 2>&1 || true
+            # A helper keeps no TownCompute service and no web search.
+            systemctl disable --now towncompute.service towncompute-searxng.service \
+                >/dev/null 2>&1 || true
         fi
         if command -v deb-systemd-invoke >/dev/null 2>&1; then
             deb-systemd-invoke restart towncompute-lucid.service >/dev/null || true

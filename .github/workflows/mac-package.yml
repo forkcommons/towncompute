@@ -16,6 +16,7 @@ on:
       - 'feat/mac-*'
     paths: &package-paths
       - 'deploy/macos/**'
+      - 'deploy/searxng/**'
       - 'deploy/models.lock'
       - 'deploy/model-tools.sh'
       - 'deploy/third-party.lock'
@@ -46,6 +47,12 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: dashboard/pnpm-lock.yaml
+
+      - name: Cache the pinned SearXNG inputs
+        uses: actions/cache@v4
+        with:
+          path: build/searxng-cache
+          key: searxng-pins-${{ hashFiles('deploy/searxng/pins.env') }}
 
       - name: Build the .pkg
         run: |

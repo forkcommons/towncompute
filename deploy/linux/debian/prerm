@@ -6,7 +6,8 @@ set -e
 
 if [ -d /run/systemd/system ]; then
     if command -v deb-systemd-invoke >/dev/null 2>&1; then
-        deb-systemd-invoke stop towncompute.service towncompute-lucid.service >/dev/null || true
+        deb-systemd-invoke stop towncompute.service towncompute-lucid.service \
+            towncompute-searxng.service >/dev/null || true
     fi
 fi
 

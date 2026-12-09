@@ -24,9 +24,11 @@ CONFIGURE=${TOWNCOMPUTE_CONFIGURE:-/usr/local/towncompute/bin/towncompute-config
 INSTALL_MODE_FILE=${TOWNCOMPUTE_INSTALL_MODE_FILE:-/var/tmp/towncompute-install-mode}
 
 chown root:wheel /Library/LaunchDaemons/org.towncompute.service.plist \
-    /Library/LaunchDaemons/org.towncompute.lucid.plist 2>/dev/null || true
+    /Library/LaunchDaemons/org.towncompute.lucid.plist \
+    /Library/LaunchDaemons/org.towncompute.searxng.plist 2>/dev/null || true
 chmod 644 /Library/LaunchDaemons/org.towncompute.service.plist \
-    /Library/LaunchDaemons/org.towncompute.lucid.plist 2>/dev/null || true
+    /Library/LaunchDaemons/org.towncompute.lucid.plist \
+    /Library/LaunchDaemons/org.towncompute.searxng.plist 2>/dev/null || true
 
 # --- install mode (deploy/tests/macos-postinstall-mode.test.sh runs this) ---
 # Prints hub or helper. The saved mode wins (an upgrade keeps the computer's

@@ -167,6 +167,9 @@ $SearxCommit = '41017942909eb759cf3f0ed820d7b8001582ef0a'
 $SearxArchive = "searxng-$SearxCommit.tar.gz"
 $SearxSha = '326f52e4cf86b60771c19d005a0e9b8ed921be3d62e472942259eb852edc86c3'
 $SearxUrl = "https://github.com/searxng/searxng/archive/$SearxCommit.tar.gz"
+# Settings template, Windows-only pwd patch and per-platform wheel locks live
+# in deploy\searxng, shared with the Linux and macOS builds.
+$SearxngAssets = Join-Path $RepoRoot 'deploy\searxng'
 
 function Get-PinnedInput([string]$Url, [string]$Path, [string]$Sha) {
     $want = $Sha.ToLower()
@@ -260,7 +263,7 @@ function Invoke-ExactPatch([string]$Text, [string]$PatchText) {
 $valkeydb = Join-Path $SearxSrc 'searx\valkeydb.py'
 $valkeyText = [System.IO.File]::ReadAllText($valkeydb)
 if ($valkeyText -notmatch 'if pwd is not None') {
-    $patchPath = Join-Path $PSScriptRoot 'searxng\valkeydb-pwd.patch'
+    $patchPath = Join-Path $SearxngAssets 'valkeydb-pwd.patch'
     $patched = Invoke-ExactPatch $valkeyText ([System.IO.File]::ReadAllText($patchPath))
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($valkeydb, $patched, $utf8NoBom)
@@ -287,7 +290,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 # lock file may not exist yet: resolve requirements.txt with wheels only, then
 # pin every downloaded wheel and its SHA-256 in the lock so later builds install
 # with --require-hashes and never resolve again.
-$SearxLock = Join-Path $PSScriptRoot 'searxng\requirements.lock'
+$SearxLock = Join-Path $SearxngAssets 'requirements-windows-x64.lock'
 $SearxRequirements = Join-Path $SearxSrc 'requirements.txt'
 if (-not (Test-Path $SearxLock)) {
     Write-Host 'pinning the SearXNG Python packages'
@@ -332,7 +335,7 @@ if (-not $siteCurrent) {
 }
 # The hub only ever runs the staged Python; nothing here relies on a system
 # Python. Ship the settings template the installer fills in.
-Copy-Item (Join-Path $PSScriptRoot 'searxng\settings.template.yml') $SearxStage -Force
+Copy-Item (Join-Path $SearxngAssets 'settings.template.yml') $SearxStage -Force
 
 # --- LUCID and its llama.cpp runtime ---------------------------------------
 $LucidOut = Join-Path $Stage 'lucid'

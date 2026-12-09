@@ -9,11 +9,13 @@
 #   hub     (default) Creates the hub data directories, generates the secrets
 #           once (a re-run keeps them), creates the PostgreSQL role and
 #           database with the distribution's PostgreSQL, writes
-#           /etc/towncompute/hub.env, and starts both systemd units.
-#   helper  Only LUCID and its unit: no PostgreSQL role or database, the
-#           distribution's PostgreSQL is stopped and disabled, and the
-#           TownCompute service is stopped and disabled. --join sends the code
-#           to this computer's LUCID once it is listening.
+#           /etc/towncompute/hub.env, and starts the systemd units, including
+#           the bundled SearXNG web search server on 127.0.0.1.
+#   helper  Only LUCID and its unit: no PostgreSQL role or database, no web
+#           search server, the distribution's PostgreSQL is stopped and
+#           disabled, and the TownCompute service is stopped and disabled.
+#           --join sends the code to this computer's LUCID once it is
+#           listening.
 # Secrets are never printed.
 
 set -eu
@@ -39,6 +41,8 @@ LUCID_PORT=11435
 PG_PORT=5432
 PG_HOST=127.0.0.1
 LUCID_P2P_PORT=4002
+SEARXNG_PORT=18888
+SEARXNG_UNIT=towncompute-searxng.service
 
 MODE=
 JOIN=
@@ -389,6 +393,9 @@ if [ "$MODE" = helper ]; then
         systemctl --system daemon-reload >/dev/null 2>&1 || true
         systemctl disable towncompute.service >/dev/null 2>&1 || true
         systemctl stop towncompute.service >/dev/null 2>&1 || true
+        # Web search is a hub feature; a helper never runs SearXNG.
+        systemctl disable "$SEARXNG_UNIT" >/dev/null 2>&1 || true
+        systemctl stop "$SEARXNG_UNIT" >/dev/null 2>&1 || true
         # A helper keeps no database service. Stop only the units this package
         # enabled when it configured the hub; another cluster on this machine is
         # not ours to take down.
@@ -447,6 +454,55 @@ EOF
     echo "TownCompute helper configured. This computer adds its AI power to a hub."
     echo "Add it to a hub with: sudo towncompute-join <code>"
     exit 0
+fi
+
+# --- Hub: bundled web search (SearXNG) -------------------------------------
+# The hub runs its own SearXNG on loopback with the bundled Python. Its
+# settings and the unit are hub-only; a helper never starts them.
+searxng_available() { [ -x "$INSTALL_DIR/searxng/python/bin/python3" ]; }
+
+configure_searxng() {
+    searxng_dir=$ROOT/searxng
+    settings=$searxng_dir/settings.yml
+    template=$INSTALL_DIR/searxng/settings.template.yml
+    if [ ! -f "$template" ]; then
+        echo "towncompute: the bundled SearXNG settings template is missing; web search is off" >&2
+        return 1
+    fi
+    install -d -o towncompute -g towncompute -m 0750 "$searxng_dir"
+    umask 077
+    tmp=$searxng_dir/.settings.yml.$$
+    if [ -f "$settings" ]; then
+        # Keep the saved secret and the rest of the file; only the port
+        # follows a port that moved.
+        sed -E 's/^([[:space:]]*port:[[:space:]]*)[0-9]+/\1'"$SEARXNG_PORT"'/' \
+            "$settings" >"$tmp"
+    else
+        sed -e "s/__SEARXNG_PORT__/$SEARXNG_PORT/g" \
+            -e "s/__SEARXNG_SECRET__/$(random_hex 32)/g" "$template" >"$tmp"
+    fi
+    chown towncompute:towncompute "$tmp"
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$settings"
+}
+
+SEARXNG_PORT=$(select_port 'web search' "$(existing TOWNCOMPUTE_SEARXNG_PORT)" \
+    18888 18889 18908)
+if [ -n "${TOWNCOMPUTE_SEARXNG_PORT:-}" ]; then
+    case "$TOWNCOMPUTE_SEARXNG_PORT" in
+    '' | *[!0-9]*)
+        echo "towncompute: TOWNCOMPUTE_SEARXNG_PORT must be a port number, not '$TOWNCOMPUTE_SEARXNG_PORT'" >&2
+        exit 2
+        ;;
+    *) SEARXNG_PORT=$TOWNCOMPUTE_SEARXNG_PORT ;;
+    esac
+fi
+
+SEARXNG_OK=0
+if searxng_available && configure_searxng; then
+    SEARXNG_OK=1
+else
+    echo "towncompute: the bundled web search server is not available; the hub runs without web search" >&2
 fi
 
 # --- Hub: PostgreSQL --------------------------------------------------------
@@ -528,6 +584,8 @@ LUCIDD_LLAMA_RUNTIME_FLAVOR=$LLAMA_RUNTIME_FLAVOR
 LUCIDD_LLAMA_SERVER_BINARY=$LLAMA_SERVER_BINARY
 TOWNCOMPUTE_INSTALL_DIR=$INSTALL_DIR
 TOWNCOMPUTE_HOME=$ROOT
+TOWNCOMPUTE_SEARXNG_PORT=$SEARXNG_PORT
+TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:$SEARXNG_PORT
 EOF
 chown root:towncompute "$tmp"
 chmod 600 "$tmp"
@@ -542,6 +600,12 @@ configure_system_tuning
 if [ -d /run/systemd/system ]; then
     systemctl --system daemon-reload >/dev/null 2>&1 || true
     systemctl enable towncompute-lucid.service towncompute.service >/dev/null 2>&1 || true
+    if [ "$SEARXNG_OK" = 1 ]; then
+        systemctl enable "$SEARXNG_UNIT" >/dev/null 2>&1 || true
+        systemctl restart "$SEARXNG_UNIT" >/dev/null 2>&1 || true
+    else
+        systemctl disable --now "$SEARXNG_UNIT" >/dev/null 2>&1 || true
+    fi
     systemctl restart towncompute-lucid.service >/dev/null 2>&1 || true
     systemctl restart towncompute.service >/dev/null 2>&1 || true
 fi
@@ -563,4 +627,5 @@ address=$(hostname -I 2>/dev/null | awk '{print $1}')
 echo "towncompute: LUCID API port: $LUCID_PORT"
 echo "towncompute: LUCID peer-to-peer port: $LUCID_P2P_PORT"
 echo "towncompute: dashboard port: $SERVICE_PORT"
+echo "towncompute: web search port: $SEARXNG_PORT"
 echo "TownCompute configured. Open http://$address:$SERVICE_PORT/setup"

@@ -1,7 +1,7 @@
 [Unit]
 Description=TownCompute hub service (dashboard and chat page)
 After=network-online.target postgresql.service towncompute-lucid.service
-Wants=network-online.target postgresql.service
+Wants=network-online.target postgresql.service towncompute-searxng.service
 Requires=towncompute-lucid.service
 
 [Service]

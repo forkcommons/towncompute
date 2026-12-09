@@ -124,6 +124,42 @@ BUSY_DASH_PID=
 
 check_eq unit_lucid "$(systemctl is-active towncompute-lucid 2>&1)" active
 check_eq unit_service "$(systemctl is-active towncompute 2>&1)" active
+
+# --- Bundled web search (SearXNG) ------------------------------------------
+# The hub runs its own SearXNG on loopback from the bundled Python. It must
+# answer a JSON search, and stopping it must leave no bundled Python behind.
+SEARXNG_UNIT=towncompute-searxng
+SEARXNG_PORT=$(hub_env_value TOWNCOMPUTE_SEARXNG_PORT)
+[ -n "$SEARXNG_PORT" ] || SEARXNG_PORT=18888
+record searxng_port "$SEARXNG_PORT"
+check_eq unit_searxng "$(systemctl is-active "$SEARXNG_UNIT" 2>&1)" active
+if wait_tcp "$SEARXNG_PORT"; then pass searxng_port_open; else fail searxng_port_open "timeout after 300s"; fi
+searxng_pid=$(systemctl show -p MainPID --value "$SEARXNG_UNIT" 2>/dev/null)
+searxng_exe=$(readlink -f "/proc/${searxng_pid:-0}/exe" 2>/dev/null || true)
+record searxng_executable "$searxng_exe"
+case "$searxng_exe" in
+/opt/towncompute/searxng/python/*) pass searxng_bundled_python ;;
+*) fail searxng_bundled_python "executable=[$searxng_exe]" ;;
+esac
+check_eq searxng_search_status \
+    "$(code "http://127.0.0.1:$SEARXNG_PORT/search?q=test&format=json")" 200
+if grep -q '"results"' "$BODY"; then
+    pass searxng_search_results
+else
+    fail searxng_search_results "body=$(tr -d '\n' <"$BODY" | cut -c1-200)"
+fi
+check_eq hub_env_search_url "$(hub_env_value TOWNCOMPUTE_SEARCH_URL)" \
+    "http://127.0.0.1:$SEARXNG_PORT"
+systemctl stop "$SEARXNG_UNIT" >/dev/null 2>&1 || true
+searxng_left=-1
+for _ in $(seq 1 20); do
+    searxng_left=$(ps -eo args= 2>/dev/null |
+        awk '$1 ~ /^\/opt\/towncompute\/searxng\/python\// { n++ } END { print n + 0 }')
+    [ "$searxng_left" = 0 ] && break
+    sleep 1
+done
+check_eq searxng_no_process_after_stop "$searxng_left" 0
+systemctl start "$SEARXNG_UNIT" >/dev/null 2>&1 || true
 record unit_lucid_state "$(systemctl show -p ActiveState -p SubState --value towncompute-lucid 2>&1 | paste -sd/)"
 record unit_service_state "$(systemctl show -p ActiveState -p SubState --value towncompute 2>&1 | paste -sd/)"
 record llama_runtime_flavor \
@@ -239,6 +275,11 @@ if [ "$(systemctl is-active towncompute 2>&1)" != active ]; then
 else
     fail stopped_on_remove "still active"
 fi
+if [ "$(systemctl is-active towncompute-searxng 2>&1)" != active ]; then
+    pass searxng_stopped_on_remove
+else
+    fail searxng_stopped_on_remove "still active"
+fi
 
 # --- Reinstall reuses the data, the secrets and the admin account -----------
 reinstall_rc=0
@@ -311,6 +352,12 @@ check_eq helper_mode "$helper_mode" helper
 sleep 5
 check_eq helper_lucid_active "$(systemctl is-active towncompute-lucid 2>&1)" active
 check_eq helper_service_active "$(systemctl is-active towncompute 2>&1)" inactive
+check_eq helper_searxng_active "$(systemctl is-active towncompute-searxng 2>&1)" inactive
+if grep -q '^TOWNCOMPUTE_SEARCH_URL=' /etc/towncompute/hub.env 2>/dev/null; then
+    fail helper_no_search_url "hub.env still sets TOWNCOMPUTE_SEARCH_URL"
+else
+    pass helper_no_search_url
+fi
 record helper_service_enabled "$(systemctl is-enabled towncompute 2>&1)"
 helper_postgres=$(systemctl is-active postgresql 2>&1 || true)
 record helper_postgresql_state "$helper_postgres"
