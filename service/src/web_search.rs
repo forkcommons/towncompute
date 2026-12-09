@@ -49,8 +49,27 @@ const FETCH_PAGES: usize = 3;
 const RRF_K: f64 = 60.0;
 const CHUNK_CHARS: usize = 550;
 const PAGE_PASSAGES: usize = 2;
+/// The page the member opened first gets one more passage.
+const FIRST_PAGE_PASSAGES: usize = 3;
 const TOTAL_PASSAGES: usize = 6;
-const PASSAGE_CHARS_MAX: usize = 3_000;
+const PASSAGE_CHARS_MAX: usize = 3_600;
+/// A rare question word counts a little even when it fills every chunk.
+const IDF_FLOOR: f64 = 0.1;
+/// Question words this close together make a chunk more likely to answer them.
+const PROXIMITY_CHARS: usize = 80;
+const PROXIMITY_BONUS: f64 = 1.0;
+/// Page headers and menus are still passages, but rarely the answer.
+const BOILERPLATE_FACTOR: f64 = 0.25;
+/// Chunks carrying these words are page furniture, not content.
+const BOILERPLATE_MARKERS: &[&str] = &[
+    "skip to main content",
+    "printed ",
+    "cookie",
+    "subscribe",
+    "sign up for",
+    "all rights reserved",
+    "privacy policy",
+];
 
 /// Hosts that are dropped from search results: feeds and social posts are
 /// rarely the answer to a question.
@@ -1106,40 +1125,149 @@ fn question_words(question: &str) -> HashSet<String> {
         .collect()
 }
 
-fn score_chunk(chunk: &str, words: &HashSet<String>, phrases: &[String]) -> usize {
-    let lower = chunk.to_lowercase();
-    let mut score = words
-        .iter()
-        .filter(|word| lower.contains(word.as_str()))
-        .count();
-    for phrase in phrases {
-        if !phrase.trim().is_empty() && lower.contains(&phrase.trim().to_lowercase()) {
-            score += 2;
+/// Lowercase words with the character index where each starts.
+fn words_in(text: &str) -> Vec<(usize, String)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < chars.len() {
+        if chars[at].is_alphanumeric() {
+            let start = at;
+            while at < chars.len() && chars[at].is_alphanumeric() {
+                at += 1;
+            }
+            out.push((
+                start,
+                chars[start..at].iter().collect::<String>().to_lowercase(),
+            ));
+        } else {
+            at += 1;
         }
+    }
+    out
+}
+
+/// True for page headers, menus and other furniture that repeats site chrome.
+fn is_boilerplate(chunk: &str) -> bool {
+    let lower = chunk.to_lowercase();
+    if BOILERPLATE_MARKERS
+        .iter()
+        .any(|marker| lower.contains(marker))
+    {
+        return true;
+    }
+    let tokens: Vec<&str> = chunk
+        .split_whitespace()
+        .filter(|token| token.chars().any(|c| c.is_alphabetic()))
+        .collect();
+    if tokens.is_empty() {
+        return false;
+    }
+    let capitalized = tokens
+        .iter()
+        .filter(|token| {
+            token
+                .chars()
+                .find(|c| c.is_alphabetic())
+                .is_some_and(|c| c.is_uppercase())
+        })
+        .count();
+    capitalized as f64 / tokens.len() as f64 > 0.40
+}
+
+/// Score one chunk against the question words of its own page: rare words are
+/// worth more, phrase words half, nearby words a bonus, boilerplate a penalty.
+fn score_chunk(
+    chunk: &str,
+    words: &HashSet<String>,
+    phrase_words: &HashSet<String>,
+    idf: &HashMap<String, f64>,
+) -> f64 {
+    let tokens = words_in(chunk);
+    let present: HashSet<&str> = tokens
+        .iter()
+        .map(|(_, word)| word.as_str())
+        .filter(|word| words.contains(*word))
+        .collect();
+    let mut score: f64 = present
+        .iter()
+        .map(|word| {
+            let weight = idf.get(*word).copied().unwrap_or(0.0);
+            if phrase_words.contains(*word) {
+                weight / 2.0
+            } else {
+                weight
+            }
+        })
+        .sum();
+    let hits: Vec<(usize, &str)> = tokens
+        .iter()
+        .filter(|(_, word)| words.contains(word))
+        .map(|(at, word)| (*at, word.as_str()))
+        .collect();
+    let mut near = false;
+    for (i, (at, word)) in hits.iter().enumerate() {
+        for (other_at, other) in hits.iter().skip(i + 1) {
+            if word != other && other_at.saturating_sub(*at) <= PROXIMITY_CHARS {
+                near = true;
+                break;
+            }
+        }
+        if near {
+            break;
+        }
+    }
+    if near {
+        score += PROXIMITY_BONUS;
+    }
+    if is_boilerplate(chunk) {
+        score *= BOILERPLATE_FACTOR;
     }
     score
 }
 
-/// Pick at most two passages per page, six in total, and 3,000 characters in
-/// total. Returns `(page index, passages)` for pages that kept something.
+/// Pick at most two passages per page (three on the first opened page), six in
+/// total, and 3,600 characters in total. Returns `(page index, passages)` for
+/// pages that kept something.
 pub fn pick_passages(
     pages: Vec<(usize, String)>,
     question: &str,
     phrases: &[String],
 ) -> Vec<(usize, Vec<String>)> {
-    let words = question_words(question);
+    let mut words = question_words(question);
+    let mut phrase_words = HashSet::new();
+    for phrase in phrases {
+        for word in question_words(phrase) {
+            phrase_words.insert(word.clone());
+            words.insert(word);
+        }
+    }
+    let first_page = pages.first().map(|(page, _)| *page);
     struct Candidate {
         page: usize,
         order: usize,
-        score: usize,
+        score: f64,
         text: String,
     }
     let mut candidates = Vec::new();
     let mut page_order = Vec::new();
     for (page, text) in pages {
         page_order.push(page);
-        for (order, chunk) in chunk_text(&text, CHUNK_CHARS).into_iter().enumerate() {
-            let score = score_chunk(&chunk, &words, phrases);
+        let chunks = chunk_text(&text, CHUNK_CHARS);
+        // Weight each question word by how rare it is on this page.
+        let idf: HashMap<String, f64> = words
+            .iter()
+            .map(|word| {
+                let df = chunks
+                    .iter()
+                    .filter(|chunk| words_in(chunk).iter().any(|(_, token)| token == word))
+                    .count();
+                let weight = ((chunks.len() + 1) as f64 / (df + 1) as f64).ln() + IDF_FLOOR;
+                (word.clone(), weight)
+            })
+            .collect();
+        for (order, chunk) in chunks.into_iter().enumerate() {
+            let score = score_chunk(&chunk, &words, &phrase_words, &idf);
             candidates.push(Candidate {
                 page,
                 order,
@@ -1148,7 +1276,12 @@ pub fn pick_passages(
             });
         }
     }
-    candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.score));
+    candidates.sort_by(|left, right| {
+        right
+            .score
+            .partial_cmp(&left.score)
+            .unwrap_or(CmpOrdering::Equal)
+    });
     let mut per_page: HashMap<usize, usize> = HashMap::new();
     let mut total = 0;
     let mut chars = 0;
@@ -1157,8 +1290,13 @@ pub fn pick_passages(
         if total >= TOTAL_PASSAGES || chars >= PASSAGE_CHARS_MAX {
             break;
         }
+        let limit = if Some(candidate.page) == first_page {
+            FIRST_PAGE_PASSAGES
+        } else {
+            PAGE_PASSAGES
+        };
         let used = per_page.entry(candidate.page).or_insert(0);
-        if *used >= PAGE_PASSAGES {
+        if *used >= limit {
             continue;
         }
         let len = candidate.text.chars().count();
@@ -1545,6 +1683,72 @@ mod tests {
     }
 
     #[test]
+    fn longmont_page_keeps_the_mayor_and_drops_the_header() {
+        let text = std::fs::read_to_string("tests/fixtures/longmont-mayor-council.txt")
+            .expect("longmont fixture");
+        let picked = pick_passages(
+            vec![(0, text)],
+            "Who is the mayor of Longmont, Colorado?",
+            &["current mayor of Longmont Colorado".into()],
+        );
+        let passages: Vec<&String> = picked
+            .iter()
+            .flat_map(|(_, passages)| passages.iter())
+            .collect();
+        assert!(
+            passages
+                .iter()
+                .any(|passage| passage.contains("Hidalgo-Fahring Mayor")),
+            "the mayor passage must be kept: {passages:#?}"
+        );
+        assert!(
+            passages
+                .iter()
+                .all(|passage| !passage.contains("Skip to main content")),
+            "the header must not be kept: {passages:#?}"
+        );
+    }
+
+    #[test]
+    fn idf_weights_a_site_name_word_below_a_rare_word() {
+        let chunks = [
+            "longmont mayor news".to_string(),
+            "longmont council meets".to_string(),
+            "longmont water".to_string(),
+            "longmont budget".to_string(),
+        ];
+        let words: HashSet<String> = ["longmont".to_string(), "mayor".to_string()]
+            .into_iter()
+            .collect();
+        let idf: HashMap<String, f64> = words
+            .iter()
+            .map(|word| {
+                let df = chunks
+                    .iter()
+                    .filter(|chunk| chunk.contains(word.as_str()))
+                    .count();
+                let weight = ((chunks.len() + 1) as f64 / (df + 1) as f64).ln() + IDF_FLOOR;
+                (word.clone(), weight)
+            })
+            .collect();
+        assert!(
+            idf["mayor"] > idf["longmont"],
+            "rare word must weigh more: {idf:?}"
+        );
+    }
+
+    #[test]
+    fn boilerplate_detection_flags_a_header_and_allows_a_sentence() {
+        assert!(is_boilerplate(
+            "Mayor & City Council Members Skip to main content More in Government"
+        ));
+        assert!(is_boilerplate("Subscribe to Email Updates"));
+        assert!(!is_boilerplate(
+            "The city council met on Tuesday to discuss the budget and the river level."
+        ));
+    }
+
+    #[test]
     fn html_to_text_drops_scripts_navigation_and_tags() {
         let html = "<html><head><style>.x{}</style></head><body>\
             <nav>Menu</nav><header>Top</header>\
@@ -1577,7 +1781,7 @@ mod tests {
     }
 
     #[test]
-    fn passages_keep_two_per_page_six_total_and_3000_chars() {
+    fn passages_keep_two_per_page_six_total_and_3600_chars() {
         // Seven pages of long text, each chunk mentioning the question word.
         let pages: Vec<(usize, String)> = (0..7)
             .map(|page| {
@@ -1593,15 +1797,20 @@ mod tests {
         let picked = pick_passages(pages, "What is the river level?", &["river level".into()]);
         let total: usize = picked.iter().map(|(_, passages)| passages.len()).sum();
         assert!(total <= TOTAL_PASSAGES, "at most six: {total}");
-        for (_, passages) in &picked {
-            assert!(passages.len() <= PAGE_PASSAGES, "at most two per page");
+        for (page, passages) in &picked {
+            let limit = if *page == 0 {
+                FIRST_PAGE_PASSAGES
+            } else {
+                PAGE_PASSAGES
+            };
+            assert!(passages.len() <= limit, "at most {limit} per page");
         }
         let chars: usize = picked
             .iter()
             .flat_map(|(_, passages)| passages.iter())
             .map(|passage| passage.chars().count())
             .sum();
-        assert!(chars <= PASSAGE_CHARS_MAX, "at most 3000 chars: {chars}");
+        assert!(chars <= PASSAGE_CHARS_MAX, "at most 3600 chars: {chars}");
         assert_eq!(picked.first().map(|(page, _)| *page), Some(0));
     }
 }
