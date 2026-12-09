@@ -33,6 +33,8 @@ interface UIMessage {
   sources?: WebSource[]
   /** What this turn's web search did, when search was on. */
   searchStatus?: WebSearchStatus
+  /** The phrases the automatic search used. */
+  searchQueries?: string[]
 }
 
 let localCounter = 0
@@ -161,7 +163,6 @@ export function Chat() {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [messages, setMessages] = useState<UIMessage[]>([])
   const [draft, setDraft] = useState('')
-  const [webSearch, setWebSearch] = useState(false)
   const [busy, setBusy] = useState(false)
   // Shown while the service waits for a free AI slot (it retries a busy
   // engine for up to 30 seconds before answering "busy").
@@ -309,8 +310,8 @@ export function Chat() {
         response = await api.sendMessage(
           chatId,
           regenerate
-            ? { content: '', regenerate: true, web_search: webSearch }
-            : { content: question, web_search: webSearch },
+            ? { content: '', regenerate: true }
+            : { content: question },
           controller.signal,
         )
       } else {
@@ -368,6 +369,7 @@ export function Chat() {
                       ...message,
                       sources: event.search.sources,
                       searchStatus: event.search.status,
+                      searchQueries: event.search.queries,
                     }
                   : message,
               ),
@@ -587,6 +589,16 @@ export function Chat() {
                 </div>
               ) : null}
               {message.role === 'assistant' &&
+              message.searchStatus === 'ok' &&
+              message.searchQueries &&
+              message.searchQueries.length > 0 ? (
+                <p className="muted small message-search-note">
+                  {t('chat.searchedFor', {
+                    phrases: message.searchQueries.join(' · '),
+                  })}
+                </p>
+              ) : null}
+              {message.role === 'assistant' &&
               message.sources &&
               message.sources.length > 0 ? (
                 <div className="message-sources">
@@ -647,19 +659,6 @@ export function Chat() {
             {t('chat.inputHelp')}
           </span>
           <div className="composer-actions">
-            {summary?.web_search_available && keepHistory ? (
-              <button
-                type="button"
-                className={`btn btn-secondary chat-web-search${
-                  webSearch ? ' is-on' : ''
-                }`}
-                aria-pressed={webSearch}
-                onClick={() => setWebSearch((on) => !on)}
-                disabled={busy}
-              >
-                {t('chat.webSearch')}
-              </button>
-            ) : null}
             {busy ? (
               <button type="button" className="btn btn-secondary" onClick={stop}>
                 {t('chat.stop')}

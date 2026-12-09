@@ -203,8 +203,10 @@ pub struct MessageRequest {
     pub regenerate: bool,
     #[serde(default)]
     pub model: Option<String>,
-    /// Search the web for this one message before answering.
+    /// Kept so older pages that still send it keep working. Search is now
+    /// automatic, so the value is ignored.
     #[serde(default)]
+    #[allow(dead_code)]
     pub web_search: bool,
 }
 
@@ -300,49 +302,67 @@ pub async fn post_message(
         Err(response) => return Ok(response),
     };
 
-    // Web search (one message only): search the member's question, and when
-    // results come back add them as untrusted data just before that question.
-    // The block is for this request only and is never stored or reused.
-    let mut search_event: Option<Value> = None;
-    let mut saved_sources: Option<Value> = None;
-    if body.web_search {
-        let query = match &new_content {
-            Some(content) => content.clone(),
-            None => messages
-                .iter()
-                .rev()
-                .find(|message| message.get("role").and_then(Value::as_str) == Some("user"))
-                .and_then(|message| message.get("content"))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
-        };
-        let (status, sources) = match crate::web_search::search(&state, &query).await {
-            crate::web_search::SearchOutcome::Ok(sources) => ("ok", sources),
-            crate::web_search::SearchOutcome::Empty => ("empty", Vec::new()),
-            crate::web_search::SearchOutcome::Failed => ("failed", Vec::new()),
-            crate::web_search::SearchOutcome::Limited => ("limited", Vec::new()),
-            crate::web_search::SearchOutcome::Off => ("off", Vec::new()),
-        };
-        if !sources.is_empty() {
-            let today = Utc::now().format("%Y-%m-%d").to_string();
-            let block = crate::web_search::prompt_block(&sources, &today);
-            if let Some(index) = messages
-                .iter()
-                .rposition(|message| message.get("role").and_then(Value::as_str) == Some("user"))
-            {
-                messages.insert(index, json!({ "role": "system", "content": block }));
-            }
-            saved_sources = serde_json::to_value(&sources).ok();
-        }
-        let listed: Vec<Value> = sources
+    // Web search (automatic, one message only): the plan says whether to
+    // search and with what phrases; our code searches and keeps the best
+    // passages. Any results go in as untrusted data just before that question,
+    // for this request only, and are never stored or reused.
+    let today = Utc::now().format("%Y-%m-%d").to_string();
+    let query = match &new_content {
+        Some(content) => content.clone(),
+        None => messages
             .iter()
-            .map(|source| json!({ "n": source.n, "title": source.title, "url": source.url }))
+            .rev()
+            .find(|message| message.get("role").and_then(Value::as_str) == Some("user"))
+            .and_then(|message| message.get("content"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+    };
+    let run = crate::web_search::run(&state, &model, &messages, &query, &today, local_only).await;
+    let mut saved_sources: Option<Value> = None;
+    if !run.sources.is_empty() {
+        let block = crate::web_search::prompt_block(&run.sources, &today);
+        if let Some(index) = messages
+            .iter()
+            .rposition(|message| message.get("role").and_then(Value::as_str) == Some("user"))
+        {
+            messages.insert(index, json!({ "role": "system", "content": block }));
+        }
+        // Passages are for this prompt only; the saved sources stay small.
+        let stored: Vec<Value> = run
+            .sources
+            .iter()
+            .map(|source| {
+                json!({
+                    "n": source.n,
+                    "title": source.title,
+                    "url": source.url,
+                    "snippet": source.snippet,
+                })
+            })
             .collect();
-        search_event = Some(json!({
-            "towncompute_web_search": { "status": status, "sources": listed }
-        }));
+        saved_sources = Some(Value::Array(stored));
     }
+    let listed: Vec<Value> = run
+        .sources
+        .iter()
+        .map(|source| {
+            json!({
+                "n": source.n,
+                "title": source.title,
+                "url": source.url,
+                "snippet": source.snippet,
+            })
+        })
+        .collect();
+    let search_event = Some(json!({
+        "towncompute_web_search": {
+            "status": run.status,
+            "sources": listed,
+            "queries": run.queries,
+            "planner": run.planner.map(|planner| planner.as_str()),
+        }
+    }));
 
     let request = json!({
         "model": model,

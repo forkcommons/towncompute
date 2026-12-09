@@ -27,12 +27,25 @@ export interface WebSource {
   snippet?: string
 }
 
-export type WebSearchStatus = 'ok' | 'empty' | 'failed' | 'limited' | 'off'
+export type WebSearchStatus =
+  | 'ok'
+  | 'empty'
+  | 'failed'
+  | 'limited'
+  | 'off'
+  | 'skipped'
+
+/** How a turn's search was planned: by the model or by the keyword rule. */
+export type WebSearchPlanner = 'model' | 'keywords'
 
 /** What a searching turn's web search did, sent before the answer. */
 export interface WebSearchInfo {
   status: WebSearchStatus
   sources: WebSource[]
+  /** The phrases that were searched. Empty when nothing was searched. */
+  queries: string[]
+  /** Which path chose the phrases, or null when nothing was searched. */
+  planner: WebSearchPlanner | null
 }
 
 export type ChatEvent =
@@ -47,7 +60,15 @@ const WEB_SEARCH_STATUSES: WebSearchStatus[] = [
   'failed',
   'limited',
   'off',
+  'skipped',
 ]
+
+function asQueries(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(
+    (item): item is string => typeof item === 'string' && item !== '',
+  )
+}
 
 function asWebSources(value: unknown): WebSource[] {
   if (!Array.isArray(value)) return []
@@ -92,9 +113,18 @@ export function parseChatEvent(payload: string): ChatEvent | null {
     const raw = chunk.towncompute_web_search as Record<string, unknown>
     const status = WEB_SEARCH_STATUSES.find((candidate) => candidate === raw.status)
     if (status) {
+      const planner =
+        raw.planner === 'model' || raw.planner === 'keywords'
+          ? raw.planner
+          : null
       return {
         type: 'websearch',
-        search: { status, sources: asWebSources(raw.sources) },
+        search: {
+          status,
+          sources: asWebSources(raw.sources),
+          queries: asQueries(raw.queries),
+          planner,
+        },
       }
     }
   }

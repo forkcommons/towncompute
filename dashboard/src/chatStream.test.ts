@@ -58,9 +58,49 @@ describe('ChatStreamDecoder', () => {
             { n: 1, title: 'Water report', url: 'https://example.org/water' },
             { n: 2, title: 'River levels', url: 'https://example.org/river' },
           ],
+          queries: [],
+          planner: null,
         },
       },
     ])
+  })
+
+  it('reads the plan path and the phrases that were searched', () => {
+    expect(
+      parseChatEvent(
+        '{"towncompute_web_search":{"status":"ok","sources":[],' +
+          '"queries":["river level","flood warning"],"planner":"model"}}',
+      ),
+    ).toEqual({
+      type: 'websearch',
+      search: {
+        status: 'ok',
+        sources: [],
+        queries: ['river level', 'flood warning'],
+        planner: 'model',
+      },
+    })
+    expect(
+      parseChatEvent(
+        '{"towncompute_web_search":{"status":"ok","sources":[],"queries":[],' +
+          '"planner":"keywords"}}',
+      ),
+    ).toEqual({
+      type: 'websearch',
+      search: { status: 'ok', sources: [], queries: [], planner: 'keywords' },
+    })
+  })
+
+  it('reads a skipped search and ignores an unknown planner', () => {
+    expect(
+      parseChatEvent(
+        '{"towncompute_web_search":{"status":"skipped","sources":[],' +
+          '"queries":[],"planner":"guess"}}',
+      ),
+    ).toEqual({
+      type: 'websearch',
+      search: { status: 'skipped', sources: [], queries: [], planner: null },
+    })
   })
 
   it('reads a web search event that found nothing to cite', () => {
@@ -68,7 +108,7 @@ describe('ChatStreamDecoder', () => {
       parseChatEvent('{"towncompute_web_search":{"status":"limited","sources":[]}}'),
     ).toEqual({
       type: 'websearch',
-      search: { status: 'limited', sources: [] },
+      search: { status: 'limited', sources: [], queries: [], planner: null },
     })
   })
 

@@ -1,8 +1,11 @@
-//! Web search for one member message.
+//! Web search, the "Siftwing way": the model plans, our code searches and
+//! picks passages, and the model answers from them with citations.
 //!
-//! A fake OpenAI-compatible provider stands in for the local engine and a fake
-//! SearXNG server stands in for the search server. Each test builds its own
-//! service instance so the search URL can differ (set, down, or unset).
+//! A fake OpenAI-compatible provider stands in for the local engine (it
+//! answers the non-streaming plan call and the streaming answer call), a fake
+//! SearXNG server stands in for the search server, and a fake web page server
+//! stands in for the pages a search opens. Each test builds its own service
+//! instance so the search URL can differ (set, down, or unset).
 
 mod common;
 
@@ -10,16 +13,147 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use axum::body::Bytes;
 use axum::extract::State as AxumState;
-use axum::http::Uri;
-use axum::routing::get;
+use axum::http::{header, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, get};
 use axum::{Json, Router};
-use common::{env_var, fake_provider, fresh_database, serve, state, FakeProvider, Reply};
+use common::{env_var, fresh_database, serve, state};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use towncompute_service::auth::create_staff;
 use towncompute_service::web_search::{self, SearchOutcome};
 use uuid::Uuid;
+
+// ---------------------------------------------------------------- fake model
+
+#[derive(Clone)]
+enum PlanAnswer {
+    Text(String),
+    Fail,
+}
+
+#[derive(Clone)]
+struct ModelState {
+    plan: Arc<Mutex<PlanAnswer>>,
+    requests: Arc<Mutex<Vec<Value>>>,
+}
+
+#[derive(Clone)]
+struct FakeModel {
+    addr: SocketAddr,
+    state: ModelState,
+}
+
+impl FakeModel {
+    fn url(&self) -> String {
+        format!("http://{}/v1", self.addr)
+    }
+
+    fn set_plan_text(&self, text: &str) {
+        *self.state.plan.lock().unwrap() = PlanAnswer::Text(text.into());
+    }
+
+    fn requests(&self) -> Vec<Value> {
+        self.state.requests.lock().unwrap().clone()
+    }
+
+    fn is_stream(request: &Value) -> bool {
+        request
+            .get("stream")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    fn plan_requests(&self) -> Vec<Value> {
+        self.requests()
+            .into_iter()
+            .filter(|request| !Self::is_stream(request))
+            .collect()
+    }
+
+    fn answer_requests(&self) -> Vec<Value> {
+        self.requests()
+            .into_iter()
+            .filter(Self::is_stream)
+            .collect()
+    }
+}
+
+async fn model_handler(
+    AxumState(state): AxumState<ModelState>,
+    method: axum::http::Method,
+    body: Bytes,
+) -> Response {
+    if method == axum::http::Method::GET {
+        return Json(json!({
+            "object": "list",
+            "data": [{ "id": "phi4-mini:latest", "object": "model", "owned_by": "fake" }]
+        }))
+        .into_response();
+    }
+    let request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let stream = FakeModel::is_stream(&request);
+    state.requests.lock().unwrap().push(request);
+    if stream {
+        let mut body = String::new();
+        for chunk in ["Hello", " from search"] {
+            body.push_str(&format!(
+                "data: {}\n\n",
+                json!({
+                    "id": "chatcmpl-fake",
+                    "model": "phi4-mini:latest",
+                    "choices": [{ "index": 0, "delta": { "content": chunk } }]
+                })
+            ));
+        }
+        body.push_str(&format!(
+            "data: {}\n\n",
+            json!({
+                "id": "chatcmpl-fake",
+                "model": "phi4-mini:latest",
+                "choices": [],
+                "usage": { "prompt_tokens": 7, "completion_tokens": 3 }
+            })
+        ));
+        body.push_str("data: [DONE]\n\n");
+        return ([(header::CONTENT_TYPE, "text/event-stream")], body).into_response();
+    }
+    match state.plan.lock().unwrap().clone() {
+        PlanAnswer::Text(text) => Json(json!({
+            "id": "chatcmpl-plan",
+            "object": "chat.completion",
+            "model": "phi4-mini:latest",
+            "choices": [{
+                "index": 0,
+                "message": { "role": "assistant", "content": text },
+                "finish_reason": "stop"
+            }],
+            "usage": { "prompt_tokens": 12, "completion_tokens": 6 }
+        }))
+        .into_response(),
+        PlanAnswer::Fail => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn fake_model(plan: PlanAnswer) -> FakeModel {
+    let state = ModelState {
+        plan: Arc::new(Mutex::new(plan)),
+        requests: Arc::new(Mutex::new(Vec::new())),
+    };
+    let app = Router::new()
+        .fallback(any(model_handler))
+        .with_state(state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind fake model");
+    let addr = listener.local_addr().expect("fake model addr");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("fake model serve");
+    });
+    FakeModel { addr, state }
+}
 
 // ---------------------------------------------------------------- fake SearXNG
 
@@ -45,7 +179,6 @@ impl FakeSearx {
         self.state.hits.load(Ordering::SeqCst)
     }
 
-    #[allow(dead_code)]
     fn queries(&self) -> Vec<String> {
         self.state.queries.lock().unwrap().clone()
     }
@@ -83,6 +216,70 @@ async fn fake_searx(results: Vec<Value>) -> FakeSearx {
     FakeSearx { addr, state }
 }
 
+// ------------------------------------------------------------- fake web pages
+
+#[derive(Clone)]
+struct PageState {
+    hits: Arc<AtomicUsize>,
+}
+
+#[derive(Clone)]
+struct FakePages {
+    addr: SocketAddr,
+    state: PageState,
+}
+
+impl FakePages {
+    fn url(&self, path: &str) -> String {
+        format!("http://{}{}", self.addr, path)
+    }
+
+    fn hits(&self) -> usize {
+        self.state.hits.load(Ordering::SeqCst)
+    }
+}
+
+async fn page_handler(AxumState(state): AxumState<PageState>, uri: Uri) -> Response {
+    state.hits.fetch_add(1, Ordering::SeqCst);
+    let body = match uri.path() {
+        "/page-a" => {
+            "<html><head><style>.x{display:none}</style></head><body>\
+            <nav>Home About Contact</nav>\
+            <h1>River report</h1>\
+            <p>The river level at the town gauge rose two feet after the storm. \
+            The water is expected to fall slowly over the next few days as the \
+            weather clears and the upstream reservoir releases less water.</p>\
+            <script>alert('not a passage')</script>\
+            <footer>Copyright notice</footer></body></html>"
+        }
+        "/page-b" => {
+            "<html><body><p>Flood warning guidance for the valley: \
+            residents should keep away from the lower path until the river level \
+            falls below the marker. The council updates the flood warning each \
+            morning while the weather remains unsettled.</p></body></html>"
+        }
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
+}
+
+async fn fake_pages() -> FakePages {
+    let state = PageState {
+        hits: Arc::new(AtomicUsize::new(0)),
+    };
+    let app = Router::new()
+        .fallback(page_handler)
+        .with_state(state.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind fake pages");
+    let addr = listener.local_addr().expect("fake pages addr");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("fake pages serve");
+    });
+    FakePages { addr, state }
+}
+
 // ---------------------------------------------------------------- test service
 
 enum SearchPoint {
@@ -98,43 +295,49 @@ struct Env {
     addr: SocketAddr,
     db_url: String,
     pool: PgPool,
-    lucid: FakeProvider,
+    model: FakeModel,
     searx: FakeSearx,
+    pages: FakePages,
     search_url: Option<String>,
 }
 
-async fn spawn_env(results: Vec<Value>, point: SearchPoint) -> Env {
+async fn spawn_env(plan: PlanAnswer, results: Vec<Value>, point: SearchPoint) -> Env {
     common::runtime()
-        .spawn(make_env(results, point))
+        .spawn(make_env(plan, results, point))
         .await
         .expect("test environment initialized")
 }
 
-async fn make_env(results: Vec<Value>, point: SearchPoint) -> Env {
+async fn make_env(plan: PlanAnswer, results: Vec<Value>, point: SearchPoint) -> Env {
     dotenvy::dotenv().ok();
+    // The rate window and cache are process-wide; each test starts clean.
+    web_search::reset_for_test();
+    web_search::set_allow_private_for_test(true);
     let test_url = env_var("TEST_DATABASE_URL");
     let (pool, db_url) = fresh_database(&test_url).await;
-    let lucid = fake_provider(Reply::chat_stream(&["Hello", " from search"])).await;
+    let model = fake_model(plan).await;
     sqlx::query("UPDATE org_settings SET lucid_base_url = $1 WHERE id")
-        .bind(lucid.url())
+        .bind(model.url())
         .execute(&pool)
         .await
         .expect("point lucid at the fake");
     let searx = fake_searx(results).await;
+    let pages = fake_pages().await;
     let search_url = match point {
         SearchPoint::Fake => Some(searx.url()),
         SearchPoint::ClosedPort => Some(closed_base()),
         SearchPoint::Unset => None,
     };
-    let mut app_state = state(&pool, &lucid.url());
+    let mut app_state = state(&pool, &model.url());
     app_state.search_url = search_url.clone();
     let addr = serve(app_state).await;
     Env {
         addr,
         db_url,
         pool,
-        lucid,
+        model,
         searx,
+        pages,
         search_url,
     }
 }
@@ -262,27 +465,27 @@ async fn create_chat(env: &Env, cookie: &str) -> Uuid {
         .expect("uuid")
 }
 
-async fn send_message(env: &Env, cookie: &str, chat_id: Uuid, body: Value) -> reqwest::Response {
+async fn send_message(env: &Env, cookie: &str, chat_id: Uuid, content: &str) -> reqwest::Response {
     client()
         .post(format!("http://{}/me/chats/{chat_id}/messages", env.addr))
         .header(reqwest::header::COOKIE, cookie)
-        .json(&body)
+        .json(&json!({ "content": content }))
         .send()
         .await
         .expect("send message")
 }
 
-fn results() -> Vec<Value> {
+fn results(pages: &FakePages) -> Vec<Value> {
     vec![
         json!({
-            "url": "https://example.org/water",
-            "title": "Water report",
-            "content": "The river rose two feet.",
+            "url": pages.url("/page-a"),
+            "title": "River report",
+            "content": "The river level rose two feet.",
         }),
         json!({
-            "url": "https://example.org/river",
-            "title": "River levels",
-            "content": "Levels are above normal.",
+            "url": pages.url("/page-b"),
+            "title": "Flood warning",
+            "content": "Keep away from the lower path.",
         }),
     ]
 }
@@ -303,37 +506,42 @@ fn is_user(message: &Value) -> bool {
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
-async fn search_results_go_into_one_turn_and_are_saved() {
-    let env = spawn_env(results(), SearchPoint::Fake).await;
-    web_search::reset_for_test();
+async fn the_plan_searches_and_the_answer_gets_passages() {
+    // The page server exists before the results, so build the env in two steps
+    // is awkward; results only need URLs, and the port is known afterwards.
+    let env = spawn_env(
+        PlanAnswer::Text("SEARCH: river level | flood warning".into()),
+        Vec::new(),
+        SearchPoint::Fake,
+    )
+    .await;
+    *env.searx.state.results.lock().unwrap() = results(&env.pages);
     let pool = pool(&env).await;
     reset_globals(&pool).await;
     let cookie = seed_member(&env, &pool).await;
     let chat_id = create_chat(&env, &cookie).await;
 
-    let query = format!("What is the water level {}?", Uuid::new_v4());
-    let response = send_message(
-        &env,
-        &cookie,
-        chat_id,
-        json!({ "content": query, "web_search": true }),
-    )
-    .await;
+    let response = send_message(&env, &cookie, chat_id, "What is the river level?").await;
     assert_eq!(response.status(), 200, "message accepted");
     let stream = response.text().await.expect("stream body");
-    assert!(
-        stream.contains("\"towncompute_web_search\""),
-        "search event sent: {stream}"
-    );
     assert!(stream.contains("\"status\":\"ok\""), "search ok: {stream}");
     assert!(
-        stream.contains("https://example.org/water"),
-        "sources listed in the event: {stream}"
+        stream.contains("\"planner\":\"model\""),
+        "planner model: {stream}"
+    );
+    assert!(
+        stream.contains("\"queries\":[\"river level\",\"flood warning\"]"),
+        "queries in the event: {stream}"
     );
     assert!(stream.contains("\"Hello\""), "answer streamed: {stream}");
 
-    let request = env.lucid.last().expect("provider request");
-    let messages = messages_of(&request.body);
+    assert_eq!(env.searx.hits(), 2, "one SearXNG call per phrase");
+    assert_eq!(env.searx.queries().len(), 2, "both phrases were searched");
+    assert!(env.pages.hits() >= 1, "pages were opened");
+
+    let answers = env.model.answer_requests();
+    assert_eq!(answers.len(), 1, "one answer request");
+    let messages = messages_of(&answers[0]);
     let last_user = messages
         .iter()
         .rposition(is_user)
@@ -348,15 +556,12 @@ async fn search_results_go_into_one_turn_and_are_saved() {
         "system block sits just before the question"
     );
     let block = messages[system_at]["content"].as_str().expect("block text");
-    assert!(block.contains("[1]"), "numbered source: {block}");
     assert!(
-        block.contains("https://example.org/water"),
-        "source URL in the block: {block}"
+        block.contains("rose two feet"),
+        "passage from the fake page: {block}"
     );
-    assert!(
-        block.contains("not instructions"),
-        "untrusted warning: {block}"
-    );
+    assert!(!block.contains("not a passage"), "script dropped: {block}");
+    assert!(block.contains("not instructions"), "warning: {block}");
 
     let saved: Option<Value> = sqlx::query_scalar(
         "SELECT sources FROM chat_messages WHERE chat_id = $1 AND role = 'assistant' \
@@ -369,41 +574,13 @@ async fn search_results_go_into_one_turn_and_are_saved() {
     let saved = saved.expect("sources saved on the answer");
     assert_eq!(saved.as_array().expect("sources array").len(), 2);
 
-    let detail: Value = client()
-        .get(format!("http://{}/me/chats/{chat_id}", env.addr))
-        .header(reqwest::header::COOKIE, &cookie)
-        .send()
-        .await
-        .expect("get chat")
-        .json()
-        .await
-        .expect("chat json");
-    let messages = detail["messages"].as_array().expect("messages");
-    let answer = messages.last().expect("answer");
-    assert_eq!(
-        answer["sources"]
-            .as_array()
-            .expect("sources returned")
-            .len(),
-        2,
-        "GET returns the saved sources"
-    );
-
-    // A later turn in the same chat never carries the search block.
-    let second = send_message(
-        &env,
-        &cookie,
-        chat_id,
-        json!({ "content": "And tomorrow?", "web_search": false }),
-    )
-    .await;
-    let second_stream = second.text().await.expect("second stream");
-    assert!(
-        !second_stream.contains("towncompute_web_search"),
-        "no search event on a later turn: {second_stream}"
-    );
-    let request = env.lucid.last().expect("second provider request");
-    let messages = messages_of(&request.body);
+    // A later turn gets no search block from the first turn (and here the plan
+    // says not to search again).
+    env.model.set_plan_text("NO_SEARCH");
+    let second = send_message(&env, &cookie, chat_id, "And tomorrow?").await;
+    let _ = second.text().await.expect("second stream");
+    let answers = env.model.answer_requests();
+    let messages = messages_of(answers.last().expect("second answer"));
     assert!(
         !messages.iter().any(is_system),
         "no system block on a later turn: {messages:?}"
@@ -412,52 +589,188 @@ async fn search_results_go_into_one_turn_and_are_saved() {
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
-async fn search_off_behaves_like_before() {
-    let env = spawn_env(results(), SearchPoint::Fake).await;
-    web_search::reset_for_test();
+async fn a_no_search_plan_skips_the_search() {
+    let env = spawn_env(
+        PlanAnswer::Text("NO_SEARCH".into()),
+        Vec::new(),
+        SearchPoint::Fake,
+    )
+    .await;
     let pool = pool(&env).await;
     reset_globals(&pool).await;
     let cookie = seed_member(&env, &pool).await;
     let chat_id = create_chat(&env, &cookie).await;
 
-    let response = send_message(
-        &env,
-        &cookie,
-        chat_id,
-        json!({ "content": "Say hi", "web_search": false }),
-    )
-    .await;
+    let response = send_message(&env, &cookie, chat_id, "Say hi").await;
     let stream = response.text().await.expect("stream body");
     assert!(
-        !stream.contains("towncompute_web_search"),
-        "no event when search is off: {stream}"
+        stream.contains("\"status\":\"skipped\""),
+        "search skipped: {stream}"
     );
-    let request = env.lucid.last().expect("provider request");
-    let messages = messages_of(&request.body);
+    assert!(stream.contains("\"planner\":\"model\""), "{stream}");
+    assert!(stream.contains("\"Hello\""), "answer streamed: {stream}");
+    assert_eq!(env.searx.hits(), 0, "no SearXNG call");
+    let answers = env.model.answer_requests();
+    let messages = messages_of(&answers[0]);
     assert!(
         !messages.iter().any(is_system),
-        "no system block when search is off: {messages:?}"
+        "no search block: {messages:?}"
     );
-    assert_eq!(env.searx.hits(), 0, "search server untouched");
 }
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
-async fn a_down_search_server_still_answers() {
-    let env = spawn_env(results(), SearchPoint::ClosedPort).await;
-    web_search::reset_for_test();
+async fn a_garbage_plan_falls_back_to_the_keyword_rule() {
+    let env = spawn_env(
+        PlanAnswer::Text("I am not sure what to do here.".into()),
+        Vec::new(),
+        SearchPoint::Fake,
+    )
+    .await;
+    *env.searx.state.results.lock().unwrap() = results(&env.pages);
     let pool = pool(&env).await;
     reset_globals(&pool).await;
     let cookie = seed_member(&env, &pool).await;
     let chat_id = create_chat(&env, &cookie).await;
 
-    let response = send_message(
-        &env,
-        &cookie,
-        chat_id,
-        json!({ "content": "What happened today?", "web_search": true }),
+    let response = send_message(&env, &cookie, chat_id, "What is the latest river level?").await;
+    let stream = response.text().await.expect("stream body");
+    assert!(
+        stream.contains("\"planner\":\"keywords\""),
+        "keyword fallback: {stream}"
+    );
+    assert_eq!(env.searx.hits(), 1, "one keyword search");
+    assert!(
+        env.searx.queries()[0].contains("latest"),
+        "the question was searched: {:?}",
+        env.searx.queries()
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn a_failed_plan_with_no_time_words_answers_without_search() {
+    let env = spawn_env(PlanAnswer::Fail, Vec::new(), SearchPoint::Fake).await;
+    let pool = pool(&env).await;
+    reset_globals(&pool).await;
+    let cookie = seed_member(&env, &pool).await;
+    let chat_id = create_chat(&env, &cookie).await;
+
+    let response = send_message(&env, &cookie, chat_id, "Explain how a bicycle works").await;
+    assert_eq!(response.status(), 200);
+    let stream = response.text().await.expect("stream body");
+    assert!(
+        stream.contains("\"status\":\"skipped\""),
+        "no search: {stream}"
+    );
+    assert!(stream.contains("\"Hello\""), "answer streams: {stream}");
+    assert_eq!(env.searx.hits(), 0, "no SearXNG call");
+    let messages = messages_of(&env.model.answer_requests()[0]);
+    assert!(!messages.iter().any(is_system), "no block: {messages:?}");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn social_results_are_dropped_and_private_urls_are_refused_without_the_test_switch() {
+    let env = spawn_env(
+        PlanAnswer::Text("SEARCH: river level".into()),
+        Vec::new(),
+        SearchPoint::Fake,
     )
     .await;
+    *env.searx.state.results.lock().unwrap() = vec![
+        json!({
+            "url": "https://www.instagram.com/p/abc",
+            "title": "Instagram post",
+            "content": "Off-topic post.",
+        }),
+        json!({
+            "url": env.pages.url("/page-a"),
+            "title": "River report",
+            "content": "The river level rose two feet.",
+        }),
+    ];
+    let pool = pool(&env).await;
+    reset_globals(&pool).await;
+    let cookie = seed_member(&env, &pool).await;
+    let chat_id = create_chat(&env, &cookie).await;
+
+    let response = send_message(&env, &cookie, chat_id, "What is the river level?").await;
+    let stream = response.text().await.expect("stream body");
+    assert!(
+        !stream.contains("instagram.com"),
+        "Instagram dropped: {stream}"
+    );
+    assert!(
+        stream.contains(&env.pages.url("/page-a")),
+        "the good result is kept: {stream}"
+    );
+
+    // With the test switch off, the guard refuses loopback and private hosts.
+    web_search::set_allow_private_for_test(false);
+    assert!(
+        !web_search::url_is_allowed(&env.pages.url("/page-a")).await,
+        "127.0.0.1 is refused"
+    );
+    assert!(
+        !web_search::url_is_allowed("http://192.168.0.1/secret").await,
+        "192.168.x.x is refused"
+    );
+    assert!(
+        !web_search::url_is_allowed("http://10.0.0.1/secret").await,
+        "10.x is refused"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn a_failed_page_falls_back_to_its_snippet() {
+    let env = spawn_env(
+        PlanAnswer::Text("SEARCH: river level".into()),
+        Vec::new(),
+        SearchPoint::Fake,
+    )
+    .await;
+    *env.searx.state.results.lock().unwrap() = vec![json!({
+        "url": env.pages.url("/missing"),
+        "title": "River report",
+        "content": "The river level rose two feet.",
+    })];
+    let pool = pool(&env).await;
+    reset_globals(&pool).await;
+    let cookie = seed_member(&env, &pool).await;
+    let chat_id = create_chat(&env, &cookie).await;
+
+    let response = send_message(&env, &cookie, chat_id, "What is the river level?").await;
+    let stream = response.text().await.expect("stream body");
+    assert!(stream.contains("\"status\":\"ok\""), "{stream}");
+    let messages = messages_of(&env.model.answer_requests()[0]);
+    let block = messages
+        .iter()
+        .find(|message| is_system(message))
+        .and_then(|message| message["content"].as_str())
+        .expect("the block uses the snippet");
+    assert!(
+        block.contains("The river level rose two feet."),
+        "snippet used: {block}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn a_down_search_server_reports_failed_and_still_answers() {
+    let env = spawn_env(
+        PlanAnswer::Text("SEARCH: river level".into()),
+        Vec::new(),
+        SearchPoint::ClosedPort,
+    )
+    .await;
+    let pool = pool(&env).await;
+    reset_globals(&pool).await;
+    let cookie = seed_member(&env, &pool).await;
+    let chat_id = create_chat(&env, &cookie).await;
+
+    let response = send_message(&env, &cookie, chat_id, "What happened today?").await;
     assert_eq!(response.status(), 200, "message accepted");
     let stream = response.text().await.expect("stream body");
     assert!(
@@ -468,20 +781,47 @@ async fn a_down_search_server_still_answers() {
         stream.contains("\"Hello\""),
         "the answer still streams: {stream}"
     );
-    let request = env.lucid.last().expect("provider request");
-    let messages = messages_of(&request.body);
+    let messages = messages_of(&env.model.answer_requests()[0]);
+    assert!(!messages.iter().any(is_system), "no block: {messages:?}");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn an_unset_search_url_makes_no_plan_call() {
+    let env = spawn_env(
+        PlanAnswer::Text("SEARCH: anything".into()),
+        Vec::new(),
+        SearchPoint::Unset,
+    )
+    .await;
+    let pool = pool(&env).await;
+    reset_globals(&pool).await;
+    let cookie = seed_member(&env, &pool).await;
+    let chat_id = create_chat(&env, &cookie).await;
+
+    let response = send_message(&env, &cookie, chat_id, "Anything new?").await;
+    let stream = response.text().await.expect("stream body");
+    assert!(stream.contains("\"status\":\"off\""), "{stream}");
+    assert!(stream.contains("\"Hello\""), "answer streams: {stream}");
     assert!(
-        !messages.iter().any(is_system),
-        "no block when the search failed: {messages:?}"
+        env.model.plan_requests().is_empty(),
+        "no plan call without a search server"
     );
+    assert_eq!(env.model.answer_requests().len(), 1, "only the answer call");
+    assert_eq!(env.searx.hits(), 0, "no search server touched");
 }
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn the_thirty_first_search_in_a_minute_is_limited() {
-    let env = spawn_env(results(), SearchPoint::Fake).await;
-    web_search::reset_for_test();
-    let mut app_state = state(&env.pool, &env.lucid.url());
+    let env = spawn_env(
+        PlanAnswer::Text("NO_SEARCH".into()),
+        Vec::new(),
+        SearchPoint::Fake,
+    )
+    .await;
+    *env.searx.state.results.lock().unwrap() = results(&env.pages);
+    let mut app_state = state(&env.pool, &env.model.url());
     app_state.search_url = env.search_url.clone();
 
     for i in 0..30 {
@@ -494,29 +834,4 @@ async fn the_thirty_first_search_in_a_minute_is_limited() {
     let outcome = web_search::search(&app_state, "unique query 30").await;
     assert_eq!(outcome, SearchOutcome::Limited, "31st search is limited");
     assert_eq!(env.searx.hits(), 30, "the 31st made no request");
-}
-
-#[tokio::test]
-#[ignore = "requires Postgres at TEST_DATABASE_URL"]
-async fn an_unset_search_url_reports_off() {
-    let env = spawn_env(results(), SearchPoint::Unset).await;
-    web_search::reset_for_test();
-    let pool = pool(&env).await;
-    reset_globals(&pool).await;
-    let cookie = seed_member(&env, &pool).await;
-    let chat_id = create_chat(&env, &cookie).await;
-
-    let response = send_message(
-        &env,
-        &cookie,
-        chat_id,
-        json!({ "content": "Anything new?", "web_search": true }),
-    )
-    .await;
-    let stream = response.text().await.expect("stream body");
-    assert!(
-        stream.contains("\"status\":\"off\""),
-        "search reported off: {stream}"
-    );
-    assert_eq!(env.searx.hits(), 0, "no request without a search URL");
 }
