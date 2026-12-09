@@ -38,6 +38,9 @@ $smiOk = New-FakeServer 'nvidia-smi-135' @(
     'NVIDIA-SMI 610.88   Driver Version: 610.88   CUDA Version: 13.5')
 $smiOld = New-FakeServer 'nvidia-smi-130' @(
     'NVIDIA-SMI 610.88   Driver Version: 610.88   CUDA Version: 13.0')
+# Newer drivers (seen on 621.24, Dec 9) print "CUDA UMD Version" instead.
+$smiUmd = New-FakeServer 'nvidia-smi-umd-135' @(
+    'NVIDIA-SMI 621.24                 KMD Version: 621.24        CUDA UMD Version: 13.5')
 
 function Test-Choice([string]$Label, [string]$Cuda, [string]$WantRuntime, [string]$WantReason, [string]$WantDevice, [int]$TimeoutSeconds = 20, [string]$NvidiaSmi = $smiOk) {
     $choice = & $picker -VulkanServer $vulkan -CudaServer $Cuda -NvidiaSmi $NvidiaSmi -TimeoutSeconds $TimeoutSeconds
@@ -89,6 +92,7 @@ try {
         '  CUDA0: NVIDIA GeForce GTX 1660 Ti (6144 MiB, 5000 MiB free)')
     Test-Choice 'a driver with CUDA 13.5 picks runtime-cuda' $cudaWithDevice 'cuda' '' 'NVIDIA GeForce GTX 1660 Ti' 20 $smiOk
     Test-Choice 'a driver with only CUDA 13.0 falls back to vulkan' $cudaWithDevice 'vulkan' 'driver supports CUDA 13.0, build needs 13.5' '' 20 $smiOld
+    Test-Choice 'a driver that prints CUDA UMD Version 13.5 picks runtime-cuda' $cudaWithDevice 'cuda' '' 'NVIDIA GeForce GTX 1660 Ti' 20 $smiUmd
 
     $smiMissing = Join-Path $tmp 'no-such-smi\nvidia-smi.exe'
     Test-Choice 'a missing nvidia-smi falls back to vulkan' $cudaWithDevice 'vulkan' 'nvidia-smi not found' '' 20 $smiMissing

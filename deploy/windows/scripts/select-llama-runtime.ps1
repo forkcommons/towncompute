@@ -107,7 +107,7 @@ function Get-CudaDevice([string]$Text) {
 }
 
 # The newest CUDA version the installed NVIDIA driver supports, from the
-# nvidia-smi header ("CUDA Version: 13.5"). Returns $null when nvidia-smi is
+# nvidia-smi header ("CUDA Version: 13.5", or "CUDA UMD Version: 13.5" on newer drivers). Returns $null when nvidia-smi is
 # missing, times out or prints no version.
 function Get-DriverCudaVersion([string]$Exe) {
     $resolved = $Exe
@@ -138,7 +138,7 @@ function Get-DriverCudaVersion([string]$Exe) {
     if (-not $result) {
         return $null
     }
-    if ([string]$result.Output -match 'CUDA Version:\s*([0-9]+(?:\.[0-9]+)?)') {
+    if ([string]$result.Output -match 'CUDA (?:UMD )?Version:\s*([0-9]+(?:\.[0-9]+)?)') {
         return [version]$Matches[1]
     }
     return $null
