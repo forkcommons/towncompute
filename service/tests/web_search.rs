@@ -860,6 +860,38 @@ async fn an_unset_search_url_makes_no_plan_call() {
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn local_only_mode_makes_no_search_and_no_plan_call() {
+    let env = spawn_env(
+        PlanAnswer::Text("SEARCH: anything".into()),
+        Vec::new(),
+        SearchPoint::Fake,
+    )
+    .await;
+    *env.searx.state.results.lock().unwrap() = results(&env.pages);
+    let pool = pool(&env).await;
+    reset_globals(&pool).await;
+    let cookie = seed_member(&env, &pool).await;
+    sqlx::query("UPDATE org_settings SET local_only = true WHERE id")
+        .execute(&pool)
+        .await
+        .expect("turn on local-only mode");
+    let chat_id = create_chat(&env, &cookie).await;
+
+    let response = send_message(&env, &cookie, chat_id, "Anything new today?").await;
+    let stream = response.text().await.expect("stream body");
+    reset_globals(&pool).await;
+    assert!(stream.contains("\"status\":\"off\""), "{stream}");
+    assert!(stream.contains("\"Hello\""), "answer streams: {stream}");
+    assert!(
+        env.model.plan_requests().is_empty(),
+        "no plan call in local-only mode"
+    );
+    assert_eq!(env.searx.hits(), 0, "no search server touched");
+    assert_eq!(env.pages.hits(), 0, "no page fetched");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn the_page_language_is_sent_to_searxng() {
     let env = spawn_env(
         PlanAnswer::Text("SEARCH: river level".into()),

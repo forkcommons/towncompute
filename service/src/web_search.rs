@@ -598,6 +598,11 @@ pub async fn run(
     if base.trim().is_empty() {
         return off;
     }
+    // Local-only mode promises that chats never leave this machine. A search
+    // sends words from the chat to outside search sites, so it is off here.
+    if local_only {
+        return off;
+    }
 
     let deadline = Instant::now() + TOTAL_BUDGET;
     // A small model can plan while the member's model stays free for answers.
