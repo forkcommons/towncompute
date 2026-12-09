@@ -234,9 +234,9 @@ package, and runs `ci-test.sh`. It writes one fact per line as `name=value` to
 
 | Part | Pin |
 | --- | --- |
-| third-party release | `deps-6c8a2c9-llama-b12651` from `https://github.com/forkcommons/towncompute-third-party` |
-| LUCID | `https://github.com/scottconverse/phase` commit `6c8a2c9` |
-| llama.cpp | release `b12651`, asset `llama-b12651-bin-macos-arm64.tar.gz` (Metal) |
+| third-party release | `deps-a45561d-llama-b12994` from `https://github.com/forkcommons/towncompute-third-party` |
+| LUCID | `https://github.com/scottconverse/phase` commit `a45561d` |
+| llama.cpp | release `b12994`, asset `llama-b12994-bin-macos-arm64.tar.gz` (Metal) |
 | checksums | the archive sha256 and size are in `deploy/third-party.lock` |
 | PostgreSQL | Homebrew `postgresql@17` (installed by the workflow for the test) |
 
