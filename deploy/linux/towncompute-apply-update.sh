@@ -31,6 +31,7 @@ PACKAGE_NAME=towncompute
 
 WORK=
 VERSION=
+LAST_STATE=
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"$LOG_FILE" 2>/dev/null || true; }
 
@@ -43,6 +44,7 @@ cleanup() {
 # can read it but cannot swap it for a link that points somewhere else.
 write_status() {
     state=$1
+    LAST_STATE=$state
     message=$(printf '%s' "$2" | tr -d '"\\' | tr '\n\r' '  ' | cut -c1-300)
     mkdir -p "$STATUS_DIR" || return 0
     chmod 0755 "$STATUS_DIR" 2>/dev/null || true
@@ -50,6 +52,15 @@ write_status() {
     printf '{"state":"%s","message":"%s","version":"%s"}\n' "$state" "$message" "$VERSION" >"$tmp"
     chmod 0644 "$tmp"
     mv -f "$tmp" "$STATUS_DIR/install-result.json"
+}
+
+# If the script stops while still "running" (killed, timed out), say so, so the
+# dashboard is not left waiting for ever.
+on_exit() {
+    if [ "$LAST_STATE" = running ]; then
+        write_status failed "The update stopped before it finished. Nothing more will happen; check the update log on the hub computer."
+    fi
+    cleanup
 }
 
 refuse() {
@@ -210,7 +221,7 @@ if [ -z "${TOWNCOMPUTE_APPLY_UPDATE_NO_MAIN:-}" ]; then
         echo "towncompute-apply-update: must run as root" >&2
         exit 1
     fi
-    trap cleanup EXIT
+    trap on_exit EXIT
     apply_request
     exit 0
 fi

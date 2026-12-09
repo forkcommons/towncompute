@@ -378,6 +378,14 @@ update_wait_result() {
     done
     echo timeout
 }
+update_message() { sed -n 's/.*"message":"\([^"]*\)".*/\1/p' "$RES" 2>/dev/null; }
+update_refused_for() { # label word-that-must-be-in-the-message
+    local state msg
+    state=$(update_wait_result)
+    msg=$(update_message)
+    check_eq "$1" "$state" failed
+    case "$msg" in *"$2"*) pass "$1_reason" ;; *) fail "$1_reason" "message=[$msg] lacks [$2]" ;; esac
+}
 update_send_request() {
     printf '{\n  "file": "%s",\n  "sha256": "%s"\n}\n' "$1" "$2" \
         | sudo -u _towncompute tee "$UPD/install-request.json.tmp" >/dev/null
@@ -385,13 +393,36 @@ update_send_request() {
 }
 rm -f "$RES"
 update_send_request "../evil.pkg" 0000
-check_eq update_trigger_refuses_bad_name "$(update_wait_result)" failed
+update_refused_for update_trigger_refuses_bad_name "did not name a TownCompute package"
 check_eq update_request_removed "$([ -e "$UPD/install-request.json" ] && echo yes || echo no)" no
-rm -f "$RES"
+# A local release source (root-owned test file) so these refusals do not depend
+# on GitHub: first a file that differs from the checksum list, then a file whose
+# checksum is right but that is not signed by TownCompute (the CI pkg is unsigned).
+upd_srv=$(mktemp -d)
 unsigned_name=TownCompute-99.0.0-arm64.pkg
+mkdir -p "$upd_srv/v99.0.0"
+pkg_sha=$(shasum -a 256 "$PKG" | cut -d' ' -f1)
+printf '%s  %s\n' "$pkg_sha" "$unsigned_name" >"$upd_srv/v99.0.0/SHA256SUMS.txt"
+(cd "$upd_srv" && exec python3 -m http.server 18765 --bind 127.0.0.1 >/dev/null 2>&1) &
+UPDATE_HTTP_PID=$!
+sleep 2
+CONF=/usr/local/etc/towncompute
+printf 'http://127.0.0.1:18765\n' >"$CONF/update-source"
+chown root:wheel "$CONF/update-source"
+chmod 0644 "$CONF/update-source"
+cp "$PKG" "$upd_srv/tampered.pkg"
+printf 'x' >>"$upd_srv/tampered.pkg"
+install -o _towncompute -g _towncompute -m 0640 "$upd_srv/tampered.pkg" "$UPD/$unsigned_name"
+rm -f "$RES"
+update_send_request "$unsigned_name" "$pkg_sha"
+update_refused_for update_trigger_refuses_wrong_sha "does not match the checksum published"
 install -o _towncompute -g _towncompute -m 0640 "$PKG" "$UPD/$unsigned_name"
-update_send_request "$unsigned_name" 0000
-check_eq update_trigger_refuses_unverified_pkg "$(update_wait_result)" failed
+rm -f "$RES"
+update_send_request "$unsigned_name" "$pkg_sha"
+update_refused_for update_trigger_refuses_unsigned_pkg "not signed by TownCompute"
+kill "$UPDATE_HTTP_PID" 2>/dev/null || true
+rm -f "$CONF/update-source"
+rm -rf "$upd_srv"
 rm -f "$UPD/$unsigned_name" "$RES"
 
 # --- Purge removes data, the user and the database --------------------------

@@ -323,6 +323,14 @@ UPD=/var/lib/towncompute/data/updates
 RES=/run/towncompute-update/install-result.json
 install -d -o towncompute -g towncompute -m 0750 "$UPD"
 result_state() { sed -n 's/.*"state":"\([^"]*\)".*/\1/p' "$RES" 2>/dev/null; }
+result_message() { sed -n 's/.*"message":"\([^"]*\)".*/\1/p' "$RES" 2>/dev/null; }
+refused_for() { # label word-that-must-be-in-the-message
+    local state msg
+    state=$(wait_result)
+    msg=$(result_message)
+    check_eq "$1" "$state" failed
+    case "$msg" in *"$2"*) pass "$1_reason" ;; *) fail "$1_reason" "message=[$msg] lacks [$2]" ;; esac
+}
 wait_result() {
     local i state
     for i in $(seq 1 300); do
@@ -340,7 +348,7 @@ send_request() {
 
 rm -f "$RES"
 send_request "../evil.deb" 0000
-check_eq update_trigger_refuses_bad_name "$(wait_result)" failed
+refused_for update_trigger_refuses_bad_name "did not name a TownCompute package"
 check_eq update_request_removed "$([ -e "$UPD/install-request.json" ] && echo yes || echo no)" no
 
 old_version=$(dpkg-query -W -f='${Version}' towncompute)
@@ -360,12 +368,25 @@ sleep 2
 printf 'http://127.0.0.1:18765\n' >/etc/towncompute/update-source
 chown root:root /etc/towncompute/update-source
 chmod 0644 /etc/towncompute/update-source
+# A symlink with a good name, and a file that differs from the checksum list.
+ln -s /etc/hostname "$UPD/towncompute_9.0.0_amd64.deb"
+chown -h towncompute:towncompute "$UPD/towncompute_9.0.0_amd64.deb"
+rm -f "$RES"
+send_request towncompute_9.0.0_amd64.deb "$new_sha"
+refused_for update_trigger_refuses_symlink "not a plain file"
+rm -f "$UPD/towncompute_9.0.0_amd64.deb"
+cp "$upg_work/$new_deb" "$upg_work/tampered.deb"
+printf 'x' >>"$upg_work/tampered.deb"
+install -o towncompute -g towncompute -m 0640 "$upg_work/tampered.deb" "$UPD/$new_deb"
+rm -f "$RES"
+send_request "$new_deb" "$(sha256sum "$upg_work/tampered.deb" | cut -d' ' -f1)"
+refused_for update_trigger_refuses_wrong_sha "does not match the checksum published"
 install -o towncompute -g towncompute -m 0640 "$upg_work/$new_deb" "$UPD/$new_deb"
 
 # A wrong checksum in the request is a hint that must be refused.
 rm -f "$RES"
 send_request "$new_deb" "$(printf '0%.0s' $(seq 1 64))"
-check_eq update_trigger_refuses_wrong_hint "$(wait_result)" failed
+refused_for update_trigger_refuses_wrong_hint "not the one that was checked"
 check_eq update_version_unchanged_after_refusal "$(dpkg-query -W -f='${Version}' towncompute)" "$old_version"
 
 rm -f "$RES"

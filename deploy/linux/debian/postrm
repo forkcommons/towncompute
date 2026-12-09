@@ -64,9 +64,11 @@ purge)
         deb-systemd-helper purge towncompute.service >/dev/null || true
         deb-systemd-helper purge towncompute-lucid.service >/dev/null || true
         deb-systemd-helper purge towncompute-searxng.service >/dev/null || true
+        deb-systemd-helper purge towncompute-update.path >/dev/null || true
         deb-systemd-helper unmask towncompute.service >/dev/null || true
         deb-systemd-helper unmask towncompute-lucid.service >/dev/null || true
         deb-systemd-helper unmask towncompute-searxng.service >/dev/null || true
+        deb-systemd-helper unmask towncompute-update.path >/dev/null || true
     fi
 
     # Drop the hub database and role while PostgreSQL is still installed. A
