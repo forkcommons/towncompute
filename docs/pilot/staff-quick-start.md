@@ -32,6 +32,12 @@ The wizard has seven steps. You can stop after any step and sign in again later.
 
 After a change on the HTTPS step, restart TownCompute to use it.
 
+**Web search.** A hub made with the installer can search the web for a member's
+question when it needs current facts, and shows the sources under the answer.
+It is automatic. The hub makes at most 30 searches a minute for everyone; after
+that, answers come without search. If members never see sources, tell your
+technical contact.
+
 ## 3. Add a member
 
 1. Open **People**.

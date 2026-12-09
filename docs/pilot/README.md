@@ -44,7 +44,7 @@ choose these answers for you.
 
 Do not promise these during a pilot:
 
-- A published macOS or Linux package.
+- A published installer for Windows, Linux or macOS.
 - Automatic HTTPS certificates with a DNS provider other than Hostinger.
   Cloudflare is not supported yet; use the port 80 http-01 challenge or
   Hostinger DNS.

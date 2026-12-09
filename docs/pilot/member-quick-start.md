@@ -43,6 +43,16 @@ the provider.
 
 The line tells you where the answer ran. It does not mean the answer is correct.
 
+## When the answer uses the web
+
+For a question that needs current facts, such as opening hours or news, the
+hub may search the web first. You do not turn this on. Under the answer you see
+"Searched the web for:" and the words used, and a **Sources** list with links.
+If the search finds nothing, the page says "No web results; answered without
+search." and the answer still comes. The search goes out from your
+organization's hub, so do not put private details in a question you would not
+want in a web search.
+
 ## AI answers can be wrong
 
 TownCompute uses AI. AI makes things up, gets facts wrong, and can be out of

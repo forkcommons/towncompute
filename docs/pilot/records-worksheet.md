@@ -27,6 +27,14 @@ It does not store payment card data. It does not send chats to TownCompute's
 authors. It sends chats to a backup AI provider only when staff have enabled one
 and local machines cannot answer.
 
+If the hub has web search (the installers add it), it also sends short search
+phrases taken from members' questions to public search engines, from the hub's
+own internet address, and it opens public web pages. The phrases are not stored
+in the database; the answer keeps only the titles, links and short snippets of
+its sources. This happens even in local-only mode. It does not happen when
+chat history is turned off. Decide with your records officer whether that is
+acceptable; an operator can turn web search off.
+
 ## Decision 1: do we keep chat history?
 
 | Choice | What it means for members |

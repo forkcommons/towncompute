@@ -52,6 +52,16 @@ respaldo, la línea nombra al proveedor.
 La línea dice dónde se produjo la respuesta. No significa que la respuesta sea
 correcta.
 
+## Cuando la respuesta usa la web
+
+Si la pregunta necesita datos actuales, como horarios o noticias, el sistema
+puede buscar primero en la web. Usted no tiene que activarlo. Debajo de la
+respuesta verá "Se buscó en la web:" con las palabras usadas, y una lista de
+**Fuentes** con enlaces. Si la búsqueda no encuentra nada, la página dice "Sin
+resultados web; se respondió sin búsqueda." y la respuesta llega igual. La
+búsqueda sale desde el sistema de su organización; no escriba en una pregunta
+datos privados que no querría ver en una búsqueda web.
+
 ## Las respuestas de IA pueden estar mal
 
 TownCompute usa IA. La IA inventa cosas, se equivoca con los hechos y puede estar
