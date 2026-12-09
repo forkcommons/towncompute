@@ -710,7 +710,6 @@ The design follows the plan in
 
 | Item | State |
 | --- | --- |
-| Installers | Windows: built, tested in Windows Sandbox, not signed or published. Linux (.deb): built and tested in CI, not published. macOS: unsigned `.pkg` built and tested in CI; a signed, notarized copy exists from the signing workflow; none is published. |
 | Web search switch for members | Search is automatic; members cannot turn it off. |
 | Member sign-in for the chat page | Member password sign-in, invite acceptance and guest sign-in are built. Library-card sign-in is not built. |
 | A member-facing dashboard | Members use the chat page only. |

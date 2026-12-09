@@ -12,6 +12,25 @@ and [What members see](#what-members-see).
 If you will install or repair the parts, read the
 [technical guide](02-new-users-technical.md) instead.
 
+## Where to download TownCompute 0.1.2
+
+Version 0.1.2 is the first public release. Whoever sets up your computer
+downloads one file from the
+[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.2).
+Which file to pick depends on the computer:
+
+| The computer is... | Download this file |
+| --- | --- |
+| A Windows 10 or 11 PC (64-bit) | [TownCompute-Setup-0.1.2.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.2/TownCompute-Setup-0.1.2.exe) |
+| A Linux computer running Ubuntu 24.04 or Debian 12 | [towncompute_0.1.2_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.2/towncompute_0.1.2_amd64.deb) |
+| A Mac with an Apple silicon chip (M1 or newer) | [TownCompute-0.1.2-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.2/TownCompute-0.1.2-arm64.pkg) |
+
+If you are not sure, a Windows PC is the simplest start. There is also a
+[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.2/SHA256SUMS.txt) file on the release page; your technical
+helper uses it to check that the download is the real one. The
+[release notes](../releases/v0.1.2.md) say what is in this version and what it
+cannot do yet.
+
 ## What TownCompute does
 
 TownCompute gives your members a private chat page. When a member asks a
@@ -64,10 +83,10 @@ the **Take the tour** link at the bottom of the staff menu.
 
 ## Installing on Windows
 
-The Windows installer is **not published yet**. Someone technical builds one
-file, `TownCompute-Setup.exe`, and gives it to you with its checksum; it is not
-signed. You copy it to the computer that will run the hub and double-click it. Windows asks for permission;
-allow it. The installer asks whether this computer is the **Main hub** or a
+Download `TownCompute-Setup-0.1.2.exe` from the release page (see
+[Where to download](#where-to-download-towncompute-012)). It is signed by Scott
+Converse, so Windows shows the publisher's name. On the computer that will run
+the hub, double-click it. Windows asks for permission; allow it. The installer asks whether this computer is the **Main hub** or a
 **Helper** (see [Adding another computer](#adding-another-computer)). A main
 hub gets everything it needs: the database, the TownCompute service and the
 local AI software (LUCID). You do not install anything else, and you do not
@@ -100,13 +119,22 @@ organization's data. Answer **No** to keep the data for a later reinstall.
 
 ## Installing on Linux
 
-The Linux package is **not published yet**. Someone technical builds one `.deb`
-file for Ubuntu or Debian, checks it, and installs it on the computer that will
+Someone technical downloads `towncompute_0.1.2_amd64.deb` from the release page
+(Ubuntu 24.04 or Debian 12, x86-64) and installs it on the computer that will
 run the hub. It sets up everything the same way the
 Windows installer does: the database, the TownCompute service and the local AI
 software (LUCID). When it finishes, open `http://<this computer>:8090/setup` in a
 web browser and follow the setup screen below. Your organization's data stays in
 place if you remove and reinstall; it is removed only if the package is purged.
+
+## Installing on a Mac
+
+Someone technical downloads `TownCompute-0.1.2-arm64.pkg` from the release page
+(Macs with an Apple silicon chip only). Apple has checked and notarized the
+package, so the Mac opens it without a warning. The main hub also needs a free
+database program called PostgreSQL, which your technical helper installs first
+with Homebrew. Then they run the installer and open
+`http://<this computer>:8090/setup` in a web browser to reach the setup screen.
 
 ## Adding another computer
 
@@ -913,7 +941,7 @@ entered again.
 
 **Updates** is at the bottom of Settings. **Check for updates** says whether a
 newer TownCompute is published, links to what changed, or says that no releases
-are published yet. **Download** gets the right installer for this computer and
+are published. **Download** gets the right installer for this computer and
 checks it before keeping it. **Install update** (on Windows) asks first, then
 warns: "TownCompute will stop for about a minute while it updates. Members'
 chats in progress will stop." On Linux and macOS the screen shows the one
@@ -1006,13 +1034,11 @@ Each staff member can make one invite every 30 days. The code works for 30 days.
 After redeeming it, the guest gets up to $2.00 (200 credits) for 60 days.
 
 **Is there an installer?**
-Yes. For Windows, one `TownCompute-Setup.exe` installs the database, the service
-and LUCID. For Ubuntu and Debian there is a `.deb` package that does the same.
-Both are built from this repository but are not signed or published yet. macOS
-has an unsigned test `.pkg` that is built and tested in CI, with a signed,
-notarized copy from the signing workflow, but no published installer. Until one
-is published, use the developer setup in the
-[technical guide](02-new-users-technical.md).
+Yes. Version 0.1.2 has a signed `TownCompute-Setup-0.1.2.exe` for Windows 10 and
+11, a `towncompute_0.1.2_amd64.deb` package for Ubuntu and Debian, and a
+`TownCompute-0.1.2-arm64.pkg` for Macs with Apple silicon, signed and notarized
+by Apple. Each installs the database, the service and LUCID. Download them from
+the [release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.2).
 
 ## Glossary
 

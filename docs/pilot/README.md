@@ -6,7 +6,7 @@ members, settle records questions, and watch one person use the product for the
 first time.
 
 You do not need to be technical to use most of it. One person should be able to
-install TownCompute on a Windows computer, or know who will do it for them.
+install TownCompute on a Windows computer (or a Linux or Mac one), or know who will do it for them.
 
 ## What is in the kit
 
@@ -26,10 +26,12 @@ Use the documents in this order.
   you know what the product does today.
 - Read the [technical manual](../manual/02-new-users-technical.md) if you will
   install it yourself.
-- The Windows installer is built but not yet signed or published. Your
-  technical contact gives you the file and its checksum. A Linux package is
-  built and tested but not published; a macOS test `.pkg` is built and tested,
-  with a signed, notarized copy from the signing workflow, but is not published.
+- TownCompute 0.1.2 is the first public release. Your technical contact
+  downloads the file for your computer from the
+  [release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.2):
+  a signed Windows installer, a Linux `.deb` (Ubuntu 24.04 or Debian 12) or a
+  signed, notarized macOS `.pkg` (Apple silicon). Read the
+  [release notes](../releases/v0.1.2.md), including the known limits.
 - Some features are not in the product yet. They are listed at the end of this
   page.
 
@@ -42,13 +44,15 @@ choose these answers for you.
 
 ## Not in the product yet
 
-Do not promise these during a pilot:
+Do not promise these during a pilot (see also the
+[known limits of 0.1.2](../releases/v0.1.2.md#known-limits)):
 
-- A published installer for Windows, Linux or macOS.
 - Automatic HTTPS certificates with a DNS provider other than Hostinger.
   Cloudflare is not supported yet; use the port 80 http-01 challenge or
   Hostinger DNS.
 - Library-card sign-in.
+- A big model split across Windows, Linux and Mac computers together.
+- Use on a real phone: the chat page was tested only in a phone-size browser.
 
 ## Related documents
 

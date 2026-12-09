@@ -77,7 +77,7 @@ Logs go to journald: `journalctl -u towncompute -u towncompute-lucid`.
 ## Install
 
 ```sh
-sudo apt-get install -y ./towncompute_0.1.0_amd64.deb
+sudo apt-get install -y ./towncompute_0.1.2_amd64.deb
 ```
 
 The post-install script creates the system user `towncompute`, creates the
@@ -102,7 +102,7 @@ the recommended PostgreSQL packages:
 
 ```sh
 sudo TOWNCOMPUTE_INSTALL_MODE=helper apt-get install -y --no-install-recommends \
-  ./towncompute_0.1.0_amd64.deb
+  ./towncompute_0.1.2_amd64.deb
 ```
 
 The post-install script then runs `towncompute-configure --mode helper`: it

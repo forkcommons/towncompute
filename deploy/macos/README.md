@@ -5,16 +5,15 @@ service (dashboard and chat page), LUCID (`lucidd` plus the llama.cpp
 `llama-server` with Metal), the launchd daemons (service, LUCID and web search), and the configuration that uses
 a Homebrew PostgreSQL server. No PostgreSQL binaries are bundled.
 
-The `.pkg` this repository builds is **unsigned and not notarized**, so
-Gatekeeper warns on it. Signing and notarization run in a separate public
+The release file, `TownCompute-0.1.2-arm64.pkg` on the
+[v0.1.2 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.2),
+is Developer ID signed and notarized by Apple. The `.pkg` this repository's
+build script makes is **unsigned and not notarized**, so Gatekeeper warns on
+it. Signing and notarization run in a separate public
 repository, [scottconverse-apps/towncompute-macos-signing](https://github.com/scottconverse-apps/towncompute-macos-signing):
 it takes the unsigned package, signs every Mach-O binary with an Apple
 Developer ID, notarizes with Apple, staples the ticket and uploads
-`TownCompute-<version>-arm64-signed.pkg` as a workflow artifact. Run
-[47411865701](https://github.com/scottconverse-apps/towncompute-macos-signing/actions/runs/47411865701)
-finished `success` with `Notarization status: Accepted` and
-`source=Notarized Developer ID` on a signing test build, `TownCompute-0.1.1-arm64.pkg` (the current version is 0.1.0). Neither
-package is published as a release.
+`TownCompute-<version>-arm64-signed.pkg` as a workflow artifact. The release package is the signed, notarized output of that workflow.
 
 `build-hosted.sh` builds everything from source in one command and must run on
 macOS with rustup, node and pnpm available. `.github/workflows/mac-package.yml`
@@ -125,7 +124,7 @@ If PostgreSQL is installed but stopped, the package fails the install and
 ## Install
 
 ```sh
-sudo installer -pkg TownCompute-0.1.0-arm64.pkg -target /
+sudo installer -pkg TownCompute-0.1.2-arm64.pkg -target /
 ```
 
 The post-install script creates the `_towncompute` user, writes
@@ -138,9 +137,10 @@ TownCompute configured. Open http://<this computer>:8090/setup
 ```
 
 The database password and encryption key are generated on the machine and never
-printed. Because the package is unsigned, macOS may refuse it until you allow it
-in **System Settings > Privacy & Security**, or run `xattr -d com.apple.quarantine`
-on the downloaded file.
+printed. If you installed a package you built yourself, it is unsigned, and macOS may
+refuse it until you allow it in **System Settings > Privacy & Security**, or
+you run `xattr -d com.apple.quarantine` on the file. The release package needs
+neither.
 
 ### Install as a helper
 
@@ -151,7 +151,7 @@ before the install:
 
 ```sh
 printf '%s\n' helper | sudo tee /var/tmp/towncompute-install-mode
-sudo installer -pkg TownCompute-0.1.0-arm64.pkg -target /
+sudo installer -pkg TownCompute-0.1.2-arm64.pkg -target /
 ```
 
 The post-install script then runs `towncompute-configure --mode helper`, writes
@@ -244,8 +244,7 @@ package, and runs `ci-test.sh`. It writes one fact per line as `name=value` to
 ## Notes
 
 - The package this repository builds is unsigned. The signing repository above
-  produces the signed, notarized copy; its output is still a test build, not a
-  published release.
+  produces the signed, notarized copy that is published as the release file.
 - `pkgbuild` uses the identifier `org.towncompute.hub`. The installed receipt is
   read with `pkgutil --pkg-info org.towncompute.hub`.
 - The package installs no AI model. The setup wizard downloads one through

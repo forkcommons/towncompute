@@ -16,19 +16,20 @@ No. A town, library, co-op, nonprofit or any other organization can run it. The
 product uses the word "organization" and calls non-staff people "members".
 
 **Is it finished?**
-No. The service, staff dashboard, member chat page, setup wizard, nightly backups
-and Windows installer work. The installer is built but not signed or published.
-A Linux package is built and tested in CI but not published; a macOS test
-`.pkg` is built and tested in CI, with a signed, notarized copy from the
-signing workflow, but none is published. The [pilot kit](../pilot/README.md)
-lists what is still coming.
+Not fully. Version 0.1.2 is the first public release. The service, staff
+dashboard, member chat page, setup wizard, nightly backups and the installers
+work. Its [known limits](../releases/v0.1.2.md#known-limits) are listed in the
+release notes, and the [pilot kit](../pilot/README.md) lists what is still
+coming.
 
 **Is there an installer?**
-Yes, for Windows. `TownCompute-Setup.exe` installs PostgreSQL, the service, the
-dashboard, LUCID and the web search server. It is built from this repository but is not signed or
-published yet. A Linux package (.deb for Ubuntu/Debian) is built and tested in
-CI but not published. A macOS test `.pkg` is built and tested in CI, with a
-signed, notarized copy from the signing workflow, but it is not published.
+Yes, for three systems, on the
+[v0.1.2 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.2):
+`TownCompute-Setup-0.1.2.exe` for Windows 10 and 11 (signed by Scott Converse;
+it installs PostgreSQL, the service, the dashboard, LUCID and the web search
+server), `towncompute_0.1.2_amd64.deb` for Ubuntu 24.04 and Debian 12 (x86-64),
+and `TownCompute-0.1.2-arm64.pkg` for Apple silicon Macs (Developer ID signed
+and notarized by Apple). `SHA256SUMS.txt` lets you check the download.
 
 **What license is it under?**
 The GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). You may

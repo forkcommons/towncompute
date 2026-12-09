@@ -5,14 +5,48 @@ library, co-op, nonprofit or school can give its members a private chat page
 without sending their words to a big AI company. Local machines answer first;
 paid backup providers answer only when they cannot.
 
-The project is early. The service, its own chat router, the staff dashboard, the
-member chat page and the seven-step setup wizard work today. A Windows installer
-is built and Sandbox-tested but is unsigned and **not published**; a Linux
-package (.deb for Ubuntu/Debian) is built and tested in CI but **not published**;
-a macOS package (.pkg, Apple Silicon) is built and tested in CI, and a signed,
-notarized copy is produced by the separate signing workflow, but **not
-published**. This README says plainly what
-works today and what does not.
+**Version 0.1.2 is the first public release.** The project is early. The
+service, its own chat router, the staff dashboard, the member chat page and the
+seven-step setup wizard work today, and signed installers for Windows, Linux and
+macOS are on the [v0.1.2 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.2).
+This README says plainly what works today and what does not.
+
+## Download and install (v0.1.2)
+
+| System | File | Install in one line |
+| --- | --- | --- |
+| Windows 10 or 11, 64-bit | [TownCompute-Setup-0.1.2.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.2/TownCompute-Setup-0.1.2.exe) (signed by Scott Converse, Authenticode) | Double-click it, allow the permission prompt, choose **Main hub** or **Helper**. |
+| Linux, Ubuntu 24.04 or Debian 12, x86-64 | [towncompute_0.1.2_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.2/towncompute_0.1.2_amd64.deb) | `sudo apt-get install -y ./towncompute_0.1.2_amd64.deb` |
+| macOS, Apple silicon | [TownCompute-0.1.2-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.2/TownCompute-0.1.2-arm64.pkg) (Developer ID signed, notarized by Apple) | `brew install postgresql@17 && brew services start postgresql@17`, then `sudo installer -pkg TownCompute-0.1.2-arm64.pkg -target /` |
+
+After the install, open `http://localhost:8090/setup` (Windows) or
+`http://<this computer>:8090/setup` (Linux, macOS) and follow the seven-step
+setup wizard. Check your download against
+[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.2/SHA256SUMS.txt) with `sha256sum -c SHA256SUMS.txt
+--ignore-missing` (Linux), `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`
+(macOS) or `Get-FileHash` (Windows). A computer with 8 GB of memory or less runs
+only small models; 20 GB of free disk is advised.
+
+- [Release notes for 0.1.2](docs/releases/v0.1.2.md) and the [CHANGELOG](CHANGELOG.md)
+- Guides: [staff, no terminal](docs/manual/01-new-users-non-technical.md) ·
+  [operators](docs/manual/02-new-users-technical.md) ·
+  [questions and answers](docs/manual/03-faq.md) ·
+  [architecture](docs/architecture.md)
+
+## Known limits in 0.1.2
+
+- A big model split across Windows, Linux and Mac computers together is not
+  supported yet. Linux uses its graphics card only through Vulkan, when the
+  runtime sees it; split planning runs only on helpers.
+- The chat page was tested in a phone-size browser, not yet on a real phone.
+- There has been no outside security review yet.
+- The Mac package is for Apple silicon only; the Linux package is an x86-64
+  `.deb` only.
+- Web search sends short search phrases to public search engines from the hub's
+  address, and is off in local-only mode.
+- Capacity numbers come from a load test with simulated web search: 72 members
+  with a small planner model, the slowest 5% of answers took 47 seconds. The hub
+  limit is 30 web searches per minute.
 
 | Member chat | Staff dashboard | System status |
 | --- | --- | --- |
@@ -61,9 +95,9 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Staff two-factor sign-in, lockout and audit log | Works: Security screen and the staff activity log |
 | Updates from the dashboard | Works |
 | Support bundle | Works |
-| Windows installer | Built and Sandbox-tested; unsigned and not published |
-| Linux package (.deb, Ubuntu/Debian) | Built and tested in CI; not published |
-| macOS package (.pkg, Apple Silicon) | Built and tested in CI; signed and notarized by Apple (Accepted); not published |
+| Windows installer | Works; signed, on the [v0.1.2 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.2) |
+| Linux package (.deb, Ubuntu/Debian, x86-64) | Works; on the v0.1.2 release page |
+| macOS package (.pkg, Apple Silicon) | Works; Developer ID signed and notarized by Apple; on the v0.1.2 release page |
 | Developer setup in `deploy/dev` | Works |
 
 ## Not built yet
@@ -73,16 +107,15 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Automatic HTTPS with a DNS provider other than Hostinger | Not built; use the port 80 http-01 challenge or Hostinger DNS |
 | Library-card sign-in | Not built |
 
-Today's supported way to run TownCompute without an installer is a **developer
-setup**. You start Postgres, LUCID, the service and the dashboard by hand. The
-Windows installer is built from this repository by `deploy\windows\build.ps1`
-and the Linux package by `deploy/linux/build-deb.sh`, but neither is signed or
-published; do not treat them as a general release yet.
+The installers are built from this repository (`deploy\windowsuild.ps1`,
+`deploy/linux/build-deb.sh`, `deploy/macos/build-pkg.sh`). If you would rather
+run the parts by hand, or you are changing the code, use the developer setup
+below.
 
-## Try it
+## Try it from source
 
-Installers are **not published yet**, so there is no download link to give you.
-To try TownCompute today, use the developer setup below. It needs Rust, Node 22
+Most people should use the [installers above](#download-and-install-v012). This
+developer setup is for people changing the code. It needs Rust, Node 22
 with pnpm, Postgres 18 and LUCID already installed.
 
 1. **Start Postgres and LUCID.** From PowerShell:
@@ -147,6 +180,7 @@ Checks: `cd service && cargo test`; `cd dashboard && pnpm typecheck && pnpm lint
 
 ## Quick links
 
+- **Release:** [v0.1.2 notes](docs/releases/v0.1.2.md) · [CHANGELOG](CHANGELOG.md)
 - **Manual:** [index](docs/manual/README.md) ·
   [for staff, no terminal](docs/manual/01-new-users-non-technical.md) ·
   [for operators](docs/manual/02-new-users-technical.md) ·
@@ -206,8 +240,9 @@ service/            Rust service (axum, sqlx, Postgres)
 dashboard/          React/TypeScript staff dashboard (Vite)
   src/              screens and API client
   e2e/              Playwright tests
-docs/               user manual, architecture, pilot kit and screenshots
+docs/               user manual, architecture, pilot kit, release notes and screenshots
   manual/           non-technical, technical and FAQ
+  releases/         release notes (v0.1.2)
   pilot/            pilot plan, quick-starts, records worksheet, usability test
   architecture.md   diagrams, data model, request flows
 deploy/             developer setup scripts and installers
@@ -217,6 +252,7 @@ deploy/             developer setup scripts and installers
   macos/            macOS .pkg build
   searxng/          pins, settings and locked packages for the bundled search server
   tests/            installer and script tests
+CHANGELOG.md        what changed in each release
 website/            landing page (static HTML and CSS)
 ```
 
