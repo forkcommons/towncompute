@@ -42,6 +42,42 @@ describe('ChatStreamDecoder', () => {
     ])
   })
 
+  it('reads the web search event with its numbered sources', () => {
+    const decoder = new ChatStreamDecoder()
+    const events = decoder.push(
+      'data: {"towncompute_web_search":{"status":"ok","sources":[' +
+        '{"n":1,"title":"Water report","url":"https://example.org/water"},' +
+        '{"n":2,"title":"River levels","url":"https://example.org/river"}]}}\n\n',
+    )
+    expect(events).toEqual([
+      {
+        type: 'websearch',
+        search: {
+          status: 'ok',
+          sources: [
+            { n: 1, title: 'Water report', url: 'https://example.org/water' },
+            { n: 2, title: 'River levels', url: 'https://example.org/river' },
+          ],
+        },
+      },
+    ])
+  })
+
+  it('reads a web search event that found nothing to cite', () => {
+    expect(
+      parseChatEvent('{"towncompute_web_search":{"status":"limited","sources":[]}}'),
+    ).toEqual({
+      type: 'websearch',
+      search: { status: 'limited', sources: [] },
+    })
+  })
+
+  it('ignores a web search event with an unknown status', () => {
+    expect(
+      parseChatEvent('{"towncompute_web_search":{"status":"weird","sources":[]}}'),
+    ).toBeNull()
+  })
+
   it('turns a plain-language error event into an error', () => {
     expect(
       parseChatEvent('{"error":"The AI is busy right now."}'),

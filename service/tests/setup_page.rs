@@ -22,6 +22,7 @@ fn test_state(dashboard_dir: PathBuf) -> AppState {
         cookie_secure: false,
         http: reqwest::Client::new(),
         lucid_base_url: "http://127.0.0.1:11435/v1".into(),
+        search_url: None,
         local_only_forced: false,
         dashboard_dir: Some(dashboard_dir),
         lucid_admin: towncompute_service::lucid_admin::LucidAdmin::from_env(),

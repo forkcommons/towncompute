@@ -32,6 +32,7 @@ pub mod support;
 pub mod totp;
 pub mod two_step;
 pub mod updates;
+pub mod web_search;
 pub mod wizard;
 
 use std::path::PathBuf;
@@ -63,6 +64,9 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// Default base URL for the bundled local engine's OpenAI API.
     pub lucid_base_url: String,
+    /// `TOWNCOMPUTE_SEARCH_URL`: base URL of the SearXNG server. Empty or
+    /// unset turns web search off.
+    pub search_url: Option<String>,
     /// `TOWNCOMPUTE_LOCAL_ONLY=1`: force local-only mode on and make it
     /// read-only in the dashboard.
     pub local_only_forced: bool,
@@ -1422,6 +1426,8 @@ pub struct Config {
     pub default_model: String,
     pub cookie_secure: bool,
     pub lucid_base_url: String,
+    /// `TOWNCOMPUTE_SEARCH_URL`: SearXNG base URL; empty or unset is off.
+    pub search_url: Option<String>,
     pub local_only_forced: bool,
     pub dashboard_dir: Option<PathBuf>,
     pub tls_cert_path: Option<PathBuf>,
@@ -1456,6 +1462,10 @@ impl Config {
             cookie_secure,
             lucid_base_url: std::env::var("TOWNCOMPUTE_LUCID_URL")
                 .unwrap_or_else(|_| LEGACY_LUCID_BASE_URL.into()),
+            search_url: std::env::var("TOWNCOMPUTE_SEARCH_URL")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
             local_only_forced: std::env::var("TOWNCOMPUTE_LOCAL_ONLY")
                 .map(|value| value == "1")
                 .unwrap_or(false),
@@ -1677,6 +1687,7 @@ mod automatic_tls_tests {
             cookie_secure: tls.files().is_some(),
             http: reqwest::Client::new(),
             lucid_base_url: "http://127.0.0.1:1/v1".into(),
+            search_url: None,
             local_only_forced: false,
             dashboard_dir: None,
             lucid_admin: crate::lucid_admin::LucidAdmin::from_env(),

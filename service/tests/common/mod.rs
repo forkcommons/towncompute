@@ -198,6 +198,7 @@ pub fn state(pool: &PgPool, lucid_url: &str) -> AppState {
         cookie_secure: false,
         http: reqwest::Client::new(),
         lucid_base_url: lucid_url.to_string(),
+        search_url: None,
         local_only_forced: false,
         dashboard_dir: None,
         lucid_admin: towncompute_service::lucid_admin::LucidAdmin::from_env(),

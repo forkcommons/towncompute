@@ -19,6 +19,8 @@ import {
   receiptFromHeaders,
   type ChatEvent,
   type ChatReceipt,
+  type WebSearchStatus,
+  type WebSource,
 } from './chatStream'
 import type { ChatSummary, MeSummary, StoredMessage } from './types'
 
@@ -27,6 +29,10 @@ interface UIMessage {
   role: 'user' | 'assistant'
   content: string
   receipt?: ChatReceipt | null
+  /** Web sources shown under this answer. */
+  sources?: WebSource[]
+  /** What this turn's web search did, when search was on. */
+  searchStatus?: WebSearchStatus
 }
 
 let localCounter = 0
@@ -102,7 +108,13 @@ function storedToUi(message: StoredMessage): UIMessage {
           tokensOut: 0,
         }
       : null
-  return { id: message.id, role: message.role, content: message.content, receipt }
+  return {
+    id: message.id,
+    role: message.role,
+    content: message.content,
+    receipt,
+    sources: message.sources ?? undefined,
+  }
 }
 
 /** The small receipt line under an answer, with details on click. */
@@ -149,6 +161,7 @@ export function Chat() {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [messages, setMessages] = useState<UIMessage[]>([])
   const [draft, setDraft] = useState('')
+  const [webSearch, setWebSearch] = useState(false)
   const [busy, setBusy] = useState(false)
   // Shown while the service waits for a free AI slot (it retries a busy
   // engine for up to 30 seconds before answering "busy").
@@ -295,7 +308,9 @@ export function Chat() {
       if (keepHistory) {
         response = await api.sendMessage(
           chatId,
-          regenerate ? { content: '', regenerate: true } : { content: question },
+          regenerate
+            ? { content: '', regenerate: true, web_search: webSearch }
+            : { content: question, web_search: webSearch },
           controller.signal,
         )
       } else {
@@ -342,6 +357,18 @@ export function Chat() {
               current.map((message) =>
                 message.id === assistantId
                   ? { ...message, receipt: event.receipt }
+                  : message,
+              ),
+            )
+          } else if (event.type === 'websearch') {
+            setMessages((current) =>
+              current.map((message) =>
+                message.id === assistantId
+                  ? {
+                      ...message,
+                      sources: event.search.sources,
+                      searchStatus: event.search.status,
+                    }
                   : message,
               ),
             )
@@ -559,6 +586,34 @@ export function Chat() {
                   ) : null}
                 </div>
               ) : null}
+              {message.role === 'assistant' &&
+              message.sources &&
+              message.sources.length > 0 ? (
+                <div className="message-sources">
+                  <p className="message-sources-title">{t('chat.sources')}</p>
+                  <ol className="message-sources-list">
+                    {message.sources.map((source) => (
+                      <li key={source.n}>
+                        <a
+                          href={source.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          [{source.n}] {source.title}
+                        </a>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ) : null}
+              {message.role === 'assistant' &&
+              (message.searchStatus === 'empty' ||
+                message.searchStatus === 'failed' ||
+                message.searchStatus === 'limited') ? (
+                <p className="muted small message-search-note">
+                  {t('chat.noWebResults')}
+                </p>
+              ) : null}
               {message.role === 'assistant' && message.receipt ? (
                 <Receipt receipt={message.receipt} />
               ) : null}
@@ -592,6 +647,19 @@ export function Chat() {
             {t('chat.inputHelp')}
           </span>
           <div className="composer-actions">
+            {summary?.web_search_available && keepHistory ? (
+              <button
+                type="button"
+                className={`btn btn-secondary chat-web-search${
+                  webSearch ? ' is-on' : ''
+                }`}
+                aria-pressed={webSearch}
+                onClick={() => setWebSearch((on) => !on)}
+                disabled={busy}
+              >
+                {t('chat.webSearch')}
+              </button>
+            ) : null}
             {busy ? (
               <button type="button" className="btn btn-secondary" onClick={stop}>
                 {t('chat.stop')}

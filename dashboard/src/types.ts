@@ -311,6 +311,8 @@ export interface MeSummary extends Me {
   /** True when a monthly allowance or top-up exists, so a balance means something. */
   allowance_set: boolean
   keep_chat_history: boolean
+  /** True when a web search server is set up, so the chat page shows the toggle. */
+  web_search_available: boolean
 }
 
 export interface ChatSummary {
@@ -332,6 +334,13 @@ export interface StoredMessage {
   receipt_verified: string | null
   phase_receipt: string | null
   request_id: string | null
+  /** Web sources saved with this answer, when it used a search. */
+  sources?: {
+    n: number
+    title: string
+    url: string
+    snippet?: string
+  }[] | null
 }
 
 export interface ChatDetail extends ChatSummary {

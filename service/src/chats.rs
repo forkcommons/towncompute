@@ -49,6 +49,8 @@ pub struct MessageRow {
     pub receipt_verified: Option<String>,
     pub phase_receipt: Option<String>,
     pub request_id: Option<String>,
+    /// Web sources shown under this answer, `[{"n","title","url","snippet"}]`.
+    pub sources: Option<Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -161,7 +163,7 @@ pub async fn get(
         "SELECT m.id, m.role, m.content, m.created_at, m.usage_receipt_id, \
                 u.served_by, u.model, u.x_lucid_routed_via AS routed_via, \
                 u.x_lucid_receipt_verified AS receipt_verified, \
-                u.x_phase_receipt AS phase_receipt, u.request_id \
+                u.x_phase_receipt AS phase_receipt, u.request_id, m.sources \
          FROM chat_messages m LEFT JOIN usage_receipts u ON u.id = m.usage_receipt_id \
          WHERE m.chat_id = $1 ORDER BY m.created_at, m.id",
     )
@@ -201,6 +203,9 @@ pub struct MessageRequest {
     pub regenerate: bool,
     #[serde(default)]
     pub model: Option<String>,
+    /// Search the web for this one message before answering.
+    #[serde(default)]
+    pub web_search: bool,
 }
 
 fn title_for(content: &str) -> String {
@@ -295,6 +300,50 @@ pub async fn post_message(
         Err(response) => return Ok(response),
     };
 
+    // Web search (one message only): search the member's question, and when
+    // results come back add them as untrusted data just before that question.
+    // The block is for this request only and is never stored or reused.
+    let mut search_event: Option<Value> = None;
+    let mut saved_sources: Option<Value> = None;
+    if body.web_search {
+        let query = match &new_content {
+            Some(content) => content.clone(),
+            None => messages
+                .iter()
+                .rev()
+                .find(|message| message.get("role").and_then(Value::as_str) == Some("user"))
+                .and_then(|message| message.get("content"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        };
+        let (status, sources) = match crate::web_search::search(&state, &query).await {
+            crate::web_search::SearchOutcome::Ok(sources) => ("ok", sources),
+            crate::web_search::SearchOutcome::Empty => ("empty", Vec::new()),
+            crate::web_search::SearchOutcome::Failed => ("failed", Vec::new()),
+            crate::web_search::SearchOutcome::Limited => ("limited", Vec::new()),
+            crate::web_search::SearchOutcome::Off => ("off", Vec::new()),
+        };
+        if !sources.is_empty() {
+            let today = Utc::now().format("%Y-%m-%d").to_string();
+            let block = crate::web_search::prompt_block(&sources, &today);
+            if let Some(index) = messages
+                .iter()
+                .rposition(|message| message.get("role").and_then(Value::as_str) == Some("user"))
+            {
+                messages.insert(index, json!({ "role": "system", "content": block }));
+            }
+            saved_sources = serde_json::to_value(&sources).ok();
+        }
+        let listed: Vec<Value> = sources
+            .iter()
+            .map(|source| json!({ "n": source.n, "title": source.title, "url": source.url }))
+            .collect();
+        search_event = Some(json!({
+            "towncompute_web_search": { "status": status, "sources": listed }
+        }));
+    }
+
     let request = json!({
         "model": model,
         "messages": messages,
@@ -384,6 +433,11 @@ pub async fn post_message(
     tokio::spawn(async move {
         let mut accumulated: Vec<u8> = Vec::new();
         let mut filter = crate::strata::LiveFilter::default();
+
+        // Tell the page what the search did before the first answer chunk.
+        if let Some(event) = search_event {
+            let _ = tx.send(Ok(sse(event))).await;
+        }
 
         // A plain line before the answer (waiting for a slot, or a fallback).
         // It is shown to the member but not stored with the answer.
@@ -556,12 +610,14 @@ pub async fn post_message(
                 Ok(_) => {
                     if !facts.text.is_empty() {
                         if let Err(error) = sqlx::query(
-                            "INSERT INTO chat_messages (chat_id, role, content, usage_receipt_id) \
-                             VALUES ($1, 'assistant', $2, $3)",
+                            "INSERT INTO chat_messages \
+                             (chat_id, role, content, usage_receipt_id, sources) \
+                             VALUES ($1, 'assistant', $2, $3, $4)",
                         )
                         .bind(chat_id)
                         .bind(&facts.text)
                         .bind(receipt_id)
+                        .bind(saved_sources.clone())
                         .execute(&mut *tx)
                         .await
                         {

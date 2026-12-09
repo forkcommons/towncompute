@@ -1212,6 +1212,25 @@ td.actions .btn + .btn {
   overflow-wrap: anywhere;
 }
 
+.message-sources {
+  font-size: var(--text-sm);
+}
+
+.message-sources-title {
+  margin: 0 0 var(--space-1);
+  font-weight: 600;
+}
+
+.message-sources-list {
+  margin: 0;
+  padding-left: 1.1rem;
+  overflow-wrap: anywhere;
+}
+
+.message-search-note {
+  margin: 0;
+}
+
 .composer {
   display: flex;
   gap: var(--space-3);
@@ -1230,6 +1249,11 @@ td.actions .btn + .btn {
 .composer-actions {
   display: flex;
   gap: var(--space-2);
+}
+
+.chat-web-search.is-on {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
 }
 
 .chat-error {

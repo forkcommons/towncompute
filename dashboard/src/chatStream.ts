@@ -19,10 +19,51 @@ export interface ChatReceipt {
   tokensOut: number
 }
 
+/** One web result shown under an answer. */
+export interface WebSource {
+  n: number
+  title: string
+  url: string
+  snippet?: string
+}
+
+export type WebSearchStatus = 'ok' | 'empty' | 'failed' | 'limited' | 'off'
+
+/** What a searching turn's web search did, sent before the answer. */
+export interface WebSearchInfo {
+  status: WebSearchStatus
+  sources: WebSource[]
+}
+
 export type ChatEvent =
   | { type: 'delta'; text: string }
   | { type: 'done'; receipt: ChatReceipt }
+  | { type: 'websearch'; search: WebSearchInfo }
   | { type: 'error'; message: string }
+
+const WEB_SEARCH_STATUSES: WebSearchStatus[] = [
+  'ok',
+  'empty',
+  'failed',
+  'limited',
+  'off',
+]
+
+function asWebSources(value: unknown): WebSource[] {
+  if (!Array.isArray(value)) return []
+  const sources: WebSource[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue
+    const entry = item as Record<string, unknown>
+    const title = asString(entry.title)
+    const url = asString(entry.url)
+    const n = typeof entry.n === 'number' ? entry.n : sources.length + 1
+    if (!title || !url) continue
+    const snippet = asString(entry.snippet)
+    sources.push(snippet ? { n, title, url, snippet } : { n, title, url })
+  }
+  return sources
+}
 
 function asString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null
@@ -45,6 +86,17 @@ export function parseChatEvent(payload: string): ChatEvent | null {
 
   if (typeof chunk.error === 'string') {
     return { type: 'error', message: chunk.error }
+  }
+
+  if (chunk.towncompute_web_search && typeof chunk.towncompute_web_search === 'object') {
+    const raw = chunk.towncompute_web_search as Record<string, unknown>
+    const status = WEB_SEARCH_STATUSES.find((candidate) => candidate === raw.status)
+    if (status) {
+      return {
+        type: 'websearch',
+        search: { status, sources: asWebSources(raw.sources) },
+      }
+    }
   }
 
   if (chunk.done === true) {

@@ -103,6 +103,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .timeout(std::time::Duration::from_secs(120))
             .build()?,
         lucid_base_url: config.lucid_base_url.clone(),
+        search_url: config.search_url.clone(),
         local_only_forced: config.local_only_forced,
         dashboard_dir: config.dashboard_dir.clone(),
         lucid_admin: towncompute_service::lucid_admin::LucidAdmin::from_env(),

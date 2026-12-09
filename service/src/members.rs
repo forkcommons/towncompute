@@ -734,6 +734,9 @@ pub struct MeSummary {
     /// When false, the organization stores no chat history; the chat page
     /// keeps the conversation in the browser tab only.
     pub keep_chat_history: bool,
+    /// True when a web search server is configured, so the chat page can show
+    /// the "Search the web" toggle.
+    pub web_search_available: bool,
 }
 
 /// `GET /me` (any signed-in person): profile and this period's balance.
@@ -772,6 +775,7 @@ pub async fn me(
             allowance_enforced,
             allowance_set: false,
             keep_chat_history,
+            web_search_available: state.search_url.is_some(),
         }));
     };
 
@@ -825,6 +829,7 @@ pub async fn me(
         allowance_enforced,
         allowance_set: allowance_cents > 0 || topup_cents > 0,
         keep_chat_history,
+        web_search_available: state.search_url.is_some(),
     }))
 }
 
