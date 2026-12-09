@@ -174,7 +174,9 @@ engine for the computer it is on and writes the choice into LUCID's settings.
 | macOS (Apple Silicon) | Metal (`runtime/`) | Always Metal. |
 
 On Windows, `scripts\select-llama-runtime.ps1` runs on every install and
-every configure run, so a driver update can turn CUDA on or off. CUDA is used
+every install and every configure run, so a driver update can turn CUDA on or
+off. A restart alone does not switch the engine: after a driver update, run the
+installer again (or `configure.ps1`), and the engine changes then. CUDA is used
 only if:
 
 1. the NVIDIA driver supports CUDA **13.5 or newer**. The script reads the
@@ -629,7 +631,7 @@ which signs every Mach-O binary with an Apple Developer ID, notarizes it with
 Apple, staples the ticket and uploads `TownCompute-<version>-arm64-signed.pkg`.
 That signed, notarized copy is the Mac package: run 47411865701 finished with
 `Notarization status: Accepted` and `source=Notarized Developer ID` on
-`TownCompute-0.1.1-arm64.pkg`. Neither package is published as a release.
+a signing test build, `TownCompute-0.1.1-arm64.pkg` (the current version is 0.1.0). Neither package is published as a release.
 
 ```sh
 deploy/macos/build-pkg.sh \
@@ -961,9 +963,9 @@ makes the setting read-only; the API then rejects a request that turns it off.
 
 When it is on:
 
-- The router sends only to LUCID, with `X-Lucid-Local-Only: 1`. The web search
-  plan call follows the same rule, but search phrases and page fetches still go
-  out to the internet (see [Web search](#web-search)).
+- The router sends only to LUCID, with `X-Lucid-Local-Only: 1`. Web search is
+  off: no plan call, no search and no page fetch, so answers come without
+  sources (see [Web search](#web-search)).
 - No backup provider is tried, even if one is enabled in the table.
 - A request whose model belongs to a backup provider is refused with HTTP 403
   "This organization runs in local-only mode."
@@ -1002,8 +1004,7 @@ it to a SearXNG server they bundle. A helper does not run one.
    says "No web results; answered without search."
 
 The plan call is not a member chat: it writes no usage receipt, so it is not
-charged to the member's allowance. It goes through the router, so in local-only mode it stays on
-the local engine.
+charged to the member's allowance. In local-only mode it does not run at all.
 
 ### Limits and guards
 
@@ -1021,9 +1022,9 @@ the local engine.
   bundled settings turn on Bing, Yahoo, Mojeek, Startpage and Wikipedia and
   leave DuckDuckGo and Brave off, because those refuse automated queries. The
   member's name is not sent, but the phrases come from the member's question.
-- **Local-only mode does not turn web search off.** The plan call stays local,
-  but the search phrases and the page fetches still use the internet. To run a
-  hub with no web search, leave `TOWNCOMPUTE_SEARCH_URL` empty or unset.
+- **Local-only mode turns web search off.** No plan call, no search and no page
+  fetch happen; the answer comes without sources. To run a hub with no web
+  search at all, leave `TOWNCOMPUTE_SEARCH_URL` empty or unset.
 
 ### Settings
 

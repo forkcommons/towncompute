@@ -31,7 +31,7 @@ If the hub has web search (the installers add it), it also sends short search
 phrases taken from members' questions to public search engines, from the hub's
 own internet address, and it opens public web pages. The phrases are not stored
 in the database; the answer keeps only the titles, links and short snippets of
-its sources. This happens even in local-only mode. It does not happen when
+its sources. It does not happen in local-only mode, and it does not happen when
 chat history is turned off. Decide with your records officer whether that is
 acceptable; an operator can turn web search off.
 

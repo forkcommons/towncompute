@@ -256,8 +256,8 @@ its sources. The service plans each search with one model line (`NO_SEARCH` or
 (loopback and private addresses are refused) and logs `web search plan chosen`
 lines. The technical manual's
 [Web search](../../docs/manual/02-new-users-technical.md#web-search) section has
-the details. Local-only mode does not turn web search off; leave
-`TOWNCOMPUTE_SEARCH_URL` empty to run without it.
+the details. Local-only mode turns web search off (no plan call, no search, no page
+fetch); leave `TOWNCOMPUTE_SEARCH_URL` empty to run without it at all.
 
 ## Make web search lighter
 

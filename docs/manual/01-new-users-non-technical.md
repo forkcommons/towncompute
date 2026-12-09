@@ -81,7 +81,9 @@ helps you choose the address, HTTPS, an AI model, and try a test chat.
 On a computer with an NVIDIA graphics card, the installer uses the faster CUDA
 engine only when the card's driver supports CUDA 13.5 or newer. Otherwise it
 uses the Vulkan engine, which works on most graphics cards. You do not choose;
-the check runs again whenever TownCompute is set up or updated.
+the check runs again each time the installer runs. After you update the NVIDIA
+driver, run the TownCompute installer again; a restart alone does not switch the
+engine.
 
 You can change the AI model later from the dashboard; the models are downloaded
 inside TownCompute, not by hand.
@@ -340,7 +342,8 @@ no switch to press, and searching costs nothing extra.
 - The hub does the searching itself, with a search server that runs on the hub.
   The searches go out to the internet from your hub's address, as short phrases
   taken from the question. The member's name is not sent. Web search is not
-  turned off by [Local-only mode](#local-only-mode).
+  switched off by [Local-only mode](#local-only-mode); with that mode on, answers
+  come without search.
 - Web search works on the chat page when your organization keeps chat history,
   which is the default today. Apps that use a tool key do not get it.
 
@@ -572,9 +575,8 @@ Only an admin can change it.
 
 When it is on, chats never leave this machine: the hub never uses a backup
 provider, and it refuses any request that is not for the local LUCID model.
-The one exception is web search: if your hub has it, the short search phrases
-still go out to the internet. Ask your technical operator to turn web search
-off if that is not acceptable. The
+Web search is turned off too: the hub makes no search and opens no web page, and
+answers come without sources. The
 **Backup AI services** screen shows **Off: local-only mode** and you cannot add
 a provider. The help text next to the switch says: "Chats never leave this
 machine. Backup providers are turned off."

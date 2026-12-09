@@ -13,7 +13,7 @@ Developer ID, notarizes with Apple, staples the ticket and uploads
 `TownCompute-<version>-arm64-signed.pkg` as a workflow artifact. Run
 [47411865701](https://github.com/scottconverse-apps/towncompute-macos-signing/actions/runs/47411865701)
 finished `success` with `Notarization status: Accepted` and
-`source=Notarized Developer ID` on `TownCompute-0.1.1-arm64.pkg`. Neither
+`source=Notarized Developer ID` on a signing test build, `TownCompute-0.1.1-arm64.pkg` (the current version is 0.1.0). Neither
 package is published as a release.
 
 `build-hosted.sh` builds everything from source in one command and must run on
@@ -287,8 +287,8 @@ its sources. The service plans each search with one model line (`NO_SEARCH` or
 (loopback and private addresses are refused) and logs `web search plan chosen`
 lines. The technical manual's
 [Web search](../../docs/manual/02-new-users-technical.md#web-search) section has
-the details. Local-only mode does not turn web search off; leave
-`TOWNCOMPUTE_SEARCH_URL` empty to run without it.
+the details. Local-only mode turns web search off (no plan call, no search, no page
+fetch); leave `TOWNCOMPUTE_SEARCH_URL` empty to run without it at all.
 
 ## Make web search lighter
 

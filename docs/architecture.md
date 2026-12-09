@@ -243,8 +243,8 @@ flowchart TB
 The plan is one line: `NO_SEARCH`, or `SEARCH:` followed by one or two short
 phrases split by a vertical bar. The planner is the member's own model unless
 `TOWNCOMPUTE_SEARCH_PLAN_MODEL` names a small one. The plan call goes through
-the router (so local-only mode keeps it local), has a 12-second limit and
-writes no usage receipt.
+the router, has a 12-second limit and writes no usage receipt. In local-only
+mode the plan step does not run at all.
 
 ```mermaid
 sequenceDiagram
@@ -281,8 +281,9 @@ Rules in the code:
   carrier-grade NAT and unique-local addresses, checks every redirect (at most
   three) the same way and reads only `text/html` and `text/plain`.
 - Search phrases leave from the hub's own internet address, through SearXNG's
-  public search engines. Local-only mode does not stop this; leave
-  `TOWNCOMPUTE_SEARCH_URL` empty to run with no web search.
+  public search engines. Local-only mode turns web search off: no plan call,
+  no search and no page fetch, and the answer comes without sources. Leave
+  `TOWNCOMPUTE_SEARCH_URL` empty to run with no web search at all.
 - Capacity note: the 72-member load test simulated the search itself. With a
   small planner model, 72 members were answered (slowest 5% took 47 seconds);
   planning on the big model failed about 9% of questions.
@@ -537,9 +538,9 @@ tokens and the priced cost in `spend_cents`.
 `org_settings.local_only` (or `TOWNCOMPUTE_LOCAL_ONLY=1`, which pins it on)
 makes the router add `X-Lucid-Local-Only: 1` to the local request, try no backup
 provider, and refuse a model that belongs to a backup provider with HTTP 403.
-Usage rows then record `served_by = 'lucid'`. The chat itself never leaves the
-machine. Web search is separate: if the hub has a search server, the search
-phrases and page fetches still use the internet (see section 3.6).
+Usage rows then record `served_by = 'lucid'`. Web search is off too: no
+plan call, no search and no page fetch, so the answer comes without sources
+(see section 3.6). Nothing sent during a chat leaves the machine.
 
 ## 7. Deployment view
 
@@ -631,7 +632,7 @@ flowchart TB
     Lin -->|"no"| Cpu
 ```
 
-On Windows the check runs again on every configure run, so a driver update can
+On Windows the check runs again on every install or configure run, so a driver update can
 switch the engine. Linux has no CUDA build.
 
 ## 8. Security model
@@ -658,8 +659,8 @@ Trust boundaries:
 
 A backup provider sees the prompt in plain text. So does a LUCID peer that serves
 a request. For material that must not leave the machine, turn on local-only mode:
-it tries no fallbacks and marks every request so LUCID stays local. A hub with
-web search on still sends the short search phrases out through SearXNG.
+it tries no fallbacks and marks every request so LUCID stays local. Web search is
+off in that mode, so no search phrase leaves the machine either.
 
 ## 9. Failure modes
 

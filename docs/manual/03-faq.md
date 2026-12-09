@@ -38,9 +38,8 @@ network, you must offer them your changes.
 **Does it work without internet?**
 Local LUCID inference does. Backup providers need their own network access, and
 so does web search. Local-only mode is built: when it is on, every chat stays on
-the machine and backup providers are refused. Web search is separate and is not
-turned off by it; see "Does it search the web?" below. You still need a model on
-the computer.
+the machine and backup providers are refused. Web search is off in that mode too. You
+still need a model on the computer.
 
 ## Accounts and keys
 
@@ -111,16 +110,24 @@ come without search ("No web results; answered without search.").
 **Is web search private?**
 More private than a public search site, but not secret. The hub's own search
 server sends short phrases taken from the question to public search engines, so
-they see your hub's internet address, not the member's name. Local-only mode does
-not stop this. To run a hub with no web search, an operator leaves
-`TOWNCOMPUTE_SEARCH_URL` empty. See the
+they see your hub's internet address, not the member's name. Local-only mode turns web
+search off, so nothing is searched then. To run a hub with no web search at all,
+an operator leaves `TOWNCOMPUTE_SEARCH_URL` empty. See the
 [technical guide](02-new-users-technical.md#web-search).
+
+**I updated my NVIDIA driver. Why is the engine still Vulkan?**
+The engine is chosen when the installer (or `configure.ps1`) runs, not at
+restart. After a driver update, run the TownCompute installer again. If the
+driver supports CUDA 13.5 or newer and the CUDA engine lists a device, it
+switches to CUDA; otherwise it stays on Vulkan. See
+[Which engine runs](02-new-users-technical.md#which-engine-runs-cuda-vulkan-or-metal).
 
 **Why do some answers have no sources?**
 The hub decides for each question whether a search is needed; math, writing and
 general-knowledge questions are not searched. Sources are also missing when the
 search finds nothing, when the hub has already made 30 searches that minute, when
-the organization keeps no chat history, and for apps that use a tool key.
+the organization keeps no chat history, when local-only mode is on, and for apps
+that use a tool key.
 
 **How do I check that web search works?**
 Ask the chat page for something current, such as "What is the weather in our

@@ -257,7 +257,7 @@
           <p class="section-sub">Here is what stays with you, what gets logged, and what does not.</p>
         </header>
         <ul class="checklist" role="list">
-          <li><strong>Chat requests stay on your machines</strong> by default. A backup provider only sees a request when your own machines cannot answer and staff have enabled that provider. Web search is the one other way out: when a question needs current facts, short search phrases go to public search engines from your hub's own address. It is automatic, makes at most 30 searches a minute, and local-only mode does not turn it off.</li>
+          <li><strong>Chat requests stay on your machines</strong> by default. A backup provider only sees a request when your own machines cannot answer and staff have enabled that provider. Web search is the one other way out: when a question needs current facts, short search phrases go to public search engines from your hub's own address. It is automatic and makes at most 30 searches a minute. Local-only mode turns it off.</li>
           <li><strong>Chat history stays on your computer.</strong> Members' chats are stored in your database so they can return to them. Staff screens show counts, cost and a rough daily energy estimate, not the text.</li>
           <li><strong>Optional tool keys are stored as a one-way hash</strong> and shown once, when they are made. Provider keys and email passwords are sealed with AES-256-GCM. Members sign in with a password.</li>
           <li><strong>Routed answers carry a signed receipt</strong> from the machine that answered, so you can check that an answer came from where it claims. Local answers record where they ran.</li>
@@ -332,7 +332,7 @@
         </details>
         <details>
           <summary>Where does the AI actually run?</summary>
-          <p>On the computer your organization owns or borrows, through LUCID, our local inference layer. More computers can join later. Chats do not leave your network unless your own machine cannot answer and staff have enabled a backup provider. The one other exception is web search: a hub with the bundled search server sends short search phrases to public search engines when a question needs current facts.</p>
+          <p>On the computer your organization owns or borrows, through LUCID, our local inference layer. More computers can join later. Chats do not leave your network unless your own machine cannot answer and staff have enabled a backup provider. The one other exception is web search: a hub with the bundled search server sends short search phrases to public search engines when a question needs current facts. Local-only mode turns web search off.</p>
         </details>
         <details>
           <summary>Can it search the web?</summary>
