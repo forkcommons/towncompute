@@ -4,7 +4,7 @@ This guide is for the person who installs, configures, backs up and repairs
 TownCompute. It assumes you are comfortable with a terminal, environment
 variables, Postgres and HTTP.
 
-It describes the code in this repository on Dec 4 2026. Where a part is not
+It describes the code in this repository on Dec 9 2026. Where a part is not
 built, it says so. A Windows installer is built by `deploy\windows\build.ps1`
 (see [Windows installer](#windows-installer)) and a Linux `.deb` is built by
 `deploy/linux/build-deb.sh` (see [Linux package](#linux-package-deb)) and a macOS
@@ -22,6 +22,7 @@ installer.
 | pnpm | 10 | Dashboard package manager. |
 | Postgres | 18.6 in the dev setup; 17.6 in the Windows installer; the distribution's package on Linux | Stores all service data. |
 | LUCID | separate project | Installed or built as-is; AGPL-3.0-or-later. |
+| SearXNG | pinned commit `4101794`, with its own CPython 3.12 | Web search. The installers bundle it; a developer setup can point at any SearXNG. |
 
 The service includes its own chat router and member sign-in; no external AI
 gateway is needed.
@@ -39,9 +40,15 @@ openssl rand -base64 32
 | --- | --- |
 | Postgres | `127.0.0.1:5544` |
 | LUCID (Desktop app / lucidd) | `127.0.0.1:11435` |
+| LUCID peer-to-peer listener | `0.0.0.0:4002` (TCP; open it between a hub and its helpers) |
+| Web search (bundled SearXNG, hub only) | `127.0.0.1:18888` by default; loopback only, never opened to the network |
 | TownCompute service | `127.0.0.1:8090` in the dev setup; code default `127.0.0.1:8080` |
 | TownCompute over HTTPS | the port saved in the setup wizard, by default 443; the service listens on `BIND_ADDR`'s address and port otherwise |
 | Dashboard dev server | `127.0.0.1:5173` |
+
+The installers use their own Postgres port: the Windows installer's
+`TownComputePostgres` listens on `127.0.0.1:5545`, and the Linux package uses
+the distribution's PostgreSQL on 5432.
 
 In the dev setup everything binds to localhost by default. The Windows installer
 listens on `0.0.0.0:8090`. To reach members on the network in a dev setup, set
@@ -80,6 +87,8 @@ never paste real values into a document, ticket or chat.
 | `TOWNCOMPUTE_LUCID_URL` | no | Local engine base URL; default `http://127.0.0.1:11435/v1`. Also editable per organization in the dashboard. |
 | `TOWNCOMPUTE_COOKIE_SECURE` | no | Set to `1` to force `Secure` cookies; it is automatic when TLS is configured. |
 | `TOWNCOMPUTE_LOCAL_ONLY` | no | Set to `1` to pin local-only mode on. |
+| `TOWNCOMPUTE_SEARCH_URL` | no | Base URL of a SearXNG server, for example `http://127.0.0.1:18888`. Empty or unset turns web search off. The hub installers set it. |
+| `TOWNCOMPUTE_SEARCH_PLAN_MODEL` | no | Model that plans each web search. Empty or unset uses the member's own model. See [Make web search lighter](#make-web-search-lighter). |
 | `TOWNCOMPUTE_DASHBOARD_DIR` | no | Serve the built dashboard from this directory. |
 | `TOWNCOMPUTE_DATA_DIR` | no | Where generated files live, including a test certificate. Default `./data`. |
 | `TLS_CERT_PATH`, `TLS_KEY_PATH` | no | Serve HTTPS. Without them the service listens on plain HTTP. These two win over the saved wizard settings. |
@@ -141,8 +150,8 @@ turn the test server off and get a real certificate. TownCompute renews it
 automatically before it expires. Cloudflare is not supported yet.
 
 For a local HTTPS check, `cargo run --example r1_live -- gen-cert` writes a
-self-signed certificate for `localhost`, `halo`, `halo.local` and `127.0.0.1`
-to `C:\dev\phase-logs\r1\certs`. Point `TLS_CERT_PATH` / `TLS_KEY_PATH` at it and
+self-signed certificate for `localhost`, `127.0.0.1` and a fixed list of local
+host names (see `service/examples/r1_live.rs`) to `C:\dev\phase-logs\r1\certs`. Point `TLS_CERT_PATH` / `TLS_KEY_PATH` at it and
 trust `cert.pem` from the client.
 
 ### Command-line helpers
@@ -152,6 +161,32 @@ trust `cert.pem` from the client.
 | `TOWNCOMPUTE_NEW_STAFF_PASSWORD` | Password for `create-staff`; read from the environment, never argv. |
 | `TC_E2E_STAFF_PASSWORD` | Password for the end-to-end test staff account. |
 | `restore --file <dump> --into <new_db>` | Restore a backup into a new database. Refuses an existing name. |
+
+## Which engine runs: CUDA, Vulkan or Metal
+
+LUCID runs models with a bundled llama.cpp engine. Each installer picks the
+engine for the computer it is on and writes the choice into LUCID's settings.
+
+| System | Engines shipped | How one is chosen |
+| --- | --- | --- |
+| Windows | Vulkan (`lucid\runtime\`) and CUDA (`lucid\runtime-cuda\`) | CUDA only when both checks below pass; otherwise Vulkan. |
+| Linux | CPU (`runtime-cpu/`) and Vulkan (`runtime-vulkan/`) | Vulkan when the Vulkan loader is installed and a real GPU shows up; otherwise CPU. Linux has no CUDA build. |
+| macOS (Apple Silicon) | Metal (`runtime/`) | Always Metal. |
+
+On Windows, `scripts\select-llama-runtime.ps1` runs on every install and
+every configure run, so a driver update can turn CUDA on or off. CUDA is used
+only if:
+
+1. the NVIDIA driver supports CUDA **13.5 or newer**. The script reads the
+   `CUDA Version` line (or `CUDA UMD Version` on newer drivers) from the
+   header of `nvidia-smi`, with a 20-second limit. A new driver on an old card
+   is not enough on its own; and
+2. the CUDA `llama-server --list-devices` exits with 0 within 20 seconds and
+   lists a CUDA device.
+
+If either check fails, or `nvidia-smi` is missing, TownCompute uses Vulkan and
+the install log says why (for example "driver supports CUDA 13.2, build needs
+13.5"). Nothing needs to be set by hand.
 
 ## Check the computer before installing
 
@@ -211,6 +246,38 @@ sudo /opt/towncompute/bin/hardware-check \
 # macOS: same flags, with /usr/local/towncompute/bin and /Library/Application Support paths
 ```
 
+## Architecture
+
+A short overview. The full diagrams (request flows, web search, the data model,
+the engine choice) are in [the architecture document](../architecture.md).
+
+```mermaid
+flowchart LR
+    Browser["Browser<br/>dashboard and chat page"]
+    Service["TownCompute service<br/>Rust, axum, router"]
+    DB[("Postgres")]
+    Plan["Plan step<br/>NO_SEARCH or SEARCH"]
+    Searx["SearXNG<br/>127.0.0.1 only"]
+    Web["Public search engines<br/>and web pages"]
+    Lucid["LUCID on the hub<br/>llama.cpp engine"]
+    Helpers["Helper computers<br/>LUCID peers"]
+    Backup["Backup providers"]
+
+    Browser -->|"HTTPS or HTTP"| Service
+    Service --> DB
+    Service --> Plan
+    Plan -->|"phrases"| Searx
+    Searx --> Web
+    Service -->|"pages, SSRF guard"| Web
+    Service -->|"local first"| Lucid
+    Lucid <-->|"TCP 4002"| Helpers
+    Service -.->|"fallback"| Backup
+```
+
+One Rust service holds identity, allowances, the router and the web search
+code. LUCID is a separate program on the same computer. Helpers join the hub's
+LUCID circle and add model capacity. SearXNG runs on the hub only.
+
 ## Two ways to install: main hub or helper
 
 Every installer can set up a computer in one of two modes.
@@ -268,7 +335,8 @@ Windows computer. The installer is built and Sandbox-tested but is unsigned and
 **not published**; distribute it only as a pre-release file with its checksum.
 It installs PostgreSQL, the TownCompute service with the built dashboard,
 and LUCID with its llama.cpp runtime. No Python, Node or Prisma is
-installed. No AI model is bundled; the setup wizard downloads a pinned starter
+installed for you to manage; the web search server brings its own private
+Python inside the install folder. No AI model is bundled; the setup wizard downloads a pinned starter
 model (`deploy/models.lock`: GGUF file URL, size and SHA-256) into the model
 folder and asks LUCID to import it, so a new hub with no group peers still
 gets a working model.
@@ -314,7 +382,8 @@ installer before publishing.
 | `C:\Program Files\TownCompute\dashboard\` | The built dashboard (the service serves it). |
 | `C:\Program Files\TownCompute\lucid\lucidd.exe` | LUCID. |
 | `C:\Program Files\TownCompute\lucid\runtime\` | The Vulkan llama.cpp runtime (`llama-server` and DLLs). |
-| `C:\Program Files\TownCompute\lucid\runtime-cuda\` | The CUDA llama.cpp runtime, used only when the installer's device check finds a CUDA device (official CUDA 13.5 build). |
+| `C:\Program Files\TownCompute\lucid\runtime-cuda\` | The CUDA llama.cpp runtime (official CUDA 13.5 build). It is used only when the engine check passes; see [Which engine runs](#which-engine-runs-cuda-vulkan-or-metal). |
+| `C:\Program Files\TownCompute\searxng\` | Hub only: the bundled web search server (`python\`, `src\`, `site\` and the settings template). |
 | `C:\Program Files\TownCompute\postgres\` | PostgreSQL 17.6 binaries and tools. |
 | `C:\Program Files\TownCompute\scripts\` | `configure.ps1`, `hub-host.ps1`, `hubctl.ps1`, `uninstall.ps1`. |
 | `C:\Program Files\TownCompute\licenses\` | `LICENSE`, `NOTICE` and third-party license texts. |
@@ -329,7 +398,9 @@ them:
 | `%ProgramData%\TownCompute\lucid\` | LUCID identity key and its `.control-token` sidecar. |
 | `%ProgramData%\TownCompute\models\` | Models downloaded by the wizard; `TOWNCOMPUTE_MODEL_DIR` names this folder to the service. |
 | `%ProgramData%\TownCompute\backups\` | Default place for database backups. |
-| `%ProgramData%\TownCompute\logs\` | Service and LUCID logs. |
+| `%ProgramData%\TownCompute\logs\` | Service, LUCID and web search logs, plus `update-prep.log`. |
+| `%ProgramData%\TownCompute\searxng\settings.yml` | Hub only: web search settings with a generated secret. |
+| `%ProgramData%\TownCompute\run\` | Process id files kept by the supervisor. |
 | `%ProgramData%\TownCompute\config\hub.env` | Secrets and settings; readable only by SYSTEM, Administrators and the installing user. |
 
 ### Services, task and ports
@@ -339,8 +410,9 @@ The installer registers PostgreSQL as the Windows service `TownComputePostgres`
 `hub-host.ps1` as SYSTEM, and adds two inbound firewall rules, Private and
 Domain profiles only: **TownCompute service** for TCP 8090 and 443, and
 **TownCompute LUCID** for TCP 4002 (LUCID's peer-to-peer port). The supervisor
-starts and restarts LUCID (127.0.0.1:11435) and the service (`0.0.0.0:8090`, or
-the wizard's saved port when HTTPS is on), with backoff. On a helper the same
+starts and restarts LUCID (127.0.0.1:11435), the service (`0.0.0.0:8090`, or
+the wizard's saved port when HTTPS is on) and the bundled web search server
+(`127.0.0.1:18888`, loopback only), with backoff. On a helper the same
 boot task supervises only LUCID; there is no Postgres service, no TownCompute
 service and no dashboard firewall rule.
 
@@ -473,7 +545,9 @@ a helper opens the same port and nothing else.
 | `/opt/towncompute/service/towncompute-service` | The Rust service. |
 | `/opt/towncompute/dashboard/` | The built dashboard (the service serves it). |
 | `/opt/towncompute/lucid/lucidd` | LUCID. |
-| `/opt/towncompute/lucid/runtime/` | `llama-server` and its shared libraries. |
+| `/opt/towncompute/lucid/runtime-cpu/` | The CPU `llama-server` and its shared libraries. |
+| `/opt/towncompute/lucid/runtime-vulkan/` | The Vulkan `llama-server` and its shared libraries. |
+| `/opt/towncompute/searxng/` | Hub only: the bundled web search server (own CPython, source, locked wheels). |
 | `/opt/towncompute/bin/towncompute-configure` | Creates the database, role and `hub.env`; re-runnable; `--mode helper` converts this computer. |
 | `/opt/towncompute/bin/towncompute-join` | Sends a join code to this computer's LUCID. |
 | `/opt/towncompute/bin/towncompute-status` | Prints mode, LUCID, engine and circle state. |
@@ -485,6 +559,7 @@ a helper opens the same port and nothing else.
 | `/opt/towncompute/licenses/` | `LICENSE`, `NOTICE` and third-party license texts. |
 | `/lib/systemd/system/towncompute.service` | The hub service unit. |
 | `/lib/systemd/system/towncompute-lucid.service` | The LUCID unit. |
+| `/lib/systemd/system/towncompute-searxng.service` | The web search unit (hub only). |
 
 | Path | Contents |
 | --- | --- |
@@ -492,9 +567,10 @@ a helper opens the same port and nothing else.
 | `/var/lib/towncompute/lucid/` | LUCID identity key and its `.control-token` file. |
 | `/var/lib/towncompute/models/` | Models downloaded by the wizard. |
 | `/var/lib/towncompute/backups/` | Default place for database backups. |
+| `/var/lib/towncompute/searxng/settings.yml` | Hub only: web search settings with a generated secret. |
 | `/etc/towncompute/hub.env` | Secrets and settings; root:towncompute, mode 600. |
 
-Logs go to journald. Both units run as the unprivileged `towncompute` user with
+Logs go to journald. All three units run as the unprivileged `towncompute` user with
 `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp` and writes limited to
 `/var/lib/towncompute`.
 
@@ -502,11 +578,12 @@ Logs go to journald. Both units run as the unprivileged `towncompute` user with
 
 LUCID listens on 127.0.0.1:11435 (with its peer-to-peer listener on
 `/ip4/0.0.0.0/tcp/4002` so peers on the local network can reach it), the
-service on `0.0.0.0:8090`, and PostgreSQL on the distribution's default 5432.
-Both units restart on failure. The service is ordered after
+service on `0.0.0.0:8090`, the bundled web search server on `127.0.0.1:18888`
+and PostgreSQL on the distribution's default 5432. All units restart on failure. The service is ordered after
 `postgresql.service` and `towncompute-lucid.service` and requires LUCID;
 PostgreSQL is a soft dependency because `postgresql.service` is generated by
 the distribution's init script. A helper runs only `towncompute-lucid.service`.
+`towncompute-searxng.service` runs on a hub only.
 
 ### Start, stop and status
 
@@ -516,7 +593,7 @@ sudo /opt/towncompute/bin/towncompute-join 'tcjoin1....'
 sudo /opt/towncompute/bin/towncompute-get-model
 sudo /opt/towncompute/bin/towncompute-models
 sudo /opt/towncompute/bin/towncompute-offer
-systemctl status towncompute towncompute-lucid postgresql
+systemctl status towncompute towncompute-lucid towncompute-searxng postgresql
 sudo systemctl restart towncompute
 sudo systemctl stop towncompute towncompute-lucid
 sudo systemctl start towncompute-lucid towncompute
@@ -563,24 +640,25 @@ deploy/macos/build-pkg.sh \
   --out build/macos
 ```
 
-The output is `build/macos/towncompute_<version>_arm64.pkg`. Program files go
+The output is `build/macos/TownCompute-<version>-arm64.pkg`. Program files go
 under `/usr/local/towncompute` (not `/Applications`, which is for GUI apps),
 data in `/Library/Application Support/TownCompute`, configuration and secrets in
 `/usr/local/etc/towncompute/hub.env`, and the launchd jobs in
 `/Library/LaunchDaemons/org.towncompute.service.plist` and
-`org.towncompute.lucid.plist`.
+`org.towncompute.lucid.plist`; a hub also has `org.towncompute.searxng.plist`
+for web search (SearXNG under `/usr/local/towncompute/searxng`).
 
 Install Homebrew PostgreSQL 17 first; the package does not bundle PostgreSQL:
 
 ```sh
 brew install postgresql@17
 brew services start postgresql@17
-sudo installer -pkg towncompute_0.1.0_arm64.pkg -target /
+sudo installer -pkg TownCompute-0.1.0-arm64.pkg -target /
 ```
 
 The post-install script creates the hidden user `_towncompute`, writes
 `hub.env` with a generated password and encryption key (kept on upgrades), loads
-both launchd jobs and prints the setup address. If PostgreSQL is missing, the
+the launchd jobs and prints the setup address. If PostgreSQL is missing, the
 package keeps its files, starts no daemon, and prints exactly one command to
 run:
 
@@ -588,14 +666,14 @@ run:
 brew install postgresql@17 && brew services start postgresql@17 && sudo /usr/local/towncompute/bin/towncompute-configure
 ```
 
-Logs are in `/Library/Logs/TownCompute/`.
+Logs are in `/Library/Logs/TownCompute/` (`service.log`, `lucid.log`, `searxng.log`).
 
 To install a helper instead, write the mode before installing (the macOS
 installer does not forward the caller's environment):
 
 ```sh
 printf '%s\n' helper | sudo tee /var/tmp/towncompute-install-mode
-sudo installer -pkg towncompute_0.1.0_arm64.pkg -target /
+sudo installer -pkg TownCompute-0.1.0-arm64.pkg -target /
 ```
 
 The post-install script then runs `towncompute-configure --mode helper`, loads
@@ -846,12 +924,15 @@ which otherwise keeps the port bound.
    own `usage_receipts`.
 3. If the account is over its limit and enforcement is on, it returns HTTP 402
    and forwards nothing.
-4. The router sends the request to LUCID first. In local-only mode that is the
+4. On the chat page's own route, the service first runs the
+   [web search](#web-search) plan step and, when it finds results, adds them to
+   the request.
+5. The router sends the request to LUCID first. In local-only mode that is the
    only provider, and the request carries `X-Lucid-Local-Only: 1`.
-5. On a connect error, a timeout or a 5xx the router tries the next enabled
+6. On a connect error, a timeout or a 5xx the router tries the next enabled
    provider, in priority order, unless local-only mode is on or the provider is
    over its monthly budget.
-6. The service reads the answer and token usage, prices it from `prices`, saves
+7. The service reads the answer and token usage, prices it from `prices`, saves
    one `usage_receipts` row and streams the answer back. A failed receipt write
    is logged and never fails the chat.
 
@@ -880,7 +961,9 @@ makes the setting read-only; the API then rejects a request that turns it off.
 
 When it is on:
 
-- The router sends only to LUCID, with `X-Lucid-Local-Only: 1`.
+- The router sends only to LUCID, with `X-Lucid-Local-Only: 1`. The web search
+  plan call follows the same rule, but search phrases and page fetches still go
+  out to the internet (see [Web search](#web-search)).
 - No backup provider is tried, even if one is enabled in the table.
 - A request whose model belongs to a backup provider is refused with HTTP 403
   "This organization runs in local-only mode."
@@ -888,7 +971,111 @@ When it is on:
 - The **Backup AI services** screen shows "Off: local-only mode" and cannot
   add providers; the API refuses provider create/update too.
 
-## Make web search lighter
+## Web search
+
+A hub can search the web for a member's question and answer from what it finds.
+It is automatic: members have no switch. Search is on when
+`TOWNCOMPUTE_SEARCH_URL` is set. The hub installers (Windows, Linux, macOS) set
+it to a SearXNG server they bundle. A helper does not run one.
+
+### How it works
+
+1. A member sends a message on the chat page (`POST /me/chats/:id/messages`).
+   Only that route searches. A client that calls `/v1/chat/completions` with a
+   `tc_` key gets no web search, and neither does the chat page when the
+   organization keeps no chat history (it then uses `/v1/chat/completions`).
+2. **The plan step.** The service asks a model for a one-line plan: `NO_SEARCH`
+   or `SEARCH: <phrase 1> | <phrase 2>` (one or two short phrases of 2 to 120
+   characters). The call has a 12-second limit, no tools and `max_tokens` 80. If
+   it fails, is too slow or cannot be parsed, a keyword rule with no model
+   decides instead.
+3. **The search.** Each phrase goes to SearXNG (`/search?format=json`, 8-second
+   limit, top 5 results). Results are cached for ten minutes by phrase.
+   Results from the two phrases are merged and social sites are dropped.
+4. **The pages.** The service opens up to 3 of the top pages, 5 seconds each and
+   at most 1.5 MB each, keeps the best short passages (at most 6 in total) and
+   puts them in front of the question as untrusted data for that one request.
+   They are not stored; only the titles, links and snippets are saved with the
+   answer. The whole search has a 20-second budget.
+5. The model answers with `[n]` citations. The chat page shows
+   "Searched the web for: ..." and a **Sources** list. If nothing came back, it
+   says "No web results; answered without search."
+
+The plan call is not a member chat: it writes no usage receipt, so it is not
+charged to the member's allowance. It goes through the router, so in local-only mode it stays on
+the local engine.
+
+### Limits and guards
+
+- **Hub-wide rate limit:** at most 30 searches per minute in total, counted when
+  a phrase goes to SearXNG (a cached phrase does not count). Over the limit,
+  the answer comes without search.
+- **Page fetch guard (SSRF).** Only `http` and `https`. The host is resolved
+  once and the connection is pinned to that address, so a second DNS answer
+  cannot switch it to a private one. Loopback, private, link-local, unspecified,
+  carrier-grade NAT (`100.64.0.0/10`) and IPv6 unique-local addresses are
+  refused. Each redirect (at most 3) goes through the same check. Only
+  `text/html` and `text/plain` pages are read.
+- **Where searches go from.** SearXNG queries the public search engines for the
+  hub, so the search phrases leave from the hub's own internet address. The
+  bundled settings turn on Bing, Yahoo, Mojeek, Startpage and Wikipedia and
+  leave DuckDuckGo and Brave off, because those refuse automated queries. The
+  member's name is not sent, but the phrases come from the member's question.
+- **Local-only mode does not turn web search off.** The plan call stays local,
+  but the search phrases and the page fetches still use the internet. To run a
+  hub with no web search, leave `TOWNCOMPUTE_SEARCH_URL` empty or unset.
+
+### Settings
+
+| Setting | Where | Meaning |
+| --- | --- | --- |
+| `TOWNCOMPUTE_SEARCH_URL` | `hub.env` | SearXNG base URL. The installers write `http://127.0.0.1:<port>` and re-write it on each configure run of a hub; a helper conversion removes it. |
+| `TOWNCOMPUTE_SEARXNG_PORT` | `hub.env` | The loopback port the bundled SearXNG listens on. Default 18888. The installers read it; the service does not. |
+| `TOWNCOMPUTE_SEARCH_PLAN_MODEL` | `hub.env` | Optional small model for the plan step. Empty or unset uses the member's model. The installers keep a value you set. |
+
+### The bundled server on each system
+
+SearXNG is a pinned commit (version string `2026.12.6+4101794`) with its own
+CPython 3.12 and a locked set of Python packages checked by SHA-256. No Python
+is installed on the system. It binds `127.0.0.1` only, so no firewall rule is
+needed.
+
+| | Windows | Linux (.deb) | macOS (.pkg) |
+| --- | --- | --- | --- |
+| Program files | `C:\Program Files\TownCompute\searxng\` | `/opt/towncompute/searxng/` | `/usr/local/towncompute/searxng/` |
+| Settings (holds a generated secret) | `%ProgramData%\TownCompute\searxng\settings.yml` | `/var/lib/towncompute/searxng/settings.yml` | `/Library/Application Support/TownCompute/searxng/settings.yml` |
+| Started by | the `TownComputeHub` supervisor, with the service | `towncompute-searxng.service` | launchd job `org.towncompute.searxng` |
+| Log | `%ProgramData%\TownCompute\logs\searxng-<date>-<time>.log` | `journalctl -u towncompute-searxng` | `/Library/Logs/TownCompute/searxng.log` |
+
+### Check that it works
+
+Look for the setting, then ask SearXNG directly (use your port if it is not
+18888):
+
+```sh
+# Linux or macOS
+sudo grep -E '^TOWNCOMPUTE_SEARCH' /etc/towncompute/hub.env        # macOS: /usr/local/etc/towncompute/hub.env
+curl -s -o /dev/null -w '%{http_code}\n' 'http://127.0.0.1:18888/search?q=test&format=json'
+```
+
+```powershell
+# Windows
+Select-String -Path "$env:ProgramData\TownCompute\config\hub.env" -Pattern '^TOWNCOMPUTE_SEARCH'
+(Invoke-WebRequest 'http://127.0.0.1:18888/search?q=test&format=json' -UseBasicParsing).StatusCode
+```
+
+`200` means SearXNG is up. Then ask the chat page for something current, such as
+"What is the weather in <your town> today?". The answer should list sources. If
+it says "No web results", read the SearXNG log and the service log (the service
+logs `web search plan` and `web search plan chosen` lines with the planner
+(`model` or `keywords`) and the phrases).
+
+Common causes: SearXNG is not running (restart the unit, job or hub), the port in
+`hub.env` does not match `settings.yml`, the hub has no internet access, a
+search engine is refusing queries for a while (SearXNG tries several), or more
+than 30 searches ran in a minute.
+
+### Make web search lighter
 
 Every web search first asks a model for a short plan. By default that is the
 member's own model, so planning shares its queue with answers. Set
@@ -995,7 +1182,10 @@ pg_restore -h 127.0.0.1 -p 5544 -U towncompute -d towncompute_dev towncompute_de
 
 | Part | Where |
 | --- | --- |
-| Start script | `C:\dev\phase-logs\s2gw\` (`pg.log`, `lucidd.out`, `lucidd.err`) |
+| Start script (developer setup) | `C:\dev\phase-logs\s2gw\` (`pg.log`, `lucidd.out`, `lucidd.err`) |
+| Windows installer | `%ProgramData%\TownCompute\logs\` (service, LUCID, `searxng-<date>-<time>.log`, `update-prep.log`) |
+| Linux package | journald: `journalctl -u towncompute -u towncompute-lucid -u towncompute-searxng` |
+| macOS package | `/Library/Logs/TownCompute/` (`service.log`, `lucid.log`, `searxng.log`) |
 | TownCompute service | standard output; `RUST_LOG` controls the level (default `info`) |
 
 The service logs a failed receipt write but keeps serving the chat. Check for
@@ -1020,7 +1210,16 @@ Admins update from the dashboard: **Settings > Updates**.
   minute while it updates. Members' chats in progress will stop." It then
   starts the downloaded installer silently (`/VERYSILENT /SUPPRESSMSGBOXES
   /NORESTART`, keeping the installed hub or helper mode) through a one-time
-  scheduled task, so the install finishes even though the service stops. On
+  scheduled task, so the install finishes even though the service stops. Before
+  it replaces any file, the new installer runs its own copy of `update-prep.ps1`
+  (carried inside the installer, because the old copy on disk has no such
+  step). It stops the boot task and supervisor, LUCID and the processes LUCID
+  started, the service, the web search server and anything else still running
+  from the install folder, then the Postgres service. It finds each process by
+  its path under the install folder, never by name alone. The installer starts
+  everything again afterwards. If a part will not stop, the installer stops
+  with "TownCompute could not stop its running parts" and
+  points to `%ProgramData%\TownCompute\logs\update-prep.log`. On
   Linux and macOS the screen shows the one command to run, for example
   `sudo dpkg -i "<file>"`.
 
@@ -1096,6 +1295,12 @@ Concrete case: CivicCast Brief sends `keep_alive` and `think` and is **not
 usable** against LUCID today. Its long JSON answer also exceeds LUCID's
 8,192-token context. Do not promise this integration until LUCID accepts those
 fields or the client stops sending them.
+
+### Answers never show sources
+
+See [Check that it works](#check-that-it-works) under Web search. Also remember
+that only the chat page's own route searches, and the plan step may decide
+`NO_SEARCH` for questions that need no current facts.
 
 ### The service cannot reach LUCID
 
