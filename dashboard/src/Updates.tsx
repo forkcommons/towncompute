@@ -123,7 +123,7 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
       const result = await api.installUpdate()
       setNote(result.message)
       setCommand(result.command)
-      if (result.state === 'starting') setWatching(true)
+      if (result.state === 'started') setWatching(true)
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : 'The update could not be started')
     } finally {

@@ -1103,19 +1103,38 @@ pub struct InstallProgress {
 /// Read the progress: a request still sitting in the updates folder means
 /// `waiting`; otherwise the root script's result file, when there is one.
 pub fn read_install_progress(status_dir: &Path, updates: &Path) -> Option<InstallProgress> {
-    if updates.join(INSTALL_REQUEST_FILE).exists() {
+    // A request or a `running` result older than these is stale (the trigger
+    // never picked it up, or the root script was killed): ignore it so the
+    // button is not locked for ever.
+    let request = updates.join(INSTALL_REQUEST_FILE);
+    if request.exists() && younger_than(&request, WAITING_MAX_AGE) {
         return Some(InstallProgress {
             state: "waiting".into(),
             message: "The update is about to start.".into(),
             version: String::new(),
         });
     }
-    let text = std::fs::read_to_string(status_dir.join(INSTALL_RESULT_FILE)).ok()?;
+    let result = status_dir.join(INSTALL_RESULT_FILE);
+    let text = std::fs::read_to_string(&result).ok()?;
     let progress: InstallProgress = serde_json::from_str(&text).ok()?;
     match progress.state.as_str() {
+        "running" if !younger_than(&result, RUNNING_MAX_AGE) => None,
         "running" | "done" | "failed" => Some(progress),
         _ => None,
     }
+}
+
+const WAITING_MAX_AGE: Duration = Duration::from_secs(10 * 60);
+const RUNNING_MAX_AGE: Duration = Duration::from_secs(45 * 60);
+
+/// True when the file was changed less than `max` ago.
+fn younger_than(path: &Path, max: Duration) -> bool {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|modified| modified.elapsed().ok())
+        .map(|age| age < max)
+        .unwrap_or(true)
 }
 
 /// `POST /admin/updates/install` (admin session): start the downloaded
@@ -1230,7 +1249,10 @@ pub async fn install(
             .await
             .unwrap_or_else(current_version);
         let pending = read_install_progress(&install_status_dir(), &dir);
-        if matches!(pending.as_ref().map(|p| p.state.as_str()), Some("waiting" | "running")) {
+        if matches!(
+            pending.as_ref().map(|p| p.state.as_str()),
+            Some("waiting" | "running")
+        ) {
             return Err(AppError::PlainBadRequest(
                 "An update is already being installed. Wait for it to finish.".into(),
             ));
@@ -1238,7 +1260,7 @@ pub async fn install(
         write_install_request(&dir, file_name, &actual, &version)
             .map_err(AppError::PlainBadRequest)?;
         return Ok(Json(InstallResult {
-            state: "starting".into(),
+            state: "started".into(),
             message: "TownCompute will stop for about a minute while it updates. Members' chats in progress will stop.".into(),
             command: None,
         }));
@@ -1699,8 +1721,9 @@ mod tests {
     #[test]
     fn install_request_holds_the_file_name_and_checksum() {
         let dir = scratch("request");
-        let path = super::write_install_request(&dir, "towncompute_0.1.3_amd64.deb", "abc123", "0.1.3")
-            .unwrap();
+        let path =
+            super::write_install_request(&dir, "towncompute_0.1.3_amd64.deb", "abc123", "0.1.3")
+                .unwrap();
         assert_eq!(path, dir.join("install-request.json"));
         let value: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -1734,6 +1757,57 @@ mod tests {
         std::fs::write(&unit, "[Path]\n").unwrap();
         assert!(super::trigger_installed(&script, &units));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn stale_request_and_stale_running_result_are_ignored() {
+        let updates = scratch("stale-up");
+        let status = scratch("stale-st");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 60 * 60);
+        let request = updates.join("install-request.json");
+        std::fs::write(&request, "{}").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&request)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert_eq!(super::read_install_progress(&status, &updates), None);
+        let result = status.join("install-result.json");
+        std::fs::write(
+            &result,
+            r#"{"state":"running","message":"x","version":"1"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            super::read_install_progress(&status, &updates)
+                .unwrap()
+                .state,
+            "running"
+        );
+        std::fs::File::options()
+            .write(true)
+            .open(&result)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        std::fs::remove_file(&request).unwrap();
+        assert_eq!(super::read_install_progress(&status, &updates), None);
+        std::fs::write(&result, r#"{"state":"failed","message":"x","version":"1"}"#).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&result)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        assert_eq!(
+            super::read_install_progress(&status, &updates)
+                .unwrap()
+                .state,
+            "failed"
+        );
+        std::fs::remove_dir_all(&updates).ok();
+        std::fs::remove_dir_all(&status).ok();
     }
 
     #[test]
