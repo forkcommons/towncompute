@@ -466,10 +466,24 @@ async fn create_chat(env: &Env, cookie: &str) -> Uuid {
 }
 
 async fn send_message(env: &Env, cookie: &str, chat_id: Uuid, content: &str) -> reqwest::Response {
+    send_message_in(env, cookie, chat_id, content, None).await
+}
+
+async fn send_message_in(
+    env: &Env,
+    cookie: &str,
+    chat_id: Uuid,
+    content: &str,
+    lang: Option<&str>,
+) -> reqwest::Response {
+    let mut body = json!({ "content": content });
+    if let Some(lang) = lang {
+        body["lang"] = json!(lang);
+    }
     client()
         .post(format!("http://{}/me/chats/{chat_id}/messages", env.addr))
         .header(reqwest::header::COOKIE, cookie)
-        .json(&json!({ "content": content }))
+        .json(&body)
         .send()
         .await
         .expect("send message")
@@ -572,7 +586,9 @@ async fn the_plan_searches_and_the_answer_gets_passages() {
     .await
     .expect("assistant sources row");
     let saved = saved.expect("sources saved on the answer");
-    assert_eq!(saved.as_array().expect("sources array").len(), 2);
+    // The flood-warning page matches none of the question's words, so the
+    // re-rank drops it; only the river report stays.
+    assert_eq!(saved.as_array().expect("sources array").len(), 1);
 
     // A later turn gets no search block from the first turn (and here the plan
     // says not to search again).
@@ -813,6 +829,50 @@ async fn an_unset_search_url_makes_no_plan_call() {
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn the_page_language_is_sent_to_searxng() {
+    let env = spawn_env(
+        PlanAnswer::Text("SEARCH: river level".into()),
+        Vec::new(),
+        SearchPoint::Fake,
+    )
+    .await;
+    *env.searx.state.results.lock().unwrap() = results(&env.pages);
+    let pool = pool(&env).await;
+    reset_globals(&pool).await;
+    let cookie = seed_member(&env, &pool).await;
+
+    let chat_id = create_chat(&env, &cookie).await;
+    let response = send_message_in(
+        &env,
+        &cookie,
+        chat_id,
+        "What is the river level?",
+        Some("es"),
+    )
+    .await;
+    let _ = response.text().await.expect("stream body");
+    let queries = env.searx.queries();
+    assert!(
+        queries[0].contains("language=es"),
+        "Spanish page language: {queries:?}"
+    );
+
+    // No lang field (or an unknown one) means English.
+    let chat_id = create_chat(&env, &cookie).await;
+    let response = send_message(&env, &cookie, chat_id, "What is the river level?").await;
+    let _ = response.text().await.expect("stream body");
+    let queries = env.searx.queries();
+    assert!(
+        queries
+            .last()
+            .expect("second search")
+            .contains("language=en"),
+        "English by default: {queries:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn the_thirty_first_search_in_a_minute_is_limited() {
     let env = spawn_env(
         PlanAnswer::Text("NO_SEARCH".into()),
@@ -825,13 +885,13 @@ async fn the_thirty_first_search_in_a_minute_is_limited() {
     app_state.search_url = env.search_url.clone();
 
     for i in 0..30 {
-        let outcome = web_search::search(&app_state, &format!("unique query {i}")).await;
+        let outcome = web_search::search(&app_state, &format!("unique query {i}"), "en").await;
         assert!(
             matches!(outcome, SearchOutcome::Ok(_)),
             "search {i} allowed: {outcome:?}"
         );
     }
-    let outcome = web_search::search(&app_state, "unique query 30").await;
+    let outcome = web_search::search(&app_state, "unique query 30", "en").await;
     assert_eq!(outcome, SearchOutcome::Limited, "31st search is limited");
     assert_eq!(env.searx.hits(), 30, "the 31st made no request");
 }

@@ -310,8 +310,8 @@ export function Chat() {
         response = await api.sendMessage(
           chatId,
           regenerate
-            ? { content: '', regenerate: true }
-            : { content: question },
+            ? { content: '', regenerate: true, lang }
+            : { content: question, lang },
           controller.signal,
         )
       } else {

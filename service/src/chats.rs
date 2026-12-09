@@ -203,6 +203,9 @@ pub struct MessageRequest {
     pub regenerate: bool,
     #[serde(default)]
     pub model: Option<String>,
+    /// The page language: only "en" and "es" are used, anything else is "en".
+    #[serde(default)]
+    pub lang: Option<String>,
     /// Kept so older pages that still send it keep working. Search is now
     /// automatic, so the value is ignored.
     #[serde(default)]
@@ -318,7 +321,9 @@ pub async fn post_message(
             .unwrap_or_default()
             .to_string(),
     };
-    let run = crate::web_search::run(&state, &model, &messages, &query, &today, local_only).await;
+    let lang = crate::web_search::normalize_lang(body.lang.as_deref());
+    let run =
+        crate::web_search::run(&state, &model, &messages, &query, &today, local_only, lang).await;
     let mut saved_sources: Option<Value> = None;
     if !run.sources.is_empty() {
         let block = crate::web_search::prompt_block(&run.sources, &today);

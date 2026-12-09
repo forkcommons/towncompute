@@ -13,7 +13,7 @@
 
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -255,8 +255,17 @@ fn allow_search() -> bool {
     true
 }
 
-/// Ask the configured SearXNG server about `query`.
-pub async fn search(state: &AppState, query: &str) -> SearchOutcome {
+/// The page language for a search: only "en" and "es" are accepted, and
+/// anything else (or nothing) means English.
+pub fn normalize_lang(raw: Option<&str>) -> &'static str {
+    match raw.map(str::trim) {
+        Some("es") => "es",
+        _ => "en",
+    }
+}
+
+/// Ask the configured SearXNG server about `query` in the member's language.
+pub async fn search(state: &AppState, query: &str, lang: &str) -> SearchOutcome {
     let Some(base) = state.search_url.as_deref() else {
         return SearchOutcome::Off;
     };
@@ -264,9 +273,10 @@ pub async fn search(state: &AppState, query: &str) -> SearchOutcome {
     if base.is_empty() {
         return SearchOutcome::Off;
     }
+    let lang = normalize_lang(Some(lang));
     let query = query.trim();
-    let key = query.to_lowercase();
-    if key.is_empty() {
+    let key = format!("{lang}:{}", query.to_lowercase());
+    if query.is_empty() {
         return SearchOutcome::Empty;
     }
     if let Some(sources) = cache_get(&key) {
@@ -280,7 +290,7 @@ pub async fn search(state: &AppState, query: &str) -> SearchOutcome {
     let response = state
         .http
         .get(&url)
-        .query(&[("q", query), ("format", "json")])
+        .query(&[("q", query), ("format", "json"), ("language", lang)])
         .timeout(TIMEOUT)
         .send()
         .await;
@@ -550,6 +560,7 @@ pub async fn run(
     question: &str,
     today: &str,
     local_only: bool,
+    lang: &str,
 ) -> Run {
     let off = Run {
         status: "off",
@@ -583,7 +594,7 @@ pub async fn run(
     let mut any_failed = false;
     let mut any_limited = false;
     for query in &plan.queries {
-        match tokio::time::timeout_at(deadline, search(state, query)).await {
+        match tokio::time::timeout_at(deadline, search(state, query, lang)).await {
             Ok(SearchOutcome::Ok(sources)) => lists.push(sources),
             Ok(SearchOutcome::Empty) => {}
             Ok(SearchOutcome::Failed) => any_failed = true,
@@ -594,6 +605,7 @@ pub async fn run(
     }
 
     let mut sources = rrf_merge(lists);
+    sources = rerank_for_question(sources, question);
     if sources.is_empty() {
         let status = if any_limited {
             "limited"
@@ -613,29 +625,22 @@ pub async fn run(
     // Open the top pages in parallel, but only while the budget allows it.
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining > Duration::from_millis(300) {
-        if let Ok(client) = Client::builder().redirect(Policy::none()).build() {
-            let targets: Vec<(usize, String)> = sources
-                .iter()
-                .take(FETCH_PAGES)
-                .enumerate()
-                .map(|(index, source)| (index, source.url.clone()))
-                .collect();
-            let pages = join_all(
-                targets
-                    .iter()
-                    .map(|(_, url)| fetch_page(&client, url, deadline)),
-            )
-            .await;
-            let mut texts = Vec::new();
-            for ((index, _), text) in targets.iter().zip(pages) {
-                if let Some(text) = text {
-                    texts.push((*index, text));
-                }
+        let targets: Vec<(usize, String)> = sources
+            .iter()
+            .take(FETCH_PAGES)
+            .enumerate()
+            .map(|(index, source)| (index, source.url.clone()))
+            .collect();
+        let pages = join_all(targets.iter().map(|(_, url)| fetch_page(url, deadline))).await;
+        let mut texts = Vec::new();
+        for ((index, _), text) in targets.iter().zip(pages) {
+            if let Some(text) = text {
+                texts.push((*index, text));
             }
-            for (index, passages) in pick_passages(texts, question, &plan.queries) {
-                if let Some(source) = sources.get_mut(index) {
-                    source.passages = passages;
-                }
+        }
+        for (index, passages) in pick_passages(texts, question, &plan.queries) {
+            if let Some(source) = sources.get_mut(index) {
+                source.passages = passages;
             }
         }
     }
@@ -676,6 +681,47 @@ pub fn rrf_merge(lists: Vec<Vec<Source>>) -> Vec<Source> {
             source
         })
         .collect()
+}
+
+/// Re-rank merged results by how many distinct question words appear in the
+/// title, snippet or URL path. A result matching none of the words is dropped
+/// when at least one result matches some; the RRF order breaks ties.
+pub fn rerank_for_question(sources: Vec<Source>, question: &str) -> Vec<Source> {
+    let words = question_words(question);
+    let mut scored: Vec<(usize, Source)> = sources
+        .into_iter()
+        .map(|source| (result_match_score(&source, &words), source))
+        .collect();
+    if scored.iter().any(|(score, _)| *score > 0) {
+        scored.retain(|(score, _)| *score > 0);
+    }
+    // The sort is stable, so equal scores keep their RRF order.
+    scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    scored
+        .into_iter()
+        .take(MAX_RESULTS)
+        .enumerate()
+        .map(|(index, (_, mut source))| {
+            source.n = index + 1;
+            source
+        })
+        .collect()
+}
+
+fn result_match_score(source: &Source, words: &HashSet<String>) -> usize {
+    let path = Url::parse(&source.url)
+        .map(|url| url.path().to_lowercase())
+        .unwrap_or_default();
+    let haystack = format!(
+        "{} {} {}",
+        source.title.to_lowercase(),
+        source.snippet.to_lowercase(),
+        path
+    );
+    words
+        .iter()
+        .filter(|word| haystack.contains(word.as_str()))
+        .count()
 }
 
 /// True for a host that is, or ends with, one of the social/feed domains.
@@ -727,7 +773,28 @@ fn is_blocked_v6(ip: Ipv6Addr) -> bool {
         || (segments[0] & 0xffc0) == 0xfe80
 }
 
-/// The SSRF guard: http(s) only, and every resolved address must be public.
+/// Pick the address to pin a connection to: the first one the guard allows.
+/// With the test switch on, every address is allowed.
+fn pick_address(
+    addresses: impl IntoIterator<Item = IpAddr>,
+    allow_private: bool,
+) -> Option<IpAddr> {
+    addresses
+        .into_iter()
+        .find(|ip| allow_private || !is_blocked_ip(*ip))
+}
+
+/// Resolve a host once and return the address the connection must use. The
+/// same lookup feeds the guard and the pinned client, so a second DNS answer
+/// cannot point the connection at a private address.
+async fn resolved_address(host: &str, port: u16) -> Option<IpAddr> {
+    let addresses = tokio::net::lookup_host((host, port)).await.ok()?;
+    let allow = allow_private().load(Ordering::SeqCst);
+    pick_address(addresses.map(|address| address.ip()), allow)
+}
+
+/// The SSRF guard: http(s) only, and the host must resolve to an allowed
+/// address.
 pub async fn url_is_allowed(raw: &str) -> bool {
     let Ok(url) = Url::parse(raw) else {
         return false;
@@ -741,31 +808,32 @@ pub async fn url_is_allowed(raw: &str) -> bool {
     // IPv6 literals arrive in brackets; `lookup_host` wants them bare.
     let host = host.trim_start_matches('[').trim_end_matches(']');
     let port = url.port_or_known_default().unwrap_or(80);
-    let Ok(addresses) = tokio::net::lookup_host((host, port)).await else {
-        return false;
-    };
-    let allow = allow_private().load(Ordering::SeqCst);
-    let mut seen = false;
-    for address in addresses {
-        seen = true;
-        if !allow && is_blocked_ip(address.ip()) {
-            return false;
-        }
-    }
-    seen
+    resolved_address(host, port).await.is_some()
 }
 
-async fn fetch_page(client: &Client, url: &str, deadline: Instant) -> Option<String> {
+async fn fetch_page(url: &str, deadline: Instant) -> Option<String> {
     let mut current = url.to_string();
     let mut hops = 0;
     loop {
-        if !url_is_allowed(&current).await {
+        let parsed = Url::parse(&current).ok()?;
+        if !matches!(parsed.scheme(), "http" | "https") {
             return None;
         }
+        let raw_host = parsed.host_str()?;
+        // IPv6 literals arrive in brackets; `lookup_host` wants them bare.
+        let host = raw_host.trim_start_matches('[').trim_end_matches(']');
+        let port = parsed.port_or_known_default().unwrap_or(80);
+        let address = resolved_address(host, port).await?;
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining <= Duration::from_millis(100) {
             return None;
         }
+        // Pin this hop to the address that was just checked.
+        let mut builder = Client::builder().redirect(Policy::none());
+        if host.parse::<IpAddr>().is_err() {
+            builder = builder.resolve(host, SocketAddr::new(address, port));
+        }
+        let client = builder.build().ok()?;
         let response =
             tokio::time::timeout(remaining.min(FETCH_TIMEOUT), client.get(&current).send())
                 .await
@@ -1337,6 +1405,109 @@ mod tests {
         assert!(is_social_url("https://x.com/a"));
         assert!(!is_social_url("https://news.example.org/a"));
         assert!(!is_social_url("https://notinstagram.com/a"));
+    }
+
+    fn source_with(title: &str, url: &str, snippet: &str) -> Source {
+        Source {
+            n: 0,
+            title: title.into(),
+            url: url.into(),
+            snippet: snippet.into(),
+            passages: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn rerank_drops_results_that_match_no_question_word() {
+        // The coordinator's real SearXNG order for "Who is the mayor of
+        // Longmont, Colorado?" after the merge.
+        let merged = vec![
+            source_with(
+                "Current | Future of Banking",
+                "https://current.com/",
+                "Current is a banking app for everyday spending.",
+            ),
+            source_with(
+                "Mayors of Longmont",
+                "https://www.longmontcolorado.gov/government/mayors-of-longmont/",
+                "Past and present mayors of Longmont, Colorado.",
+            ),
+            source_with(
+                "current",
+                "https://dictionary.cambridge.org/dictionary/english-chinese-simplified/current",
+                "current in Chinese.",
+            ),
+            source_with(
+                "Mayor and City Council",
+                "https://www.longmontcolorado.gov/government/mayor-city-council-members/",
+                "Meet your City Council ... Mayor",
+            ),
+            source_with(
+                "current",
+                "https://baike.baidu.com/item/current",
+                "current meaning.",
+            ),
+        ];
+        let kept = rerank_for_question(merged, "Who is the mayor of Longmont, Colorado?");
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert!(
+            kept[0].url.contains("longmontcolorado.gov")
+                && kept[1].url.contains("longmontcolorado.gov"),
+            "both Longmont pages come first: {kept:?}"
+        );
+        assert_eq!(kept[0].n, 1);
+        assert_eq!(kept[1].n, 2);
+        for source in &kept {
+            assert!(
+                !source.url.contains("current.com")
+                    && !source.url.contains("cambridge.org")
+                    && !source.url.contains("baidu.com"),
+                "off-question result dropped: {source:?}"
+            );
+        }
+        // The council page, which holds the answer, is among the pages opened.
+        assert!(
+            kept.iter().take(FETCH_PAGES).any(|source| source
+                .url
+                .ends_with("/government/mayor-city-council-members/")),
+            "the answer page is opened: {kept:?}"
+        );
+    }
+
+    #[test]
+    fn rerank_keeps_everything_when_no_result_matches() {
+        let merged = vec![
+            source_with("Rivers", "https://example.org/rivers", "Water flows."),
+            source_with("Mountains", "https://example.org/hills", "Rock and snow."),
+        ];
+        let kept = rerank_for_question(merged, "Explain photosynthesis");
+        assert_eq!(kept.len(), 2, "nothing is dropped: {kept:?}");
+        assert_eq!(kept[0].url, "https://example.org/rivers", "RRF order kept");
+    }
+
+    #[test]
+    fn the_pinned_address_is_the_first_one_the_guard_allows() {
+        let ip = |s: &str| -> IpAddr { s.parse().expect("test ip") };
+        assert_eq!(
+            pick_address([ip("8.8.8.8"), ip("10.0.0.1")], false),
+            Some(ip("8.8.8.8")),
+            "a later private answer is skipped"
+        );
+        assert_eq!(
+            pick_address([ip("127.0.0.1"), ip("8.8.8.8")], false),
+            Some(ip("8.8.8.8")),
+            "a private first answer is skipped"
+        );
+        assert_eq!(
+            pick_address([ip("10.0.0.1"), ip("192.168.1.1")], false),
+            None,
+            "no allowed address, no connection"
+        );
+        assert_eq!(
+            pick_address([ip("127.0.0.1")], true),
+            Some(ip("127.0.0.1")),
+            "the test switch allows loopback"
+        );
     }
 
     #[test]

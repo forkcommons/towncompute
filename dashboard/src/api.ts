@@ -796,7 +796,12 @@ export const api = {
   /** Streaming answers: the caller reads the SSE body itself. */
   sendMessage: (
     chatId: string,
-    body: { content: string; regenerate?: boolean; web_search?: boolean },
+    body: {
+      content: string
+      regenerate?: boolean
+      web_search?: boolean
+      lang?: 'en' | 'es'
+    },
     signal?: AbortSignal,
   ) =>
     fetch(`/me/chats/${chatId}/messages`, {
