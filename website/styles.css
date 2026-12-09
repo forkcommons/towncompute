@@ -589,3 +589,131 @@ a:hover { color: var(--accent-strong); }
   .card { padding: 22px 18px; }
   .gallery figcaption { font-size: .88rem; }
 }
+
+/* ---------- v0.1.2 additions: badge, download, architecture ---------- */
+
+.badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: .78rem;
+  font-weight: 700;
+  letter-spacing: .02em;
+  text-transform: none;
+  line-height: 1.5;
+  vertical-align: middle;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: .88em;
+  background: var(--bg-alt);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 1px 5px;
+  overflow-wrap: anywhere;
+}
+pre {
+  margin: 8px 0 0;
+  background: var(--bg-alt);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-size: .85rem;
+  line-height: 1.5;
+}
+pre code { background: none; border: 0; padding: 0; overflow-wrap: normal; white-space: pre; }
+.section.alt code, .section.alt pre { background: var(--surface); }
+
+.download-cards { align-items: stretch; }
+.card.dl { display: flex; flex-direction: column; gap: 12px; }
+.card.dl .icon { margin-bottom: 0; align-self: flex-start; }
+.card.dl h3 { margin: 0; font-size: 1.2rem; }
+.card.dl .dl-file { color: var(--ink); font-size: .95rem; overflow-wrap: anywhere; }
+.card.dl .btn { margin-top: auto; align-self: flex-start; }
+.card.dl .dl-note { font-size: .88rem; color: var(--faint); }
+.card.dl .dl-how { margin-top: 0; font-size: .92rem; }
+.dl-foot {
+  margin-top: 30px;
+  display: grid;
+  gap: 12px;
+  max-width: 860px;
+  margin-inline: auto;
+  color: var(--muted);
+  font-size: .97rem;
+}
+.dl-foot strong { color: var(--ink); }
+.dl-links { font-size: .95rem; }
+
+.stack {
+  display: grid;
+  gap: 14px;
+  max-width: 900px;
+  margin-inline: auto;
+}
+.stack > li { position: relative; }
+.stack > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -14px;
+  width: 2px;
+  height: 14px;
+  background: var(--faint);
+}
+.layer {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 20px 22px;
+}
+.layer h3 { font-size: 1.05rem; margin-bottom: 6px; }
+.layer p { color: var(--muted); font-size: .95rem; }
+.layer-core { background: var(--accent-soft); border-color: var(--accent); }
+.layer-optional { border-style: dashed; }
+.layer-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg-alt);
+  color: var(--muted);
+  font-size: .74rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  vertical-align: middle;
+}
+.stack-note { text-align: center; margin-top: 26px; color: var(--muted); font-size: .97rem; }
+
+.readiness.three-col { grid-template-columns: repeat(3, 1fr); }
+.readiness.three-col .readiness-col { padding: 26px 22px; }
+.readiness.three-col .checklist li { font-size: .95rem; }
+
+@media (max-width: 1020px) {
+  .readiness.three-col { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+  .layer-row { grid-template-columns: 1fr; }
+  .card.dl .btn { align-self: stretch; }
+}
+
+/* fit fixes */
+.cards > li, .stack > li, .layer, .layer-row > * { min-width: 0; }
+.site-nav { flex-wrap: nowrap; gap: 16px; }
+.site-nav a { white-space: nowrap; }
+@media (max-width: 1100px) {
+  .site-nav a[href="#who"] { display: none; }
+}
+@media (max-width: 1020px) {
+  .cards.three.download-cards { grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .download-cards .card { padding: 22px 16px; }
+}
+@media (max-width: 900px) {
+  .cards.three.download-cards { grid-template-columns: 1fr; }
+}

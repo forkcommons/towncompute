@@ -1,4 +1,4 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -35,14 +35,15 @@
       <span class="brand-name">TownCompute</span>
     </a>
     <nav class="site-nav" aria-label="Main">
+      <a href="#download">Download</a>
       <a href="#who">Who it's for</a>
       <a href="#how">How it works</a>
       <a href="#features">Features</a>
-      <a href="#readiness">Readiness</a>
-      <a href="#screenshots">Screenshots</a>
+      <a href="#security">Security</a>
+      <a href="#limits">Known limits</a>
       <a href="#faq">FAQ</a>
     </nav>
-    <a class="btn btn-primary btn-sm header-cta" href="https://github.com/forkcommons/towncompute/issues">Get involved</a>
+    <a class="btn btn-primary btn-sm header-cta" href="#download">Download v0.1.2</a>
   </div>
 </header>
 
@@ -50,23 +51,70 @@
   <section class="hero" id="top">
     <div class="wrap hero-grid">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="dot" aria-hidden="true"></span>A Fork Commons project</p>
+        <p class="eyebrow"><span class="dot" aria-hidden="true"></span>A Fork Commons project <span class="badge">v0.1.2</span></p>
         <h1>AI that runs on your organization's own computers.</h1>
-        <p class="lede">TownCompute gives your members a familiar chat page — and keeps the AI on hardware you own. Fair monthly allowances, a private account for each person, and a receipt on every answer.</p>
+        <p class="lede">TownCompute gives your members a familiar chat page, and keeps the AI on hardware you own. Fair monthly allowances, a private account for each person, and a receipt on every answer. Version 0.1.2 is the first public release, with installers for Windows, Linux and Mac.</p>
         <div class="cta-row">
-          <a class="btn btn-primary" href="https://github.com/forkcommons/towncompute/issues">Get involved</a>
+          <a class="btn btn-primary" href="#download">Download v0.1.2</a>
           <a class="btn btn-ghost" href="https://github.com/forkcommons/towncompute/tree/main/docs/manual">Read the docs</a>
         </div>
         <ul class="hero-points" role="list">
           <li>Chats stay on your machines by default</li>
           <li>Receipts on every answer</li>
-          <li>Keys stored encrypted</li>
+          <li>Free software, AGPL-3.0</li>
         </ul>
       </div>
       <figure class="device">
         <div class="device-bar" aria-hidden="true"><span></span><span></span><span></span></div>
         <img src="img/chat.png" width="1440" height="900" alt="Member chat page: a question and an answer with a Copy button and the line &quot;Answered on: this organization's computers&quot;" fetchpriority="high">
       </figure>
+    </div>
+  </section>
+
+  <section class="section alt" id="download">
+    <div class="wrap">
+      <header class="section-head">
+        <h2>Download TownCompute 0.1.2</h2>
+        <p class="section-sub">Pick the file for the computer that will run the hub. Every installer can also set a computer up as a helper that lends its AI power to a hub.</p>
+      </header>
+      <ul class="cards three download-cards" role="list">
+        <li class="card dl">
+          <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="8" height="7" rx="1"/><rect x="13" y="4" width="8" height="7" rx="1"/><rect x="3" y="13" width="8" height="7" rx="1"/><rect x="13" y="13" width="8" height="7" rx="1"/></svg></span>
+          <h3>Windows</h3>
+          <p class="dl-file"><code>TownCompute-Setup-0.1.2.exe</code></p>
+          <p>Windows 10 or 11, 64-bit. 8 GB of memory or more and 20 GB of free disk are advised. Signed by Scott Converse (Authenticode).</p>
+          <p class="dl-note">NVIDIA graphics with a CUDA 13.5 or newer driver use the faster CUDA engine; other cards use Vulkan.</p>
+          <a class="btn btn-primary" href="https://github.com/forkcommons/towncompute/releases/download/v0.1.2/TownCompute-Setup-0.1.2.exe">Download for Windows</a>
+          <p class="dl-how"><strong>Install:</strong> double-click it, allow the permission prompt, choose Main hub or Helper.</p>
+        </li>
+        <li class="card dl">
+          <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></svg></span>
+          <h3>Linux</h3>
+          <p class="dl-file"><code>towncompute_0.1.2_amd64.deb</code></p>
+          <p>Ubuntu 24.04 or Debian 12, x86-64. Uses the distribution's PostgreSQL. 8 GB of memory or more and 20 GB of free disk are advised.</p>
+          <p class="dl-note">Vulkan engine when the runtime sees a graphics card; otherwise the CPU.</p>
+          <a class="btn btn-primary" href="https://github.com/forkcommons/towncompute/releases/download/v0.1.2/towncompute_0.1.2_amd64.deb">Download for Linux</a>
+          <p class="dl-how"><strong>Install:</strong></p>
+          <pre tabindex="0"><code>sudo apt-get install -y ./towncompute_0.1.2_amd64.deb</code></pre>
+        </li>
+        <li class="card dl">
+          <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 20h20M9 16v4M15 16v4"/></svg></span>
+          <h3>macOS</h3>
+          <p class="dl-file"><code>TownCompute-0.1.2-arm64.pkg</code></p>
+          <p>Apple silicon Macs only. Developer ID signed and notarized by Apple. 8 GB of memory or more and 20 GB of free disk are advised. A hub needs Homebrew PostgreSQL 17 first.</p>
+          <p class="dl-note">Uses the Metal engine.</p>
+          <a class="btn btn-primary" href="https://github.com/forkcommons/towncompute/releases/download/v0.1.2/TownCompute-0.1.2-arm64.pkg">Download for Mac</a>
+          <p class="dl-how"><strong>Install:</strong></p>
+          <pre tabindex="0"><code>brew install postgresql@17
+brew services start postgresql@17
+sudo installer -pkg TownCompute-0.1.2-arm64.pkg -target /</code></pre>
+        </li>
+      </ul>
+      <div class="dl-foot">
+        <p><strong>Then:</strong> open the setup page the installer prints (<code>http://localhost:8090/setup</code> on Windows, <code>http://&lt;this computer&gt;:8090/setup</code> on Linux and Mac) and follow the seven-step setup wizard.</p>
+        <p><strong>Check your download.</strong> Get <a href="https://github.com/forkcommons/towncompute/releases/download/v0.1.2/SHA256SUMS.txt">SHA256SUMS.txt</a> and compare: <code>sha256sum -c SHA256SUMS.txt --ignore-missing</code> on Linux, <code>shasum -a 256 -c SHA256SUMS.txt --ignore-missing</code> on Mac, or <code>Get-FileHash</code> in PowerShell on Windows.</p>
+        <p class="dl-links"><a href="https://github.com/forkcommons/towncompute/releases/tag/v0.1.2">Release page</a> · <a href="https://github.com/forkcommons/towncompute/blob/main/docs/releases/v0.1.2.md">Release notes</a> · <a href="https://github.com/forkcommons/towncompute/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/forkcommons/towncompute/blob/main/docs/manual/02-new-users-technical.md">Operator guide</a> · <a href="https://github.com/forkcommons/towncompute/blob/main/docs/manual/01-new-users-non-technical.md">Staff guide</a></p>
+      </div>
     </div>
   </section>
 
@@ -108,8 +156,7 @@
       </ul>
     </div>
   </section>
-
-  <section class="section alt" id="how">
+  <section class="section" id="how">
     <div class="wrap">
       <header class="section-head">
         <h2>How it works</h2>
@@ -123,41 +170,81 @@
           </li>
           <li>
             <span class="step-n" aria-hidden="true">2</span>
-            <div><h3>The hub checks the allowance, and your machines answer</h3><p>Your rules decide what each person may spend this month. LUCID runs inference on your own hardware and records where the answer ran; routed answers also carry a signed receipt.</p></div>
+            <div><h3>The hub checks the allowance; your machines answer</h3><p>Your rules decide what each person may spend this month. LUCID runs the model on your own hardware, on the hub or on helper computers, and the answer records where it ran. When a question needs current facts, the hub searches the web first and shows its sources.</p></div>
           </li>
           <li>
             <span class="step-n" aria-hidden="true">3</span>
-            <div><h3>Backups only if needed</h3><p>If your machines are busy or down, staff-configured providers can step in, in the order you set. Local-only mode turns that off completely.</p></div>
+            <div><h3>Backups only if needed</h3><p>If your machines are busy or down, staff-configured providers can step in, in the order you set. Local-only mode turns that off, and web search with it.</p></div>
           </li>
         </ol>
         <figure class="diagram">
-          <svg viewBox="0 0 560 360" role="img" aria-labelledby="diagram-title">
-            <title id="diagram-title">A member chats, the hub applies the allowance, and your machines answer; backup providers are used only when your machines cannot.</title>
+          <svg viewBox="0 0 600 400" role="img" aria-labelledby="diagram-title">
+            <title id="diagram-title">A member chats on the chat page. The hub applies the allowance and sends the question to LUCID on your machines, which can include helper computers. For current facts the hub asks its private search server. A backup provider is used only if your machines cannot answer.</title>
             <defs>
               <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                 <path d="M0 0 10 5 0 10z" class="d-arrow"/>
               </marker>
             </defs>
-            <rect class="d-box" x="16" y="128" width="128" height="88" rx="12"/>
-            <text class="d-title" x="80" y="162" text-anchor="middle">Member</text>
-            <text class="d-sub" x="80" y="184" text-anchor="middle">chat page</text>
-            <rect class="d-box" x="216" y="128" width="128" height="88" rx="12"/>
-            <text class="d-title" x="280" y="156" text-anchor="middle">Your hub</text>
-            <text class="d-sub" x="280" y="178" text-anchor="middle">allowances</text>
-            <text class="d-sub" x="280" y="196" text-anchor="middle">usage log</text>
-            <rect class="d-box d-accent" x="416" y="42" width="128" height="88" rx="12"/>
-            <text class="d-title" x="480" y="76" text-anchor="middle">Your machines</text>
-            <text class="d-sub" x="480" y="98" text-anchor="middle">LUCID on your computer</text>
-            <rect class="d-box d-muted" x="416" y="214" width="128" height="88" rx="12"/>
-            <text class="d-title" x="480" y="248" text-anchor="middle">Backup AI</text>
-            <text class="d-sub" x="480" y="270" text-anchor="middle">only if needed</text>
-            <line class="d-line" x1="144" y1="172" x2="212" y2="172" marker-end="url(#arrow)"/>
-            <path class="d-line" d="M344 158 C380 158 380 86 412 86" fill="none" marker-end="url(#arrow)"/>
-            <path class="d-line d-dashed" d="M344 186 C380 186 380 258 412 258" fill="none" marker-end="url(#arrow)"/>
-            <text class="d-sub" x="280" y="330" text-anchor="middle">receipt: routed via peer · receipt verified</text>
+            <rect class="d-box" x="12" y="150" width="116" height="84" rx="12"/>
+            <text class="d-title" x="70" y="186" text-anchor="middle">Member</text>
+            <text class="d-sub" x="70" y="208" text-anchor="middle">chat page</text>
+            <rect class="d-box" x="196" y="130" width="140" height="124" rx="12"/>
+            <text class="d-title" x="266" y="162" text-anchor="middle">Your hub</text>
+            <text class="d-sub" x="266" y="186" text-anchor="middle">sign-in, allowance</text>
+            <text class="d-sub" x="266" y="205" text-anchor="middle">router, receipts</text>
+            <text class="d-sub" x="266" y="224" text-anchor="middle">database</text>
+            <rect class="d-box d-accent" x="410" y="22" width="178" height="96" rx="12"/>
+            <text class="d-title" x="499" y="54" text-anchor="middle">Your machines</text>
+            <text class="d-sub" x="499" y="76" text-anchor="middle">LUCID on the hub</text>
+            <text class="d-sub" x="499" y="95" text-anchor="middle">and on helper computers</text>
+            <rect class="d-box" x="410" y="150" width="178" height="84" rx="12"/>
+            <text class="d-title" x="499" y="184" text-anchor="middle">Private web search</text>
+            <text class="d-sub" x="499" y="206" text-anchor="middle">on the hub, for current facts</text>
+            <rect class="d-box d-muted" x="410" y="266" width="178" height="84" rx="12"/>
+            <text class="d-title" x="499" y="300" text-anchor="middle">Backup AI</text>
+            <text class="d-sub" x="499" y="322" text-anchor="middle">only if your machines can't</text>
+            <line class="d-line" x1="128" y1="192" x2="192" y2="192" marker-end="url(#arrow)"/>
+            <path class="d-line" d="M336 160 C376 160 376 70 406 70" fill="none" marker-end="url(#arrow)"/>
+            <line class="d-line" x1="336" y1="192" x2="406" y2="192" marker-end="url(#arrow)"/>
+            <path class="d-line d-dashed" d="M336 226 C376 226 376 308 406 308" fill="none" marker-end="url(#arrow)"/>
+            <text class="d-sub" x="300" y="384" text-anchor="middle">Solid lines: the normal path. Dashed: a fallback you turn on.</text>
           </svg>
         </figure>
       </div>
+    </div>
+  </section>
+
+  <section class="section alt" id="architecture">
+    <div class="wrap">
+      <header class="section-head">
+        <h2>Architecture at a glance</h2>
+        <p class="section-sub">One main hub keeps your data. Helpers only lend their AI power. The parts are ordinary, open and replaceable.</p>
+      </header>
+      <ol class="stack" role="list">
+        <li class="layer">
+          <h3>Browser</h3>
+          <p>The member chat page and the staff dashboard are one React app, served from your hub at one address.</p>
+        </li>
+        <li class="layer layer-core">
+          <h3>TownCompute service <span class="tag">Rust + PostgreSQL</span></h3>
+          <p>Sign-in, accounts, allowances, encrypted keys, the chat router and the receipt fields. It routes chats itself; there is no separate gateway.</p>
+        </li>
+        <li class="layer-row">
+          <div class="layer">
+            <h3>LUCID <span class="tag">AGPL-3.0</span></h3>
+            <p>Peer-to-peer inference on the hub and on helper computers, with CUDA, Vulkan or Metal engines.</p>
+          </div>
+          <div class="layer">
+            <h3>Web search <span class="tag">SearXNG</span></h3>
+            <p>A private search server bundled with the hub, with its own Python. It listens on this computer only.</p>
+          </div>
+          <div class="layer layer-optional">
+            <h3>Backup providers <span class="tag">optional</span></h3>
+            <p>Inference Co-op, Ollama, any OpenAI-compatible server or Azure OpenAI, tried in the order staff set.</p>
+          </div>
+        </li>
+      </ol>
+      <p class="stack-note">The full design, the data model and every request flow are in the <a href="https://github.com/forkcommons/towncompute/blob/main/docs/architecture.md">architecture document</a>.</p>
     </div>
   </section>
 
@@ -174,6 +261,16 @@
           <p>LUCID answers on hardware your organization owns or borrows. Requests stay on your network by default.</p>
         </li>
         <li class="card">
+          <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7l3 9M16 7l-3 9"/></svg></span>
+          <h3>Helpers and model sharing</h3>
+          <p>Add other computers as helpers with one join code, choose and download models, and reuse models already in Ollama or LM Studio folders.</p>
+        </li>
+        <li class="card">
+          <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></span>
+          <h3>CUDA, Vulkan and Metal</h3>
+          <p>The installer picks the engine: CUDA on Windows with a recent NVIDIA driver, Vulkan on Windows and Linux, Metal on Apple silicon.</p>
+        </li>
+        <li class="card">
           <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12.5l2 2 4-4.5"/><path d="M5 3h14v18l-7-3-7 3z"/></svg></span>
           <h3>Receipts you can check</h3>
           <p>Every answer records where it ran. Answers routed to another computer carry a signed receipt, such as “routed via peer” and “receipt verified”.</p>
@@ -186,7 +283,7 @@
         <li class="card">
           <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8 2 2-3 3 2 2-2 2-2-2-3 3"/></svg></span>
           <h3>A private account for each person</h3>
-          <p>Each member gets an invite link and their own password, so one person never shares another's access. For optional tool keys, only a one-way hash is stored; the key itself is shown once.</p>
+          <p>Each member gets an invite link and their own password. For optional tool keys, only a one-way hash is stored; the key itself is shown once.</p>
         </li>
         <li class="card">
           <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg></span>
@@ -195,73 +292,78 @@
         </li>
         <li class="card">
           <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v6"/><path d="M6.5 6.5 10 10M17.5 6.5 14 10"/><rect x="3" y="13" width="18" height="8" rx="2"/><path d="M7 17h.01M11 17h.01"/></svg></span>
-          <h3>Backup providers</h3>
-          <p>Add an Inference Co-op membership, Ollama, an OpenAI-compatible server or Azure OpenAI. Order them; the first ready one wins.</p>
+          <h3>Backup providers and local-only mode</h3>
+          <p>Add an Inference Co-op membership, Ollama, an OpenAI-compatible server or Azure OpenAI, in a priority order. Or turn them all off: local-only mode keeps every chat on your machines.</p>
+        </li>
+        <li class="card">
+          <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-5-5"/></svg></span>
+          <h3>Web search with sources</h3>
+          <p>When a question needs current facts, the hub searches with its own private SearXNG server and shows a Sources list under the answer. At most 30 searches a minute.</p>
         </li>
         <li class="card">
           <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20V8"/></svg></span>
           <h3>Usage and energy reports</h3>
-          <p>See who answered what and what it cost, with a daily energy estimate. The energy figure is an estimate from a published measurement (0.525 Wh per 1,000 answer tokens), not a reading from your own machines. Reporting is built for staff, not for snooping.</p>
+          <p>See who answered what and what it cost, with a daily energy estimate from a published measurement (0.525 Wh per 1,000 answer tokens), not a reading from your machines. Staff screens show counts, not chat text.</p>
         </li>
         <li class="card">
           <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 21V9"/></svg></span>
           <h3>A staff dashboard</h3>
-          <p>First-run setup, staff invites, people and accounts, allowance settings and backup providers, all in one calm place.</p>
+          <p>First-run setup, a guided tour, people and invites, allowances, your machines, system status and problem reports in one calm place.</p>
+        </li>
+        <li class="card">
+          <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg></span>
+          <h3>English and Spanish</h3>
+          <p>The chat page, the privacy notice and the pilot quick-starts come in English and Spanish.</p>
+        </li>
+        <li class="card">
+          <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></span>
+          <h3>Backups and restore</h3>
+          <p>A nightly backup, Back up now, and Check this backup, which restores a copy into a scratch database and tells you in plain words whether it works.</p>
+        </li>
+        <li class="card">
+          <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 1-15.5 6.2M3 12a9 9 0 0 1 15.5-6.2"/><path d="M19 3v4h-4M5 21v-4h4"/></svg></span>
+          <h3>Updates and Go back</h3>
+          <p>Check for updates and download from the dashboard, with the checksum verified. On Windows, Install update makes a backup first and Go back returns to the previous version.</p>
+        </li>
+        <li class="card">
+          <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
+          <h3>Automatic HTTPS</h3>
+          <p>Certificates from Let's Encrypt over port 80 or Hostinger DNS, or your own certificate, set in the setup wizard.</p>
+        </li>
+        <li class="card">
+          <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></span>
+          <h3>Two-step sign-in and an audit log</h3>
+          <p>Staff can turn on two-step sign-in. Failed sign-ins lock an account for a while, and a staff activity log records changes.</p>
+        </li>
+        <li class="card">
+          <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg></span>
+          <h3>Records and retention</h3>
+          <p>Set how long chats are kept, export a person's records, delete on request, and read a records log. Built with clerks and records officers in mind.</p>
+        </li>
+        <li class="card">
+          <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16v13H4zM9 7V4h6v3M12 11v5M9.5 13.5h5"/></svg></span>
+          <h3>A pilot kit</h3>
+          <p>A pilot plan, one-page quick-starts for staff and members, a records worksheet and a usability test script.</p>
         </li>
       </ul>
     </div>
   </section>
 
-  <section class="section" id="readiness">
-    <div class="wrap">
-      <header class="section-head">
-        <h2>What works today, and what is coming</h2>
-        <p class="section-sub">This project is early. Here is the honest list, so nobody is promised a feature that is not there yet.</p>
-      </header>
-      <div class="readiness">
-        <div class="readiness-col">
-          <h3>Working today</h3>
-          <ul class="checklist" role="list">
-            <li>One sign-in for staff, members and guests</li>
-            <li>Member chat with streamed answers, history and English/Spanish</li>
-            <li>Invite links, guest codes and a privacy notice at first sign-in</li>
-            <li>People, allowances, guest invites and problem reports</li>
-            <li>Backup providers in a priority order, plus local-only mode</li>
-            <li>Automatic web search with sources, from a private search server on the hub</li>
-            <li>Your machines: models, GPU, memory, disk and joining other computers</li>
-            <li>System status with email alerts and nightly backups</li>
-            <li>Seven-step setup wizard with your certificate or a test one</li>
-            <li>Records screens for retention, export and deletion</li>
-            <li>Staff two-factor sign-in, lockout and audit log</li>
-            <li>Updates and a support bundle from the dashboard</li>
-            <li>Automatic HTTPS with Let's Encrypt (port 80 or Hostinger DNS)</li>
-          </ul>
-        </div>
-        <div class="readiness-col">
-          <h3>Not built yet</h3>
-          <ul class="next-list" role="list">
-            <li>A published installer. Windows, Linux and a macOS test package are built and tested but not published.</li>
-            <li>Automatic HTTPS with a DNS provider other than Hostinger</li>
-            <li>Library-card sign-in</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section alt" id="trust">
+  <section class="section alt" id="security">
     <div class="wrap trust-grid">
       <div>
         <header class="section-head left">
-          <h2>Trust and privacy, stated plainly</h2>
-          <p class="section-sub">Here is what stays with you, what gets logged, and what does not.</p>
+          <h2>Security and privacy, stated plainly</h2>
+          <p class="section-sub">Here is what stays with you, what gets logged, what goes out, and what has not been checked yet.</p>
         </header>
         <ul class="checklist" role="list">
           <li><strong>Chat requests stay on your machines</strong> by default. A backup provider only sees a request when your own machines cannot answer and staff have enabled that provider. Web search is the one other way out: when a question needs current facts, short search phrases go to public search engines from your hub's own address. It is automatic and makes at most 30 searches a minute. Local-only mode turns it off.</li>
-          <li><strong>Chat history stays on your computer.</strong> Members' chats are stored in your database so they can return to them. Staff screens show counts, cost and a rough daily energy estimate, not the text.</li>
-          <li><strong>Optional tool keys are stored as a one-way hash</strong> and shown once, when they are made. Provider keys and email passwords are sealed with AES-256-GCM. Members sign in with a password.</li>
+          <li><strong>Chat history stays on your computer.</strong> Members' chats are stored in your database so they can return to them. Staff screens show counts, cost and a rough daily energy estimate, not the text. You choose how long chats are kept.</li>
+          <li><strong>Secrets are protected.</strong> Optional tool keys are stored as a one-way hash and shown once. Provider keys and email passwords are sealed with AES-256-GCM. Members sign in with a password; staff can add two-step sign-in, with lockout after repeated failures and a staff activity log.</li>
           <li><strong>Routed answers carry a signed receipt</strong> from the machine that answered, so you can check that an answer came from where it claims. Local answers record where they ran.</li>
-          <li><strong>The design is open.</strong> Built with ideas from the Inference Cooperative's member portal. The source is public under the AGPL-3.0-or-later at <a href="https://github.com/forkcommons/towncompute">github.com/forkcommons/towncompute</a>.</li>
+          <li><strong>Installers are signed.</strong> The Windows installer is signed by Scott Converse (Authenticode); the Mac package is Developer ID signed and notarized by Apple. Every release file has a checksum in SHA256SUMS.txt.</li>
+          <li><strong>The source is public</strong> under the AGPL-3.0-or-later at <a href="https://github.com/forkcommons/towncompute">github.com/forkcommons/towncompute</a>.</li>
+          <li><strong>Not yet done:</strong> there has been no outside security review. Whoever looks after the computer or its backups can read the database, so your organization should say who that is.</li>
         </ul>
       </div>
       <aside class="quote-card" aria-label="Design credit">
@@ -269,6 +371,48 @@
         <p>“Designed with ideas from the Inference Cooperative's member portal.”</p>
         <p class="quote-attr">A note on where the design came from</p>
       </aside>
+    </div>
+  </section>
+
+  <section class="section" id="limits">
+    <div class="wrap">
+      <header class="section-head">
+        <h2>Known limits and what comes next</h2>
+        <p class="section-sub">This is the first public release and the project is early. Here is the honest list, so nobody is promised a feature that is not there yet.</p>
+      </header>
+      <div class="readiness three-col">
+        <div class="readiness-col">
+          <h3>Working today</h3>
+          <ul class="checklist" role="list">
+            <li>One sign-in for staff, members and guests</li>
+            <li>Member chat with streamed answers, history and English/Spanish</li>
+            <li>Allowances, guest invites, problem reports and records screens</li>
+            <li>Helpers, model sharing and CUDA, Vulkan or Metal engines</li>
+            <li>Web search with sources, backups, restore and updates</li>
+            <li>HTTPS from your certificate or Let's Encrypt</li>
+            <li>Signed installers for Windows, Linux and Mac</li>
+          </ul>
+        </div>
+        <div class="readiness-col">
+          <h3>Known limits in 0.1.2</h3>
+          <ul class="next-list" role="list">
+            <li>A big model split across Windows, Linux and Mac computers together is not supported yet. Linux uses its graphics card only through Vulkan, when the runtime sees it; split planning runs only on helpers.</li>
+            <li>Tested in a phone-size browser window, not yet on a real phone.</li>
+            <li>No outside security review yet.</li>
+            <li>The Mac package is Apple silicon only; the Linux package is an x86-64 .deb only.</li>
+            <li>Web search sends short search phrases from the hub's address, and is off in local-only mode.</li>
+            <li>Capacity numbers come from a load test with simulated web search: 72 members with a small planner model, slowest 5% of answers 47 seconds. The hub limit is 30 web searches a minute.</li>
+          </ul>
+        </div>
+        <div class="readiness-col">
+          <h3>Not built yet</h3>
+          <ul class="next-list" role="list">
+            <li>Automatic HTTPS with a DNS provider other than Hostinger</li>
+            <li>Library-card sign-in</li>
+            <li>A web search switch for members</li>
+          </ul>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -318,7 +462,6 @@
       </ul>
     </div>
   </section>
-
   <section class="section alt" id="faq">
     <div class="wrap narrow">
       <header class="section-head">
@@ -328,7 +471,7 @@
       <div class="faq">
         <details>
           <summary>Is it ready?</summary>
-          <p>It is early, and we will not call it finished before it is. The chat page, staff dashboard, setup wizard and backups work today. A Windows installer is built and Sandbox-tested but unsigned and not published; a Linux package is built and tested in CI but not published; a macOS test package is built and tested in CI, with a signed, notarized copy from the signing workflow; none is published. The <a href="#readiness">readiness list</a> names what is still missing.</p>
+          <p>Version 0.1.2 is the first public release, and it is early. The chat page, staff dashboard, setup wizard, backups and the installers work. We will not call it finished before it is: the <a href="#limits">known limits</a> name what is missing, including that there has been no outside security review yet.</p>
         </details>
         <details>
           <summary>Where does the AI actually run?</summary>
@@ -336,7 +479,7 @@
         </details>
         <details>
           <summary>Can it search the web?</summary>
-          <p>Yes, automatically, on a hub made with the Windows, Linux or macOS installer. When a question needs current facts, such as opening hours or news, the hub searches first and shows its sources under the answer. Members have no switch, and the hub makes at most 30 searches a minute in total; after that, answers come without search. The search runs on a private search server bundled with the hub, so the phrases go out from your hub's address.</p>
+          <p>Yes, automatically, on a hub made with the Windows, Linux or Mac installer. When a question needs current facts, such as opening hours or news, the hub searches first and shows its sources under the answer. Members have no switch, and the hub makes at most 30 searches a minute in total; after that, answers come without search. The search runs on a private search server bundled with the hub, so the phrases go out from your hub's address.</p>
         </details>
         <details>
           <summary>What is a receipt?</summary>
@@ -364,12 +507,19 @@
         </details>
         <details>
           <summary>How do we try it?</summary>
-          <p>Open an <a href="https://github.com/forkcommons/towncompute/issues">issue on GitHub</a> and tell us about your organization. Installers are not published yet, so today a technical helper runs the <a href="https://github.com/forkcommons/towncompute#try-it">developer setup</a>.</p>
+          <p>Download the file for your computer from the <a href="#download">download section</a>, run it and follow the setup wizard. To plan a trial with real people, use the <a href="https://github.com/forkcommons/towncompute/blob/main/docs/pilot/README.md">pilot kit</a>, or open an <a href="https://github.com/forkcommons/towncompute/issues">issue on GitHub</a> and tell us about your organization.</p>
+        </details>
+        <details>
+          <summary>Which computer should run the hub?</summary>
+          <p>Any Windows 10 or 11 PC, Ubuntu 24.04 or Debian 12 computer, or Apple silicon Mac with 8 GB of memory or more; 20 GB of free disk is advised for models. A small computer still works, with smaller models and slower answers. More computers can join as helpers.</p>
+        </details>
+        <details>
+          <summary>Does it work on a phone?</summary>
+          <p>The chat page is built to fit a small screen and was tested in a phone-size browser window. It has not yet been tested on a real phone.</p>
         </details>
       </div>
     </div>
   </section>
-
   <section class="section" id="involved">
     <div class="wrap">
       <header class="section-head">
@@ -379,15 +529,15 @@
       <ul class="cards three" role="list">
         <li class="card">
           <h3>Start a pilot</h3>
-          <p>Open an <a href="https://github.com/forkcommons/towncompute/issues">issue on GitHub</a> and tell us about your organization, your machines and who would use it. We will answer with what a pilot looks like.</p>
+          <p>Install it, then use the <a href="https://github.com/forkcommons/towncompute/blob/main/docs/pilot/README.md">pilot kit</a>: a plan, quick-starts and a records worksheet. Or open an <a href="https://github.com/forkcommons/towncompute/issues">issue on GitHub</a> and tell us about your organization.</p>
         </li>
         <li class="card">
           <h3>Read before you decide</h3>
-          <p>The <a href="https://github.com/forkcommons/towncompute/tree/main/docs/manual">manual</a> covers the dashboard in plain words and the install in technical detail. The <a href="https://github.com/forkcommons/towncompute/blob/main/docs/pilot/README.md">pilot kit</a> has the planning papers.</p>
+          <p>The <a href="https://github.com/forkcommons/towncompute/blob/main/docs/manual/01-new-users-non-technical.md">staff guide</a> covers the dashboard in plain words, the <a href="https://github.com/forkcommons/towncompute/blob/main/docs/manual/02-new-users-technical.md">operator guide</a> the install in detail, and the <a href="https://github.com/forkcommons/towncompute/blob/main/docs/manual/03-faq.md">FAQ</a> the short answers.</p>
         </li>
         <li class="card">
-          <h3>Try the developer setup</h3>
-          <p>Installers are not published yet. A technical helper can run the <a href="https://github.com/forkcommons/towncompute#try-it">developer setup</a> from the repository today.</p>
+          <h3>Report a problem or help build it</h3>
+          <p>Found a bug or a gap? Open an <a href="https://github.com/forkcommons/towncompute/issues">issue</a> or send a pull request. The code, the tests and the design notes are all public.</p>
         </li>
       </ul>
     </div>
@@ -397,9 +547,9 @@
     <div class="wrap cta-band-inner">
       <div>
         <h2>Run AI your members can trust.</h2>
-        <p>Tell us about your organization and we will show you what a pilot looks like. Installers are not published yet; a technical helper can run the developer setup today.</p>
+        <p>TownCompute 0.1.2 is the first public release. Download it, set it up, and tell us what you find.</p>
       </div>
-      <a class="btn btn-light" href="https://github.com/forkcommons/towncompute/issues">Get involved</a>
+      <a class="btn btn-light" href="#download">Download v0.1.2</a>
     </div>
   </section>
 </main>
@@ -416,28 +566,34 @@
         </svg>
         <span class="brand-name">TownCompute</span>
       </a>
-      <p class="footer-note">A Fork Commons project. Community AI your organization runs itself.</p>
+      <p class="footer-note">A Fork Commons project. Community AI your organization runs itself. <span class="badge">v0.1.2</span></p>
     </div>
-    <nav aria-label="Footer">
+    <nav aria-label="Footer: product">
       <h2 class="footer-h">Product</h2>
       <ul role="list">
+        <li><a href="#download">Download</a></li>
         <li><a href="#how">How it works</a></li>
         <li><a href="#features">Features</a></li>
-        <li><a href="#screenshots">Screenshots</a></li>
+        <li><a href="#security">Security and privacy</a></li>
+        <li><a href="#limits">Known limits</a></li>
         <li><a href="#faq">FAQ</a></li>
       </ul>
     </nav>
-    <nav aria-label="More">
-      <h2 class="footer-h">More</h2>
+    <nav aria-label="Footer: project">
+      <h2 class="footer-h">Project</h2>
       <ul role="list">
+        <li><a href="https://github.com/forkcommons/towncompute/releases/tag/v0.1.2">Release v0.1.2</a></li>
+        <li><a href="https://github.com/forkcommons/towncompute/blob/main/docs/releases/v0.1.2.md">Release notes</a></li>
+        <li><a href="https://github.com/forkcommons/towncompute/blob/main/CHANGELOG.md">Changelog</a></li>
         <li><a href="https://github.com/forkcommons/towncompute/tree/main/docs/manual">Documentation</a></li>
+        <li><a href="https://github.com/forkcommons/towncompute/blob/main/docs/architecture.md">Architecture</a></li>
         <li><a href="https://github.com/forkcommons/towncompute">Source on GitHub</a></li>
-        <li><a href="#trust">Trust and privacy</a></li>
+        <li><a href="https://github.com/forkcommons/towncompute/blob/main/LICENSE">License: AGPL-3.0</a></li>
       </ul>
     </nav>
   </div>
   <div class="wrap footer-bottom">
-    <p>© 2026 Fork Commons</p>
+    <p>© 2026 Fork Commons · TownCompute v0.1.2</p>
     <p>Free software under the AGPL-3.0-or-later. <a href="https://github.com/forkcommons/towncompute">Source on GitHub</a>.</p>
   </div>
 </footer>
