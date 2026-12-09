@@ -58,7 +58,7 @@
           <a class="btn btn-ghost" href="https://github.com/forkcommons/towncompute/tree/main/docs/manual">Read the docs</a>
         </div>
         <ul class="hero-points" role="list">
-          <li>Requests stay on your machines by default</li>
+          <li>Chats stay on your machines by default</li>
           <li>Receipts on every answer</li>
           <li>Keys stored encrypted</li>
         </ul>
@@ -201,7 +201,7 @@
         <li class="card">
           <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20V8"/></svg></span>
           <h3>Usage and energy reports</h3>
-          <p>See who answered what and what it cost, with a daily energy estimate. The energy figure is a rough placeholder, not a measured or published number, so do not report it as one. Reporting is built for staff, not for snooping.</p>
+          <p>See who answered what and what it cost, with a daily energy estimate. The energy figure is an estimate from a published measurement (0.525 Wh per 1,000 answer tokens), not a reading from your own machines. Reporting is built for staff, not for snooping.</p>
         </li>
         <li class="card">
           <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M9 21V9"/></svg></span>
@@ -227,6 +227,7 @@
             <li>Invite links, guest codes and a privacy notice at first sign-in</li>
             <li>People, allowances, guest invites and problem reports</li>
             <li>Backup providers in a priority order, plus local-only mode</li>
+            <li>Automatic web search with sources, from a private search server on the hub</li>
             <li>Your machines: models, GPU, memory, disk and joining other computers</li>
             <li>System status with email alerts and nightly backups</li>
             <li>Seven-step setup wizard with your certificate or a test one</li>
@@ -256,7 +257,7 @@
           <p class="section-sub">Here is what stays with you, what gets logged, and what does not.</p>
         </header>
         <ul class="checklist" role="list">
-          <li><strong>Chat requests stay on your machines</strong> by default. A backup provider only sees a request when your own machines cannot answer and staff have enabled that provider.</li>
+          <li><strong>Chat requests stay on your machines</strong> by default. A backup provider only sees a request when your own machines cannot answer and staff have enabled that provider. Web search is the one other way out: when a question needs current facts, short search phrases go to public search engines from your hub's own address. It is automatic, makes at most 30 searches a minute, and local-only mode does not turn it off.</li>
           <li><strong>Chat history stays on your computer.</strong> Members' chats are stored in your database so they can return to them. Staff screens show counts, cost and a rough daily energy estimate, not the text.</li>
           <li><strong>Optional tool keys are stored as a one-way hash</strong> and shown once, when they are made. Provider keys and email passwords are sealed with AES-256-GCM. Members sign in with a password.</li>
           <li><strong>Routed answers carry a signed receipt</strong> from the machine that answered, so you can check that an answer came from where it claims. Local answers record where they ran.</li>
@@ -331,7 +332,11 @@
         </details>
         <details>
           <summary>Where does the AI actually run?</summary>
-          <p>On the computer your organization owns or borrows, through LUCID, our local inference layer. More computers can join later. Nothing leaves your network unless your own machine cannot answer and staff have enabled a backup provider.</p>
+          <p>On the computer your organization owns or borrows, through LUCID, our local inference layer. More computers can join later. Chats do not leave your network unless your own machine cannot answer and staff have enabled a backup provider. The one other exception is web search: a hub with the bundled search server sends short search phrases to public search engines when a question needs current facts.</p>
+        </details>
+        <details>
+          <summary>Can it search the web?</summary>
+          <p>Yes, automatically, on a hub made with the Windows, Linux or macOS installer. When a question needs current facts, such as opening hours or news, the hub searches first and shows its sources under the answer. Members have no switch, and the hub makes at most 30 searches a minute in total; after that, answers come without search. The search runs on a private search server bundled with the hub, so the phrases go out from your hub's address.</p>
         </details>
         <details>
           <summary>What is a receipt?</summary>
