@@ -1,0 +1,11 @@
+[Unit]
+Description=Install a TownCompute update that staff started from the dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/towncompute/bin/towncompute-apply-update
+# The package upgrade restarts the hub; do not let this unit be stopped with it.
+TimeoutStartSec=1800

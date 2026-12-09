@@ -4,6 +4,12 @@
 # starts them again on reinstall. Data and the database stay unless purged.
 set -e
 
+# Stop the update watcher only when the package goes away, never mid-upgrade:
+# an update started from the dashboard is running its own install right now.
+if [ "${1:-}" = remove ] && [ -d /run/systemd/system ] && command -v deb-systemd-invoke >/dev/null 2>&1; then
+    deb-systemd-invoke stop towncompute-update.path >/dev/null || true
+fi
+
 if [ -d /run/systemd/system ]; then
     if command -v deb-systemd-invoke >/dev/null 2>&1; then
         deb-systemd-invoke stop towncompute.service towncompute-lucid.service \

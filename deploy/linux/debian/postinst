@@ -71,6 +71,8 @@ configure)
             deb-systemd-helper unmask towncompute-lucid.service >/dev/null || true
             deb-systemd-helper unmask towncompute.service >/dev/null || true
             deb-systemd-helper unmask towncompute-searxng.service >/dev/null || true
+            deb-systemd-helper unmask towncompute-update.path >/dev/null || true
+            deb-systemd-helper enable towncompute-update.path >/dev/null || true
             if [ "$mode" = hub ]; then
                 deb-systemd-helper enable towncompute.service >/dev/null || true
                 deb-systemd-helper enable towncompute-searxng.service >/dev/null || true
@@ -86,6 +88,9 @@ configure)
                 >/dev/null 2>&1 || true
         fi
         if command -v deb-systemd-invoke >/dev/null 2>&1; then
+            # Staff install updates from the dashboard: this root-owned path
+            # unit starts towncompute-apply-update when the hub writes a request.
+            deb-systemd-invoke start towncompute-update.path >/dev/null || true
             deb-systemd-invoke restart towncompute-lucid.service >/dev/null || true
         fi
     fi

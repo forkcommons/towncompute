@@ -56,6 +56,7 @@ remove)
         deb-systemd-helper mask towncompute.service >/dev/null || true
         deb-systemd-helper mask towncompute-lucid.service >/dev/null || true
         deb-systemd-helper mask towncompute-searxng.service >/dev/null || true
+        deb-systemd-helper mask towncompute-update.path >/dev/null || true
     fi
     ;;
 purge)

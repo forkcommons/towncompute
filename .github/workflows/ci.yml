@@ -118,6 +118,11 @@ jobs:
       - name: Model tools (Linux and macOS)
         if: runner.os != 'Windows'
         run: sh deploy/tests/model-tools.test.sh
+      - name: Update root script (Linux and macOS)
+        if: runner.os != 'Windows'
+        run: |
+          sh deploy/tests/apply-update.test.sh linux
+          sh deploy/tests/apply-update.test.sh macos
       - name: Parse the Windows deploy scripts
         if: runner.os == 'Windows'
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-ps.ps1

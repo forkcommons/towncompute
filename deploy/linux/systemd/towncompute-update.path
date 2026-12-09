@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for a TownCompute update request from the dashboard
+
+[Path]
+PathExists=/var/lib/towncompute/data/updates/install-request.json
+Unit=towncompute-update.service
+
+[Install]
+WantedBy=multi-user.target

@@ -312,6 +312,77 @@ login_code=$(code -c "$JAR" -H 'content-type: application/json' \
     "$BASE/auth/login")
 check_eq admin_kept_on_reinstall "$login_code" 200
 
+# --- Upgrade through the root trigger (dashboard "Install update") ----------
+# The hub account only writes a request; towncompute-update.path starts the
+# root script. A bad request is refused, and a real older-to-newer upgrade
+# (the same package repacked with a higher version) installs, restarts the hub
+# and leaves a result file that says done.
+check_eq update_path_enabled "$(systemctl is-enabled towncompute-update.path 2>&1)" enabled
+check_eq update_path_active "$(systemctl is-active towncompute-update.path 2>&1)" active
+UPD=/var/lib/towncompute/data/updates
+RES=/run/towncompute-update/install-result.json
+install -d -o towncompute -g towncompute -m 0750 "$UPD"
+result_state() { sed -n 's/.*"state":"\([^"]*\)".*/\1/p' "$RES" 2>/dev/null; }
+wait_result() {
+    local i state
+    for i in $(seq 1 300); do
+        state=$(result_state)
+        case "$state" in done | failed) echo "$state"; return 0 ;; esac
+        sleep 2
+    done
+    echo timeout
+}
+send_request() {
+    printf '{\n  "file": "%s",\n  "sha256": "%s"\n}\n' "$1" "$2" \
+        | runuser -u towncompute -- tee "$UPD/install-request.json.tmp" >/dev/null
+    runuser -u towncompute -- mv "$UPD/install-request.json.tmp" "$UPD/install-request.json"
+}
+
+rm -f "$RES"
+send_request "../evil.deb" 0000
+check_eq update_trigger_refuses_bad_name "$(wait_result)" failed
+check_eq update_request_removed "$([ -e "$UPD/install-request.json" ] && echo yes || echo no)" no
+
+old_version=$(dpkg-query -W -f='${Version}' towncompute)
+new_version=${old_version}.1
+upg_work=$(mktemp -d)
+dpkg-deb -R "$DEB" "$upg_work/pkg"
+sed -i "s/^Version: .*/Version: $new_version/" "$upg_work/pkg/DEBIAN/control"
+new_deb=towncompute_${new_version}_amd64.deb
+dpkg-deb --root-owner-group -b "$upg_work/pkg" "$upg_work/$new_deb" >/dev/null
+new_sha=$(sha256sum "$upg_work/$new_deb" | cut -d' ' -f1)
+mkdir -p "$upg_work/srv/v$new_version"
+printf '%s  %s\n' "$new_sha" "$new_deb" >"$upg_work/srv/v$new_version/SHA256SUMS.txt"
+(cd "$upg_work/srv" && exec python3 -m http.server 18765 --bind 127.0.0.1 >/dev/null 2>&1) &
+UPDATE_HTTP_PID=$!
+sleep 2
+# The root-owned test source: the root script reads it, the hub cannot write it.
+printf 'http://127.0.0.1:18765\n' >/etc/towncompute/update-source
+chown root:root /etc/towncompute/update-source
+chmod 0644 /etc/towncompute/update-source
+install -o towncompute -g towncompute -m 0640 "$upg_work/$new_deb" "$UPD/$new_deb"
+
+# A wrong checksum in the request is a hint that must be refused.
+rm -f "$RES"
+send_request "$new_deb" "$(printf '0%.0s' $(seq 1 64))"
+check_eq update_trigger_refuses_wrong_hint "$(wait_result)" failed
+check_eq update_version_unchanged_after_refusal "$(dpkg-query -W -f='${Version}' towncompute)" "$old_version"
+
+rm -f "$RES"
+send_request "$new_deb" "$new_sha"
+upgrade_state=$(wait_result)
+check_eq update_trigger_upgrade_result "$upgrade_state" done
+record update_trigger_result "$(tr -d '\n' <"$RES" 2>/dev/null | cut -c1-200)"
+check_eq update_trigger_new_version "$(dpkg-query -W -f='${Version}' towncompute)" "$new_version"
+check_eq update_path_still_active "$(systemctl is-active towncompute-update.path 2>&1)" active
+read_ports
+if wait_tcp "$DASHBOARD_PORT"; then pass update_trigger_hub_back; else fail update_trigger_hub_back "timeout"; fi
+check_eq update_trigger_hub_active "$(systemctl is-active towncompute 2>&1)" active
+
+kill "$UPDATE_HTTP_PID" 2>/dev/null || true
+rm -f /etc/towncompute/update-source
+rm -rf "$upg_work"
+
 # --- Purge removes data, the user and the database --------------------------
 purge_rc=0
 apt-get purge -y towncompute >/tmp/tc-apt-purge.log 2>&1 || purge_rc=$?
