@@ -48,6 +48,14 @@ configure)
         adduser --system --ingroup towncompute --home /var/lib/towncompute \
             --no-create-home --shell /usr/sbin/nologin --gecos "TownCompute" towncompute
     fi
+    # The AI engine runs as this account. Without the render and video groups
+    # it cannot open /dev/dri, so Vulkan sees no AMD or Intel GPU and the
+    # engine falls back to the CPU (root sees the GPU, this account did not).
+    for gpu_group in render video; do
+        if getent group "$gpu_group" >/dev/null 2>&1; then
+            usermod -a -G "$gpu_group" towncompute
+        fi
+    done
     install -d -o towncompute -g towncompute -m 0750 /var/lib/towncompute
 
     # The configure script writes hub.env and enables/starts the units for its

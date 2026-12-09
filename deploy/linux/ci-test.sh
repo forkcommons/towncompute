@@ -646,6 +646,17 @@ port_before=$(hub_env_value LUCIDD_PORT)
 port_after=$(hub_env_value LUCIDD_PORT)
 check_eq helper_reconfigure_keeps_port "$port_after" "$port_before"
 
+# The engine account must be in the GPU groups, or Vulkan sees no AMD/Intel GPU.
+for gpu_group in render video; do
+    if getent group "$gpu_group" >/dev/null 2>&1; then
+        if id -nG towncompute | tr ' ' '\n' | grep -qx "$gpu_group"; then
+            pass "service_user_in_${gpu_group}_group"
+        else
+            fail "service_user_in_${gpu_group}_group" "groups=$(id -nG towncompute)"
+        fi
+    fi
+done
+
 helper_status_out=$(/opt/towncompute/bin/towncompute-status 2>&1 || true)
 record helper_status "$(printf '%s' "$helper_status_out" | tr '\n' ';' | cut -c1-400)"
 if printf '%s' "$helper_status_out" | grep -q '^mode:[[:space:]]*helper$'; then
