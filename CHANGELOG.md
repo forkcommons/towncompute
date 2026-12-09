@@ -1,0 +1,69 @@
+# Changelog
+
+All notable changes to TownCompute are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[semantic versioning](https://semver.org/). Release notes with download links:
+[docs/releases/v0.1.2.md](docs/releases/v0.1.2.md).
+
+## [0.1.2] - 2026-12-09
+
+First public release. Release page:
+<https://github.com/forkcommons/towncompute/releases/tag/v0.1.2>.
+
+### Added
+
+- **Member chat page**: streamed answers, Markdown, a receipt line under each
+  answer ("Answered on ..."), chat history, English and Spanish, a privacy notice
+  at first sign-in, and "Report a problem". Members sign in with a one-time
+  invite link and a password, or with a guest code.
+- **Staff dashboard**: Activity, People, Guest invites, Monthly allowance,
+  Backup AI providers, Your machines, System status, Problem reports, Security,
+  Staff, Staff activity, Records and Settings, with a short guided tour for new
+  staff and a seven-step setup wizard.
+- **Allowances and receipts**: a monthly allowance per person with renewal,
+  top-up credit, reminder, grace and cutoff (report-only or enforce); usage
+  receipts with the four LUCID headers; daily totals and an energy estimate
+  (0.525 Wh per 1,000 answer tokens, from a published measurement).
+- **LUCID helpers and model sharing**: add other computers as helpers with one
+  join code, choose and download models, reuse models already in Ollama or
+  LM Studio folders, and set which models may be shared.
+- **Engines**: CUDA (Windows, NVIDIA driver with CUDA 13.5 or newer), Vulkan
+  (Windows and Linux) and Metal (macOS), picked at install.
+- **Web search**: a private SearXNG server bundled with each hub, a plan step
+  that decides when to search, and a Sources list under the answer. At most 30
+  searches a minute per hub.
+- **Local-only mode**: no backup providers and no web search; every chat stays
+  on your machines.
+- **Backup providers**: Inference Co-op, Ollama, any OpenAI-compatible server
+  and Azure OpenAI, tried in the order staff set.
+- **Backups and restore**: nightly backup, Back up now, Check this backup, and
+  a documented restore.
+- **Updates**: Check for updates and Download in the dashboard; on Windows, an
+  Install update button (with a pre-update backup) and a Go back button to the
+  previous version. Linux and macOS show the command to run.
+- **Automatic HTTPS (ACME)**: Let's Encrypt over port 80 (http-01) or Hostinger
+  DNS (dns-01), or your own certificate.
+- **Two-step sign-in** for staff, lockout, and a staff activity log.
+- **Records and retention**: retention setting, export, delete on request, and
+  a read-only records log.
+- **Installers**: a signed Windows installer, a Debian/Ubuntu package and a
+  signed, notarized macOS package, each with a main hub or helper choice.
+- **Pilot kit**: a pilot plan, quick-starts for staff and members (English and
+  Spanish), a records worksheet and a usability test script.
+### Known limits
+
+- A big model split across Windows, Linux and Mac computers together is not
+  supported yet. Linux uses its graphics card only through Vulkan, when the
+  runtime sees it; split planning runs only on helpers.
+- The chat page was tested in a phone-size browser window, not yet on a real
+  phone.
+- There has been no outside security review yet.
+- The Mac package is for Apple silicon only.
+- The Linux package is an x86-64 `.deb` only (Ubuntu 24.04 and Debian 12).
+- Web search sends short search phrases to public search engines from the hub's
+  address. It is off in local-only mode.
+- Capacity numbers come from a load test with simulated web search: 72 members
+  with a small planner model, the slowest 5% of answers took 47 seconds. The hub
+  limit is 30 web searches per minute.
+- Not built yet: automatic HTTPS with a DNS provider other than Hostinger, and
+  library-card sign-in.
