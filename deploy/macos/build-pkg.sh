@@ -99,6 +99,7 @@ install -m 0755 "$here/towncompute-status.sh" "$install_dir/bin/towncompute-stat
 install -m 0755 "$here/towncompute-models.sh" "$install_dir/bin/towncompute-models"
 install -m 0755 "$here/towncompute-get-model.sh" "$install_dir/bin/towncompute-get-model"
 install -m 0755 "$here/towncompute-offer.sh" "$install_dir/bin/towncompute-offer"
+install -m 0755 "$here/towncompute-apply-update.sh" "$install_dir/bin/towncompute-apply-update"
 install -m 0755 "$here/hardware-check.sh" "$install_dir/bin/hardware-check"
 install -m 0644 "$repo_root/deploy/model-tools.sh" "$install_dir/bin/towncompute-model-lib"
 install -m 0644 "$repo_root/deploy/node-toml-update.sh" "$install_dir/bin/towncompute-node-toml-lib"
@@ -119,6 +120,8 @@ install -m 0644 "$here/launchd/org.towncompute.lucid.plist" \
     "$pkgroot/Library/LaunchDaemons/org.towncompute.lucid.plist"
 install -m 0644 "$here/launchd/org.towncompute.searxng.plist" \
     "$pkgroot/Library/LaunchDaemons/org.towncompute.searxng.plist"
+install -m 0644 "$here/launchd/org.towncompute.update.plist" \
+    "$pkgroot/Library/LaunchDaemons/org.towncompute.update.plist"
 
 license_dir=$install_dir/licenses
 install -m 0644 "$repo_root/LICENSE" "$license_dir/LICENSE"

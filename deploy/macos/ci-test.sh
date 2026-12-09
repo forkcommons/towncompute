@@ -354,6 +354,46 @@ login_code=$(code -c "$JAR" -H 'content-type: application/json' \
     "$BASE/auth/login")
 check_eq admin_kept_on_reinstall "$login_code" 200
 
+# --- Update trigger (dashboard "Install update") ----------------------------
+# The hub account only writes a request; the root org.towncompute.update job
+# (WatchPaths) runs towncompute-apply-update. The CI package is not signed, so
+# a real install cannot pass the signature check here; what is proved is that
+# the job is loaded, runs as root on a request, and refuses bad ones.
+if launchctl print system/org.towncompute.update >/dev/null 2>&1; then
+    pass update_job_loaded
+else
+    fail update_job_loaded "launchctl print failed"
+fi
+check_eq update_script_mode "$(stat -f '%Su:%Lp' /usr/local/towncompute/bin/towncompute-apply-update)" "root:755"
+UPD="/Library/Application Support/TownCompute/data/updates"
+RES=/var/run/towncompute-update/install-result.json
+install -d -o _towncompute -g _towncompute -m 0750 "$UPD"
+update_result_state() { sed -n 's/.*"state":"\([^"]*\)".*/\1/p' "$RES" 2>/dev/null; }
+update_wait_result() {
+    local i state
+    for i in $(seq 1 60); do
+        state=$(update_result_state)
+        case "$state" in done | failed) echo "$state"; return 0 ;; esac
+        sleep 2
+    done
+    echo timeout
+}
+update_send_request() {
+    printf '{\n  "file": "%s",\n  "sha256": "%s"\n}\n' "$1" "$2" \
+        | sudo -u _towncompute tee "$UPD/install-request.json.tmp" >/dev/null
+    sudo -u _towncompute mv "$UPD/install-request.json.tmp" "$UPD/install-request.json"
+}
+rm -f "$RES"
+update_send_request "../evil.pkg" 0000
+check_eq update_trigger_refuses_bad_name "$(update_wait_result)" failed
+check_eq update_request_removed "$([ -e "$UPD/install-request.json" ] && echo yes || echo no)" no
+rm -f "$RES"
+unsigned_name=TownCompute-99.0.0-arm64.pkg
+install -o _towncompute -g _towncompute -m 0640 "$PKG" "$UPD/$unsigned_name"
+update_send_request "$unsigned_name" 0000
+check_eq update_trigger_refuses_unverified_pkg "$(update_wait_result)" failed
+rm -f "$UPD/$unsigned_name" "$RES"
+
 # --- Purge removes data, the user and the database --------------------------
 purge_rc=0
 "$INSTALL_DIR/uninstall.sh" --purge >/tmp/tc-purge.log 2>&1 || purge_rc=$?

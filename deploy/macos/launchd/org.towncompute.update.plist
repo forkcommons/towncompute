@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.towncompute.update</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/towncompute/bin/towncompute-apply-update</string>
+	</array>
+	<!-- Runs as root, only when the hub service writes an update request.
+	     The script trusts nothing in the request; it checks the file itself. -->
+	<key>WatchPaths</key>
+	<array>
+		<string>/Library/Application Support/TownCompute/data/updates/install-request.json</string>
+	</array>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>StandardOutPath</key>
+	<string>/Library/Logs/TownCompute/update.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Library/Logs/TownCompute/update.log</string>
+</dict>
+</plist>

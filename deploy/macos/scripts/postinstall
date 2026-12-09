@@ -30,6 +30,25 @@ chmod 644 /Library/LaunchDaemons/org.towncompute.service.plist \
     /Library/LaunchDaemons/org.towncompute.lucid.plist \
     /Library/LaunchDaemons/org.towncompute.searxng.plist 2>/dev/null || true
 
+# The update trigger: a root job that starts only when the hub writes an update
+# request (see towncompute-apply-update). Load it now so the dashboard's
+# "Install update" works without a restart. It is never booted out or reloaded
+# here: an upgrade started through this very job is running this script, and
+# the job must live to write its result. An already-loaded job is left alone.
+UPDATE_LABEL=org.towncompute.update
+UPDATES_DIR=${TOWNCOMPUTE_UPDATES_DIR:-"/Library/Application Support/TownCompute/data/updates"}
+setup_update_trigger() {
+    chown root:wheel /Library/LaunchDaemons/$UPDATE_LABEL.plist 2>/dev/null || true
+    chmod 644 /Library/LaunchDaemons/$UPDATE_LABEL.plist 2>/dev/null || true
+    if [ -d "$(dirname "$UPDATES_DIR")" ]; then
+        install -d -o _towncompute -g _towncompute -m 0750 "$UPDATES_DIR" 2>/dev/null || true
+    fi
+    if ! launchctl print "system/$UPDATE_LABEL" >/dev/null 2>&1; then
+        launchctl bootstrap system /Library/LaunchDaemons/$UPDATE_LABEL.plist >/dev/null 2>&1 || true
+    fi
+}
+setup_update_trigger
+
 # --- install mode (deploy/tests/macos-postinstall-mode.test.sh runs this) ---
 # Prints hub or helper. The saved mode wins (an upgrade keeps the computer's
 # role); otherwise the marker file or TOWNCOMPUTE_INSTALL_MODE decides, and
@@ -94,6 +113,7 @@ if [ "$configure_rc" -ne 0 ]; then
         echo "TownCompute: PostgreSQL is not installed, so the hub did not start." >&2
         echo "TownCompute: the installed files are in place. Finish setup with:" >&2
         echo "    $(postgres_install_command)" >&2
+        setup_update_trigger
         exit 0
     fi
     # PostgreSQL is installed (or this is a helper), so this is a real
@@ -103,5 +123,6 @@ if [ "$configure_rc" -ne 0 ]; then
     exit 1
 fi
 
+setup_update_trigger
 [ -z "$configure_output" ] || printf '%s\n' "$configure_output"
 exit 0
