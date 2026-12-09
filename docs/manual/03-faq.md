@@ -25,7 +25,7 @@ lists what is still coming.
 
 **Is there an installer?**
 Yes, for Windows. `TownCompute-Setup.exe` installs PostgreSQL, the service, the
-dashboard and LUCID. It is built from this repository but is not signed or
+dashboard, LUCID and the web search server. It is built from this repository but is not signed or
 published yet. A Linux package (.deb for Ubuntu/Debian) is built and tested in
 CI but not published. A macOS test `.pkg` is built and tested in CI, with a
 signed, notarized copy from the signing workflow, but it is not published.
@@ -36,9 +36,11 @@ run, study, change and share it. If you change it and let others use it over a
 network, you must offer them your changes.
 
 **Does it work without internet?**
-Local LUCID inference does. Backup providers need their own network access.
-Local-only mode is built: when it is on, every chat stays on the machine and
-backup providers are refused. You still need a model on the computer.
+Local LUCID inference does. Backup providers need their own network access, and
+so does web search. Local-only mode is built: when it is on, every chat stays on
+the machine and backup providers are refused. Web search is separate and is not
+turned off by it; see "Does it search the web?" below. You still need a model on
+the computer.
 
 ## Accounts and keys
 
@@ -98,6 +100,33 @@ terms. Ask the co-op for its current rate.
 LUCID, on your own machines. If it cannot answer, the enabled backup providers
 are tried in the order shown on the Backup AI services screen.
 
+**Does it search the web?**
+Yes, automatically, on a hub that has the bundled search server (the Windows,
+Linux and macOS installers add it). When a question needs current facts, such as
+opening hours or news, the hub searches first and shows a **Sources** list under
+the answer. Members have no switch and searching costs nothing extra. The hub
+searches for everyone together at most 30 times a minute; after that, answers
+come without search ("No web results; answered without search.").
+
+**Is web search private?**
+More private than a public search site, but not secret. The hub's own search
+server sends short phrases taken from the question to public search engines, so
+they see your hub's internet address, not the member's name. Local-only mode does
+not stop this. To run a hub with no web search, an operator leaves
+`TOWNCOMPUTE_SEARCH_URL` empty. See the
+[technical guide](02-new-users-technical.md#web-search).
+
+**Why do some answers have no sources?**
+The hub decides for each question whether a search is needed; math, writing and
+general-knowledge questions are not searched. Sources are also missing when the
+search finds nothing, when the hub has already made 30 searches that minute, when
+the organization keeps no chat history, and for apps that use a tool key.
+
+**How do I check that web search works?**
+Ask the chat page for something current, such as "What is the weather in our
+town today?". The answer should list sources. If not, an operator follows
+[Check that it works](02-new-users-technical.md#check-that-it-works).
+
 **Why is "Receipt verified" empty?**
 Receipt verification appears only when LUCID routes a request to another
 machine. A local answer has no receipt to verify.
@@ -135,7 +164,9 @@ gets up to $2.00 (200 credits) for 60 days.
 **Where are the logs?**
 The service logs to standard output. In the dev setup the start script writes
 Postgres and LUCID logs to `C:\dev\phase-logs\s2gw`. The Windows installer writes
-logs under `C:\ProgramData\TownCompute\logs`. See the technical guide.
+logs under `C:\ProgramData\TownCompute\logs`, including the web search log;
+Linux uses `journalctl`, and macOS uses `/Library/Logs/TownCompute`. See the
+technical guide.
 
 **How do I back up?**
 Open **Settings → Backups**, choose a folder, and turn on nightly backups. Click

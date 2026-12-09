@@ -78,6 +78,11 @@ When it finishes, your web browser opens the setup screen at
 The first screen is the one described in the next section. After that, the wizard
 helps you choose the address, HTTPS, an AI model, and try a test chat.
 
+On a computer with an NVIDIA graphics card, the installer uses the faster CUDA
+engine only when the card's driver supports CUDA 13.5 or newer. Otherwise it
+uses the Vulkan engine, which works on most graphics cards. You do not choose;
+the check runs again whenever TownCompute is set up or updated.
+
 You can change the AI model later from the dashboard; the models are downloaded
 inside TownCompute, not by hand.
 
@@ -301,6 +306,9 @@ left. On a phone, the list is behind the **Chats** button.
   because a balance without an allowance would only be confusing.
 - If your organization keeps chat history, your chats are listed when you come
   back. If not, they last only while the browser tab is open.
+- When a question needs current facts, the hub may search the web first. Under
+  the answer you then see "Searched the web for:" and a **Sources** list. See
+  [Web search](#web-search).
 - **Report a problem** at the bottom of the page opens a small box. Say what
   went wrong, tick "You may contact me about this" if a staff member may get in
   touch, and click **Send**. Staff see it on the Problem reports screen. The
@@ -313,6 +321,33 @@ notice again at any time.
 
 If the page says the AI is busy or not reachable, wait a minute and try again.
 If it says you are out of credit, ask a staff member.
+
+## Web search
+
+When a question needs current facts, such as opening hours, a news item or a
+local event, the hub can look on the web first. This is automatic. Members have
+no switch to press, and searching costs nothing extra.
+
+- The hub decides for each question. A question about math, writing or general
+  knowledge is answered without a search.
+- Under the answer you see "Searched the web for:" and the words it used, and a
+  **Sources** list with links you can open. The answer marks its facts with
+  numbers such as [1] that match that list.
+- If the search finds nothing, or the hub is busy with searches, the page says
+  "No web results; answered without search." The answer still arrives.
+- The hub runs at most 30 web searches a minute in total, for everyone together.
+  After that, answers come without search until the minute is over.
+- The hub does the searching itself, with a search server that runs on the hub.
+  The searches go out to the internet from your hub's address, as short phrases
+  taken from the question. The member's name is not sent. Web search is not
+  turned off by [Local-only mode](#local-only-mode).
+- Web search works on the chat page when your organization keeps chat history,
+  which is the default today. Apps that use a tool key do not get it.
+
+Web search is only on a hub that has the search server installed (the Windows,
+Linux and macOS installers add it). If you never see sources, ask your technical
+operator to read the
+[Web search part of the technical guide](02-new-users-technical.md#web-search).
 
 ## The dashboard screens
 
@@ -536,7 +571,10 @@ On **Monthly allowance**, the **Settings** card has a **Local-only mode** switch
 Only an admin can change it.
 
 When it is on, chats never leave this machine: the hub never uses a backup
-provider, and it refuses any request that is not for the local LUCID model. The
+provider, and it refuses any request that is not for the local LUCID model.
+The one exception is web search: if your hub has it, the short search phrases
+still go out to the internet. Ask your technical operator to turn web search
+off if that is not acceptable. The
 **Backup AI services** screen shows **Off: local-only mode** and you cannot add
 a provider. The help text next to the switch says: "Chats never leave this
 machine. Backup providers are turned off."
@@ -915,6 +953,8 @@ account and allowance.
   dashboard. The member does not see the dashboard screens.
 - **Where answers run:** under each answer is a line such as "Answered on: this
   organization's computers". Clicking it shows the receipt number and model.
+- **Web search:** the hub may search the web for a question that needs current
+  facts and show a **Sources** list under the answer. See [Web search](#web-search).
 - **History:** if the organization keeps chat history, earlier chats are listed
   when the member returns. History is on by default today; there is no dashboard
   switch for it yet.
@@ -947,6 +987,12 @@ does carry over and does not expire.
 The account enters a grace period. When grace ends, the hub either blocks chats
 (enforce mode) or only records that it would have blocked them (report-only
 mode).
+
+**Do answers use the web?**
+Sometimes. When a question needs current facts, the hub searches the web first
+and shows the sources under the answer. It is automatic, free and has no switch.
+The search goes out from your hub's address. The hub makes at most 30 searches a
+minute for everyone; after that, answers come without search.
 
 **Can a staff member change the allowance?**
 Only an admin can change the organization settings. Any staff member can add
