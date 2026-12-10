@@ -906,7 +906,7 @@ function Invoke-Join([string]$Code) {
     Set-HubEnvValue 'LUCIDD_BOOTSTRAP_PEERS' ($bootstrap -join ',')
     # The hub's web address, for the helper's update agent. Always https: the
     # agent accepts the hub's certificate for this one call only.
-    if ($join.hub_url -and ([string]$join.hub_url) -match '^https?://[^/\s]+') {
+    if ($join.hub_url -and ([string]$join.hub_url) -match '^https?://[A-Za-z0-9.:_\[\]-]+/*\z') {
         Set-HubEnvValue 'TOWNCOMPUTE_HUB_URL' (([string]$join.hub_url) -replace '^http://', 'https://').TrimEnd('/')
     }
 

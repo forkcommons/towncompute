@@ -552,7 +552,7 @@ fn http_client(accept_any_certificate: bool, https_only: bool) -> Result<reqwest
         .timeout(Duration::from_secs(if accept_any_certificate {
             15
         } else {
-            1800
+            900
         }))
         .connect_timeout(Duration::from_secs(15))
         .https_only(https_only);
@@ -692,8 +692,23 @@ pub async fn run() -> i32 {
     }
 }
 
+async fn hub_target_version(client: &reqwest::Client, hub: &str) -> Result<String, String> {
+    let body = get_limited(client, &format!("{hub}/helper/target-version"), 4096)
+        .await
+        .map_err(|e| format!("hub version: {e}"))?;
+    let parsed: Value = serde_json::from_slice(&body).map_err(|_| "hub version: not JSON")?;
+    parsed
+        .get("version")
+        .and_then(Value::as_str)
+        .filter(|v| valid_version(v))
+        .map(str::to_string)
+        .ok_or_else(|| "hub version: not a valid version".to_string())
+}
+
 async fn run_inner(os: Os, paths: &Paths, env: &HashMap<String, String>) -> Result<String, String> {
-    let hub = hub_url(env).ok_or("no hub address saved (join a hub first)")?;
+    let Some(hub) = hub_url(env) else {
+        return Ok("no hub address saved (join a hub first)".into());
+    };
     let hub_client = http_client(true, true)?;
 
     // Tell the hub which version this helper runs. Never fatal.
@@ -714,16 +729,12 @@ async fn run_inner(os: Os, paths: &Paths, env: &HashMap<String, String>) -> Resu
         None => note = " (no LUCID peer id, report skipped)".into(),
     }
 
-    let body = get_limited(&hub_client, &format!("{hub}/helper/target-version"), 4096)
-        .await
-        .map_err(|e| format!("hub version: {e}"))?;
-    let parsed: Value = serde_json::from_slice(&body).map_err(|_| "hub version: not JSON")?;
-    let target = parsed
-        .get("version")
-        .and_then(Value::as_str)
-        .filter(|v| valid_version(v))
-        .ok_or("hub version: not a valid version")?
-        .to_string();
+    // A hub that is off or unreachable is not a failure of this job: log it
+    // and try again at the next run.
+    let target = match hub_target_version(&hub_client, &hub).await {
+        Ok(target) => target,
+        Err(error) => return Ok(format!("hub not usable: {error}{note}")),
+    };
     if !crate::updates::is_newer(&target, VERSION) {
         return Ok(format!("version {VERSION} hub {target}: up to date{note}"));
     }
@@ -736,8 +747,14 @@ async fn run_inner(os: Os, paths: &Paths, env: &HashMap<String, String>) -> Resu
     };
 
     // Where to download from: GitHub unless a root-owned file says otherwise.
-    let source = read_update_source(os, &paths.update_source)?;
-    let base = release_base(source.as_deref())?;
+    let source = match read_update_source(os, &paths.update_source) {
+        Ok(source) => source,
+        Err(error) => return Ok(format!("update not started: {error}{note}")),
+    };
+    let base = match release_base(source.as_deref()) {
+        Ok(base) => base,
+        Err(error) => return Ok(format!("update not started: {error}{note}")),
+    };
     let github = http_client(false, base.starts_with("https://"))?;
 
     let work = WorkDir::create(os, &paths.work)?;
