@@ -145,7 +145,16 @@ neither.
 ### Install as a helper
 
 A helper adds only its AI power to a hub: it runs LUCID and its launchd job and
-needs no PostgreSQL and no TownCompute service. The macOS installer does not
+needs no PostgreSQL and no TownCompute service.
+
+The easy way is in the browser. Install the package the normal way, then open
+`http://localhost:8090/setup` on this computer. On the first page choose **Make
+this computer a helper for an existing hub**, paste the code from the hub's
+**Your computers** page, and choose **Make this computer a helper**. The page
+says "This computer is now a helper. You can close this page." No terminal
+command is needed.
+
+Advanced: to choose at install time instead, the macOS installer does not
 forward the caller's environment, so choose the mode with a file written just
 before the install:
 
@@ -253,7 +262,8 @@ package, and runs `ci-test.sh`. It writes one fact per line as `name=value` to
 
 ## Joining a hub and the peer port
 
-A helper joins with one code from the hub's **Your computers** page:
+A helper joins with one code from the hub's **Your computers** page. Paste it
+on the first setup page (see "Install as a helper"). Advanced, from a terminal:
 
 ```sh
 sudo /usr/local/towncompute/bin/towncompute-join 'tcjoin1....'
