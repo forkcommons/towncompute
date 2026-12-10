@@ -8,7 +8,8 @@ paid backup providers answer only when they cannot.
 > **Built on LUCID.** TownCompute grew out of [LUCID](https://phasebased.net/),
 > Michael Sitarzewski's free, open-source app for private AI on your own
 > computers ([source on GitHub](https://github.com/msitarzewski/phase)). LUCID
-> gave us the idea for TownCompute, and it runs the models inside it.
+> gave us the idea for TownCompute. TownCompute uses LUCID inside it to run
+> the AI models.
 >
 > - **Just you, your family or a few friends?** Start with LUCID. Everyone
 >   installs the app and joins a private circle with a link. See LUCID's
