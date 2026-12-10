@@ -21,7 +21,7 @@ PG_VERSION_PINNED=17.6-1
 PG_ZIP_NAME=postgresql-17.6-1-osx-binaries.zip
 PG_ZIP_URL=https://get.enterprisedb.com/postgresql/$PG_ZIP_NAME
 PG_ZIP_SHA256=5afb85f5d764176bb00a527cfc5dd9127b9f8efaa33f5a9afbedbf6ceb985fcc
-PG_ZIP_BYTES=358923135
+# Size of the pinned zip: 358923135 bytes (the SHA-256 is the check).
 PG_BIN_KEEP="postgres initdb pg_ctl pg_isready psql pg_dump pg_dumpall pg_restore createdb dropdb dropuser pg_controldata"
 
 _pg_die() { echo "postgres-bundle: $*" >&2; return 1; }

@@ -8,8 +8,10 @@
 # Modes:
 #   hub     (default) Creates the hidden service user, the hub data
 #           directories, generates the secrets once (a re-run keeps them),
-#           creates the PostgreSQL role and database through the Homebrew
-#           PostgreSQL server that is already running, writes
+#           sets up PostgreSQL (the server that ships with TownCompute, run
+#           by the org.towncompute.postgres launchd job; a hub whose hub.env
+#           already names another server keeps that one), creates the
+#           PostgreSQL role and database, writes
 #           /usr/local/etc/towncompute/hub.env, and loads the launchd jobs,
 #           including the bundled SearXNG web search server on 127.0.0.1.
 #   helper  Only LUCID and its launchd job: no PostgreSQL role or database,
@@ -18,8 +20,9 @@
 #           is listening.
 # Secrets are never printed.
 #
-# PostgreSQL is not bundled. A hub install needs a running Homebrew PostgreSQL;
-# a helper install does not.
+# PostgreSQL 17 ships in /usr/local/towncompute/postgres. A hub install needs no
+# other PostgreSQL; a helper install needs none at all. Exit codes: 0 ok,
+# 1 failure, 3 the other PostgreSQL server the hub already uses is not reachable.
 
 set -eu
 
@@ -42,6 +45,9 @@ SERVICE_PORT=8090
 LUCID_PORT=11435
 PG_PORT=5432
 PG_HOST=127.0.0.1
+PG_LABEL=org.towncompute.postgres
+PG_BUNDLED_BIN=$INSTALL_DIR/postgres/bin
+DEFAULT_PG_PORT=5545
 USER_NAME=_towncompute
 GROUP_NAME=_towncompute
 SERVICE_LABEL=org.towncompute.service
@@ -55,7 +61,7 @@ JOIN=
 DRY_RUN=0
 
 usage() {
-    sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -208,6 +214,45 @@ helper_agent_on() {
 helper_agent_off() {
     launchctl disable "system/$HELPER_AGENT_LABEL" >/dev/null 2>&1 || true
     launchd_bootout "$HELPER_AGENT_LABEL"
+}
+
+# --- PostgreSQL choice and control (deploy/tests/macos-postgres-choice.test.sh runs this) ---
+# Which PostgreSQL a hub uses. Arguments: the DATABASE_URL saved in hub.env, the
+# saved TOWNCOMPUTE_PG_BUNDLED value, 1 if the bundled cluster's data exists,
+# 1 if the bundled server is installed. A hub that already uses the bundled
+# cluster keeps it. A hub whose hub.env names a database and has no bundled
+# marker keeps that database (it is never moved). A new hub uses the bundled
+# server, even if another PostgreSQL happens to be running on this computer.
+pg_choose() {
+    if [ "$2" = 1 ] || [ "$3" = 1 ]; then
+        echo bundled
+    elif [ -n "$1" ]; then
+        echo external
+    elif [ "$4" = 1 ]; then
+        echo bundled
+    else
+        echo external
+    fi
+}
+
+# The port in a postgres://user:password@host:port/db URL; nothing if it has none.
+pg_url_port() {
+    printf '%s' "$1" | sed -n 's|^[A-Za-z]*://[^/@]*@[^:/@]*:\([0-9][0-9]*\)/.*$|\1|p' | head -n 1
+}
+# --- end PostgreSQL choice and control ---
+
+PG_DATA=$ROOT/pgdata
+
+# Run a command as the TownCompute service account from a folder it can read.
+as_service_user() { (cd / && sudo -u "$USER_NAME" "$@"); }
+
+# Stop the bundled server cleanly (fast shutdown), then unload its job. A clean
+# exit does not make launchd restart it.
+pg_stop_bundled() {
+    if [ -x "$PG_BUNDLED_BIN/pg_ctl" ] && [ -f "$PG_DATA/postmaster.pid" ]; then
+        as_service_user "$PG_BUNDLED_BIN/pg_ctl" stop -D "$PG_DATA" -m fast -s >/dev/null 2>&1 || true
+    fi
+    launchd_bootout "$PG_LABEL"
 }
 
 wait_lucid() {
@@ -464,6 +509,9 @@ EOF
     launchd_bootout "$SERVICE_LABEL"
     launchd_bootout "$SEARXNG_LABEL"
     launchd_bootout "$LUCID_LABEL"
+    # A helper runs no database; the data of a former hub stays on disk.
+    launchctl disable "system/$PG_LABEL" >/dev/null 2>&1 || true
+    pg_stop_bundled
     launchctl enable "system/$LUCID_LABEL" >/dev/null 2>&1 || true
     apply_bootstrap_flags "$LUCID_PLIST" "$BOOTSTRAP_PEERS"
     launchd_bootstrap "$LUCID_LABEL"
@@ -527,7 +575,19 @@ else
     echo "towncompute: the bundled web search server is not available; the hub runs without web search" >&2
 fi
 
-# --- Hub: Homebrew PostgreSQL ----------------------------------------------
+# --- Hub: PostgreSQL ---------------------------------------------------------
+# A hub uses the PostgreSQL it ships with (a private cluster on 127.0.0.1) unless
+# an earlier install already pointed hub.env at another server (Homebrew or
+# other): that database is never moved. Exit 3 means that other server is not
+# reachable; the package installer then keeps the files and tells the person.
+if [ "$(pg_choose "$(existing DATABASE_URL)" "$(existing TOWNCOMPUTE_PG_BUNDLED)" \
+    "$([ -f "$PG_DATA/PG_VERSION" ] && echo 1 || echo 0)" \
+    "$([ -x "$PG_BUNDLED_BIN/postgres" ] && [ -x "$PG_BUNDLED_BIN/initdb" ] && echo 1 || echo 0)")" = bundled ]; then
+    PG_MODE=bundled
+else
+    PG_MODE=external
+fi
+
 pg_bin_dir() {
     dirs=""
     if command -v brew >/dev/null 2>&1; then
@@ -550,7 +610,7 @@ pg_bin_dir() {
     return 1
 }
 
-# The Homebrew server trusts local connections but you still have to name an
+# An external server trusts local connections but you still have to name an
 # existing role. Try the usual owners of the cluster.
 pg_superuser() {
     bin=$1
@@ -570,46 +630,120 @@ pg_superuser() {
     return 1
 }
 
-PG_BIN=$(pg_bin_dir) || {
-    cat >&2 <<'MSG'
-towncompute: PostgreSQL is not installed.
-
-Install Homebrew PostgreSQL 17 and start it, then run this again:
-
-    brew install postgresql@17
-    brew services start postgresql@17
-    sudo /usr/local/towncompute/bin/towncompute-configure
-
-TownCompute does not bundle PostgreSQL. A helper install does not need it:
-    sudo /usr/local/towncompute/bin/towncompute-configure --mode helper
-MSG
-    exit 1
-}
-
-if ! "$PG_BIN/pg_isready" -q -h "$PG_HOST" -p "$PG_PORT" >/dev/null 2>&1; then
-    cat >&2 <<'MSG'
-towncompute: PostgreSQL is installed but not answering on 127.0.0.1:5432.
-
-Start it, then run this again:
-
-    brew services start postgresql@17
-    sudo /usr/local/towncompute/bin/towncompute-configure
-MSG
-    exit 1
-fi
-
-PG_SUPER=$(pg_superuser "$PG_BIN") ||
-    die "no PostgreSQL superuser role could sign in on $PG_HOST:$PG_PORT"
-
-run_psql() {
-    "$PG_BIN/psql" -h "$PG_HOST" -p "$PG_PORT" -U "$PG_SUPER" -v ON_ERROR_STOP=1 "$@"
-}
-
-# --- Secrets: keep on re-run, generate on first install ---------------------
 ENC_KEY=$(existing TOWNCOMPUTE_KEY_ENC_KEY)
 DB_PASSWORD=$(existing PG_APP_PASSWORD)
 [ -n "$ENC_KEY" ] || ENC_KEY=$(random_b64 32)
 [ -n "$DB_PASSWORD" ] || DB_PASSWORD=$(random_hex 24)
+
+if [ "$PG_MODE" = bundled ]; then
+    PG_BIN=$PG_BUNDLED_BIN
+    for exe in postgres initdb pg_ctl pg_isready psql; do
+        [ -x "$PG_BIN/$exe" ] || die "the bundled PostgreSQL is missing $PG_BIN/$exe"
+    done
+    saved_pg_port=$(existing PGPORT)
+    PG_PORT=$(select_port 'PostgreSQL' "$saved_pg_port" "$DEFAULT_PG_PORT" 5546 5565)
+    PG_SUPER_PASSWORD=$(existing PG_SUPERUSER_PASSWORD)
+
+    # A cluster whose superuser password was lost with an install that stopped
+    # before it saved hub.env holds no TownCompute data yet: set it aside (never
+    # deleted) and start a new one.
+    if [ -f "$PG_DATA/PG_VERSION" ] && [ -z "$PG_SUPER_PASSWORD" ] && [ -z "$(existing DATABASE_URL)" ]; then
+        pg_stop_bundled
+        aside=$PG_DATA.unused-$(date +%Y%m%d%H%M%S)
+        mv "$PG_DATA" "$aside"
+        echo "towncompute: an unfinished PostgreSQL setup was moved to $aside"
+    fi
+    if [ -f "$PG_DATA/PG_VERSION" ]; then
+        # A re-install keeps the saved port. If another program took it and a
+        # new one was picked, move the cluster to that port.
+        if [ -n "$saved_pg_port" ] && [ "$PG_PORT" != "$saved_pg_port" ]; then
+            pg_stop_bundled
+            if grep -Eq '^port = [0-9]+$' "$PG_DATA/postgresql.conf"; then
+                sed -E "s/^port = [0-9]+\$/port = $PG_PORT/" "$PG_DATA/postgresql.conf" >"$PG_DATA/postgresql.conf.new"
+                cat "$PG_DATA/postgresql.conf.new" >"$PG_DATA/postgresql.conf"
+                rm -f "$PG_DATA/postgresql.conf.new"
+            else
+                printf 'port = %s\n' "$PG_PORT" >>"$PG_DATA/postgresql.conf"
+            fi
+        fi
+        [ -n "$PG_SUPER_PASSWORD" ] ||
+            die "the PostgreSQL data at $PG_DATA exists but hub.env has no PG_SUPERUSER_PASSWORD; restore hub.env"
+    else
+        [ -n "$PG_SUPER_PASSWORD" ] || PG_SUPER_PASSWORD=$(random_hex 24)
+        install -d -o "$USER_NAME" -g "$GROUP_NAME" -m 0700 "$PG_DATA"
+        pwdir=$(mktemp -d /var/tmp/towncompute-pg.XXXXXX)
+        chown "$USER_NAME" "$pwdir"
+        chmod 700 "$pwdir"
+        (umask 077; printf '%s' "$PG_SUPER_PASSWORD" >"$pwdir/pw")
+        chown "$USER_NAME" "$pwdir/pw"
+        if ! as_service_user "$PG_BIN/initdb" -D "$PG_DATA" -U postgres --pwfile="$pwdir/pw" \
+            --auth-local=scram-sha-256 --auth-host=scram-sha-256 -E UTF8 --locale=C >/dev/null; then
+            rm -rf "$pwdir"
+            die "initdb failed for the bundled PostgreSQL"
+        fi
+        rm -rf "$pwdir"
+        cat >>"$PG_DATA/postgresql.conf" <<CONF
+
+# TownCompute hub settings
+port = $PG_PORT
+listen_addresses = '127.0.0.1'
+unix_socket_directories = ''
+password_encryption = 'scram-sha-256'
+jit = off
+CONF
+    fi
+
+    chown -R "$USER_NAME:$GROUP_NAME" "$PG_DATA"
+    chmod 0700 "$PG_DATA"
+    launchctl enable "system/$PG_LABEL" >/dev/null 2>&1 || true
+    if ! launchctl print "system/$PG_LABEL" >/dev/null 2>&1; then
+        launchd_bootstrap "$PG_LABEL"
+    fi
+    tries=0
+    until "$PG_BIN/pg_isready" -q -h "$PG_HOST" -p "$PG_PORT" >/dev/null 2>&1; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 90 ] || die "the bundled PostgreSQL did not answer on $PG_HOST:$PG_PORT; see $LOG_DIR/postgres.log"
+        sleep 1
+    done
+
+    run_psql() {
+        PGPASSWORD=$PG_SUPER_PASSWORD "$PG_BIN/psql" -h "$PG_HOST" -p "$PG_PORT" -U postgres \
+            -v ON_ERROR_STOP=1 "$@"
+    }
+    run_psql -q -d postgres -tAc 'SELECT 1' >/dev/null ||
+        die "could not sign in to the bundled PostgreSQL as postgres; check PG_SUPERUSER_PASSWORD in $ENV_FILE"
+else
+    # The database an earlier install chose stays where it is.
+    saved_url=$(existing DATABASE_URL)
+    if [ -n "$saved_url" ]; then
+        saved_port=$(pg_url_port "$saved_url")
+        [ -z "$saved_port" ] || PG_PORT=$saved_port
+    fi
+    launchctl disable "system/$PG_LABEL" >/dev/null 2>&1 || true
+    launchd_bootout "$PG_LABEL"
+    PG_BIN=$(pg_bin_dir) || {
+        cat >&2 <<MSG
+towncompute: this hub uses a PostgreSQL server that is not on this computer's tool path,
+and the PostgreSQL that ships with TownCompute is not installed.
+Reinstall the TownCompute package, then run:
+    sudo $INSTALL_DIR/bin/towncompute-configure
+MSG
+        exit 3
+    }
+    if ! "$PG_BIN/pg_isready" -q -h "$PG_HOST" -p "$PG_PORT" >/dev/null 2>&1; then
+        cat >&2 <<MSG
+towncompute: this hub's PostgreSQL server is not answering on $PG_HOST:$PG_PORT.
+Start that server, then run:
+    sudo $INSTALL_DIR/bin/towncompute-configure
+MSG
+        exit 3
+    fi
+    PG_SUPER=$(pg_superuser "$PG_BIN") ||
+        die "no PostgreSQL superuser role could sign in on $PG_HOST:$PG_PORT"
+    run_psql() {
+        "$PG_BIN/psql" -h "$PG_HOST" -p "$PG_PORT" -U "$PG_SUPER" -v ON_ERROR_STOP=1 "$@"
+    }
+fi
 
 role_exists=$(run_psql -tAq -d postgres \
     -c "SELECT 1 FROM pg_roles WHERE rolname = 'towncompute'")
@@ -652,6 +786,13 @@ TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:$SEARXNG_PORT
 EOF
 if [ -n "$SEARCH_PLAN_MODEL" ]; then
     echo "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$SEARCH_PLAN_MODEL" >>"$tmp"
+fi
+if [ "$PG_MODE" = bundled ]; then
+    cat >>"$tmp" <<ENVEOF
+TOWNCOMPUTE_PG_BUNDLED=1
+PGPORT=$PG_PORT
+PG_SUPERUSER_PASSWORD=$PG_SUPER_PASSWORD
+ENVEOF
 fi
 chown "root:$GROUP_NAME" "$tmp"
 chmod 640 "$tmp"

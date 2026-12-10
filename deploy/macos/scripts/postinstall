@@ -13,9 +13,7 @@
 # (TOWNCOMPUTE_INSTALL_MODE=helper also works when the installer forwards the
 # environment.) An existing hub.env keeps its mode, so an upgrade never changes
 # the role. A helper install does not need PostgreSQL: it runs only LUCID.
-#
-# A hub whose PostgreSQL is missing stops cleanly: the package still installs,
-# the files stay in place, and exactly one command is printed to finish setup.
+# A hub uses the PostgreSQL that ships in the package (no other install, no hand step).
 
 set -u
 
@@ -26,10 +24,12 @@ INSTALL_MODE_FILE=${TOWNCOMPUTE_INSTALL_MODE_FILE:-/var/tmp/towncompute-install-
 chown root:wheel /Library/LaunchDaemons/org.towncompute.service.plist \
     /Library/LaunchDaemons/org.towncompute.lucid.plist \
     /Library/LaunchDaemons/org.towncompute.searxng.plist \
+    /Library/LaunchDaemons/org.towncompute.postgres.plist \
     /Library/LaunchDaemons/org.towncompute.helper-agent.plist 2>/dev/null || true
 chmod 644 /Library/LaunchDaemons/org.towncompute.service.plist \
     /Library/LaunchDaemons/org.towncompute.lucid.plist \
     /Library/LaunchDaemons/org.towncompute.searxng.plist \
+    /Library/LaunchDaemons/org.towncompute.postgres.plist \
     /Library/LaunchDaemons/org.towncompute.helper-agent.plist 2>/dev/null || true
 
 # The update trigger: a root job that starts only when the hub writes an update
@@ -81,21 +81,17 @@ install_mode() {
 }
 # --- end install mode ---
 
-postgres_present() {
-    command -v psql >/dev/null 2>&1 && return 0
-    for dir in /opt/homebrew/opt/postgresql@17/bin /opt/homebrew/opt/postgresql/bin \
-        /usr/local/opt/postgresql@17/bin /usr/local/opt/postgresql/bin; do
-        [ -x "$dir/pg_isready" ] && return 0
-    done
-    return 1
+# --- hub whose own PostgreSQL is down (deploy/tests/macos-postinstall-mode.test.sh runs this) ---
+# The hub installs and uses the PostgreSQL that ships in the package, so a new
+# hub needs nothing else. towncompute-configure exits 3 only when an upgraded
+# hub keeps using another PostgreSQL server (its hub.env names it) and that
+# server is not answering. That is not this install's failure: the files stay in
+# place and the person starts that server. Any other failure fails the install.
+CONFIGURE_EXTERNAL_PG_DOWN=3
+postgres_down_is_not_failure() {
+    [ "$1" != helper ] && [ "$2" -eq "$CONFIGURE_EXTERNAL_PG_DOWN" ]
 }
-
-# --- hub without PostgreSQL (deploy/tests/macos-postinstall-mode.test.sh runs this) ---
-# The one command that installs PostgreSQL and finishes the hub setup.
-postgres_install_command() {
-    printf '%s' 'brew install postgresql@17 && brew services start postgresql@17 && sudo /usr/local/towncompute/bin/towncompute-configure'
-}
-# --- end hub without PostgreSQL ---
+# --- end hub whose own PostgreSQL is down ---
 
 mode=$(install_mode)
 [ -f "$INSTALL_MODE_FILE" ] && rm -f "$INSTALL_MODE_FILE"
@@ -108,18 +104,12 @@ else
 fi
 
 if [ "$configure_rc" -ne 0 ]; then
-    if [ "$mode" != helper ] && ! postgres_present; then
-        # A hub cannot run without its database, but a missing PostgreSQL is
-        # not this install's failure: keep the files and print the one command
-        # that finishes setup.
-        echo "TownCompute: PostgreSQL is not installed, so the hub did not start." >&2
-        echo "TownCompute: the installed files are in place. Finish setup with:" >&2
-        echo "    $(postgres_install_command)" >&2
+    if postgres_down_is_not_failure "$mode" "$configure_rc"; then
+        printf '%s\n' "$configure_output" >&2
+        echo "TownCompute: the installed files are in place; the hub starts once its PostgreSQL answers." >&2
         setup_update_trigger
         exit 0
     fi
-    # PostgreSQL is installed (or this is a helper), so this is a real
-    # configuration failure and failing the install is correct.
     printf '%s\n' "$configure_output" >&2
     echo "TownCompute: configuration failed. See the installer log above." >&2
     exit 1
