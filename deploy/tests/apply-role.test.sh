@@ -99,15 +99,23 @@ printf 'TOWNCOMPUTE_MODE=hub\n' >"$tmp/hub.env"
 
 # configure fails
 printf '{"join_code":"%s"}\n' "$GOOD" >"$tmp/setup/role-request.json"
-FAKE_CONFIGURE_FAIL=1 run
+# (export + unset, not "VAR=1 run": bash in POSIX mode, the macOS sh, keeps a
+# prefix assignment to a function call after the call)
+export FAKE_CONFIGURE_FAIL=1
+run
+unset FAKE_CONFIGURE_FAIL
 check "configure fails: result failed" failed "$(state)"
 check "configure fails: join not run" "configure --mode helper;" "$(calls)"
 
-# join fails
+# join fails: the hub is put back, and the message names no command
 printf '{"join_code":"%s"}\n' "$GOOD" >"$tmp/setup/role-request.json"
-FAKE_JOIN_FAIL=1 run
+export FAKE_JOIN_FAIL=1
+run
+unset FAKE_JOIN_FAIL
 check "join fails: result failed" failed "$(state)"
 check "join fails: message names the join" yes "$(grep -q 'could not join' "$tmp/status/role-result.json" && echo yes || echo no)"
+check "join fails: hub restored" "configure --mode helper;join $GOOD;configure --mode hub;" "$(calls)"
+check "join fails: no command in message" no "$(grep -qE 'sudo|towncompute-join' "$tmp/status/role-result.json" && echo yes || echo no)"
 check "join fails: code never in result" no "$(grep -q 'tcjoin1' "$tmp/status/role-result.json" && echo yes || echo no)"
 
 if [ "$failures" -ne 0 ]; then echo "$failures failed"; exit 1; fi

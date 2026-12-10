@@ -133,7 +133,7 @@ main() {
     code=$(request_code "$text")
     plain_join_code "$code" || refuse "That is not a TownCompute join code. It should start with tcjoin1."
     if [ "$(current_mode)" = helper ]; then
-        refuse "This computer is already a helper. To join another hub, use: sudo towncompute-join <code>"
+        refuse "This computer is already a helper."
     fi
     configure=$BIN_DIR/towncompute-configure
     join=$BIN_DIR/towncompute-join
@@ -146,7 +146,14 @@ main() {
         exit 0
     fi
     if ! "$join" "$code" >>"$LOG_FILE" 2>&1; then
-        write_status failed "This computer is now a helper, but it could not join the hub. Check the code, then run: sudo towncompute-join <code>"
+        # Put the hub back, so the setup page opens again and the person can
+        # try another code. Nothing is left for anyone to fix by hand.
+        log "join failed; restoring hub mode"
+        if "$configure" --mode hub >>"$LOG_FILE" 2>&1; then
+            write_status failed "TownCompute could not join the hub with that code. This computer is a new hub again. Get a new join code from the main hub and try again."
+        else
+            write_status failed "TownCompute could not join the hub, and could not switch this computer back. Restart the computer, then open the setup page again."
+        fi
         exit 0
     fi
     write_status done "This computer is now a helper."
