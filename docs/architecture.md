@@ -682,9 +682,11 @@ off in that mode, so no search phrase leaves the machine either.
 | Upstream returns 4xx | Request fails | HTTP 502 with a reference; raw text stays in the log |
 | Provider key wrong | That provider fails | Test connection shows the status |
 
-Design choice: failures in bookkeeping (receipts, spend lookup) are fail-open so
-they do not take down chats. Failures in identity and allowance enforcement are
-fail-closed.
+Design choice: a failed receipt write is fail-open so it does not take down
+chats. A failed spend lookup is fail-closed for paid providers: a provider with a
+monthly budget is skipped for that request (event `budget_unknown`), and the local
+AI and providers with no budget still answer. Failures in identity and allowance
+enforcement are fail-closed.
 
 ## 10. Decisions and why
 

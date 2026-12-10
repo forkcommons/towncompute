@@ -495,16 +495,79 @@ async fn price(pool: &PgPool, kind: &str, model: &str) -> (f64, f64) {
     (0.0, 0.0)
 }
 
-/// This calendar month's spend on one provider, in credits.
-async fn provider_month_spend(pool: &PgPool, provider_id: Uuid) -> i64 {
-    sqlx::query_scalar(
+/// This calendar month's spend on one provider, in credits. `None` when the
+/// spend could not be read (database busy, timed out or down).
+async fn provider_month_spend(pool: &PgPool, provider_id: Uuid) -> Option<i64> {
+    match sqlx::query_scalar(
         "SELECT COALESCE(ROUND(SUM(spend_cents)), 0)::bigint FROM usage_receipts \
          WHERE provider_id = $1 AND created_at >= date_trunc('month', now())",
     )
     .bind(provider_id)
     .fetch_one(pool)
     .await
-    .unwrap_or(0)
+    {
+        Ok(spent) => Some(spent),
+        Err(err) => {
+            tracing::warn!(%provider_id, error = %err, "could not read provider spend");
+            None
+        }
+    }
+}
+
+/// What the monthly budget check says about one paid provider.
+#[derive(Debug, PartialEq, Eq)]
+enum BudgetCheck {
+    Allowed,
+    /// The provider reached its monthly budget.
+    Reached,
+    /// The spend could not be read. Paid providers are skipped (fail closed);
+    /// local AI and providers with no budget still answer.
+    Unknown,
+}
+
+fn budget_check(spent: Option<i64>, cap: i64) -> BudgetCheck {
+    match spent {
+        Some(spent) if spent < cap => BudgetCheck::Allowed,
+        Some(_) => BudgetCheck::Reached,
+        None => BudgetCheck::Unknown,
+    }
+}
+
+/// Runs the budget check for one provider, logs a refusal for staff and
+/// returns the member-facing reason when the provider must be skipped.
+async fn budget_refusal(state: &AppState, provider: &Provider) -> Option<String> {
+    let (Some(cap), Some(id)) = (provider.monthly_budget_cents, provider.provider_id) else {
+        return None;
+    };
+    match budget_check(provider_month_spend(&state.pool, id).await, cap) {
+        BudgetCheck::Allowed => None,
+        BudgetCheck::Reached => {
+            log_event(
+                &state.pool,
+                Some(id),
+                "budget_refused",
+                &format!("{} reached its monthly budget", provider.label),
+            )
+            .await;
+            Some(format!("{} reached its budget", provider.label))
+        }
+        BudgetCheck::Unknown => {
+            log_event(
+                &state.pool,
+                Some(id),
+                "budget_unknown",
+                &format!(
+                    "{} skipped: this month's spend could not be checked",
+                    provider.label
+                ),
+            )
+            .await;
+            Some(format!(
+                "{} skipped: spend could not be checked",
+                provider.label
+            ))
+        }
+    }
 }
 
 /// Record a routing event for staff. A failure here is logged, never fatal.
@@ -570,19 +633,9 @@ pub async fn chat(
     let mut last_error: Option<String> = None;
 
     for provider in providers {
-        if let (Some(cap), Some(id)) = (provider.monthly_budget_cents, provider.provider_id) {
-            let spent = provider_month_spend(&state.pool, id).await;
-            if spent >= cap {
-                log_event(
-                    &state.pool,
-                    Some(id),
-                    "budget_refused",
-                    &format!("{} reached its monthly budget", provider.label),
-                )
-                .await;
-                last_error = Some(format!("{} reached its budget", provider.label));
-                continue;
-            }
+        if let Some(reason) = budget_refusal(state, &provider).await {
+            last_error = Some(reason);
+            continue;
         }
 
         if provider.kind == "strata" {
@@ -831,17 +884,8 @@ pub async fn chat_stream(
     let mut strata_notice: Option<String> = None;
 
     for provider in providers {
-        if let (Some(cap), Some(id)) = (provider.monthly_budget_cents, provider.provider_id) {
-            if provider_month_spend(&state.pool, id).await >= cap {
-                log_event(
-                    &state.pool,
-                    Some(id),
-                    "budget_refused",
-                    &format!("{} reached its monthly budget", provider.label),
-                )
-                .await;
-                continue;
-            }
+        if budget_refusal(state, &provider).await.is_some() {
+            continue;
         }
 
         if provider.kind == "strata" {
@@ -1105,4 +1149,27 @@ fn default_models(state: &AppState) -> Value {
         "object": "list",
         "data": [{ "id": state.default_model, "object": "model", "owned_by": "lucid" }]
     })
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::{budget_check, BudgetCheck};
+
+    #[test]
+    fn under_the_cap_is_allowed() {
+        assert_eq!(budget_check(Some(499), 500), BudgetCheck::Allowed);
+        assert_eq!(budget_check(Some(0), 500), BudgetCheck::Allowed);
+    }
+
+    #[test]
+    fn at_or_over_the_cap_is_refused() {
+        assert_eq!(budget_check(Some(500), 500), BudgetCheck::Reached);
+        assert_eq!(budget_check(Some(900), 500), BudgetCheck::Reached);
+    }
+
+    #[test]
+    fn unknown_spend_skips_the_paid_provider() {
+        assert_eq!(budget_check(None, 500), BudgetCheck::Unknown);
+        assert_eq!(budget_check(None, 0), BudgetCheck::Unknown);
+    }
 }
