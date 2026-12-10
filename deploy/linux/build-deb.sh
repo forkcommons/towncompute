@@ -80,6 +80,10 @@ fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/towncompute-deb.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+# dpkg sorts "0.1.5-rc1" after "0.1.5" (the part after "-" is a Debian
+# revision). "~" sorts before everything, so a pre-release is written
+# 0.1.5~rc1 inside the package. The file name keeps the release version.
+deb_version=$(printf '%s' "$version" | sed 's/-/~/')
 pkgroot=$work/towncompute_${version}_${arch}
 mkdir -p "$pkgroot/DEBIAN"
 
@@ -158,7 +162,7 @@ installed_size=$(du -sk "$pkgroot" | awk '{print $1}')
 
 cat >"$pkgroot/DEBIAN/control" <<EOF
 Package: towncompute
-Version: $version
+Version: $deb_version
 Architecture: $arch
 Maintainer: TownCompute <noreply@towncompute.invalid>
 Installed-Size: $installed_size

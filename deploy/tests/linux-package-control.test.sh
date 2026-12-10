@@ -63,6 +63,16 @@ for item in curl libgomp1 libstdc++6 libgcc-s1 ca-certificates libvulkan1; do
     check "$item stays in Depends" yes "$(has_item "$item" "$depends")"
 done
 
+# A pre-release must sort before its release in dpkg (0.1.5~rc1 < 0.1.5), or
+# a helper on a test build would refuse the real release.
+build=$(cd "$(dirname "$0")/../linux" && pwd)/build-deb.sh
+check "control writes the dpkg version" yes "$(grep -q '^Version: \$deb_version$' "$build" && echo yes || echo no)"
+tilde=$(printf '%s' 0.1.5-rc1 | sed 's/-/~/')
+check "pre-release becomes 0.1.5~rc1" "0.1.5~rc1" "$tilde"
+if command -v dpkg >/dev/null 2>&1; then
+    check "dpkg: 0.1.5~rc1 < 0.1.5" yes "$(dpkg --compare-versions 0.1.5~rc1 lt 0.1.5 && echo yes || echo no)"
+fi
+
 if [ "$failures" -ne 0 ]; then
     echo "$failures control check(s) failed"
     exit 1

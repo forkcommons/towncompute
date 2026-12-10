@@ -210,9 +210,11 @@ verify_and_install() {
     name=$(dpkg-deb -f "$pkg" Package 2>/dev/null || true)
     deb_version=$(dpkg-deb -f "$pkg" Version 2>/dev/null || true)
     [ "$name" = "$PACKAGE_NAME" ] || refuse "The update file is not a TownCompute package, so nothing was installed."
-    [ "$deb_version" = "$VERSION" ] || refuse "The package version does not match its file name, so nothing was installed."
+    # The package writes a pre-release as 0.1.5~rc1 (see build-deb.sh).
+    want_version=$(printf '%s' "$VERSION" | sed 's/-/~/')
+    [ "$deb_version" = "$want_version" ] || refuse "The package version does not match its file name, so nothing was installed."
     installed=$(dpkg-query -W -f='${Version}' "$PACKAGE_NAME" 2>/dev/null || true)
-    if [ -n "$installed" ] && ! dpkg --compare-versions "$VERSION" gt "$installed"; then
+    if [ -n "$installed" ] && ! dpkg --compare-versions "$want_version" gt "$installed"; then
         refuse "Version $VERSION is not newer than the installed version $installed, so nothing was installed."
     fi
 
