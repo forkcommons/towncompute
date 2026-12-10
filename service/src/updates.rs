@@ -280,11 +280,76 @@ pub async fn fetch_latest(http: &reqwest::Client, url: &str) -> Result<Option<Re
         .map_err(|_| "The update server sent something TownCompute did not understand.".to_string())
 }
 
-/// Compare dotted numeric versions ("0.10.2" is newer than "0.9.9").
+/// Compare versions ("0.10.2" is newer than "0.9.9"). A pre-release is older
+/// than its release ("0.1.5-rc2" < "0.1.5") and pre-releases compare by their
+/// dot parts, numbers as numbers ("0.1.5-rc1" < "0.1.5-rc2" < "0.1.5-rc.10").
 pub fn is_newer(latest: &str, current: &str) -> bool {
-    let a = version_parts(latest);
-    let b = version_parts(current);
-    a > b
+    use std::cmp::Ordering;
+    match version_parts(latest).cmp(&version_parts(current)) {
+        Ordering::Greater => true,
+        Ordering::Less => false,
+        Ordering::Equal => match (pre_release(latest), pre_release(current)) {
+            (None, None) => false,
+            (None, Some(_)) => true,
+            (Some(_), None) => false,
+            (Some(a), Some(b)) => compare_pre(&a, &b) == Ordering::Greater,
+        },
+    }
+}
+
+/// The part after "-" (before any "+build"), if there is one.
+fn pre_release(value: &str) -> Option<String> {
+    let value = value.trim().trim_start_matches(['v', 'V']);
+    let value = value.split('+').next().unwrap_or(value);
+    value
+        .split_once('-')
+        .map(|(_, pre)| pre.to_string())
+        .filter(|pre| !pre.is_empty())
+}
+
+/// Compare two pre-release strings part by part. A run of digits inside a part
+/// ("rc10") is compared as a number, so rc9 < rc10.
+fn compare_pre(a: &str, b: &str) -> std::cmp::Ordering {
+    fn split_alnum(part: &str) -> Vec<Result<u64, String>> {
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        let mut digits = false;
+        for ch in part.chars() {
+            let is_digit = ch.is_ascii_digit();
+            if !cur.is_empty() && is_digit != digits {
+                out.push(if digits {
+                    cur.parse::<u64>().map_err(|_| cur.clone())
+                } else {
+                    Err(cur.clone())
+                });
+                cur.clear();
+            }
+            digits = is_digit;
+            cur.push(ch);
+        }
+        if !cur.is_empty() {
+            out.push(if digits {
+                cur.parse::<u64>().map_err(|_| cur.clone())
+            } else {
+                Err(cur)
+            });
+        }
+        out
+    }
+    let left: Vec<_> = a.split('.').flat_map(split_alnum).collect();
+    let right: Vec<_> = b.split('.').flat_map(split_alnum).collect();
+    for (x, y) in left.iter().zip(right.iter()) {
+        let order = match (x, y) {
+            (Ok(x), Ok(y)) => x.cmp(y),
+            (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+            (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+            (Err(x), Err(y)) => x.cmp(y),
+        };
+        if order != std::cmp::Ordering::Equal {
+            return order;
+        }
+    }
+    left.len().cmp(&right.len())
 }
 
 fn version_parts(value: &str) -> Vec<u64> {

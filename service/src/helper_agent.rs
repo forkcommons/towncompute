@@ -892,6 +892,15 @@ mod tests {
         assert!(!crate::updates::is_newer("0.1.4", "0.1.4"));
         assert!(!crate::updates::is_newer("0.1.3", "0.1.4"));
         assert!(crate::updates::is_newer("0.2.0", "0.1.9"));
+        // pre-releases: older than their release, ordered among themselves
+        assert!(crate::updates::is_newer("0.1.5-rc2", "0.1.5-rc1"));
+        assert!(!crate::updates::is_newer("0.1.5-rc1", "0.1.5-rc2"));
+        assert!(crate::updates::is_newer("0.1.5", "0.1.5-rc2"));
+        assert!(!crate::updates::is_newer("0.1.5-rc2", "0.1.5"));
+        assert!(crate::updates::is_newer("0.1.5-rc1", "0.1.4"));
+        assert!(crate::updates::is_newer("0.1.5-rc10", "0.1.5-rc9"));
+        assert!(!crate::updates::is_newer("0.1.5-rc1", "0.1.5-rc1"));
+        assert!(crate::updates::is_newer("v0.1.5", "0.1.5-rc1"));
     }
 
     #[test]
