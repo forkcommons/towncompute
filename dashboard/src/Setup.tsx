@@ -3,9 +3,55 @@ import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from './auth'
 import { PasswordStrength } from './ui'
+import { HelperRole } from './HelperRole'
 
 function emailLooksValid(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+}
+
+function RoleChoice({
+  choice,
+  onChange,
+}: {
+  choice: 'hub' | 'helper'
+  onChange: (value: 'hub' | 'helper') => void
+}) {
+  return (
+    <fieldset className="field">
+      <legend>What should this computer do?</legend>
+      <label className="choice choice-block">
+        <span className="choice-line">
+          <input
+            type="radio"
+            name="setup-role"
+            value="hub"
+            checked={choice === 'hub'}
+            onChange={() => onChange('hub')}
+          />
+          Start a new hub here
+        </span>
+        <span className="choice-note">
+          This computer keeps your organization&apos;s data and serves the dashboard.
+        </span>
+      </label>
+      <label className="choice choice-block">
+        <span className="choice-line">
+          <input
+            type="radio"
+            name="setup-role"
+            value="helper"
+            checked={choice === 'helper'}
+            onChange={() => onChange('helper')}
+          />
+          Make this computer a helper for an existing hub
+        </span>
+        <span className="choice-note">
+          It adds its AI power to a hub that already exists. You need the join code
+          from that hub.
+        </span>
+      </label>
+    </fieldset>
+  )
 }
 
 export function Setup() {
@@ -19,6 +65,7 @@ export function Setup() {
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [choice, setChoice] = useState<'hub' | 'helper'>('hub')
 
   const errors = {
     org: orgName.trim() ? '' : 'Enter your organization name.',
@@ -51,9 +98,21 @@ export function Setup() {
     }
   }
 
+  if (choice === 'helper') {
+    return (
+      <main className="auth-screen">
+        <div className="auth-card">
+          <RoleChoice choice={choice} onChange={setChoice} />
+          <HelperRole />
+        </div>
+      </main>
+    )
+  }
+
   return (
     <main className="auth-screen">
       <form className="auth-card" onSubmit={(event) => void submit(event)}>
+        <RoleChoice choice={choice} onChange={setChoice} />
         <div>
           <h1>Set up TownCompute</h1>
           <p className="intro">
