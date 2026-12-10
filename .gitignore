@@ -4,3 +4,6 @@ target/
 dashboard/test-results/
 dashboard/e2e/.auth/
 dashboard/e2e/.lucid-token
+
+# Cached PostgreSQL zip for the macOS package (never commit it)
+build/postgres-cache/

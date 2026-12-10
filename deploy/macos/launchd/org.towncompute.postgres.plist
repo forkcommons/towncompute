@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.towncompute.postgres</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/towncompute/postgres/bin/postgres</string>
+		<string>-D</string>
+		<string>/Library/Application Support/TownCompute/pgdata</string>
+	</array>
+	<key>UserName</key>
+	<string>_towncompute</string>
+	<key>GroupName</key>
+	<string>_towncompute</string>
+	<key>WorkingDirectory</key>
+	<string>/Library/Application Support/TownCompute</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+	<key>ExitTimeOut</key>
+	<integer>60</integer>
+	<key>StandardOutPath</key>
+	<string>/Library/Logs/TownCompute/postgres.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Library/Logs/TownCompute/postgres.log</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+</dict>
+</plist>

@@ -10,12 +10,15 @@
 #     --lucidd   build/lucidd \
 #     --llama-runtime build/llama-runtime \
 #     [--provenance FILE] [--licenses DIR] [--out DIR] [--version X.Y.Z] \
-#     [--searxng-cache DIR]
+#     [--searxng-cache DIR] [--postgres-cache DIR]
 #
 # The service, dashboard, LUCID and llama.cpp runtime are paths the caller
 # produced. The one download is the bundled SearXNG web search server and its
 # own CPython, pinned in deploy/searxng/pins.env and cached in
-# build/searxng-cache (override with --searxng-cache). The version defaults to
+# build/searxng-cache (override with --searxng-cache). The hub's PostgreSQL 17.6
+# (EnterpriseDB macOS binaries, about 360 MB, pinned by SHA-256) is cached in
+# build/postgres-cache (override with --postgres-cache); see postgres-bundle.sh.
+# The version defaults to
 # the one in service/Cargo.toml. Writes TownCompute-<version>-arm64.pkg and
 # SHA256SUMS to --out. --provenance copies FILE into the payload as
 # BUILD-PROVENANCE.txt. The package is not signed or notarized.
@@ -34,9 +37,10 @@ provenance=
 out=$repo_root/build/macos
 version=
 searxng_cache=$repo_root/build/searxng-cache
+postgres_cache=$repo_root/build/postgres-cache
 
 usage() {
-    sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() { echo "build-pkg: $*" >&2; exit 1; }
@@ -52,6 +56,7 @@ while [ $# -gt 0 ]; do
     --out) out=${2:?--out needs a path}; shift 2 ;;
     --version) version=${2:?--version needs a value}; shift 2 ;;
     --searxng-cache) searxng_cache=${2:?--searxng-cache needs a path}; shift 2 ;;
+    --postgres-cache) postgres_cache=${2:?--postgres-cache needs a path}; shift 2 ;;
     -h | --help) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
     esac
@@ -70,6 +75,9 @@ done
 
 command -v pkgbuild >/dev/null 2>&1 || die "pkgbuild not found (run on macOS)"
 command -v productbuild >/dev/null 2>&1 || die "productbuild not found (run on macOS)"
+for tool in unzip lipo otool install_name_tool codesign; do
+    command -v "$tool" >/dev/null 2>&1 || die "$tool not found (run on macOS)"
+done
 
 if [ -z "$version" ]; then
     version=$(sed -n 's/^version *= *"\([^"]*\)"/\1/p' "$repo_root/service/Cargo.toml" | head -n 1)
@@ -89,6 +97,12 @@ searxng_stage=$work/searxng-stage
 mkdir -p "$searxng_stage"
 searxng_prepare macos-arm64 "$searxng_cache" "$searxng_stage"
 
+# The hub's own PostgreSQL, so a hub installs with no hand step.
+# shellcheck source=deploy/macos/postgres-bundle.sh
+. "$here/postgres-bundle.sh"
+postgres_stage=$work/postgres-stage
+postgres_prepare "$postgres_cache" "$postgres_stage" || die "could not prepare the bundled PostgreSQL"
+
 install -d -m 0755 "$install_dir/service" "$install_dir/lucid/runtime" \
     "$install_dir/dashboard" "$install_dir/bin" "$install_dir/licenses"
 install -m 0755 "$service" "$install_dir/service/towncompute-service"
@@ -106,6 +120,7 @@ install -m 0644 "$repo_root/deploy/node-toml-update.sh" "$install_dir/bin/townco
 install -m 0644 "$repo_root/deploy/models.lock" "$install_dir/bin/models.lock"
 install -m 0755 "$here/uninstall.sh" "$install_dir/uninstall.sh"
 cp -a "$searxng_stage/searxng" "$install_dir/searxng"
+cp -a "$postgres_stage/postgres" "$install_dir/postgres"
 if [ -n "$provenance" ]; then
     [ -f "$provenance" ] || die "provenance file not found: $provenance"
     install -m 0644 "$provenance" "$install_dir/BUILD-PROVENANCE.txt"
@@ -116,6 +131,8 @@ cp -a "$llama_runtime/." "$install_dir/lucid/runtime/"
 install -d -m 0755 "$pkgroot/Library/LaunchDaemons"
 install -m 0644 "$here/launchd/org.towncompute.service.plist" \
     "$pkgroot/Library/LaunchDaemons/org.towncompute.service.plist"
+install -m 0644 "$here/launchd/org.towncompute.postgres.plist" \
+    "$pkgroot/Library/LaunchDaemons/org.towncompute.postgres.plist"
 install -m 0644 "$here/launchd/org.towncompute.lucid.plist" \
     "$pkgroot/Library/LaunchDaemons/org.towncompute.lucid.plist"
 install -m 0644 "$here/launchd/org.towncompute.searxng.plist" \
