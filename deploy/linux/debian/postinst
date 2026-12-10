@@ -81,6 +81,8 @@ configure)
             deb-systemd-helper unmask towncompute-searxng.service >/dev/null || true
             deb-systemd-helper unmask towncompute-update.path >/dev/null || true
             deb-systemd-helper enable towncompute-update.path >/dev/null || true
+            deb-systemd-helper unmask towncompute-role.path >/dev/null || true
+            deb-systemd-helper enable towncompute-role.path >/dev/null || true
             deb-systemd-helper unmask towncompute-helper-agent.timer >/dev/null || true
             if [ "$mode" = hub ]; then
                 deb-systemd-helper enable towncompute.service >/dev/null || true
@@ -108,6 +110,9 @@ configure)
             # Staff install updates from the dashboard: this root-owned path
             # unit starts towncompute-apply-update when the hub writes a request.
             deb-systemd-invoke start towncompute-update.path >/dev/null || true
+            # The setup page can make this computer a helper: a second root-owned
+            # path unit starts towncompute-apply-role when the hub writes a request.
+            deb-systemd-invoke start towncompute-role.path >/dev/null || true
             deb-systemd-invoke restart towncompute-lucid.service >/dev/null || true
         fi
     fi

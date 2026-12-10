@@ -100,6 +100,7 @@ install -m 0755 "$here/towncompute-models.sh" "$install_dir/bin/towncompute-mode
 install -m 0755 "$here/towncompute-get-model.sh" "$install_dir/bin/towncompute-get-model"
 install -m 0755 "$here/towncompute-offer.sh" "$install_dir/bin/towncompute-offer"
 install -m 0755 "$here/towncompute-apply-update.sh" "$install_dir/bin/towncompute-apply-update"
+install -m 0755 "$repo_root/deploy/towncompute-apply-role.sh" "$install_dir/bin/towncompute-apply-role"
 install -m 0755 "$here/hardware-check.sh" "$install_dir/bin/hardware-check"
 install -m 0644 "$repo_root/deploy/model-tools.sh" "$install_dir/bin/towncompute-model-lib"
 install -m 0644 "$repo_root/deploy/node-toml-update.sh" "$install_dir/bin/towncompute-node-toml-lib"
@@ -122,6 +123,8 @@ install -m 0644 "$here/launchd/org.towncompute.searxng.plist" \
     "$pkgroot/Library/LaunchDaemons/org.towncompute.searxng.plist"
 install -m 0644 "$here/launchd/org.towncompute.update.plist" \
     "$pkgroot/Library/LaunchDaemons/org.towncompute.update.plist"
+install -m 0644 "$here/launchd/org.towncompute.role.plist" \
+    "$pkgroot/Library/LaunchDaemons/org.towncompute.role.plist"
 install -m 0644 "$here/launchd/org.towncompute.helper-agent.plist" \
     "$pkgroot/Library/LaunchDaemons/org.towncompute.helper-agent.plist"
 

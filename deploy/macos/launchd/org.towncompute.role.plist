@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.towncompute.role</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/towncompute/bin/towncompute-apply-role</string>
+	</array>
+	<!-- Runs as root, only when the hub service writes a role request from the
+	     first-run setup page. The script trusts nothing in the request. -->
+	<key>WatchPaths</key>
+	<array>
+		<string>/Library/Application Support/TownCompute/data/setup/role-request.json</string>
+	</array>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>StandardOutPath</key>
+	<string>/Library/Logs/TownCompute/role.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Library/Logs/TownCompute/role.log</string>
+</dict>
+</plist>
