@@ -3,7 +3,21 @@
 All notable changes to TownCompute are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/). Release notes with download links:
-[docs/releases/v0.1.2.md](docs/releases/v0.1.2.md).
+[docs/releases/v0.1.3.md](docs/releases/v0.1.3.md).
+
+## [0.1.3] - 2026-12-10
+
+A security-hardening release. No new features and no changes to how the hub is
+installed or run. Release page:
+<https://github.com/forkcommons/towncompute/releases/tag/v0.1.3>.
+
+### Fixed
+
+- **CSV export: formula injection guard.** The audit and records CSV export now
+  puts a single quote in front of any cell that starts with `=`, `+`, `-`, `@`,
+  a tab or a carriage return. This stops a spreadsheet program from running the
+  cell as a formula when a staff member opens the file (known as "CSV injection"
+  or "formula injection"). Found in the project's first security review.
 
 ## [0.1.2] - 2026-12-09
 
