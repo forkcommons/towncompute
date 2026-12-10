@@ -228,7 +228,7 @@ flowchart LR
 ```
 
 - **LUCID** is Michael Sitarzewski's separate peer-to-peer inference project.
-  TownCompute ships a fork of it (commit `a45561d`) with a few fixes. It runs as-is and is licensed AGPL-3.0-or-later. The Windows,
+  TownCompute ships a fork of it (commit `737f004`, rebased on LUCID v0.3.1) with a few fixes. It runs as-is and is licensed AGPL-3.0-or-later. The Windows,
   Linux and macOS installers bundle `lucidd` and its llama.cpp runtime.
 - **SearXNG** is the private search server a hub uses for web search. The
   installers bundle a pinned copy with its own Python; it listens on loopback
