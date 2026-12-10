@@ -70,7 +70,7 @@ refuse() {
     log "refused: $1"
     write_status failed "$1"
     cleanup
-    exit 0
+    exit "${REFUSE_RC:-0}"
 }
 
 # The SHA-256 of a file, or nothing.
@@ -259,6 +259,8 @@ verify_and_install() {
 apply_local() {
     src=$1
     VERSION=$2
+    # The helper agent needs to know a refusal from an install.
+    REFUSE_RC=1
     file=$(basename "$src")
     write_status running "Checking the update."
     plain_package_name "$file" || refuse "The file is not a TownCompute package name, so nothing was installed."
@@ -289,7 +291,8 @@ if [ -z "${TOWNCOMPUTE_APPLY_UPDATE_NO_MAIN:-}" ]; then
     if [ "${1:-}" = "--local" ]; then
         [ $# -eq 3 ] || { echo "usage: towncompute-apply-update --local FILE VERSION" >&2; exit 2; }
         apply_local "$2" "$3"
-        exit 0
+        [ "$LAST_STATE" = done ] && exit 0
+        exit 1
     fi
     apply_request
     exit 0

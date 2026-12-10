@@ -313,15 +313,17 @@ mkdir -p "$tmp/local" && cp "$UPDATES_DIR/$good" "$tmp/local/$good"
 check "local: state done" done "$(state)"
 check "local: installed once" 1 "$(installs)"
 reset
-( apply_local "$tmp/local/$good" 0.3.0 )
+rc=0
+( apply_local "$tmp/local/$good" 0.3.0 ) || rc=$?
+check "local: a refusal exits non-zero" 1 "$rc"
 refused_local() { check "$1: state failed" failed "$(state)"; check "$1: nothing installed" 0 "$(installs)"; }
 refused_local "local: version does not match the file name"
 reset
 printf 'tampered\n' >"$tmp/local/$good"
-( apply_local "$tmp/local/$good" 0.2.0 )
+( apply_local "$tmp/local/$good" 0.2.0 ) || true
 refused_local "local: tampered file"
 reset
-( apply_local "$tmp/local/sub/$good" 0.2.0 )
+( apply_local "$tmp/local/sub/$good" 0.2.0 ) || true
 refused_local "local: missing file"
 
 if [ "$failures" -ne 0 ]; then
