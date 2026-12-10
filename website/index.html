@@ -71,6 +71,21 @@
     </div>
   </section>
 
+  <section class="lucid-band" id="lucid" aria-labelledby="lucid-title">
+    <div class="wrap lucid-inner">
+      <div>
+        <p class="lucid-kicker">Built on LUCID, by Michael Sitarzewski</p>
+        <h2 id="lucid-title">Just you, your family or a few friends? Start with LUCID.</h2>
+        <p>TownCompute grew out of LUCID, a free, open-source app for private AI on your own computers. LUCID gave us the idea for TownCompute, and it runs the models inside it. With LUCID, everyone installs the app and joins a private circle with a link. TownCompute adds what one organization needs: a chat page, sign-ins, a staff dashboard and a monthly allowance for each person.</p>
+      </div>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://phasebased.net/">Get LUCID</a>
+        <a class="btn btn-ghost" href="https://github.com/msitarzewski/phase/blob/main/docs/friends-and-family-quickstart.md">Friends and family guide</a>
+        <a class="btn btn-ghost" href="https://github.com/msitarzewski/phase">LUCID on GitHub</a>
+      </div>
+    </div>
+  </section>
+
   <section class="section alt" id="download">
     <div class="wrap">
       <header class="section-head">
@@ -232,7 +247,7 @@ sudo installer -pkg TownCompute-0.1.4-arm64.pkg -target /</code></pre>
         <li class="layer-row">
           <div class="layer">
             <h3>LUCID <span class="tag">AGPL-3.0</span></h3>
-            <p>Peer-to-peer inference on the hub and on helper computers, with CUDA, Vulkan or Metal engines.</p>
+            <p>Michael Sitarzewski's open-source project. Peer-to-peer inference on the hub and on helper computers, with CUDA, Vulkan or Metal engines.</p>
           </div>
           <div class="layer">
             <h3>Web search <span class="tag">SearXNG</span></h3>
@@ -470,12 +485,16 @@ sudo installer -pkg TownCompute-0.1.4-arm64.pkg -target /</code></pre>
       </header>
       <div class="faq">
         <details>
+          <summary>I only want AI for my family and a few friends. Is TownCompute right for me?</summary>
+          <p>Probably not. Start with <a href="https://phasebased.net/">LUCID</a>, the free app TownCompute is built on. Everyone installs it and joins a private circle with a link. TownCompute is for one organization whose members should only open a web page, with staff deciding who gets in.</p>
+        </details>
+        <details>
           <summary>Is it ready?</summary>
           <p>Version 0.1.4 is the latest release, and TownCompute is still early. The chat page, staff dashboard, setup wizard, backups and the installers work. We will not call it finished before it is: the <a href="#limits">known limits</a> name what is missing, including that there has been no outside security review yet.</p>
         </details>
         <details>
           <summary>Where does the AI actually run?</summary>
-          <p>On the computer your organization owns or borrows, through LUCID, our local inference layer. More computers can join later. Chats do not leave your network unless your own machine cannot answer and staff have enabled a backup provider. The one other exception is web search: a hub with the bundled search server sends short search phrases to public search engines when a question needs current facts. Local-only mode turns web search off.</p>
+          <p>On the computer your organization owns or borrows, through LUCID, Michael Sitarzewski's open-source local AI engine. More computers can join later. Chats do not leave your network unless your own machine cannot answer and staff have enabled a backup provider. The one other exception is web search: a hub with the bundled search server sends short search phrases to public search engines when a question needs current facts. Local-only mode turns web search off.</p>
         </details>
         <details>
           <summary>Can it search the web?</summary>

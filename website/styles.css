@@ -717,3 +717,33 @@ pre code { background: none; border: 0; padding: 0; overflow-wrap: normal; white
 @media (max-width: 900px) {
   .cards.three.download-cards { grid-template-columns: 1fr; }
 }
+
+/* ---------- Built on LUCID band ---------- */
+.lucid-band {
+  background: var(--accent-soft);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 44px 0;
+}
+.lucid-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 28px 48px;
+  align-items: center;
+}
+.lucid-kicker {
+  margin: 0 0 8px;
+  font-weight: 700;
+  font-size: .95rem;
+  color: var(--accent-strong);
+}
+.lucid-band h2 {
+  margin: 0 0 12px;
+  font-size: clamp(1.45rem, 2.6vw, 2rem);
+  line-height: 1.2;
+}
+.lucid-band p { margin: 0; color: var(--ink); max-width: 62ch; }
+.lucid-band .cta-row { margin: 0; }
+@media (max-width: 820px) {
+  .lucid-inner { grid-template-columns: 1fr; }
+}
