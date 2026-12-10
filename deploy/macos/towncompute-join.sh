@@ -134,6 +134,30 @@ cat "$TMP_ENV" >"$ENV_FILE"
 ENV_CHANGED=1
 rm -f "$TMP_ENV"
 
+# Save the hub's web address too, for the helper's update agent. It is always
+# https (the agent accepts the hub's certificate for its version call only).
+# The value comes from the join code, so only plain address characters are kept.
+SAVED_HUB_URL=$(printf '%s' "$HUB_URL" | sed 's|^http://|https://|; s|/*$||')
+case "$SAVED_HUB_URL" in
+https://?*)
+    case "${SAVED_HUB_URL#https://}" in
+    *[!A-Za-z0-9.:_\[\]-]*) SAVED_HUB_URL= ;;
+    esac
+    ;;
+*) SAVED_HUB_URL= ;;
+esac
+if [ -n "$SAVED_HUB_URL" ]; then
+    TMP_ENV=$(mktemp)
+    awk -v k=TOWNCOMPUTE_HUB_URL -v v="$SAVED_HUB_URL" '
+        BEGIN { done = 0 }
+        $0 ~ "^" k "=" { print k "=" v; done = 1; next }
+        { print }
+        END { if (!done) print k "=" v }
+    ' "$ENV_FILE" >"$TMP_ENV"
+    cat "$TMP_ENV" >"$ENV_FILE"
+    rm -f "$TMP_ENV"
+fi
+
 # Replace any bootstrap flags from an earlier join, then add these. The
 # addresses passed the multiaddr check above, so the sed text cannot carry a
 # quote, space or shell metacharacter into the plist.

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.towncompute.helper-agent</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/towncompute/service/towncompute-service</string>
+		<string>helper-agent</string>
+	</array>
+	<!-- Runs as root on a helper only: every 15 minutes it asks the hub which
+	     version to run and updates to it. It exits at once on a hub. Nothing
+	     boots this job out during an upgrade: an update it started is running
+	     the package installer right now. -->
+	<key>StartInterval</key>
+	<integer>900</integer>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>/Library/Logs/TownCompute/update.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Library/Logs/TownCompute/update.log</string>
+</dict>
+</plist>

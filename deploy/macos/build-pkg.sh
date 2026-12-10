@@ -122,6 +122,8 @@ install -m 0644 "$here/launchd/org.towncompute.searxng.plist" \
     "$pkgroot/Library/LaunchDaemons/org.towncompute.searxng.plist"
 install -m 0644 "$here/launchd/org.towncompute.update.plist" \
     "$pkgroot/Library/LaunchDaemons/org.towncompute.update.plist"
+install -m 0644 "$here/launchd/org.towncompute.helper-agent.plist" \
+    "$pkgroot/Library/LaunchDaemons/org.towncompute.helper-agent.plist"
 
 license_dir=$install_dir/licenses
 install -m 0644 "$repo_root/LICENSE" "$license_dir/LICENSE"

@@ -80,6 +80,9 @@ existing() {
 
 # Saved by towncompute-join: the hub's addresses. A re-configure keeps them.
 BOOTSTRAP_PEERS=$(existing LUCIDD_BOOTSTRAP_PEERS)
+# Also saved by towncompute-join: the hub's web address, used by the helper's
+# update agent. A re-configure keeps it.
+HUB_URL=$(existing TOWNCOMPUTE_HUB_URL)
 # Set by whoever looks after the computer: 0 turns automatic model offering
 # off. A re-configure keeps it.
 OFFER_MODELS=$(existing TOWNCOMPUTE_OFFER_MODELS)
@@ -189,6 +192,23 @@ fi
 
 launchd_bootout() { launchctl bootout "system/$1" >/dev/null 2>&1 || true; }
 launchd_bootstrap() { launchctl bootstrap system "/Library/LaunchDaemons/$1.plist" >/dev/null 2>&1 || true; }
+
+# The helper update agent. A helper loads it only when it is not loaded yet; it
+# is never booted out on a helper, because an update it started is running the
+# package installer (and this script) right now. A hub unloads it.
+HELPER_AGENT_LABEL=org.towncompute.helper-agent
+helper_agent_on() {
+    chown root:wheel "/Library/LaunchDaemons/$HELPER_AGENT_LABEL.plist" 2>/dev/null || true
+    chmod 644 "/Library/LaunchDaemons/$HELPER_AGENT_LABEL.plist" 2>/dev/null || true
+    launchctl enable "system/$HELPER_AGENT_LABEL" >/dev/null 2>&1 || true
+    if ! launchctl print "system/$HELPER_AGENT_LABEL" >/dev/null 2>&1; then
+        launchd_bootstrap "$HELPER_AGENT_LABEL"
+    fi
+}
+helper_agent_off() {
+    launchctl disable "system/$HELPER_AGENT_LABEL" >/dev/null 2>&1 || true
+    launchd_bootout "$HELPER_AGENT_LABEL"
+}
 
 wait_lucid() {
     tries=0
@@ -428,6 +448,9 @@ EOF
     if [ -n "$OFFER_MODELS" ]; then
         echo "TOWNCOMPUTE_OFFER_MODELS=$OFFER_MODELS" >>"$tmp"
     fi
+    if [ -n "$HUB_URL" ]; then
+        echo "TOWNCOMPUTE_HUB_URL=$HUB_URL" >>"$tmp"
+    fi
     if [ -n "$SEARCH_PLAN_MODEL" ]; then
         echo "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$SEARCH_PLAN_MODEL" >>"$tmp"
     fi
@@ -444,6 +467,7 @@ EOF
     launchctl enable "system/$LUCID_LABEL" >/dev/null 2>&1 || true
     apply_bootstrap_flags "$LUCID_PLIST" "$BOOTSTRAP_PEERS"
     launchd_bootstrap "$LUCID_LABEL"
+    helper_agent_on
 
     configure_system_tuning
 
@@ -633,6 +657,7 @@ chown "root:$GROUP_NAME" "$tmp"
 chmod 640 "$tmp"
 mv -f "$tmp" "$ENV_FILE"
 
+helper_agent_off
 launchd_bootout "$SERVICE_LABEL"
 launchd_bootout "$LUCID_LABEL"
 launchd_bootout "$SEARXNG_LABEL"
