@@ -2,8 +2,9 @@
 
 A `.pkg` for Apple Silicon Macs that installs the whole hub: the TownCompute
 service (dashboard and chat page), LUCID (`lucidd` plus the llama.cpp
-`llama-server` with Metal), the launchd daemons (service, LUCID and web search), and the configuration that uses
-a Homebrew PostgreSQL server. No PostgreSQL binaries are bundled.
+`llama-server` with Metal), PostgreSQL 17, the launchd daemons (PostgreSQL,
+service, LUCID and web search), and the configuration. A hub needs nothing else
+installed: no Homebrew and no command to type after the installer finishes.
 
 The release file, `TownCompute-0.1.2-arm64.pkg` on the
 [v0.1.2 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.2),
@@ -77,6 +78,9 @@ would put a service with no window in the wrong place.
 | `/Library/LaunchDaemons/org.towncompute.service.plist` | The hub service job. |
 | `/Library/LaunchDaemons/org.towncompute.lucid.plist` | The LUCID job. |
 | `/Library/LaunchDaemons/org.towncompute.searxng.plist` | The web search job (hub mode only). |
+| `/Library/LaunchDaemons/org.towncompute.postgres.plist` | The bundled PostgreSQL job (hub on the bundled database only). |
+| `/usr/local/towncompute/postgres/` | The bundled PostgreSQL 17.6 (`bin`, `lib`, `share`). |
+| `/Library/Application Support/TownCompute/pgdata/` | The bundled database files (kept on uninstall, removed by `--purge`). |
 
 Runtime state lives outside the program files so an uninstall can keep it:
 
@@ -89,37 +93,44 @@ Runtime state lives outside the program files so an uninstall can keep it:
 | `/Library/Application Support/TownCompute/backups/` | Default place for database backups. |
 | `/Library/Application Support/TownCompute/searxng/settings.yml` | SearXNG settings, including its generated secret; hub mode only. |
 | `/usr/local/etc/towncompute/hub.env` | Secrets and settings; mode 640, owner root:_towncompute. In hub mode it sets `TOWNCOMPUTE_SEARCH_URL` and `TOWNCOMPUTE_SEARXNG_PORT`. |
-| `/Library/Logs/TownCompute/` | `service.log`, `lucid.log` and `searxng.log` (`log show` also works). |
+| `/Library/Logs/TownCompute/` | `service.log`, `lucid.log`, `searxng.log` and `postgres.log` (`log show` also works). |
 
-All three daemons run as the hidden user `_towncompute`, created on first configure.
+All the daemons run as the hidden user `_towncompute`, created on first configure.
 
-## Homebrew PostgreSQL 17
+## PostgreSQL 17 (bundled)
 
-TownCompute does not bundle PostgreSQL. Install and start it first:
+The package carries PostgreSQL 17.6 (EnterpriseDB's macOS binaries, pinned by
+SHA-256 in `postgres-bundle.sh`, thinned to arm64, with the pgAdmin, Stack
+Builder, docs and PL/Perl, PL/Python and PL/Tcl parts removed) in
+`/usr/local/towncompute/postgres`. On a hub the post-install script runs
+`towncompute-configure`, which:
 
-```sh
-brew install postgresql@17
-brew services start postgresql@17
-```
+- creates a private cluster in `/Library/Application Support/TownCompute/pgdata`,
+  owned by `_towncompute` (mode 0700), with SCRAM passwords, UTF-8 and the `C`
+  locale, listening on `127.0.0.1` only, on port 5545 (the next free port from
+  5546 to 5565 if another program holds it; the chosen port is saved as `PGPORT`);
+- starts it with the launchd job `org.towncompute.postgres`, waits until it
+  answers, then creates the `towncompute` role and database;
+- writes `hub.env` with `DATABASE_URL`, `PG_SUPERUSER_PASSWORD`, `PG_APP_PASSWORD`,
+  `PGPORT` and `TOWNCOMPUTE_PG_BUNDLED=1`, and starts the service after the
+  database is up (at boot launchd starts them together; the service stops while
+  the database is not ready and launchd restarts it a few seconds later).
 
-The post-install script finds the Homebrew `psql` and `pg_isready` in
-`/opt/homebrew/opt/postgresql@17/bin` (and the `/usr/local` prefix for an Intel
-Mac). It signs in as the cluster owner (the Homebrew user, `postgres`, the
-console user, or `root`, whichever works), then creates the `towncompute` role
-and database and writes `hub.env` with a generated password and encryption key.
+A helper never runs PostgreSQL. Converting a hub to a helper stops the job and
+leaves the data on disk.
 
-If PostgreSQL is missing, the package still installs its files, starts no
-daemon, and prints exactly one command to run:
+**An upgrade never moves a hub's database.** If `hub.env` already names another
+PostgreSQL server (for example a Homebrew server set up by an earlier version) and has no
+`TOWNCOMPUTE_PG_BUNDLED=1`, the hub keeps using that server. If that server is not
+answering, the package still installs its files and `towncompute-configure`
+(exit code 3) says to start it, then run `sudo /usr/local/towncompute/bin/towncompute-configure`.
 
-```sh
-brew install postgresql@17 && brew services start postgresql@17 && sudo /usr/local/towncompute/bin/towncompute-configure
-```
-
-If PostgreSQL is installed but stopped, the package fails the install and
-`towncompute-configure` prints how to start it.
+The binaries load their libraries through `@loader_path/../lib`, so the folder is
+relocatable. `uninstall.sh` stops the database with a fast shutdown and unloads
+the job; the data stays in `pgdata` until `uninstall.sh --purge`.
 
 `TOWNCOMPUTE_PG_BIN_DIR` in `hub.env` lets the dashboard's backup feature find
-`pg_dump` and `pg_restore`.
+`pg_dump` and `pg_restore` (the bundled ones on a bundled hub).
 
 ## Install
 
@@ -221,8 +232,10 @@ verifies its SHA-256 (tag, file name and checksum are in
 `deploy/third-party.lock`), then builds the `.pkg`. The job uploads it as
 `towncompute-pkg`.
 
-The `test` job installs and starts Homebrew `postgresql@17`, installs the
-package, and runs `ci-test.sh`. It writes one fact per line as `name=value` to
+The `test` job first makes sure no PostgreSQL server is running on the runner,
+installs the package as a hub, and runs `ci-test.sh`, which also checks that the
+bundled PostgreSQL answers on 5545 (loopback only, arm64, version 17.6), that
+`/health` returns 200 through it, and that uninstall and purge stop it. It writes one fact per line as `name=value` to
 `macos-result.txt` and uploads it as an artifact. `ci-test.sh` checks:
 
 - the launchd jobs are `running` and ports 8090, 11435 and the web search port
@@ -248,7 +261,7 @@ package, and runs `ci-test.sh`. It writes one fact per line as `name=value` to
 | LUCID | `https://github.com/scottconverse/phase` commit `a45561d` |
 | llama.cpp | release `b12994`, asset `llama-b12994-bin-macos-arm64.tar.gz` (Metal) |
 | checksums | the archive sha256 and size are in `deploy/third-party.lock` |
-| PostgreSQL | Homebrew `postgresql@17` (installed by the workflow for the test) |
+| PostgreSQL | 17.6-1, `postgresql-17.6-1-osx-binaries.zip` from `get.enterprisedb.com`, sha256 `5afb85f5d764176bb00a527cfc5dd9127b9f8efaa33f5a9afbedbf6ceb985fcc` (pinned in `deploy/macos/postgres-bundle.sh`) |
 
 ## Notes
 

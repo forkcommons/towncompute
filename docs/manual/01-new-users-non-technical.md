@@ -131,9 +131,9 @@ place if you remove and reinstall; it is removed only if the package is purged.
 
 Someone technical downloads `TownCompute-0.1.2-arm64.pkg` from the release page
 (Macs with an Apple silicon chip only). Apple has checked and notarized the
-package, so the Mac opens it without a warning. The main hub also needs a free
-database program called PostgreSQL, which your technical helper installs first
-with Homebrew. Then they run the installer and open
+package, so the Mac opens it without a warning. The package carries its own
+database program (PostgreSQL), so nothing else needs to be installed first.
+After the installer finishes, they open
 `http://<this computer>:8090/setup` in a web browser to reach the setup screen.
 
 ## Adding another computer

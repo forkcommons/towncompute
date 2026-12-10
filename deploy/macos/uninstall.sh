@@ -8,7 +8,8 @@
 # files. It keeps the hub data, hub.env (with its secrets), the database and the
 # hidden _towncompute user, so a reinstall resumes with the same organization.
 # --purge also drops the database and role, deletes the data and configuration,
-# and removes the user and group.
+# and removes the user and group. The PostgreSQL that ships with the hub is
+# stopped by both; its database folder goes only with --purge.
 
 set -u
 
@@ -26,7 +27,16 @@ GROUP_NAME=_towncompute
 for label in org.towncompute.service org.towncompute.lucid org.towncompute.searxng org.towncompute.update org.towncompute.role org.towncompute.helper-agent; do
     launchctl bootout "system/$label" 2>/dev/null || true
 done
-rm -f /Library/LaunchDaemons/org.towncompute.service.plist \
+# The bundled PostgreSQL stops last, after the service that uses it: a fast
+# shutdown first, then its job is unloaded (a clean exit is not restarted).
+# Its data stays in pgdata, like the rest of the hub data, unless --purge.
+PG_DATA="$ROOT/pgdata"
+if [ -x "$INSTALL_DIR/postgres/bin/pg_ctl" ] && [ -f "$PG_DATA/postmaster.pid" ]; then
+    (cd / && sudo -u "$USER_NAME" "$INSTALL_DIR/postgres/bin/pg_ctl" stop -D "$PG_DATA" -m fast -s) >/dev/null 2>&1 || true
+fi
+launchctl bootout "system/org.towncompute.postgres" 2>/dev/null || true
+rm -f /Library/LaunchDaemons/org.towncompute.postgres.plist \
+    /Library/LaunchDaemons/org.towncompute.service.plist \
     /Library/LaunchDaemons/org.towncompute.lucid.plist \
     /Library/LaunchDaemons/org.towncompute.searxng.plist \
     /Library/LaunchDaemons/org.towncompute.update.plist \
@@ -118,7 +128,12 @@ pg_superuser() {
 }
 
 PURGE_FAILED=0
-PG_BIN=$(pg_bin_dir || true)
+# A hub on the bundled PostgreSQL keeps its database in $ROOT/pgdata, which the
+# purge below removes with the rest of the data; nothing to drop by hand.
+PG_BIN=
+if ! grep -qx 'TOWNCOMPUTE_PG_BUNDLED=1' "$CONFIG_DIR/hub.env" 2>/dev/null; then
+    PG_BIN=$(pg_bin_dir || true)
+fi
 if [ -n "$PG_BIN" ] && "$PG_BIN/pg_isready" -q -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
     PG_SUPER=$(pg_superuser "$PG_BIN" || true)
     DROP_DB=0

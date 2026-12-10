@@ -8,8 +8,10 @@
 # towncompute-configure --mode helper, which never touches PostgreSQL or the
 # TownCompute service.
 #
-# A hub whose PostgreSQL is missing must stop cleanly (exit 0, files kept) and
-# print exactly one command to run.
+# A hub installs with the PostgreSQL that ships in the package: no Homebrew, no
+# printed command. Only an upgraded hub that keeps using another PostgreSQL
+# server, which is not answering (towncompute-configure exit 3), stops cleanly
+# (exit 0, files kept). Every other configure failure fails the install.
 #
 # This extracts the functions from scripts/postinstall and runs them with a
 # temporary config directory: nothing is installed and nothing is changed.
@@ -50,9 +52,9 @@ extract() {
 }
 
 mode_logic=$(extract 'install mode')
-command_logic=$(extract 'hub without PostgreSQL')
-if [ -z "$mode_logic" ] || [ -z "$command_logic" ]; then
-    echo "not ok - install mode and command blocks found in postinstall"
+down_logic=$(extract 'hub whose own PostgreSQL is down')
+if [ -z "$mode_logic" ] || [ -z "$down_logic" ]; then
+    echo "not ok - install mode and PostgreSQL-down blocks found in postinstall"
     exit 1
 fi
 
@@ -103,24 +105,26 @@ check "an unknown mode is refused" 1 "$mode_rc"
 check "an unknown mode is named in the error" present \
     "$(contains "unknown install mode 'sideways'" "$mode_out")"
 
-# The one command: a single line that installs PostgreSQL and finishes setup.
-command_line=$( eval "$command_logic"; postgres_install_command )
-check "the install command has no embedded newline" missing "$(contains '
-' "$command_line")"
-check "the install command installs PostgreSQL 17" present \
-    "$(contains 'brew install postgresql@17' "$command_line")"
-check "the install command starts PostgreSQL" present \
-    "$(contains 'brew services start postgresql@17' "$command_line")"
-check "the install command finishes the hub setup" present \
-    "$(contains '/usr/local/towncompute/bin/towncompute-configure' "$command_line")"
+# Which configure failures keep the files and exit 0.
+down() { ( eval "$down_logic"; if postgres_down_is_not_failure "$1" "$2"; then echo keep; else echo fail; fi ); }
+check "a hub whose other PostgreSQL is down keeps its files" keep "$(down hub 3)"
+check "a hub with another configure failure fails the install" fail "$(down hub 1)"
+check "a helper never takes the PostgreSQL-down path" fail "$(down helper 3)"
+check "a successful configure is not a failure path" fail "$(down hub 0)"
 
-# The hub-without-PostgreSQL branch prints that command line once and exits 0.
-if grep -q 'postgres_install_command' "$postinstall" &&
-    grep -q 'exit 0' "$postinstall"; then
-    check "postinstall prints the install command and keeps the files" present present
+# No Homebrew instruction anywhere in the install script.
+if grep -qi 'brew' "$postinstall"; then
+    check "postinstall has no Homebrew text" none "$(grep -i 'brew' "$postinstall" | head -n 1)"
 else
-    check "postinstall prints the install command and keeps the files" present missing
+    check "postinstall has no Homebrew text" none none
 fi
+if grep -q 'postgres_install_command' "$postinstall"; then
+    check "postinstall prints no install command" none present
+else
+    check "postinstall prints no install command" none none
+fi
+check "postinstall puts the PostgreSQL job file in place" present \
+    "$(contains 'org.towncompute.postgres.plist' "$(cat "$postinstall")")"
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures install mode check(s) failed"
