@@ -741,7 +741,7 @@ The design follows the plan in
   dashboard shows the link to copy instead.
 - Installers exist for Windows, Linux and macOS but none is published, signed
   (Windows) or ready for a general release; updates run from Settings > Updates
-  (Linux and macOS install from the screen from the version after 0.1.2, through
+  (Linux and macOS install from the screen from version 0.1.4, through
   a root-owned trigger), and going back to the previous version works on
   Windows only.
 - Web search runs only on the chat page's own route, not for `tc_` key clients,

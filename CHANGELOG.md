@@ -3,7 +3,34 @@
 All notable changes to TownCompute are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/). Release notes with download links:
-[docs/releases/v0.1.3.md](docs/releases/v0.1.3.md).
+[docs/releases/v0.1.4.md](docs/releases/v0.1.4.md).
+
+## [0.1.4] - 2026-12-10
+
+Linux and macOS hubs can now install an update from the dashboard. Includes the
+0.1.3 security fix. Release page:
+<https://github.com/forkcommons/towncompute/releases/tag/v0.1.4>.
+
+### Added
+
+- **Install update on Linux and macOS.** Before, **Install update** on Linux
+  and macOS only showed a command to run by hand. Now the service writes a small
+  request file, and a root-owned trigger (a systemd path unit on Linux, a
+  LaunchDaemon on macOS) runs a root script that installs the update and reports
+  running, done or failed on the screen. The service never gets root or sudo.
+  The root script accepts only a plain file name in the updates folder (never a
+  link), copies it to a root-only folder, and checks its SHA-256 against the
+  release's `SHA256SUMS.txt`, which it downloads itself. On Linux it also checks
+  that the package is `towncompute` and newer than the installed one; on macOS
+  it checks the Developer ID Installer signature and Apple notarization.
+  Versions 0.1.2 and 0.1.3 still update by hand once (the screen shows the
+  command); every later update installs from the screen.
+
+### Fixed
+
+- **Linux: graphics cards for the engine.** The Linux package now adds the
+  engine account to the `render` and `video` groups. Without them, Vulkan did
+  not see AMD or Intel graphics (found on a Radeon 780M).
 
 ## [0.1.3] - 2026-12-10
 

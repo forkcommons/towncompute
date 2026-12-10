@@ -1242,7 +1242,7 @@ Admins update from the dashboard: **Settings > Updates**.
   with "TownCompute could not stop its running parts" and
   points to `%ProgramData%\TownCompute\logs\update-prep.log`. 
 
-  **Linux and macOS: from the next version (after 0.1.2).** The service runs
+  **Linux and macOS: from version 0.1.4.** The service runs
   as an unprivileged account and is never given root or sudo. Instead the
   package installs a small root-owned trigger. The service verifies the
   downloaded file as above, then writes a request,
@@ -1285,7 +1285,8 @@ Admins update from the dashboard: **Settings > Updates**.
   ignores it unless root owns it and nobody else can write it, so the service
   account cannot point it elsewhere. If the trigger is not installed (an older
   install), **Install update** still shows the one command to run, for example
-  `sudo dpkg -i "<file>"`; version 0.1.2 installs update by hand once this way.
+  `sudo dpkg -i "<file>"`; versions 0.1.2 and 0.1.3 install the update by hand
+  once this way.
   CI (`deploy/tests/apply-update.test.sh`, `deploy/linux/ci-test.sh`,
   `deploy/macos/ci-test.sh`) proves the script refuses a bad name, a symlink, a
   wrong checksum and an unsafe source file, and on Linux runs a real
