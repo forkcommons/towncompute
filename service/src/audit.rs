@@ -198,10 +198,27 @@ pub async fn list(
 }
 
 fn csv_field(value: &str) -> String {
-    if value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r') {
-        format!("\"{}\"", value.replace('"', "\"\""))
+    // Guard against CSV / spreadsheet formula injection: a cell that a spreadsheet
+    // app (Excel / LibreOffice Calc / Google Sheets) would read as a formula — one
+    // starting with `=`, `+`, `-`, `@`, or a leading tab / carriage return — is
+    // prefixed with a single quote so it is read as literal text. Audit values such
+    // as a member's display name are attacker-controlled, so without this a name
+    // like `=HYPERLINK(...)` would execute when a staff admin opens the export.
+    // See OWASP "CSV Injection".
+    let guarded = match value.chars().next() {
+        Some('=' | '+' | '-' | '@' | '\t' | '\r') => {
+            let mut s = String::with_capacity(value.len() + 1);
+            s.push('\'');
+            s.push_str(value);
+            s
+        }
+        _ => value.to_string(),
+    };
+    if guarded.contains(',') || guarded.contains('"') || guarded.contains('\n') || guarded.contains('\r')
+    {
+        format!("\"{}\"", guarded.replace('"', "\"\""))
     } else {
-        value.to_string()
+        guarded
     }
 }
 
@@ -295,5 +312,43 @@ pub async fn run_scheduler(state: AppState) {
         if let Err(error) = cleanup(&state.pool).await {
             tracing::warn!(%error, "staff activity cleanup failed");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::csv_field;
+
+    #[test]
+    fn plain_values_pass_through() {
+        assert_eq!(csv_field("Alice"), "Alice");
+        assert_eq!(csv_field("member_paused"), "member_paused");
+        assert_eq!(csv_field("2026-12-10T04:39:34Z"), "2026-12-10T04:39:34Z");
+    }
+
+    #[test]
+    fn commas_and_quotes_are_still_quoted() {
+        assert_eq!(csv_field("a,b"), "\"a,b\"");
+        assert_eq!(csv_field("he said \"hi\""), "\"he said \"\"hi\"\"\"");
+        assert_eq!(csv_field("line1\nline2"), "\"line1\nline2\"");
+        // a JSON "Details" value contains quotes, so it is CSV-quoted (quotes doubled)
+        assert_eq!(csv_field("{\"failures\":1}"), "\"{\"\"failures\"\":1}\"");
+    }
+
+    #[test]
+    fn formula_prefixes_are_neutralized() {
+        // CSV injection: a leading = + - @ (or tab / CR) must be prefixed with '
+        assert_eq!(csv_field("=1+1"), "'=1+1");
+        assert_eq!(csv_field("+1+1"), "'+1+1");
+        assert_eq!(csv_field("-1+1"), "'-1+1");
+        assert_eq!(csv_field("@SUM(A1:A9)"), "'@SUM(A1:A9)");
+        assert_eq!(csv_field("\tcmd"), "'\tcmd");
+        assert_eq!(csv_field("=HYPERLINK(\"http://evil\")"), "\"'=HYPERLINK(\"\"http://evil\"\")\"");
+    }
+
+    #[test]
+    fn formula_then_comma_is_guarded_and_quoted() {
+        // prefix ' first, then CSV-quote because of the comma
+        assert_eq!(csv_field("=1+1,2"), "\"'=1+1,2\"");
     }
 }
