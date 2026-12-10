@@ -971,7 +971,7 @@ pub fn task_started(status: Option<&str>) -> bool {
 
 /// Ask Task Scheduler whether the update task has started. `/Run` only asks
 /// for the task to start, so poll until it shows a running status.
-fn wait_for_task_start(task_name: &str) -> bool {
+pub(crate) fn wait_for_task_start(task_name: &str) -> bool {
     let deadline = std::time::Instant::now() + START_WAIT;
     // The loop asks again every half second; log the first failure only so a
     // persistent error does not flood the log.

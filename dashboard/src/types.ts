@@ -464,6 +464,8 @@ export interface LucidPeer {
   nickname: string | null
   /** Models this enrolled helper offers the group. */
   offers?: string[]
+  /** Software version the helper last reported to the hub, if any. */
+  version?: string | null
 }
 
 /** One enrolled computer, as "Your computers" lists it. */
@@ -471,6 +473,7 @@ export interface LucidHelper {
   peer_id: string
   name: string
   offers: string[]
+  version?: string | null
 }
 
 export interface LucidSettings {

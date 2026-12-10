@@ -162,6 +162,9 @@ pub async fn overview(
             .into_iter()
             .collect();
 
+    // The software version each helper last reported to this hub.
+    let versions = crate::helper_agent::load_versions(&state.pool).await;
+
     // What each enrolled helper offers. LUCID lists the computers it enrolled
     // back under `enrolled_peers`; the model list's key has changed before, so
     // read any of the documented spellings.
@@ -215,6 +218,7 @@ pub async fn overview(
                         "authorized": bool_at(row, &["authorized"]),
                         "nickname": names.get(&peer_id).cloned(),
                         "offers": offers.get(&peer_id).cloned().unwrap_or_default(),
+                        "version": versions.get(&peer_id).cloned(),
                     })
                 })
                 .collect()
@@ -232,6 +236,7 @@ pub async fn overview(
                 "peer_id": peer_id,
                 "name": name,
                 "offers": row.get("offers").cloned().unwrap_or_else(|| json!([])),
+                "version": row.get("version").cloned().unwrap_or(Value::Null),
             })
         })
         .collect();

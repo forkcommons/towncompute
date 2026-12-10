@@ -15,6 +15,7 @@ pub mod feedback;
 pub mod guests;
 pub mod hardware;
 pub mod health;
+pub mod helper_agent;
 pub mod join_code;
 pub mod local_only;
 pub mod lockout;
@@ -188,6 +189,8 @@ pub fn build_app(state: AppState) -> Router {
     let dashboard_dir = state.dashboard_dir.clone();
     let app = Router::new()
         .route("/health", get(health))
+        .route("/helper/target-version", get(helper_agent::target_version))
+        .route("/helper/report", post(helper_agent::report))
         .route("/setup/status", get(accounts::setup_status))
         // GET /setup serves the dashboard's setup page; POST /setup creates the
         // first admin. Without the GET route axum answers 405 and the page the

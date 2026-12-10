@@ -11,3 +11,8 @@ export function offersText(peer: LucidPeer): string {
   const offers = peer.offers ?? []
   return offers.length > 0 ? `Offers: ${offers.join(', ')}` : 'No models offered yet'
 }
+
+/** The software version a helper reported, in plain words. */
+export function versionText(peer: LucidPeer): string {
+  return peer.version ? `Version ${peer.version}` : 'Version not reported'
+}

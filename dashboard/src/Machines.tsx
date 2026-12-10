@@ -12,7 +12,7 @@ import {
   validateNickname,
   validateThermalLimit,
 } from './lucid'
-import { joinCodeFor, offersText } from './join'
+import { joinCodeFor, offersText, versionText } from './join'
 import { useApiData } from './useApiData'
 import { Modal, PageHead, Pill } from './ui'
 import { useT } from './i18n'
@@ -764,6 +764,11 @@ export function Machines() {
                       {peer.authorized ? (
                         <span className="muted small" data-testid="peer-offers">
                           {offersText(peer)}
+                        </span>
+                      ) : null}
+                      {peer.authorized ? (
+                        <span className="muted small" data-testid="peer-version">
+                          {versionText(peer)}
                         </span>
                       ) : null}
                     </span>

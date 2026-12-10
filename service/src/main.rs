@@ -8,6 +8,10 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The helper agent needs no database and no .env file: dispatch it first.
+    if std::env::args().nth(1).as_deref() == Some("helper-agent") {
+        std::process::exit(towncompute_service::helper_agent::run().await);
+    }
     dotenvy::dotenv().ok();
     tracing_subscriber::fmt()
         .with_env_filter(

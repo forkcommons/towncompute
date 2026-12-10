@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { joinCodeFor, offersText } from './join'
+import { joinCodeFor, offersText, versionText } from './join'
 import type { LucidInvitation, LucidPeer } from './types'
 
 const invitation: LucidInvitation = {
@@ -36,5 +36,11 @@ describe('a helper row says what that computer offers', () => {
   it('says plainly when nothing is offered yet', () => {
     expect(offersText(peer)).toBe('No models offered yet')
     expect(offersText({ ...peer, offers: [] })).toBe('No models offered yet')
+  })
+
+  it('shows the version a helper reported, or says it did not', () => {
+    expect(versionText({ ...peer, version: '0.1.5' })).toBe('Version 0.1.5')
+    expect(versionText({ ...peer, version: null })).toBe('Version not reported')
+    expect(versionText(peer)).toBe('Version not reported')
   })
 })
