@@ -1,0 +1,10 @@
+[Unit]
+Description=Every 15 minutes, let a TownCompute helper follow the hub's version
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

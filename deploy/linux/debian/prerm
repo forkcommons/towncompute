@@ -8,6 +8,9 @@ set -e
 # an update started from the dashboard is running its own install right now.
 if [ "${1:-}" = remove ] && [ -d /run/systemd/system ] && command -v deb-systemd-invoke >/dev/null 2>&1; then
     deb-systemd-invoke stop towncompute-update.path >/dev/null || true
+    # The helper timer too. Never the agent service itself on upgrade: an
+    # update it started is installing this package right now.
+    deb-systemd-invoke stop towncompute-helper-agent.timer >/dev/null || true
 fi
 
 if [ -d /run/systemd/system ]; then

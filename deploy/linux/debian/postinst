@@ -81,6 +81,7 @@ configure)
             deb-systemd-helper unmask towncompute-searxng.service >/dev/null || true
             deb-systemd-helper unmask towncompute-update.path >/dev/null || true
             deb-systemd-helper enable towncompute-update.path >/dev/null || true
+            deb-systemd-helper unmask towncompute-helper-agent.timer >/dev/null || true
             if [ "$mode" = hub ]; then
                 deb-systemd-helper enable towncompute.service >/dev/null || true
                 deb-systemd-helper enable towncompute-searxng.service >/dev/null || true
@@ -94,6 +95,14 @@ configure)
             # A helper keeps no TownCompute service and no web search.
             systemctl disable --now towncompute.service towncompute-searxng.service \
                 >/dev/null 2>&1 || true
+            # A helper follows the hub's version: start the timer (never the
+            # agent service, which may be running this upgrade).
+            if command -v deb-systemd-helper >/dev/null 2>&1; then
+                deb-systemd-helper enable towncompute-helper-agent.timer >/dev/null || true
+            fi
+            if command -v deb-systemd-invoke >/dev/null 2>&1; then
+                deb-systemd-invoke start towncompute-helper-agent.timer >/dev/null || true
+            fi
         fi
         if command -v deb-systemd-invoke >/dev/null 2>&1; then
             # Staff install updates from the dashboard: this root-owned path

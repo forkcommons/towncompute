@@ -72,6 +72,9 @@ existing() {
 
 # Saved by towncompute-join: the hub's addresses. A re-configure keeps them.
 BOOTSTRAP_PEERS=$(existing LUCIDD_BOOTSTRAP_PEERS)
+# Also saved by towncompute-join: the hub's web address, used by the helper's
+# update agent. Kept the same way.
+HUB_URL=$(existing TOWNCOMPUTE_HUB_URL)
 # Set by whoever looks after the computer: 0 turns automatic model offering
 # off. A re-configure keeps it.
 OFFER_MODELS=$(existing TOWNCOMPUTE_OFFER_MODELS)
@@ -422,6 +425,9 @@ LUCIDD_BOOTSTRAP_PEERS=$BOOTSTRAP_PEERS
 LUCIDD_LLAMA_RUNTIME_FLAVOR=$LLAMA_RUNTIME_FLAVOR
 LUCIDD_LLAMA_SERVER_BINARY=$LLAMA_SERVER_BINARY
 EOF
+    if [ -n "$HUB_URL" ]; then
+        echo "TOWNCOMPUTE_HUB_URL=$HUB_URL" >>"$tmp"
+    fi
     if [ -n "$OFFER_MODELS" ]; then
         echo "TOWNCOMPUTE_OFFER_MODELS=$OFFER_MODELS" >>"$tmp"
     fi
@@ -441,6 +447,10 @@ EOF
     if [ -d /run/systemd/system ]; then
         systemctl enable towncompute-lucid.service >/dev/null 2>&1 || true
         systemctl restart towncompute-lucid.service >/dev/null 2>&1 || true
+        # A helper follows the hub's version. Only the timer is enabled and
+        # started; the agent service is never restarted here, because an
+        # upgrade it started may be running this very script.
+        systemctl enable --now towncompute-helper-agent.timer >/dev/null 2>&1 || true
     fi
 
     if [ -n "$JOIN" ]; then
@@ -609,6 +619,8 @@ configure_system_tuning
 if [ -d /run/systemd/system ]; then
     systemctl --system daemon-reload >/dev/null 2>&1 || true
     systemctl enable towncompute-lucid.service towncompute.service >/dev/null 2>&1 || true
+    # A hub is the version helpers follow; it runs no helper agent.
+    systemctl disable --now towncompute-helper-agent.timer >/dev/null 2>&1 || true
     if [ "$SEARXNG_OK" = 1 ]; then
         systemctl enable "$SEARXNG_UNIT" >/dev/null 2>&1 || true
         systemctl restart "$SEARXNG_UNIT" >/dev/null 2>&1 || true

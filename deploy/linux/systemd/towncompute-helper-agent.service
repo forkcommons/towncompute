@@ -1,0 +1,12 @@
+[Unit]
+Description=Check whether this TownCompute helper should update to the hub's version
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/towncompute/service/towncompute-service helper-agent
+# An install runs as a child of this unit. Nothing in the package scripts may
+# stop or restart this unit during an upgrade (see debian/prerm and postinst).
+TimeoutStartSec=1800

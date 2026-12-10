@@ -129,6 +129,10 @@ install -D -m 0644 "$here/systemd/towncompute-update.path" \
     "$pkgroot/lib/systemd/system/towncompute-update.path"
 install -D -m 0644 "$here/systemd/towncompute-update.service" \
     "$pkgroot/lib/systemd/system/towncompute-update.service"
+install -D -m 0644 "$here/systemd/towncompute-helper-agent.service" \
+    "$pkgroot/lib/systemd/system/towncompute-helper-agent.service"
+install -D -m 0644 "$here/systemd/towncompute-helper-agent.timer" \
+    "$pkgroot/lib/systemd/system/towncompute-helper-agent.timer"
 
 install -D -m 0755 "$here/debian/postinst" "$pkgroot/DEBIAN/postinst"
 install -D -m 0755 "$here/debian/prerm" "$pkgroot/DEBIAN/prerm"
