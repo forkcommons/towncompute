@@ -305,6 +305,25 @@ request "$good" "$good_sha"
 ( apply_request )
 check "install failure: state failed" failed "$(state)"
 
+# Helper mode (--local): a file in a root-only folder installs after the same
+# checks. The test user stands in for root (the file must be owned by us).
+reset
+mkdir -p "$tmp/local" && cp "$UPDATES_DIR/$good" "$tmp/local/$good"
+( apply_local "$tmp/local/$good" 0.2.0 )
+check "local: state done" done "$(state)"
+check "local: installed once" 1 "$(installs)"
+reset
+( apply_local "$tmp/local/$good" 0.3.0 )
+refused_local() { check "$1: state failed" failed "$(state)"; check "$1: nothing installed" 0 "$(installs)"; }
+refused_local "local: version does not match the file name"
+reset
+printf 'tampered\n' >"$tmp/local/$good"
+( apply_local "$tmp/local/$good" 0.2.0 )
+refused_local "local: tampered file"
+reset
+( apply_local "$tmp/local/sub/$good" 0.2.0 )
+refused_local "local: missing file"
+
 if [ "$failures" -ne 0 ]; then
     echo "$failures check(s) failed"
     exit 1

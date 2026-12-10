@@ -185,6 +185,18 @@ apply_request() {
         refuse "The downloaded update file is not a plain file, so nothing was installed."
     fi
 
+    verify_and_install "$pkg" "$file" "$hint_sha"
+    cleanup
+}
+
+# Check a copied package file against the GitHub checksum list and install it.
+# $1 package copy in the private work folder, $2 file name, $3 optional SHA-256
+# the caller saw when it downloaded the file. All checks are the same whether
+# the request came from the hub dashboard or from the helper agent.
+verify_and_install() {
+    pkg=$1
+    file=$2
+    hint_sha=${3:-}
     resolve_release_base || refuse "The update source setting is not safe (it must be a root-owned file holding an https address), so nothing was installed."
     fetch_sums "$VERSION" "$WORK/sums" || refuse "TownCompute could not download the checksum list for version $VERSION from GitHub, so nothing was installed."
     expected=$(sums_hash "$WORK/sums" "$file")
@@ -213,6 +225,34 @@ apply_request() {
         log "apt-get failed"
         write_status failed "The install did not finish. The log is $LOG_FILE on the hub computer."
     fi
+}
+
+# Helper mode: install a package the helper agent downloaded into a root-only
+# folder. Usage: towncompute-apply-update --local FILE VERSION
+# FILE must be a plain package file owned by root. The version must match the
+# file name, and every check of a dashboard update runs again (checksum list
+# from the release, package identity, signature on macOS, newer than installed).
+apply_local() {
+    src=$1
+    VERSION=$2
+    file=$(basename "$src")
+    write_status running "Checking the update."
+    plain_package_name "$file" || refuse "The file is not a TownCompute package name, so nothing was installed."
+    plain_version "$VERSION" || refuse "The version is not valid, so nothing was installed."
+    [ "$(version_from_name "$file")" = "$VERSION" ] || refuse "The file name does not match version $VERSION, so nothing was installed."
+    if [ -L "$src" ] || [ ! -f "$src" ] || [ ! -O "$src" ]; then
+        refuse "The package file is missing, is a link, or is not owned by root, so nothing was installed."
+    fi
+    log "local package '$file'"
+    umask 077
+    WORK=$(mktemp -d "$WORK_PARENT/towncompute-update.XXXXXX") || refuse "TownCompute could not make a private work folder."
+    chmod 0700 "$WORK"
+    pkg=$WORK/$file
+    cp -P "$src" "$pkg" || refuse "TownCompute could not copy the update file."
+    if [ -L "$pkg" ] || [ ! -f "$pkg" ]; then
+        refuse "The update file is not a plain file, so nothing was installed."
+    fi
+    verify_and_install "$pkg" "$file" ""
     cleanup
 }
 
@@ -222,6 +262,11 @@ if [ -z "${TOWNCOMPUTE_APPLY_UPDATE_NO_MAIN:-}" ]; then
         exit 1
     fi
     trap on_exit EXIT
+    if [ "${1:-}" = "--local" ]; then
+        [ $# -eq 3 ] || { echo "usage: towncompute-apply-update --local FILE VERSION" >&2; exit 2; }
+        apply_local "$2" "$3"
+        exit 0
+    fi
     apply_request
     exit 0
 fi
