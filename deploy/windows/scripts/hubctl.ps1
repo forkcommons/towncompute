@@ -904,6 +904,11 @@ function Invoke-Join([string]$Code) {
     $bootstrap = @()
     if ($join.bootstrap) { $bootstrap = @($join.bootstrap) }
     Set-HubEnvValue 'LUCIDD_BOOTSTRAP_PEERS' ($bootstrap -join ',')
+    # The hub's web address, for the helper's update agent. Always https: the
+    # agent accepts the hub's certificate for this one call only.
+    if ($join.hub_url -and ([string]$join.hub_url) -match '^https?://[^/\s]+') {
+        Set-HubEnvValue 'TOWNCOMPUTE_HUB_URL' (([string]$join.hub_url) -replace '^http://', 'https://').TrimEnd('/')
+    }
 
     if (-not (Restart-LucidForJoin)) {
         Write-Host 'Could not join: LUCID did not come back after the restart. See the logs.'

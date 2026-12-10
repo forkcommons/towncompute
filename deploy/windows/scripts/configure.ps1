@@ -208,6 +208,12 @@ $ExistingBootstrapPeers = if ($existing.ContainsKey('LUCIDD_BOOTSTRAP_PEERS')) {
     ([string]$existing['LUCIDD_BOOTSTRAP_PEERS']).Trim()
 } else { '' }
 $BootstrapLine = if ($ExistingBootstrapPeers) { "LUCIDD_BOOTSTRAP_PEERS=$ExistingBootstrapPeers" } else { $null }
+# Also saved by the join: the hub's web address, used by the helper's update
+# agent. A re-configure keeps it.
+$ExistingHubUrl = if ($existing.ContainsKey('TOWNCOMPUTE_HUB_URL')) {
+    ([string]$existing['TOWNCOMPUTE_HUB_URL']).Trim()
+} else { '' }
+$HubUrlLine = if ($ExistingHubUrl) { "TOWNCOMPUTE_HUB_URL=$ExistingHubUrl" } else { $null }
 # Set by whoever looks after the computer: 0 turns automatic model offering
 # off (hubctl.ps1 offer -Auto). A re-configure keeps it.
 $ExistingOfferModels = if ($existing.ContainsKey('TOWNCOMPUTE_OFFER_MODELS')) {
@@ -527,6 +533,7 @@ else {
         "LUCIDD_P2P_PORT=$P2pPort"
     )
     if ($BootstrapLine) { $envLines += $BootstrapLine }
+    if ($HubUrlLine) { $envLines += $HubUrlLine }
     if ($OfferModelsLine) { $envLines += $OfferModelsLine }
     if ($existing.ContainsKey('TOWNCOMPUTE_SEARCH_PLAN_MODEL')) {
         $envLines += "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$($existing['TOWNCOMPUTE_SEARCH_PLAN_MODEL'])"
@@ -706,6 +713,31 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
     -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
     -Principal $principal -Settings $settings -Force | Out-Null
+
+# --- Helper update agent ----------------------------------------------------
+# A helper follows the hub's version: every 15 minutes (and at start) a SYSTEM
+# task runs `towncompute-service helper-agent`, which asks the hub for its
+# version and updates when the hub is newer. A hub has no such task. The
+# update itself is started by another one-time task (TownComputeHelperUpdate),
+# so re-registering this task here never stops a running installer.
+$AgentTaskName = 'TownComputeHelperAgent'
+if ($Mode -eq 'helper') {
+    $agentExe = Join-Path $InstallDir 'service\towncompute-service.exe'
+    $agentAction = New-ScheduledTaskAction -Execute $agentExe -Argument 'helper-agent'
+    $agentTriggers = @(
+        (New-ScheduledTaskTrigger -AtStartup),
+        (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) `
+            -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Days 36500))
+    )
+    $agentPrincipal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    $agentSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+        -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+    Register-ScheduledTask -TaskName $AgentTaskName -Action $agentAction -Trigger $agentTriggers `
+        -Principal $agentPrincipal -Settings $agentSettings -Force | Out-Null
+}
+else {
+    Unregister-ScheduledTask -TaskName $AgentTaskName -Confirm:$false -ErrorAction SilentlyContinue
+}
 
 # --- Pending join -----------------------------------------------------------
 # The installer starts the supervisor after this script, so the join itself

@@ -82,6 +82,8 @@ Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
 Remove-Item -LiteralPath (Join-Path $Root 'run\searxng.pid') -Force -ErrorAction SilentlyContinue
 
 Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName 'TownComputeHelperAgent' -Confirm:$false -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName 'TownComputeHelperUpdate' -Confirm:$false -ErrorAction SilentlyContinue
 
 $pgCtl = Join-Path $InstallDir 'postgres\bin\pg_ctl.exe'
 if (Test-Path $pgCtl) {
