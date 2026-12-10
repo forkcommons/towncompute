@@ -78,6 +78,9 @@ would put a service with no window in the wrong place.
 | `/Library/LaunchDaemons/org.towncompute.service.plist` | The hub service job. |
 | `/Library/LaunchDaemons/org.towncompute.lucid.plist` | The LUCID job. |
 | `/Library/LaunchDaemons/org.towncompute.searxng.plist` | The web search job (hub mode only). |
+| `/Library/LaunchDaemons/org.towncompute.postgres.plist` | The bundled PostgreSQL job (hub on the bundled database only). |
+| `/usr/local/towncompute/postgres/` | The bundled PostgreSQL 17.6 (`bin`, `lib`, `share`). |
+| `/Library/Application Support/TownCompute/pgdata/` | The bundled database files (kept on uninstall, removed by `--purge`). |
 
 Runtime state lives outside the program files so an uninstall can keep it:
 
@@ -90,7 +93,7 @@ Runtime state lives outside the program files so an uninstall can keep it:
 | `/Library/Application Support/TownCompute/backups/` | Default place for database backups. |
 | `/Library/Application Support/TownCompute/searxng/settings.yml` | SearXNG settings, including its generated secret; hub mode only. |
 | `/usr/local/etc/towncompute/hub.env` | Secrets and settings; mode 640, owner root:_towncompute. In hub mode it sets `TOWNCOMPUTE_SEARCH_URL` and `TOWNCOMPUTE_SEARXNG_PORT`. |
-| `/Library/Logs/TownCompute/` | `service.log`, `lucid.log` and `searxng.log` (`log show` also works). |
+| `/Library/Logs/TownCompute/` | `service.log`, `lucid.log`, `searxng.log` and `postgres.log` (`log show` also works). |
 
 All the daemons run as the hidden user `_towncompute`, created on first configure.
 

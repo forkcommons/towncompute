@@ -687,7 +687,7 @@ another PostgreSQL server (an earlier Homebrew setup) keeps that server and its
 database; if that server is not answering, the package keeps its files and
 `towncompute-configure` says to start it and run itself again.
 
-Logs are in `/Library/Logs/TownCompute/` (`service.log`, `lucid.log`, `searxng.log`).
+Logs are in `/Library/Logs/TownCompute/` (`service.log`, `lucid.log`, `searxng.log`, `postgres.log`).
 
 To install a helper instead, write the mode before installing (the macOS
 installer does not forward the caller's environment):

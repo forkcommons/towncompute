@@ -77,7 +77,7 @@ postgres_prepare() {
 
     # Not needed to run the server.
     find "$stage/postgres/lib" \( -name '*.a' -o -name pkgconfig \) -prune -exec rm -rf {} + 2>/dev/null || true
-    rm -rf "$stage/postgres/share/man" "$stage/postgres/share/doc"
+    rm -rf "$stage/postgres/share/man" "$stage/postgres/share/doc" "$stage/postgres/lib/postgresql/pgxs"
     find "$stage/postgres" \( -iname '*plperl*' -o -iname '*plpython*' -o -iname '*pltcl*' \
         -o -iname 'llvmjit*' \) -exec rm -rf {} + 2>/dev/null || true
     # PL/Perl and PL/Python transform modules are named after their language.
@@ -92,6 +92,7 @@ postgres_prepare() {
         fi
         [ "$(lipo -archs "$f")" = arm64 ] || { _pg_die "$f is not arm64"; return 1; }
         case $f in
+        */lib/postgresql/*) ;; # loadable modules: nothing loads them by id
         */lib/*.dylib)
             install_name_tool -id "@loader_path/$(basename "$f")" "$f" || return 1
             ;;
@@ -100,8 +101,10 @@ postgres_prepare() {
 
     while IFS= read -r f; do
         _pg_is_macho "$f" || continue
+        own_id=$(otool -D "$f" 2>/dev/null | sed -n 2p)
         while IFS= read -r dep; do
             case $dep in
+            "$own_id") ;; # a library's own id is not a dependency
             /usr/lib/* | /System/Library/*) ;;
             @loader_path/*)
                 [ -e "$(dirname "$f")/${dep#@loader_path/}" ] ||
