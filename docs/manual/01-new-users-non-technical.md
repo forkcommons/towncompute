@@ -145,13 +145,17 @@ show a dashboard; it only lends its processing power when someone chats.
 
 On the hub's **Your computers** page, choose **Invite a computer**. It makes
 one code starting with `tcjoin1.`. Give that whole code to the person setting
-up the other computer. When they install TownCompute on it, they choose
-**Helper**, then run one command:
+up the other computer. They install TownCompute on it and then:
 
-- Windows: `hubctl.ps1 join <code>`
-- Linux or macOS: `sudo towncompute-join <code>`
+- **Windows:** in the installer, choose **Helper**, paste the code when the
+  installer asks for it, and finish the install.
+- **Linux or macOS:** after installing, open the setup page in a web browser
+  on that computer (`http://localhost:8090/setup`). Choose **Make this
+  computer a helper for an existing hub**, paste the code, and choose
+  **Make this computer a helper**. The page then says: "This computer is now
+  a helper. You can close this page."
 
-That one command does the rest: it tells the other computer where the hub is,
+Nothing needs to be typed in a terminal. Either way, TownCompute tells the other computer where the hub is,
 joins it to the hub, lets the hub use the helper's models, and offers every
 model already on the helper. Both computers must be on the same local network.
 TownCompute then lists the helper under **Your computers** with the models it
@@ -757,7 +761,8 @@ plain staff see the same page without the buttons.
   engine does not know their names, so an admin can type a name such as
   “Library desk 2”.
   - **Invite a computer** makes one code (`tcjoin1...`) that the person at the
-    other computer pastes into the join command there. That command joins the
+    other computer pastes into the installer (Windows) or the first setup page
+    (Linux and macOS). That joins the
     helper, connects the two computers in both directions, and offers the
     helper's models. The code works for a short time and once. Share it only
     with that person, because anyone who has it can join.
