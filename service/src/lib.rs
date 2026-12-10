@@ -1302,8 +1302,9 @@ async fn save_receipt(
         "INSERT INTO usage_receipts \
          (id, account_id, provider_id, request_id, model, tokens_in, tokens_out, spend_cents, \
           x_lucid_routed_via, x_lucid_trust_label, x_lucid_receipt_verified, x_phase_receipt, \
-          served_by) \
-         VALUES ($1, $2, $3, $4, $5, $6::int, $7::int, $8::numeric, $9, $10, $11, $12, $13) \
+          x_lucid_route, x_lucid_verification, x_lucid_route_explanation, served_by) \
+         VALUES ($1, $2, $3, $4, $5, $6::int, $7::int, $8::numeric, $9, $10, $11, $12, \
+                 $13, $14, $15, $16) \
          ON CONFLICT (id) DO NOTHING",
     )
     .bind(receipt_id)
@@ -1318,6 +1319,9 @@ async fn save_receipt(
     .bind(&routed.trust_label)
     .bind(&routed.receipt_verified)
     .bind(&routed.phase_receipt)
+    .bind(&routed.lucid_route)
+    .bind(&routed.lucid_verification)
+    .bind(&routed.lucid_route_explanation)
     .bind(&routed.served_by)
     .execute(&mut *tx)
     .await;

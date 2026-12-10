@@ -13,6 +13,10 @@ use crate::{overflow, AppState};
 /// The header the local engine honors.
 pub const HEADER: &str = "x-lucid-local-only";
 
+/// Every request to the `lucid` provider carries this, so the local engine
+/// never reaches a public pool on the organization's behalf.
+pub const NO_PUBLIC_FALLBACK_HEADER: &str = "x-lucid-no-public-fallback";
+
 /// True when this instance is pinned to local-only by the environment.
 pub fn forced(state: &AppState) -> bool {
     state.local_only_forced
