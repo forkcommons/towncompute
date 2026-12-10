@@ -84,6 +84,7 @@ Filename: "{app}\scripts\open-dashboard.cmd"; Description: "Open TownCompute"; F
 [Code]
 var
   ModePage: TInputOptionWizardPage;
+  JoinPage: TInputQueryWizardPage;
 
 function GetInstalledMode: String;
 var
@@ -135,6 +136,54 @@ begin
       ModePage.SubCaptionLabel.Caption :=
         'This computer is installed as a main hub. Keep "Main hub" selected to upgrade without changing its role.';
   end;
+  { Shown only when "Helper" is picked on a computer that is not one already. }
+  JoinPage := CreateInputQueryPage(ModePage.ID,
+    'Join a hub',
+    'Paste the join code from the hub.',
+    'On the hub computer, open "Your computers" and choose "Invite a computer". Copy the code that starts with tcjoin1. and paste it here.');
+  JoinPage.Add('Join code:', False);
+end;
+
+{ The same rule as the service, the Linux/macOS trigger and role-switch.ps1:
+  "tcjoin1." then base64url characters only, at most 4096 characters. }
+function IsJoinCode(Code: String): Boolean;
+var
+  I: Integer;
+  C: Char;
+begin
+  Result := False;
+  if Length(Code) > 4096 then exit;
+  if Copy(Code, 1, 8) <> 'tcjoin1.' then exit;
+  if Length(Code) = 8 then exit;
+  for I := 9 to Length(Code) do
+  begin
+    C := Code[I];
+    if not (((C >= 'A') and (C <= 'Z')) or ((C >= 'a') and (C <= 'z')) or
+            ((C >= '0') and (C <= '9')) or (C = '-') or (C = '_')) then exit;
+  end;
+  Result := True;
+end;
+
+{ An upgrade of an existing helper keeps its role and needs no code. }
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if (JoinPage <> nil) and (PageID = JoinPage.ID) then
+    Result := ModePage.Values[0] or (GetInstalledMode = 'helper');
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (JoinPage <> nil) and (CurPageID = JoinPage.ID) then
+  begin
+    JoinPage.Values[0] := Trim(JoinPage.Values[0]);
+    if not IsJoinCode(JoinPage.Values[0]) then
+    begin
+      MsgBox('That is not a TownCompute join code. It starts with tcjoin1. and has no spaces. Copy it again from the hub''s "Your computers" page.', mbError, MB_OK);
+      Result := False;
+    end;
+  end;
 end;
 
 function GetMode(Param: String): String;
@@ -152,6 +201,13 @@ end;
 
 function GetJoin(Param: String): String;
 begin
+  { The page value only when the page was shown (a new helper); otherwise a
+    silent /JOIN= switch, or nothing (an upgrade keeps its saved join). }
+  if (JoinPage <> nil) and (not ModePage.Values[0]) and (Trim(JoinPage.Values[0]) <> '') then
+  begin
+    Result := Trim(JoinPage.Values[0]);
+    exit;
+  end;
   Result := ExpandConstant('{param:JOIN|}');
 end;
 

@@ -1,0 +1,11 @@
+[Unit]
+Description=Make this computer a TownCompute helper after the setup page asked for it
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/towncompute/bin/towncompute-apply-role
+# The helper change stops the hub service; this unit must not be stopped with it.
+TimeoutStartSec=900

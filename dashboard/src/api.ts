@@ -62,6 +62,7 @@ import type {
   UpdateInstall,
   UpdateStatus,
 } from './types'
+import type { RoleProgress } from './roleChoice'
 import { auditFilters } from './securityHelpers'
 import { bundleFileName } from './supportHelpers'
 
@@ -135,6 +136,14 @@ export const api = {
   me: () => request<Me>('/auth/me'),
 
   setupStatus: () => request<SetupStatus>('/setup/status'),
+
+  // First run only: make this computer a helper for an existing hub.
+  setupBecomeHelper: (joinCode: string) =>
+    request<RoleProgress>('/setup/role', {
+      method: 'POST',
+      body: JSON.stringify({ join_code: joinCode }),
+    }),
+  setupRoleStatus: () => request<RoleProgress | null>('/setup/role/status'),
 
   setup: (input: {
     org_name: string

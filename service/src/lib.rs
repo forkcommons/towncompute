@@ -26,6 +26,7 @@ pub mod metrics;
 pub mod notice;
 pub mod overflow;
 pub mod records;
+pub mod role;
 pub mod router;
 pub mod settings;
 pub mod strata;
@@ -192,6 +193,9 @@ pub fn build_app(state: AppState) -> Router {
         .route("/helper/target-version", get(helper_agent::target_version))
         .route("/helper/report", post(helper_agent::report))
         .route("/setup/status", get(accounts::setup_status))
+        // First-run only, local network only: make this computer a helper.
+        .route("/setup/role", post(role::become_helper))
+        .route("/setup/role/status", get(role::status))
         // GET /setup serves the dashboard's setup page; POST /setup creates the
         // first admin. Without the GET route axum answers 405 and the page the
         // installer opens could not load.

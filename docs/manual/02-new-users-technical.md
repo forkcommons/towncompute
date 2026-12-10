@@ -362,7 +362,11 @@ folder and asks LUCID to import it, so a new hub with no group peers still
 gets a working model.
 
 The installer asks **How will this computer be used?** with **Main hub** and
-**Helper** as the two choices. For a silent install pass the mode and, for a
+**Helper** as the two choices. When **Helper** is picked on a computer that is
+not already a helper, a **Join a hub** page asks for the join code (it checks
+`tcjoin1.` followed by base64url characters, at most 4096 characters) and passes
+it to `configure.ps1 -Join`. An upgrade of a helper keeps its role and asks for
+nothing. For a silent install pass the mode and, for a
 helper, the join code:
 
 ```
@@ -524,7 +528,28 @@ sudo TOWNCOMPUTE_INSTALL_MODE=helper apt-get install -y --no-install-recommends 
   ./towncompute_0.1.2_amd64.deb
 ```
 
-The post-install script then runs `towncompute-configure --mode helper` and
+You can also choose the role after a plain install, in the browser. A fresh
+hub with no staff account shows two choices on its first setup page: **Start a
+new hub here** or **Make this computer a helper for an existing hub** (with a
+join code box). The service checks the code (`join_code.rs` decoder plus a
+strict charset, prefix and 4096-character limit), refuses the request unless
+`needs_setup` is true and the visitor is on this computer or the local network,
+and writes `<data>/setup/role-request.json` (mode 0600, only the code). A root
+trigger picks it up: `towncompute-role.path` starts `towncompute-role.service`
+(macOS: LaunchDaemon `org.towncompute.role`, WatchPaths), which runs
+`towncompute-apply-role`. That script deletes the request first, checks the code
+again, refuses a computer that is already a helper, then runs
+`towncompute-configure --mode helper` and `towncompute-join`. It writes
+`/run/towncompute-role/role-result.json` (macOS `/var/run/towncompute-role`);
+the page polls it. Becoming a helper stops the hub service, so the page can lose
+contact when the change worked, and then shows the helper message. On Windows
+the service starts a one-shot SYSTEM task, `TownComputeRoleSwitch`, that runs
+`scripts\role-switch.ps1` (stop, `configure.ps1 -Mode helper -Join`, start); the
+result is `data\setup\role-result.json`. Log: `/var/log/towncompute-role.log`,
+`/Library/Logs/TownCompute/role.log`, or `logs\role-switch.log`.
+
+With the package option above, the post-install script runs
+`towncompute-configure --mode helper` and
 starts only `towncompute-lucid.service`; no PostgreSQL role, database or hub
 service is created. An existing `hub.env` keeps its mode, so an upgrade never
 changes the role. If a hub ends up without PostgreSQL,
@@ -545,8 +570,8 @@ certificate on its next start. No AI model is bundled; the wizard downloads one
 through LUCID.
 
 A package install is a main hub unless `TOWNCOMPUTE_INSTALL_MODE=helper` is set
-as above. Convert an installed hub to a helper, optionally joining a hub in the
-same command:
+as above. Advanced: convert an installed hub to a helper from a terminal, optionally
+joining a hub in the same command (the first setup page does this for you):
 
 ```sh
 sudo /opt/towncompute/bin/towncompute-configure --mode helper --join 'tcjoin1....'

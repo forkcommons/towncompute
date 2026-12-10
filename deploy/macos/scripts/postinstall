@@ -51,6 +51,22 @@ setup_update_trigger() {
 }
 setup_update_trigger
 
+# The role trigger: a root job that starts only when the hub writes a role
+# request from the first-run setup page ("make this computer a helper").
+ROLE_LABEL=org.towncompute.role
+ROLE_DIR=${TOWNCOMPUTE_ROLE_DIR:-"/Library/Application Support/TownCompute/data/setup"}
+setup_role_trigger() {
+    chown root:wheel /Library/LaunchDaemons/$ROLE_LABEL.plist 2>/dev/null || true
+    chmod 644 /Library/LaunchDaemons/$ROLE_LABEL.plist 2>/dev/null || true
+    if [ -d "$(dirname "$ROLE_DIR")" ]; then
+        install -d -o _towncompute -g _towncompute -m 0750 "$ROLE_DIR" 2>/dev/null || true
+    fi
+    if ! launchctl print "system/$ROLE_LABEL" >/dev/null 2>&1; then
+        launchctl bootstrap system /Library/LaunchDaemons/$ROLE_LABEL.plist >/dev/null 2>&1 || true
+    fi
+}
+setup_role_trigger
+
 # --- install mode (deploy/tests/macos-postinstall-mode.test.sh runs this) ---
 # Prints hub or helper. The saved mode wins (an upgrade keeps the computer's
 # role); otherwise the marker file or TOWNCOMPUTE_INSTALL_MODE decides, and
@@ -116,6 +132,7 @@ if [ "$configure_rc" -ne 0 ]; then
         echo "TownCompute: the installed files are in place. Finish setup with:" >&2
         echo "    $(postgres_install_command)" >&2
         setup_update_trigger
+        setup_role_trigger
         exit 0
     fi
     # PostgreSQL is installed (or this is a helper), so this is a real
@@ -126,5 +143,6 @@ if [ "$configure_rc" -ne 0 ]; then
 fi
 
 setup_update_trigger
+setup_role_trigger
 [ -z "$configure_output" ] || printf '%s\n' "$configure_output"
 exit 0

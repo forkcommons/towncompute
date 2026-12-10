@@ -124,6 +124,11 @@ jobs:
           sh deploy/tests/apply-update.test.sh linux
           sh deploy/tests/apply-update.test.sh macos
           sh deploy/tests/helper-agent-wiring.test.sh
+          sh deploy/tests/apply-role.test.sh
+          sh deploy/tests/role-wiring.test.sh
+      - name: Role switch (Windows script)
+        if: runner.os == 'Windows'
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File deploy/tests/role-switch-windows.ps1
       - name: Parse the Windows deploy scripts
         if: runner.os == 'Windows'
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-ps.ps1
