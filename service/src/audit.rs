@@ -214,7 +214,10 @@ fn csv_field(value: &str) -> String {
         }
         _ => value.to_string(),
     };
-    if guarded.contains(',') || guarded.contains('"') || guarded.contains('\n') || guarded.contains('\r')
+    if guarded.contains(',')
+        || guarded.contains('"')
+        || guarded.contains('\n')
+        || guarded.contains('\r')
     {
         format!("\"{}\"", guarded.replace('"', "\"\""))
     } else {
@@ -343,7 +346,10 @@ mod tests {
         assert_eq!(csv_field("-1+1"), "'-1+1");
         assert_eq!(csv_field("@SUM(A1:A9)"), "'@SUM(A1:A9)");
         assert_eq!(csv_field("\tcmd"), "'\tcmd");
-        assert_eq!(csv_field("=HYPERLINK(\"http://evil\")"), "\"'=HYPERLINK(\"\"http://evil\"\")\"");
+        assert_eq!(
+            csv_field("=HYPERLINK(\"http://evil\")"),
+            "\"'=HYPERLINK(\"\"http://evil\"\")\""
+        );
     }
 
     #[test]
