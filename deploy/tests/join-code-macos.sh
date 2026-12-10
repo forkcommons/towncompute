@@ -102,6 +102,9 @@ fi
 check "hub.env holds the validated address" \
     "LUCIDD_BOOTSTRAP_PEERS=/ip4/10.0.0.5/tcp/4002" \
     "$(grep '^LUCIDD_BOOTSTRAP_PEERS=' "$dir/hub.env")"
+check "hub.env holds the hub web address, over https, for the update agent" \
+    "TOWNCOMPUTE_HUB_URL=https://hub:8090" \
+    "$(grep '^TOWNCOMPUTE_HUB_URL=' "$dir/hub.env")"
 check "the plist holds one quoted bootstrap flag" \
     '1|--bootstrap-peer "/ip4/10.0.0.5/tcp/4002"' \
     "$(grep -c -- '--bootstrap-peer' "$dir/lucid.plist" | tr -d '\n')|$(sed -n 's/.*\(--bootstrap-peer "[^"]*"\).*/\1/p' "$dir/lucid.plist")"
