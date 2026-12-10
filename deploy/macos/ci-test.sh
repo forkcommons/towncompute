@@ -5,8 +5,9 @@
 #   sudo deploy/macos/ci-test.sh /path/to/TownCompute-*.pkg
 #
 # Every fact is written as name=value to macos-result.txt (the workflow uploads
-# it). Exits nonzero if any check failed. The caller must have a running
-# Homebrew PostgreSQL 17 on 127.0.0.1:5432.
+# it). Exits nonzero if any check failed. The runner must NOT have a PostgreSQL
+# server on 127.0.0.1:5432: the hub installs with the PostgreSQL that ships in
+# the package (this script fails if it finds another server answering there).
 
 set -uo pipefail
 
@@ -41,6 +42,7 @@ USER_NAME=_towncompute
 SERVICE_LABEL=org.towncompute.service
 LUCID_LABEL=org.towncompute.lucid
 SEARXNG_LABEL=org.towncompute.searxng
+PG_LABEL=org.towncompute.postgres
 
 # The installer and towncompute-configure write the chosen ports to hub.env.
 # Read them after every install, restart and conversion: the helper conversion
@@ -87,58 +89,29 @@ launch_state() {
         awk -F'= ' '/^[[:space:]]*state = /{ print $2; exit }'
 }
 
-# The Homebrew server trusts local connections but you still have to name an
-# existing role. Try the usual owners of the cluster.
-pg_bin_dir() {
-    local dirs="" prefix d
-    if command -v brew >/dev/null 2>&1; then
-        prefix=$(brew --prefix postgresql@17 2>/dev/null || true)
-        [ -n "$prefix" ] && dirs="$dirs $prefix/bin"
-        prefix=$(brew --prefix postgresql 2>/dev/null || true)
-        [ -n "$prefix" ] && dirs="$dirs $prefix/bin"
-    fi
-    dirs="$dirs /opt/homebrew/opt/postgresql@17/bin /opt/homebrew/opt/postgresql/bin"
-    dirs="$dirs /usr/local/opt/postgresql@17/bin /usr/local/opt/postgresql/bin"
-    if command -v psql >/dev/null 2>&1; then
-        dirs="$dirs $(dirname "$(command -v psql)")"
-    fi
-    for d in $dirs; do
-        if [ -x "$d/psql" ]; then
-            echo "$d"
-            return 0
-        fi
-    done
-    return 1
+# The hub brings its own PostgreSQL. The package must work on a computer with
+# no PostgreSQL server running, so stop here if one is answering on 5432 or on
+# the bundled port: the result would not prove the bundled server works.
+# Starting values only; the bundled server is found through hub.env after the install.
+PG_BIN=$INSTALL_DIR/postgres/bin
+pg_up() { [ -x "$1/pg_isready" ] && "$1/pg_isready" -q -h 127.0.0.1 -p "$2" >/dev/null 2>&1; }
+if lsof -nP -iTCP:5432 -sTCP:LISTEN >/dev/null 2>&1 || lsof -nP -iTCP:5545 -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "ci-test: a program already listens on 5432 or 5545; this test needs a computer with no PostgreSQL" >&2
+    record preflight_no_postgresql "FAILED: port 5432 or 5545 in use"
+    exit 2
+fi
+record preflight_no_postgresql ok
+# A bundled-server query: runs psql from the package with the saved superuser password.
+pg_query() {
+    PGPASSWORD=$(hub_env_value PG_SUPERUSER_PASSWORD) "$PG_BIN/psql" -h 127.0.0.1 -p "$(hub_env_value PGPORT)" \
+        -U postgres -tAq -d postgres -c "$1" 2>/dev/null || true
 }
-
-pg_superuser() {
-    local bin=$1 candidates u
-    candidates="postgres ${SUDO_USER:-} $(stat -f %Su /dev/console 2>/dev/null || true)"
-    candidates="$candidates $(stat -f %Su /opt/homebrew/var/postgresql@17 2>/dev/null || true)"
-    if command -v brew >/dev/null 2>&1; then
-        candidates="$candidates $(stat -f %Su "$(brew --prefix 2>/dev/null)" 2>/dev/null || true)"
-    fi
-    candidates="$candidates root"
-    for u in $candidates; do
-        [ -n "$u" ] || continue
-        if "$bin/psql" -h 127.0.0.1 -p 5432 -U "$u" -d postgres -tAc 'SELECT 1' >/dev/null 2>&1; then
-            echo "$u"
-            return 0
-        fi
-    done
-    return 1
-}
-
-PG_BIN=$(pg_bin_dir || true)
-PG_SUPER=$([ -n "$PG_BIN" ] && pg_superuser "$PG_BIN" || true)
-pg_query() { "$PG_BIN/psql" -h 127.0.0.1 -p 5432 -U "$PG_SUPER" -tAq -d postgres -c "$1" 2>/dev/null || true; }
 
 record tested_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 record pkg "$(basename "$PKG")"
 record pkg_sha256 "$(shasum -a 256 "$PKG" | cut -d' ' -f1)"
 record pkg_name "$(basename "$PKG")"
 record postgresql_bin "$PG_BIN"
-record postgresql_superuser "$PG_SUPER"
 
 # --- Busy default ports -----------------------------------------------------
 # A program that is not TownCompute already listens on the default ports. The
@@ -180,6 +153,27 @@ BUSY_DASH_PID=
 
 check_eq launchd_lucid_state "$(launch_state "$LUCID_LABEL")" running
 check_eq launchd_service_state "$(launch_state "$SERVICE_LABEL")" running
+
+# --- Bundled PostgreSQL (no Homebrew, no hand step) -------------------------
+check_eq launchd_postgres_state "$(launch_state "$PG_LABEL")" running
+check_eq hub_env_pg_bundled "$(hub_env_value TOWNCOMPUTE_PG_BUNDLED)" 1
+check_eq hub_env_pg_port "$(hub_env_value PGPORT)" 5545
+case "$(hub_env_value DATABASE_URL)" in
+postgres://towncompute:*@127.0.0.1:5545/towncompute) pass hub_env_database_url ;;
+*) fail hub_env_database_url "unexpected DATABASE_URL (password hidden)" ;;
+esac
+if pg_up "$PG_BIN" 5545; then pass bundled_postgres_answers; else fail bundled_postgres_answers "pg_isready failed on 5545"; fi
+check_eq bundled_postgres_arch "$(lipo -archs "$PG_BIN/postgres" 2>&1)" arm64
+check_eq bundled_postgres_version "$("$PG_BIN/postgres" --version 2>&1 | awk '{ print $3 }')" 17.6
+record bundled_postgres_codesign "$(codesign -dv "$PG_BIN/postgres" 2>&1 | grep -E 'Signature|Authority|flags' | paste -sd' ' -)"
+check_eq bundled_postgres_data_owner "$(stat -f %Su "$ROOT/pgdata")" "$USER_NAME"
+check_eq bundled_postgres_data_mode "$(stat -f %Lp "$ROOT/pgdata")" 700
+# Loopback only: the database must not be reachable from the network.
+pg_listen=$(lsof -nP -iTCP:5545 -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 { print $9 }' | sort -u | paste -sd, -)
+check_eq bundled_postgres_listens_on_loopback_only "$pg_listen" 127.0.0.1:5545
+check_eq bundled_postgres_database "$(pg_query "SELECT datname FROM pg_database WHERE datname = 'towncompute'")" towncompute
+# The service answers because it reached its database through DATABASE_URL.
+check_eq postgres_health "$(code "$BASE/health")" 200
 
 # --- Bundled web search (SearXNG) ------------------------------------------
 # The hub runs its own SearXNG on loopback from the bundled Python. It must
@@ -317,6 +311,17 @@ else
     fail stopped_on_uninstall "still loaded"
 fi
 if [ ! -e "$INSTALL_DIR" ]; then pass programs_removed_on_uninstall; else fail programs_removed_on_uninstall "still present"; fi
+if [ -z "$(launch_state "$PG_LABEL")" ]; then
+    pass postgres_stopped_on_uninstall
+else
+    fail postgres_stopped_on_uninstall "still loaded"
+fi
+if [ -f "$ROOT/pgdata/PG_VERSION" ]; then pass postgres_data_kept_on_uninstall; else fail postgres_data_kept_on_uninstall "missing"; fi
+if lsof -nP -iTCP:5545 -sTCP:LISTEN >/dev/null 2>&1; then
+    fail postgres_port_closed_on_uninstall "5545 still listening"
+else
+    pass postgres_port_closed_on_uninstall
+fi
 if [ -z "$(launch_state "$SEARXNG_LABEL")" ]; then
     pass searxng_stopped_on_uninstall
 else
@@ -436,10 +441,18 @@ if dscl . -read "/Users/$USER_NAME" >/dev/null 2>&1; then
 else
     pass user_removed_on_purge
 fi
-db_left=$(pg_query "SELECT 1 FROM pg_database WHERE datname = 'towncompute'")
-if [ -z "$db_left" ]; then pass database_removed_on_purge; else fail database_removed_on_purge "still present"; fi
-role_left=$(pg_query "SELECT 1 FROM pg_roles WHERE rolname = 'towncompute'")
-if [ -z "$role_left" ]; then pass role_removed_on_purge; else fail role_removed_on_purge "still present"; fi
+# The database is in $ROOT/pgdata, removed with the data above.
+if [ ! -e "$ROOT/pgdata" ]; then pass database_removed_on_purge; else fail database_removed_on_purge "pgdata still present"; fi
+if lsof -nP -iTCP:5545 -sTCP:LISTEN >/dev/null 2>&1; then
+    fail postgres_port_closed_on_purge "5545 still listening"
+else
+    pass postgres_port_closed_on_purge
+fi
+if [ ! -e /Library/LaunchDaemons/org.towncompute.postgres.plist ]; then
+    pass postgres_job_removed_on_purge
+else
+    fail postgres_job_removed_on_purge "still present"
+fi
 if [ ! -e /Library/LaunchDaemons/org.towncompute.service.plist ]; then
     pass launchdaemons_removed_on_purge
 else
@@ -473,6 +486,12 @@ sleep 5
 check_eq helper_lucid_state "$(launch_state "$LUCID_LABEL")" running
 helper_service_state=$(launch_state "$SERVICE_LABEL")
 record helper_service_state "$helper_service_state"
+# A helper runs no database, and the former hub's data stays on disk.
+if [ -z "$(launch_state "$PG_LABEL")" ]; then
+    pass helper_postgres_stopped
+else
+    fail helper_postgres_stopped "the PostgreSQL job is still loaded"
+fi
 if [ -z "$helper_service_state" ]; then
     pass helper_no_towncompute_service
 else

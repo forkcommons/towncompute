@@ -6,8 +6,9 @@ name: macOS package
 # pushes to a feat/mac-* branch that touch the package, and on pull requests
 # that touch deploy/. Docs-only changes never start it.
 #
-# The package is not signed or notarized yet (Apple Developer ID pending).
-# Signing and notarization run from scottconverse-apps/towncompute-macos-signing.
+# The hub installs with its own PostgreSQL (no Homebrew); the test job runs on a
+# runner with no PostgreSQL server running.
+# The package here is not signed or notarized. Signing and notarization run from scottconverse-apps/towncompute-macos-signing.
 
 on:
   workflow_dispatch:
@@ -16,6 +17,7 @@ on:
       - 'feat/mac-*'
     paths: &package-paths
       - 'deploy/macos/**'
+      - 'deploy/tests/macos-*'
       - 'deploy/searxng/**'
       - 'deploy/models.lock'
       - 'deploy/model-tools.sh'
@@ -52,6 +54,17 @@ jobs:
       # error, so check them first with Apple's own parser.
       - name: Check the launchd files
         run: plutil -lint deploy/macos/launchd/*.plist
+
+      - name: Shell tests for the install scripts
+        run: |
+          sh deploy/tests/macos-postinstall-mode.test.sh
+          sh deploy/tests/macos-postgres-choice.test.sh
+
+      - name: Cache the pinned PostgreSQL zip
+        uses: actions/cache@v4
+        with:
+          path: build/postgres-cache
+          key: postgres-zip-${{ hashFiles('deploy/macos/postgres-bundle.sh') }}
 
       - name: Cache the pinned SearXNG inputs
         uses: actions/cache@v4
@@ -93,18 +106,19 @@ jobs:
           cat dist/SHA256SUMS
           (cd dist && shasum -a 256 -c SHA256SUMS)
 
-      - name: Install and start Homebrew PostgreSQL 17
+      # The hub must install with no PostgreSQL on the computer: it brings its own.
+      # Stop and remove anything the runner image runs, then show that 5432 is closed.
+      - name: Make sure no PostgreSQL server is running
         run: |
-          brew install postgresql@17 || brew upgrade postgresql@17 || true
-          brew services start postgresql@17
-          for i in {1..60}; do
-            if /opt/homebrew/opt/postgresql@17/bin/pg_isready -q -h 127.0.0.1 -p 5432; then
-              echo "PostgreSQL is ready"
-              break
-            fi
-            sleep 2
+          brew services list || true
+          for f in $(brew list --formula 2>/dev/null | grep '^postgresql' || true); do
+            brew services stop "$f" || true
           done
-          /opt/homebrew/opt/postgresql@17/bin/psql -h 127.0.0.1 -p 5432 -d postgres -tAc 'SELECT version()'
+          if lsof -nP -iTCP:5432 -sTCP:LISTEN; then
+            echo "A PostgreSQL server is still listening on 5432" >&2
+            exit 1
+          fi
+          echo "No PostgreSQL server is running"
 
       - name: Install, configure, test and remove
         run: sudo bash deploy/macos/ci-test.sh dist/TownCompute-*.pkg

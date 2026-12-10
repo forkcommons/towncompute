@@ -641,8 +641,9 @@ and configuration directories, and removes the system user and group.
 
 `deploy/macos/build-pkg.sh` builds one `.pkg` for Apple Silicon Macs from parts
 that are already built. It installs the same four things as the Linux package,
-run by launchd instead of systemd, and uses a Homebrew PostgreSQL server instead
-of bundling one.
+run by launchd instead of systemd, and bundles PostgreSQL 17.6 as the Windows
+installer does (a private cluster on 127.0.0.1, started by the launchd job
+`org.towncompute.postgres`).
 
 The release package, `TownCompute-0.1.2-arm64.pkg`, is Developer ID signed and
 notarized by Apple, so Gatekeeper accepts it. The `.pkg` that
@@ -670,23 +671,21 @@ data in `/Library/Application Support/TownCompute`, configuration and secrets in
 `org.towncompute.lucid.plist`; a hub also has `org.towncompute.searxng.plist`
 for web search (SearXNG under `/usr/local/towncompute/searxng`).
 
-Install Homebrew PostgreSQL 17 first; the package does not bundle PostgreSQL:
+Nothing else needs to be installed first; the package carries PostgreSQL:
 
 ```sh
-brew install postgresql@17
-brew services start postgresql@17
 sudo installer -pkg TownCompute-0.1.2-arm64.pkg -target /
 ```
 
 The post-install script creates the hidden user `_towncompute`, writes
 `hub.env` with a generated password and encryption key (kept on upgrades), loads
-the launchd jobs and prints the setup address. If PostgreSQL is missing, the
-package keeps its files, starts no daemon, and prints exactly one command to
-run:
-
-```sh
-brew install postgresql@17 && brew services start postgresql@17 && sudo /usr/local/towncompute/bin/towncompute-configure
-```
+the launchd jobs and prints the setup address. On a hub it first creates the
+PostgreSQL cluster in `/Library/Application Support/TownCompute/pgdata` (port
+5545, or the next free port to 5565; loopback only), starts it, and creates the
+`towncompute` role and database. An upgraded hub whose `hub.env` already names
+another PostgreSQL server (an earlier Homebrew setup) keeps that server and its
+database; if that server is not answering, the package keeps its files and
+`towncompute-configure` says to start it and run itself again.
 
 Logs are in `/Library/Logs/TownCompute/` (`service.log`, `lucid.log`, `searxng.log`).
 
@@ -711,7 +710,7 @@ sudo /usr/local/towncompute/bin/towncompute-configure --mode helper --join 'tcjo
 
 The conversion unloads `org.towncompute.service`, keeps only
 `org.towncompute.lucid`, and rewrites `hub.env` with `TOWNCOMPUTE_MODE=helper`.
-It does not need PostgreSQL and leaves a Homebrew PostgreSQL server alone. A
+It does not need PostgreSQL: it stops the bundled PostgreSQL job (the data stays on disk) and leaves any other PostgreSQL server alone. A
 macOS helper does not manage a firewall; allow incoming TCP 4002 for `lucidd`
 in the macOS firewall or the network firewall in front of it.
 
