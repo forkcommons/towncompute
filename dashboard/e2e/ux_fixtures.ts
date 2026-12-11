@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:net'
 import { join } from 'node:path'
 import type { APIRequestContext } from '@playwright/test'
+import { browserRequestHeaders } from './helpers'
 
 export const ADMIN = {
   org: 'Riverton Public Library',
@@ -177,6 +178,7 @@ async function acceptNotice(request: APIRequestContext): Promise<void> {
   if (notice.accepted_version !== notice.version) {
     await request.post('/me/accept-notice', {
       data: { version: notice.version },
+      headers: browserRequestHeaders(),
     })
   }
 }

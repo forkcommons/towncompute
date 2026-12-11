@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { expect } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import type { Browser, Page } from '@playwright/test'
 import { screens } from './screens'
 
@@ -13,6 +13,22 @@ export const ADMIN = {
 }
 
 export const SCREENSHOT_DIR = screens('ux2')
+
+/**
+ * Headers for Playwright's API request context (`page.request`, `request`,
+ * `context.request`). Unlike a browser fetch, it sends no `Origin`, and the
+ * service's CSRF guard refuses a cookie request without one. This adds the
+ * dashboard's own origin, taken from the project's baseURL.
+ */
+export function browserRequestHeaders(
+  headers?: Record<string, string>,
+): Record<string, string> {
+  const baseURL = test.info().project.use.baseURL
+  if (!baseURL) {
+    throw new Error('baseURL is not set; the Playwright config must set it')
+  }
+  return { Origin: new URL(baseURL).origin, ...headers }
+}
 
 /** Empty towncompute_test so every run starts from a brand-new database. */
 export function resetTestDatabase(): void {
