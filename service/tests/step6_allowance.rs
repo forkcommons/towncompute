@@ -412,17 +412,21 @@ mod allowance {
         set_settings(&pool, "report_only", 1000, 3).await;
 
         let (person_id, _email) = seed_member(&pool).await;
+        let now = Utc::now().fixed_offset();
+        // Join 10 days ago so the next period start is weeks ahead: the
+        // evaluations below (up to now + 4 days) never cross a period start.
+        let joined = now - Duration::days(10);
         let account_id: Uuid = sqlx::query_scalar(
             "INSERT INTO accounts (person_id, kind, status, created_at) \
-             VALUES ($1, 'member', 'active', '2026-01-15T12:00:00Z') RETURNING id",
+             VALUES ($1, 'member', 'active', $2) RETURNING id",
         )
         .bind(person_id)
+        .bind(joined)
         .fetch_one(&pool)
         .await
         .expect("insert account");
 
         let source = FakeSpend::new(100);
-        let now = Utc::now().fixed_offset();
 
         let decision =
             towncompute_service::allowance::evaluate_account(&pool, &source, account_id, now)
