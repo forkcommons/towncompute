@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:net'
 import { join } from 'node:path'
 import type { APIRequestContext } from '@playwright/test'
+import { browserRequestHeaders } from './helpers'
 
 export const ADMIN = {
   org: 'Riverton Public Library',
@@ -177,6 +178,7 @@ async function acceptNotice(request: APIRequestContext): Promise<void> {
   if (notice.accepted_version !== notice.version) {
     await request.post('/me/accept-notice', {
       data: { version: notice.version },
+      headers: browserRequestHeaders(),
     })
   }
 }
@@ -190,6 +192,7 @@ export async function seedPeople(
   for (const person of STAFF) {
     const invite = await json<{ token: string }>(
       await admin.post('/admin/staff', {
+        headers: browserRequestHeaders(),
         data: {
           email: person.email,
           role: 'staff',
@@ -199,6 +202,7 @@ export async function seedPeople(
       }),
     )
     await anon.post('/auth/accept-invite', {
+      headers: browserRequestHeaders(),
       data: { token: invite.token, name: person.name, password: PASSWORD },
     })
   }
@@ -206,6 +210,7 @@ export async function seedPeople(
   for (const person of MEMBERS) {
     const invite = await json<{ token: string }>(
       await admin.post('/admin/members/invite', {
+        headers: browserRequestHeaders(),
         data: {
           email: person.email,
           display_name: person.name,
@@ -215,6 +220,7 @@ export async function seedPeople(
       }),
     )
     await anon.post('/auth/accept-member-invite', {
+      headers: browserRequestHeaders(),
       data: { token: invite.token, name: person.name, password: PASSWORD },
     })
     await acceptNotice(anon)
@@ -228,12 +234,13 @@ export async function seedPeople(
     if (person.email) memberIds[person.email] = person.id
   }
   for (const email of [MEMBERS[1].email, MEMBERS[2].email]) {
-    await admin.post(`/admin/people/${memberIds[email]}/suspend`)
+    await admin.post(`/admin/people/${memberIds[email]}/suspend`, { headers: browserRequestHeaders() })
   }
-  await admin.post(`/admin/people/${memberIds[MEMBERS[3].email]}/remove`)
+  await admin.post(`/admin/people/${memberIds[MEMBERS[3].email]}/remove`, { headers: browserRequestHeaders() })
 
   for (const person of PENDING) {
     await admin.post('/admin/members/invite', {
+      headers: browserRequestHeaders(),
       data: {
         email: person.email,
         display_name: person.name,
@@ -246,11 +253,12 @@ export async function seedPeople(
   const guestCodes: string[] = []
   for (let index = 0; index < 4; index += 1) {
     const created = await json<{ code: string }>(
-      await admin.post('/admin/guests', { data: {} }),
+      await admin.post('/admin/guests', { data: {}, headers: browserRequestHeaders() }),
     )
     guestCodes.push(created.code)
   }
   await anon.post('/guest/redeem', {
+    headers: browserRequestHeaders(),
     data: {
       code: guestCodes[0],
       name: GUESTS[0].name,
@@ -258,13 +266,14 @@ export async function seedPeople(
     },
   })
   await acceptNotice(anon)
-  await anon.post('/auth/logout')
+  await anon.post('/auth/logout', { headers: browserRequestHeaders() })
   return { memberIds, guestCodes }
 }
 
 /** Two backup providers with fake keys. */
 export async function seedProviders(admin: APIRequestContext): Promise<void> {
   await admin.post('/admin/overflow', {
+    headers: browserRequestHeaders(),
     data: {
       kind: 'coop',
       label: 'Inference Co-op',
@@ -275,6 +284,7 @@ export async function seedProviders(admin: APIRequestContext): Promise<void> {
     },
   })
   await admin.post('/admin/overflow', {
+    headers: browserRequestHeaders(),
     data: {
       kind: 'openai_compatible',
       label: 'County AI gateway',

@@ -5,6 +5,28 @@ All notable changes to TownCompute are recorded here. The format follows
 [semantic versioning](https://semver.org/). Release notes with download links:
 [docs/releases/v0.1.5.md](docs/releases/v0.1.5.md).
 
+## [Unreleased]
+
+### Security
+
+- **CSRF guard no longer lets origin-less cookie requests through.** A
+  state-changing request (`POST`, `PUT`, `PATCH`, `DELETE`) that carries the
+  `tc_session` cookie must prove its origin with `Origin` or, when that header
+  is absent, `Referer`; otherwise it is refused with 403. Requests without the
+  session cookie (bearer `tc_` keys, helper and login endpoints) are unchanged.
+- **Login costs the same for an unknown email.** The unknown-email branch
+  verifies one password against a fixed dummy Argon2 hash, so response timing
+  no longer reveals which addresses have accounts.
+- **`POST /auth/check-token` no longer echoes its schema.** A missing or
+  malformed body gets a plain `400 {"error":"bad request"}` instead of axum's
+  serde message with field names.
+- **Removing staff handles guest history.** A guest row that only pointed at
+  the removed person or the account they used is detached in the same
+  transaction. A person who created a guest invite cannot be removed, because
+  that invite is kept history; the answer is a plain `409` explaining it,
+  instead of a `500`. Database errors are now logged and answered with a
+  generic `internal error`, never raw SQL text.
+
 ## [0.1.5] - 2026-12-10
 
 Everything from the software: helpers update themselves, the Mac package

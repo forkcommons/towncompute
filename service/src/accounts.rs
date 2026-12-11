@@ -471,11 +471,43 @@ pub async fn remove(
         }
     }
     let mut tx = state.pool.begin().await?;
+    // A person who created a guest invite or acted in the guest ledger is kept
+    // by history: both columns reference `people(id)` with no cascade, and the
+    // rows are audit evidence. Refuse with plain words rather than let the
+    // delete fail on the constraint.
+    let keeps_history: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM guests WHERE invited_by = $1) \
+             OR EXISTS (SELECT 1 FROM guest_ledger WHERE actor = $1)",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if keeps_history {
+        return Err(AppError::Conflict(
+            "This person created guest invites. Their history is kept, so they cannot be \
+             removed; turn off their access instead."
+                .into(),
+        ));
+    }
     sqlx::query("DELETE FROM sessions WHERE person_id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM staff_credentials WHERE person_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    // A guest invite keeps its own row after the person who used it goes, so
+    // drop the links first. Both FKs are optional; without this an account or
+    // person that a guest used cannot be deleted.
+    sqlx::query(
+        "UPDATE guests SET account_id = NULL \
+         WHERE account_id IN (SELECT id FROM accounts WHERE person_id = $1)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE guests SET guest_person_id = NULL WHERE guest_person_id = $1")
         .bind(id)
         .execute(&mut *tx)
         .await?;

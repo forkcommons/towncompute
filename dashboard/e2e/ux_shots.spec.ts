@@ -26,6 +26,7 @@ import {
   seedUsageHistory,
   startFakeSmtp,
 } from './ux_fixtures'
+import { browserRequestHeaders } from './helpers'
 
 const OUT = process.env.TC_UX_OUT ?? 'C:/dev/phase-logs/uxpass/before'
 // CI points these at a runner temp folder; the coordinator's PC keeps the
@@ -191,6 +192,7 @@ async function apiSession(
   const context = await browser.newContext({ baseURL: ORIGIN })
   const response = await context.request.post('/auth/login', {
     data: { email, password },
+    headers: browserRequestHeaders(),
   })
   expect(response.ok(), `sign in as ${email}`).toBeTruthy()
   const page = await context.newPage()
@@ -386,6 +388,7 @@ test('2: seed realistic sample data', async ({ browser }) => {
     const guestContext = await browser.newContext({ baseURL: ORIGIN })
     const redeemed = await guestContext.request.post('/guest/redeem', {
       data: { code, name: guest.name, email: guest.email },
+      headers: browserRequestHeaders(),
     })
     expect(redeemed.ok(), `redeem guest ${guest.name}`).toBeTruthy()
     await guestContext.close()
@@ -430,6 +433,7 @@ test('2: seed realistic sample data', async ({ browser }) => {
       message: 'The Send button did nothing after I typed a question.',
       contact_ok: true,
     },
+    headers: browserRequestHeaders(),
   })
   await james.page.request.post('/feedback', {
     data: {
@@ -437,6 +441,7 @@ test('2: seed realistic sample data', async ({ browser }) => {
       message: 'The answer was cut off halfway through the second paragraph.',
       contact_ok: false,
     },
+    headers: browserRequestHeaders(),
   })
   await james.context.close()
 
@@ -455,10 +460,12 @@ test('2: seed realistic sample data', async ({ browser }) => {
         from_address: 'library@example.test',
         from_name: ADMIN.org,
       },
+      headers: browserRequestHeaders(),
     })
     expect(saved.ok()).toBeTruthy()
     await admin.request.post('/admin/email-settings/test', {
       data: { to: ADMIN.email },
+      headers: browserRequestHeaders(),
     })
   } finally {
     await smtp.close()
@@ -472,9 +479,13 @@ test('2: seed realistic sample data', async ({ browser }) => {
       daily_time: '02:30',
       enabled: true,
     },
+    headers: browserRequestHeaders(),
   })
   expect(backupSettings.ok()).toBeTruthy()
-  await admin.request.post('/admin/backups/run', { data: {} })
+  await admin.request.post('/admin/backups/run', {
+    data: {},
+    headers: browserRequestHeaders(),
+  })
 
   // A records log entry from an export.
   const exportResponse = await admin.request.get(
@@ -749,6 +760,7 @@ test('4: member pages, Spanish, and the error states', async ({ browser }) => {
         email_invite: false,
         invite_base: ORIGIN,
       },
+      headers: browserRequestHeaders(),
     })
   ).json()) as { token: string }
   const staffInvite = (await (
@@ -759,9 +771,15 @@ test('4: member pages, Spanish, and the error states', async ({ browser }) => {
         email_invite: false,
         invite_base: ORIGIN,
       },
+      headers: browserRequestHeaders(),
     })
   ).json()) as { token: string }
-  const guest = (await (await admin.request.post('/admin/guests', { data: {} })).json()) as {
+  const guest = (await (
+    await admin.request.post('/admin/guests', {
+      data: {},
+      headers: browserRequestHeaders(),
+    })
+  ).json()) as {
     code: string
   }
 
@@ -793,6 +811,7 @@ test('4: member pages, Spanish, and the error states', async ({ browser }) => {
         email_invite: false,
         invite_base: ORIGIN,
       },
+      headers: browserRequestHeaders(),
     })
   ).json()) as { token: string }
   const welcomeContext = await browser.newContext({ baseURL: ORIGIN })
@@ -820,6 +839,7 @@ test('4: member pages, Spanish, and the error states', async ({ browser }) => {
         email_invite: false,
         invite_base: ORIGIN,
       },
+      headers: browserRequestHeaders(),
     })
   ).json()) as { token: string }
   const esContext = await browser.newContext({ baseURL: ORIGIN, locale: 'es-ES' })
@@ -900,6 +920,7 @@ test('4: member pages, Spanish, and the error states', async ({ browser }) => {
       grace_days: 0,
       local_only: orgSettings.local_only ?? false,
     },
+    headers: browserRequestHeaders(),
   })
   // The member's earlier chats already logged this period's allowance (0,
   // which means "no limit"). Drop that log row so the next chat records the
@@ -926,6 +947,7 @@ test('4: member pages, Spanish, and the error states', async ({ browser }) => {
       grace_days: orgSettings.grace_days ?? 3,
       local_only: orgSettings.local_only ?? false,
     },
+    headers: browserRequestHeaders(),
   })
   await spanish.context.close()
 

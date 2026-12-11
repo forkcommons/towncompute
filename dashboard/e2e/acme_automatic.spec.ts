@@ -6,6 +6,7 @@ import {
   test,
   type APIRequestContext,
 } from '@playwright/test'
+import { browserRequestHeaders } from './helpers'
 
 /**
  * Part C: the Automatic certificate (Let's Encrypt) choice in Settings and the
@@ -208,7 +209,10 @@ test('wizard HTTPS step offers the automatic choice and its fields', async ({
   // Open the HTTPS step without touching the Address step: pressing Continue
   // there would save a host and port for every later spec. The wizard resumes
   // at its saved step, so ask the API for step 3 and reload.
-  const saved = await page.request.put('/admin/setup', { data: { step: 3 } })
+  const saved = await page.request.put('/admin/setup', {
+    data: { step: 3 },
+    headers: browserRequestHeaders(),
+  })
   expect(saved.ok()).toBe(true)
   await page.goto('/setup')
 

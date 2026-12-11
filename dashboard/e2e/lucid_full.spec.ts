@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
-import { freshStaff } from './helpers'
+import { browserRequestHeaders, freshStaff } from './helpers'
 import { screens } from './screens'
 
 const SCREENS = screens('lucidint/screens')
@@ -171,6 +171,7 @@ test('admin_uses_a_model_from_ollama', async ({ page }) => {
   // Put the stub back as the other tests expect it: nothing offered.
   await page.request.post('/admin/lucid/provide', {
     data: { model_name: 'gemma4:12b', enable: false },
+    headers: browserRequestHeaders(),
   })
   expect(errors).toEqual([])
 })
@@ -216,6 +217,7 @@ test('staff_cannot_change', async ({ page, browser }) => {
   // The service refuses a direct change even if the page is bypassed.
   const response = await staff.page.request.post('/admin/lucid/settings', {
     data: { manual_pause: true },
+    headers: browserRequestHeaders(),
   })
   expect(response.status()).toBe(403)
 
