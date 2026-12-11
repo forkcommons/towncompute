@@ -18,35 +18,35 @@ paid backup providers answer only when they cannot.
 >   what TownCompute adds on top of LUCID: a chat page, sign-ins, a staff
 >   dashboard and a monthly allowance for each person.
 
-**Version 0.1.4 is the latest release** (0.1.2 was the first public one). The project is early. The
+**Version 0.1.5 is the latest release** (0.1.2 was the first public one). The project is early. The
 service, its own chat router, the staff dashboard, the member chat page and the
 seven-step setup wizard work today, and signed installers for Windows, Linux and
-macOS are on the [v0.1.4 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.4).
+macOS are on the [v0.1.5 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.5).
 This README says plainly what works today and what does not.
 
-## Download and install (v0.1.4)
+## Download and install (v0.1.5)
 
 | System | File | Install in one line |
 | --- | --- | --- |
-| Windows 10 or 11, 64-bit | [TownCompute-Setup-0.1.4.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.4/TownCompute-Setup-0.1.4.exe) (signed by Scott Converse, Authenticode) | Double-click it, allow the permission prompt, choose **Main hub** or **Helper**. |
-| Linux, Ubuntu 24.04 or Debian 12, x86-64 | [towncompute_0.1.4_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.4/towncompute_0.1.4_amd64.deb) | `sudo apt-get install -y ./towncompute_0.1.4_amd64.deb` |
-| macOS, Apple silicon | [TownCompute-0.1.4-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.4/TownCompute-0.1.4-arm64.pkg) (Developer ID signed, notarized by Apple) | `brew install postgresql@17 && brew services start postgresql@17`, then `sudo installer -pkg TownCompute-0.1.4-arm64.pkg -target /` |
+| Windows 10 or 11, 64-bit | [TownCompute-Setup-0.1.5.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.5/TownCompute-Setup-0.1.5.exe) (signed by Scott Converse, Authenticode) | Double-click it, allow the permission prompt, choose **Main hub** or **Helper**. |
+| Linux, Ubuntu 24.04 or Debian 12, x86-64 | [towncompute_0.1.5_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.5/towncompute_0.1.5_amd64.deb) | `sudo apt-get install -y ./towncompute_0.1.5_amd64.deb` |
+| macOS, Apple silicon | [TownCompute-0.1.5-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.5/TownCompute-0.1.5-arm64.pkg) (Developer ID signed, notarized by Apple) | `sudo installer -pkg TownCompute-0.1.5-arm64.pkg -target /` (PostgreSQL is included) |
 
 After the install, open `http://localhost:8090/setup` (Windows) or
 `http://<this computer>:8090/setup` (Linux, macOS) and follow the seven-step
 setup wizard. Check your download against
-[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.4/SHA256SUMS.txt) with `sha256sum -c SHA256SUMS.txt
+[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.5/SHA256SUMS.txt) with `sha256sum -c SHA256SUMS.txt
 --ignore-missing` (Linux), `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`
 (macOS) or `Get-FileHash` (Windows). A computer with 8 GB of memory or less runs
 only small models; 20 GB of free disk is advised.
 
-- [Release notes for 0.1.4](docs/releases/v0.1.4.md) and the [CHANGELOG](CHANGELOG.md)
+- [Release notes for 0.1.5](docs/releases/v0.1.5.md) and the [CHANGELOG](CHANGELOG.md)
 - Guides: [staff, no terminal](docs/manual/01-new-users-non-technical.md) ·
   [operators](docs/manual/02-new-users-technical.md) ·
   [questions and answers](docs/manual/03-faq.md) ·
   [architecture](docs/architecture.md)
 
-## Known limits in 0.1.4
+## Known limits in 0.1.5
 
 - A big model split across Windows, Linux and Mac computers together is not
   supported yet. Linux uses its graphics card only through Vulkan, when the
@@ -100,6 +100,7 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Settings: open the setup wizard again, Email/SMTP, member notice editor, backups | Works |
 | Seven-step setup wizard, with HTTPS from your certificate or a test certificate | Works |
 | Local LUCID inference | Works when LUCID is installed |
+| Strata, a second engine for very large "mixture of experts" models: attach it on Your machines, with a thinking budget and a fallback to LUCID when it stalls | Works; Strata is a separate program you start yourself (see the [staff manual](docs/manual/01-new-users-non-technical.md#big-models-with-strata)) |
 | Web search: automatic, with a Sources list under the answer; the hub's own SearXNG, at most 30 searches a minute | Works on a hub made with an installer, or with `TOWNCOMPUTE_SEARCH_URL` set; local-only mode turns it off |
 | Engine choice: CUDA (Windows, NVIDIA driver with CUDA 13.5 or newer) or Vulkan; Vulkan or CPU on Linux; Metal on macOS | Works; picked at install; after an NVIDIA driver update, run the installer again to re-check |
 | Daily totals and energy estimates on Activity | Works (energy is an estimate from published measurements, 0.525 Wh per 1,000 answer tokens; Husom et al., arXiv 2407.16893) |
@@ -108,9 +109,9 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Staff two-factor sign-in, lockout and audit log | Works: Security screen and the staff activity log |
 | Updates from the dashboard | Works |
 | Support bundle | Works |
-| Windows installer | Works; signed, on the [v0.1.4 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.4) |
-| Linux package (.deb, Ubuntu/Debian, x86-64) | Works; on the v0.1.4 release page |
-| macOS package (.pkg, Apple Silicon) | Works; Developer ID signed and notarized by Apple; on the v0.1.4 release page |
+| Windows installer | Works; signed, on the [v0.1.5 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.5) |
+| Linux package (.deb, Ubuntu/Debian, x86-64) | Works; on the v0.1.5 release page |
+| macOS package (.pkg, Apple Silicon) | Works; Developer ID signed and notarized by Apple; on the v0.1.5 release page |
 | Developer setup in `deploy/dev` | Works |
 
 ## Not built yet
@@ -120,7 +121,7 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Automatic HTTPS with a DNS provider other than Hostinger | Not built; use the port 80 http-01 challenge or Hostinger DNS |
 | Library-card sign-in | Not built |
 
-The installers are built from this repository (`deploy\windowsuild.ps1`,
+The installers are built from this repository (`deploy\windows\build.ps1`,
 `deploy/linux/build-deb.sh`, `deploy/macos/build-pkg.sh`). If you would rather
 run the parts by hand, or you are changing the code, use the developer setup
 below.
@@ -193,7 +194,7 @@ Checks: `cd service && cargo test`; `cd dashboard && pnpm typecheck && pnpm lint
 
 ## Quick links
 
-- **Release:** [v0.1.4 notes](docs/releases/v0.1.4.md) · [CHANGELOG](CHANGELOG.md)
+- **Release:** [v0.1.5 notes](docs/releases/v0.1.5.md) · [CHANGELOG](CHANGELOG.md)
 - **Manual:** [index](docs/manual/README.md) ·
   [for staff, no terminal](docs/manual/01-new-users-non-technical.md) ·
   [for operators](docs/manual/02-new-users-technical.md) ·
@@ -255,7 +256,7 @@ dashboard/          React/TypeScript staff dashboard (Vite)
   e2e/              Playwright tests
 docs/               user manual, architecture, pilot kit, release notes and screenshots
   manual/           non-technical, technical and FAQ
-  releases/         release notes (v0.1.2 to v0.1.4)
+  releases/         release notes (v0.1.2 to v0.1.5)
   pilot/            pilot plan, quick-starts, records worksheet, usability test
   architecture.md   diagrams, data model, request flows
 deploy/             developer setup scripts and installers

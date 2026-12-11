@@ -669,6 +669,7 @@ off in that mode, so no search phrase leaves the machine either.
 | LUCID down or busy | Local model unavailable | Router tries enabled providers in order |
 | All providers fail | No answer | HTTP 503, friendly text; detail only in the log |
 | Backup provider over budget | Provider skipped | `router_events` gains `budget_refused`; next provider is tried |
+| Backup provider spend cannot be read | Provider skipped (fails closed) | `router_events` gains `budget_unknown`; next provider is tried; local AI still answers |
 | Postgres down | Service cannot start or serve | Startup fails; running requests error |
 | Receipt write fails | Usage row missing | Logged; the chat still succeeds |
 | Spend lookup fails | Allowance check has no spend | Treated as 0, so the request is not blocked |

@@ -3,7 +3,57 @@
 All notable changes to TownCompute are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/). Release notes with download links:
-[docs/releases/v0.1.4.md](docs/releases/v0.1.4.md).
+[docs/releases/v0.1.5.md](docs/releases/v0.1.5.md).
+
+## [0.1.5] - 2026-12-10
+
+Everything from the software: helpers update themselves, the Mac package
+includes PostgreSQL, and a computer becomes a hub or a helper from the setup
+page. TownCompute now runs LUCID v0.3.1. Release page:
+<https://github.com/forkcommons/towncompute/releases/tag/v0.1.5>.
+
+### Added
+
+- **Helpers update themselves.** Each helper asks its hub for the hub's version
+  every 15 minutes (a systemd timer on Linux, a LaunchDaemon on macOS, a
+  scheduled task on Windows). When the hub is newer, the helper downloads the
+  same version from the GitHub release, checks its SHA-256 against
+  `SHA256SUMS.txt` (and on Windows the Authenticode signature), installs it and
+  stays a helper. A helper never goes past its hub and never goes back. New hub
+  routes `/helper/target-version` and `/helper/report` answer only callers on
+  the local network, the tailnet or the same computer. **Your machines** shows
+  each helper's version. New migration `0036_helper_versions.sql`.
+- **Hub or helper from the setup page.** A fresh install can become a helper
+  from `/setup`: choose **Helper** and paste the join code. A root-owned trigger
+  (systemd path unit, macOS LaunchDaemon, Windows SYSTEM task) does the switch.
+  If the join fails, the computer goes back to being a new hub and the page says
+  so. The Windows installer also asks for the join code when **Helper** is
+  picked.
+- **macOS: PostgreSQL included.** The Mac package bundles PostgreSQL 17.6
+  (pinned EDB binaries, Apple silicon) and runs a private database on
+  `127.0.0.1` (port 5545 or the next free one) under a new LaunchDaemon. A hub
+  that already uses its own database keeps it. Homebrew is no longer needed.
+- **LUCID v0.3.1.** The engine is the Fork Commons LUCID fork rebased on
+  upstream v0.3.1 (commit `737f004`, release `deps-737f004-llama-b12994`), with
+  the Windows fixes carried over. TownCompute now stores LUCID's final receipt
+  result for each answer, reads the new route and verification headers, asks
+  LUCID never to fall back to the public pool, and refuses a non-local LUCID
+  address in local-only mode. New migration `0037_lucid_route_verification.sql`.
+
+### Changed
+
+- **Paid backup stops when its spending cannot be read.** Before, a failed
+  spending check let the paid provider answer anyway. Now the router skips that
+  provider and logs `budget_unknown`. Local AI still answers.
+
+### Fixed
+
+- **Pre-release order.** The hub, the helper agent, the Linux package
+  (`0.1.5~rc1`) and the macOS update script now treat `0.1.5-rc2` as newer than
+  `0.1.5-rc1`, and `0.1.5` as newer than both.
+- **NOTICE** names the LUCID commit and llama.cpp build that ship, with a link
+  to their exact source.
+- A test that failed from the 11th to the 14th of each month.
 
 ## [0.1.4] - 2026-12-10
 
