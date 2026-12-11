@@ -128,7 +128,7 @@ below.
 
 ## Try it from source
 
-Most people should use the [installers above](#download-and-install-v012). This
+Most people should use the [installers above](#download-and-install-v015). This
 developer setup is for people changing the code. It needs Rust, Node 22
 with pnpm, Postgres 18 and LUCID already installed.
 
