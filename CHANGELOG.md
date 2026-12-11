@@ -3,9 +3,15 @@
 All notable changes to TownCompute are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/). Release notes with download links:
-[docs/releases/v0.1.5.md](docs/releases/v0.1.5.md).
+[docs/releases/v0.1.6.md](docs/releases/v0.1.6.md).
 
 ## [Unreleased]
+
+## [0.1.6] - 2026-12-11
+
+Security fixes from the project's own pen test. A hub on 0.1.5 or older should
+update. Release page:
+<https://github.com/forkcommons/towncompute/releases/tag/v0.1.6>.
 
 ### Security
 

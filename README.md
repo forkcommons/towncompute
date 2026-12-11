@@ -18,35 +18,35 @@ paid backup providers answer only when they cannot.
 >   what TownCompute adds on top of LUCID: a chat page, sign-ins, a staff
 >   dashboard and a monthly allowance for each person.
 
-**Version 0.1.5 is the latest release** (0.1.2 was the first public one). The project is early. The
+**Version 0.1.6 is the latest release** (0.1.2 was the first public one). The project is early. The
 service, its own chat router, the staff dashboard, the member chat page and the
 seven-step setup wizard work today, and signed installers for Windows, Linux and
-macOS are on the [v0.1.5 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.5).
+macOS are on the [v0.1.6 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.6).
 This README says plainly what works today and what does not.
 
-## Download and install (v0.1.5)
+## Download and install (v0.1.6)
 
 | System | File | Install in one line |
 | --- | --- | --- |
-| Windows 10 or 11, 64-bit | [TownCompute-Setup-0.1.5.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.5/TownCompute-Setup-0.1.5.exe) (signed by Scott Converse, Authenticode) | Double-click it, allow the permission prompt, choose **Main hub** or **Helper**. |
-| Linux, Ubuntu 24.04 or Debian 12, x86-64 | [towncompute_0.1.5_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.5/towncompute_0.1.5_amd64.deb) | `sudo apt-get install -y ./towncompute_0.1.5_amd64.deb` |
-| macOS, Apple silicon | [TownCompute-0.1.5-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.5/TownCompute-0.1.5-arm64.pkg) (Developer ID signed, notarized by Apple) | `sudo installer -pkg TownCompute-0.1.5-arm64.pkg -target /` (PostgreSQL is included) |
+| Windows 10 or 11, 64-bit | [TownCompute-Setup-0.1.6.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.6/TownCompute-Setup-0.1.6.exe) (signed by Scott Converse, Authenticode) | Double-click it, allow the permission prompt, choose **Main hub** or **Helper**. |
+| Linux, Ubuntu 24.04 or Debian 12, x86-64 | [towncompute_0.1.6_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.6/towncompute_0.1.6_amd64.deb) | `sudo apt-get install -y ./towncompute_0.1.6_amd64.deb` |
+| macOS, Apple silicon | [TownCompute-0.1.6-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.6/TownCompute-0.1.6-arm64.pkg) (Developer ID signed, notarized by Apple) | `sudo installer -pkg TownCompute-0.1.6-arm64.pkg -target /` (PostgreSQL is included) |
 
 After the install, open `http://localhost:8090/setup` (Windows) or
 `http://<this computer>:8090/setup` (Linux, macOS) and follow the seven-step
 setup wizard. Check your download against
-[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.5/SHA256SUMS.txt) with `sha256sum -c SHA256SUMS.txt
+[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.6/SHA256SUMS.txt) with `sha256sum -c SHA256SUMS.txt
 --ignore-missing` (Linux), `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`
 (macOS) or `Get-FileHash` (Windows). A computer with 8 GB of memory or less runs
 only small models; 20 GB of free disk is advised.
 
-- [Release notes for 0.1.5](docs/releases/v0.1.5.md) and the [CHANGELOG](CHANGELOG.md)
+- [Release notes for 0.1.6](docs/releases/v0.1.6.md) and the [CHANGELOG](CHANGELOG.md)
 - Guides: [staff, no terminal](docs/manual/01-new-users-non-technical.md) ·
   [operators](docs/manual/02-new-users-technical.md) ·
   [questions and answers](docs/manual/03-faq.md) ·
   [architecture](docs/architecture.md)
 
-## Known limits in 0.1.5
+## Known limits in 0.1.6
 
 - A big model split across Windows, Linux and Mac computers together is not
   supported yet. Linux uses its graphics card only through Vulkan, when the
@@ -109,9 +109,9 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Staff two-factor sign-in, lockout and audit log | Works: Security screen and the staff activity log |
 | Updates from the dashboard | Works |
 | Support bundle | Works |
-| Windows installer | Works; signed, on the [v0.1.5 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.5) |
-| Linux package (.deb, Ubuntu/Debian, x86-64) | Works; on the v0.1.5 release page |
-| macOS package (.pkg, Apple Silicon) | Works; Developer ID signed and notarized by Apple; on the v0.1.5 release page |
+| Windows installer | Works; signed, on the [v0.1.6 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.6) |
+| Linux package (.deb, Ubuntu/Debian, x86-64) | Works; on the v0.1.6 release page |
+| macOS package (.pkg, Apple Silicon) | Works; Developer ID signed and notarized by Apple; on the v0.1.6 release page |
 | Developer setup in `deploy/dev` | Works |
 
 ## Not built yet
@@ -128,7 +128,7 @@ below.
 
 ## Try it from source
 
-Most people should use the [installers above](#download-and-install-v015). This
+Most people should use the [installers above](#download-and-install-v016). This
 developer setup is for people changing the code. It needs Rust, Node 22
 with pnpm, Postgres 18 and LUCID already installed.
 
@@ -194,7 +194,7 @@ Checks: `cd service && cargo test`; `cd dashboard && pnpm typecheck && pnpm lint
 
 ## Quick links
 
-- **Release:** [v0.1.5 notes](docs/releases/v0.1.5.md) · [CHANGELOG](CHANGELOG.md)
+- **Release:** [v0.1.6 notes](docs/releases/v0.1.6.md) · [CHANGELOG](CHANGELOG.md)
 - **Manual:** [index](docs/manual/README.md) ·
   [for staff, no terminal](docs/manual/01-new-users-non-technical.md) ·
   [for operators](docs/manual/02-new-users-technical.md) ·
@@ -256,7 +256,7 @@ dashboard/          React/TypeScript staff dashboard (Vite)
   e2e/              Playwright tests
 docs/               user manual, architecture, pilot kit, release notes and screenshots
   manual/           non-technical, technical and FAQ
-  releases/         release notes (v0.1.2 to v0.1.5)
+  releases/         release notes (v0.1.2 to v0.1.6)
   pilot/            pilot plan, quick-starts, records worksheet, usability test
   architecture.md   diagrams, data model, request flows
 deploy/             developer setup scripts and installers

@@ -1,8 +1,8 @@
 # TownCompute manual
 
-Version 0.1.5 is the latest release. Download it from the
-[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.5);
-the [release notes](../releases/v0.1.5.md) name each file.
+Version 0.1.6 is the latest release. Download it from the
+[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.6);
+the [release notes](../releases/v0.1.6.md) name each file.
 
 TownCompute is a community AI utility hub that an organization runs for its
 members. This manual has two audiences, plus a short question-and-answer page.
@@ -70,7 +70,7 @@ accounts and keys, allowances, chat and providers, guests, and operations.
 
 ## Status of this manual
 
-It describes the code in this repository on Dec 11 2026 (release 0.1.5). Some parts of the plan
+It describes the code in this repository on Dec 11 2026 (release 0.1.6). Some parts of the plan
 are not built yet. Where that matters, the manual says "coming" or "not built"
 instead of describing a feature as if it works. The [README](../../README.md)
 lists what works today and what is not built.
