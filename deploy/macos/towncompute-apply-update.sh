@@ -118,7 +118,25 @@ version_gt() {
             if (xi > yi) exit 0
             if (xi < yi) exit 1
         }
-        if (bb[2] != "" && ab[2] == "") exit 0
+        # Same core version: a release is newer than its pre-release, and
+        # pre-releases compare part by part (rc10 > rc9 > rc1, beta < rc).
+        if (ab[2] == "" && bb[2] != "") exit 0
+        if (ab[2] == "" || bb[2] == "") exit 1
+        pa = split(ab[2], p, "."); pb = split(bb[2], q, ".")
+        n = (pa > pb) ? pa : pb
+        for (i = 1; i <= n; i++) {
+            if (i > pa) exit 1
+            if (i > pb) exit 0
+            sa = p[i]; sb = q[i]
+            match(sa, /[0-9]+$/); ta = (RSTART ? substr(sa, 1, RSTART - 1) : sa); da = (RSTART ? substr(sa, RSTART) : "")
+            match(sb, /[0-9]+$/); tb = (RSTART ? substr(sb, 1, RSTART - 1) : sb); db = (RSTART ? substr(sb, RSTART) : "")
+            if (ta > tb) exit 0
+            if (ta < tb) exit 1
+            if (da == "" && db != "") exit 1
+            if (da != "" && db == "") exit 0
+            if (da + 0 > db + 0) exit 0
+            if (da + 0 < db + 0) exit 1
+        }
         exit 1
     }'
 }
