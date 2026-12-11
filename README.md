@@ -5,6 +5,19 @@ library, co-op, nonprofit or school can give its members a private chat page
 without sending their words to a big AI company. Local machines answer first;
 paid backup providers answer only when they cannot.
 
+> **Built on LUCID.** TownCompute grew out of [LUCID](https://phasebased.net/),
+> Michael Sitarzewski's free, open-source app for private AI on your own
+> computers ([source on GitHub](https://github.com/msitarzewski/phase)). LUCID
+> gave us the idea for TownCompute. TownCompute uses LUCID inside it to run
+> the AI models.
+>
+> - **Just you, your family or a few friends?** Start with LUCID. Everyone
+>   installs the app and joins a private circle with a link. See LUCID's
+>   [friends and family guide](https://github.com/msitarzewski/phase/blob/main/docs/friends-and-family-quickstart.md).
+> - **One organization whose members should only open a web page?** That is
+>   what TownCompute adds on top of LUCID: a chat page, sign-ins, a staff
+>   dashboard and a monthly allowance for each person.
+
 **Version 0.1.4 is the latest release** (0.1.2 was the first public one). The project is early. The
 service, its own chat router, the staff dashboard, the member chat page and the
 seven-step setup wizard work today, and signed installers for Windows, Linux and
@@ -214,8 +227,8 @@ flowchart LR
     Local -.->|"receipt headers"| Service
 ```
 
-- **LUCID** is a separate peer-to-peer inference project (our fork, commit
-  `a45561d`). It runs as-is and is licensed AGPL-3.0-or-later. The Windows,
+- **LUCID** is Michael Sitarzewski's separate peer-to-peer inference project.
+  TownCompute ships a fork of it (commit `737f004`, rebased on LUCID v0.3.1) with a few fixes. It runs as-is and is licensed AGPL-3.0-or-later. The Windows,
   Linux and macOS installers bundle `lucidd` and its llama.cpp runtime.
 - **SearXNG** is the private search server a hub uses for web search. The
   installers bundle a pinned copy with its own Python; it listens on loopback
@@ -269,7 +282,8 @@ third-party parts it bundles or depends on and their licenses.
 The account, allowance, key-injector and guest designs follow the Inference
 Cooperative's member portal, as described in
 [docs/community-ai-plan-v3.md](docs/community-ai-plan-v3.md). No co-op code was
-copied. LUCID is Michael Sitarzewski's project. Earlier versions used LiteLLM
+copied. TownCompute grew out of LUCID, Michael Sitarzewski's project: LUCID
+gave us the idea, and it runs the models. Thank you, Michael. Earlier versions used LiteLLM
 and LibreChat; the current service routes chats itself and serves its own chat
 page.
 

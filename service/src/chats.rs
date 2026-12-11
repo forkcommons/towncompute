@@ -447,6 +447,9 @@ pub async fn post_message(
     let trust_label = started.trust_label.clone();
     let receipt_verified = started.receipt_verified.clone();
     let phase_receipt = started.phase_receipt.clone();
+    let lucid_route = started.lucid_route.clone();
+    let lucid_verification = started.lucid_verification.clone();
+    let lucid_route_explanation = started.lucid_route_explanation.clone();
     let response_served_by = served_by.clone();
     let mut upstream = started.response.bytes_stream();
     let first_chunk = started.first_chunk;
@@ -571,6 +574,30 @@ pub async fn post_message(
         }
 
         let facts = router::read_stream_facts(&accumulated);
+        // A LUCID answer whose final frame reports a verification error is a
+        // failed answer: not billed, not stored, and the page offers a retry
+        // exactly like a broken stream. A backup provider's `error` chunk
+        // keeps today's behavior.
+        if router::answer_failed_by_lucid(provider_kind == "lucid", facts.lucid_error) {
+            reservation.release().await;
+            if let Some(id) = question_id {
+                let _ = sqlx::query("DELETE FROM chat_messages WHERE id = $1")
+                    .bind(id)
+                    .execute(&pool)
+                    .await;
+            }
+            let _ = tx
+                .send(Ok(sse(json!({ "done": true, "failed": true }))))
+                .await;
+            return;
+        }
+        // The value LUCID reports at the end of the answer wins over the one
+        // in the stream's start headers.
+        let receipt_verified =
+            router::final_or_header(facts.receipt_verified.clone(), receipt_verified);
+        let trust_label = router::final_or_header(facts.trust_label.clone(), trust_label);
+        let lucid_verification =
+            router::final_or_header(facts.verification.clone(), lucid_verification);
         let answer_model = facts.model.clone().unwrap_or_else(|| model.clone());
         let request_id = facts
             .request_id
@@ -612,8 +639,9 @@ pub async fn post_message(
                 "INSERT INTO usage_receipts \
                  (id, account_id, provider_id, request_id, model, tokens_in, tokens_out, spend_cents, \
                   x_lucid_routed_via, x_lucid_trust_label, x_lucid_receipt_verified, x_phase_receipt, \
-                  served_by) \
-                 VALUES ($1, $2, $3, $4, $5, $6::int, $7::int, $8::numeric, $9, $10, $11, $12, $13) \
+                  x_lucid_route, x_lucid_verification, x_lucid_route_explanation, served_by) \
+                 VALUES ($1, $2, $3, $4, $5, $6::int, $7::int, $8::numeric, $9, $10, $11, $12, \
+                         $13, $14, $15, $16) \
                  ON CONFLICT (id) DO NOTHING",
             )
             .bind(receipt_id)
@@ -628,6 +656,9 @@ pub async fn post_message(
             .bind(&trust_label)
             .bind(&receipt_verified)
             .bind(&phase_receipt)
+            .bind(&lucid_route)
+            .bind(&lucid_verification)
+            .bind(&lucid_route_explanation)
             .bind(&served_by)
             .execute(&mut *tx)
             .await;

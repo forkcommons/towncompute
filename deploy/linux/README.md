@@ -196,8 +196,8 @@ and runs `ci-test.sh`. It writes one fact per line as `name=value` to
 
 | Part | Pin |
 | --- | --- |
-| third-party release | `deps-a45561d-llama-b12994` from `https://github.com/forkcommons/towncompute-third-party` |
-| LUCID | `https://github.com/scottconverse/phase` commit `a45561d` |
+| third-party release | `deps-737f004-llama-b12994` from `https://github.com/forkcommons/towncompute-third-party` |
+| LUCID | `https://github.com/scottconverse/phase` commit `737f004` |
 | llama.cpp | release `b12994`, assets `llama-b12994-bin-ubuntu-x64.tar.gz` (CPU) and `llama-b12994-bin-ubuntu-vulkan-x64.tar.gz` (Vulkan) |
 | checksums | the archive sha256 and size are in `deploy/third-party.lock` |
 | PostgreSQL | the distribution's package (16 on Ubuntu 24.04, 15 on Debian 12), a `Recommends:` entry |

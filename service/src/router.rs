@@ -120,6 +120,9 @@ pub struct Routed {
     pub trust_label: Option<String>,
     pub receipt_verified: Option<String>,
     pub phase_receipt: Option<String>,
+    pub lucid_route: Option<String>,
+    pub lucid_verification: Option<String>,
+    pub lucid_route_explanation: Option<String>,
     pub request_id: String,
 }
 
@@ -131,6 +134,12 @@ pub enum RouteFailure {
     UpstreamError { status: u16, body: String },
     /// No provider is configured at all.
     NoProvider,
+}
+
+/// True when the LUCID provider may be used. Outside local-only mode any
+/// configured address is fine; in local-only mode only a loopback address is.
+pub(crate) fn lucid_allowed(local_only: bool, base_url: &str) -> bool {
+    !local_only || strata::is_loopback_url(base_url)
 }
 
 /// Build the provider list in fallback order.
@@ -187,17 +196,27 @@ pub async fn build_providers(
         None
     };
 
-    providers.push(Provider {
-        kind: "lucid".into(),
-        label: "Local engine".into(),
-        base_url: lucid_base,
-        model: lucid_model,
-        api_version: None,
-        api_key: None,
-        provider_id: None,
-        monthly_budget_cents: None,
-        strata: None,
-    });
+    // Local-only mode may only reach a LUCID that runs on this computer. A
+    // remote address is not used at all, so the request falls through to the
+    // existing "no provider" answer instead of leaving the machine.
+    if lucid_allowed(local_only, &lucid_base) {
+        providers.push(Provider {
+            kind: "lucid".into(),
+            label: "Local engine".into(),
+            base_url: lucid_base,
+            model: lucid_model,
+            api_version: None,
+            api_key: None,
+            provider_id: None,
+            monthly_budget_cents: None,
+            strata: None,
+        });
+    } else {
+        tracing::warn!(
+            url = %lucid_base,
+            "local-only mode: the LUCID address is not loopback; not using it"
+        );
+    }
 
     if local_only {
         return providers;
@@ -375,11 +394,108 @@ fn header_value(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// The route explanation LUCID sends with an answer, capped before it is
+/// stored so one oversized header cannot fill a receipt row.
+fn route_explanation(headers: &HeaderMap) -> Option<String> {
+    header_value(headers, "x-lucid-route-explanation")
+        .map(|value| value.chars().take(500).collect())
+}
+
+/// A value LUCID reports at the end of the answer wins over the value it
+/// reported in the stream's start headers; the header is the fallback.
+pub(crate) fn final_or_header(
+    final_value: Option<String>,
+    header: Option<String>,
+) -> Option<String> {
+    final_value.or(header)
+}
+
+/// True when a verification error frame fails the answer. Only LUCID sets the
+/// rule; a backup provider's `error` chunk keeps today's behavior.
+pub(crate) fn answer_failed_by_lucid(is_lucid: bool, lucid_error: bool) -> bool {
+    is_lucid && lucid_error
+}
+
+/// A JSON value that may be a string or a boolean, as text.
+fn json_text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) if !text.is_empty() => Some(text.clone()),
+        Value::Bool(flag) => Some(flag.to_string()),
+        _ => None,
+    }
+}
+
+/// Facts read from one SSE chunk, shared by both parsers.
+#[derive(Default)]
+struct ChunkFields {
+    request_id: Option<String>,
+    model: Option<String>,
+    tokens_in: i64,
+    tokens_out: i64,
+    text: String,
+    receipt_verified: Option<String>,
+    trust_label: Option<String>,
+    verification: Option<String>,
+    lucid_error: bool,
+}
+
+impl ChunkFields {
+    fn read(&mut self, chunk: &Value) {
+        if let Some(id) = chunk.get("id").and_then(Value::as_str) {
+            if !id.is_empty() {
+                self.request_id = Some(id.to_string());
+            }
+        }
+        if let Some(model) = chunk.get("model").and_then(Value::as_str) {
+            if !model.is_empty() {
+                self.model = Some(model.to_string());
+            }
+        }
+        if let Some(piece) = chunk
+            .get("choices")
+            .and_then(Value::as_array)
+            .and_then(|choices| choices.first())
+            .and_then(|choice| choice.get("delta"))
+            .and_then(|delta| delta.get("content"))
+            .and_then(Value::as_str)
+        {
+            self.text.push_str(piece);
+        }
+        if let Some(usage) = chunk.get("usage").filter(|usage| !usage.is_null()) {
+            self.tokens_in = usage
+                .get("prompt_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(self.tokens_in);
+            self.tokens_out = usage
+                .get("completion_tokens")
+                .and_then(Value::as_i64)
+                .unwrap_or(self.tokens_out);
+        }
+        // The final chunk carries the receipt facts; the last value wins.
+        if let Some(value) = chunk.get("x_lucid_receipt_verified").and_then(json_text) {
+            self.receipt_verified = Some(value);
+        }
+        if let Some(value) = chunk.get("x_lucid_trust_label").and_then(json_text) {
+            self.trust_label = Some(value);
+        }
+        if let Some(value) = chunk.get("x_lucid_verification").and_then(json_text) {
+            self.verification = Some(value);
+        }
+        if chunk.get("error").is_some_and(Value::is_object) {
+            self.lucid_error = true;
+        }
+    }
+}
+
 struct ResponseFacts {
     request_id: Option<String>,
     model: Option<String>,
     tokens_in: i64,
     tokens_out: i64,
+    receipt_verified: Option<String>,
+    trust_label: Option<String>,
+    verification: Option<String>,
+    lucid_error: bool,
 }
 
 fn facts_from_json(body: &[u8]) -> ResponseFacts {
@@ -388,6 +504,10 @@ fn facts_from_json(body: &[u8]) -> ResponseFacts {
         model: None,
         tokens_in: 0,
         tokens_out: 0,
+        receipt_verified: None,
+        trust_label: None,
+        verification: None,
+        lucid_error: false,
     };
     let Ok(value) = serde_json::from_slice::<Value>(body) else {
         return facts;
@@ -419,12 +539,7 @@ fn facts_from_json(body: &[u8]) -> ResponseFacts {
 /// usage-only chunk is removed from the returned body.
 fn facts_from_stream(body: &[u8], drop_usage_chunk: bool) -> (Vec<u8>, ResponseFacts) {
     let text = String::from_utf8_lossy(body);
-    let mut facts = ResponseFacts {
-        request_id: None,
-        model: None,
-        tokens_in: 0,
-        tokens_out: 0,
-    };
+    let mut fields = ChunkFields::default();
     let mut out = String::new();
     for event in text.split("\n\n") {
         let mut drop_event = false;
@@ -439,28 +554,9 @@ fn facts_from_stream(body: &[u8], drop_usage_chunk: bool) -> (Vec<u8>, ResponseF
             let Ok(chunk) = serde_json::from_str::<Value>(rest) else {
                 continue;
             };
-            if let Some(id) = chunk.get("id").and_then(Value::as_str) {
-                if !id.is_empty() {
-                    facts.request_id = Some(id.to_string());
-                }
-            }
-            if let Some(model) = chunk.get("model").and_then(Value::as_str) {
-                if !model.is_empty() {
-                    facts.model = Some(model.to_string());
-                }
-            }
-            if let Some(usage) = chunk.get("usage").filter(|u| !u.is_null()) {
-                facts.tokens_in = usage
-                    .get("prompt_tokens")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(facts.tokens_in);
-                facts.tokens_out = usage
-                    .get("completion_tokens")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(facts.tokens_out);
-                if drop_usage_chunk {
-                    drop_event = true;
-                }
+            fields.read(&chunk);
+            if drop_usage_chunk && chunk.get("usage").is_some_and(|usage| !usage.is_null()) {
+                drop_event = true;
             }
         }
         if drop_event {
@@ -471,6 +567,16 @@ fn facts_from_stream(body: &[u8], drop_usage_chunk: bool) -> (Vec<u8>, ResponseF
         }
         out.push_str(event);
     }
+    let facts = ResponseFacts {
+        request_id: fields.request_id,
+        model: fields.model,
+        tokens_in: fields.tokens_in,
+        tokens_out: fields.tokens_out,
+        receipt_verified: fields.receipt_verified,
+        trust_label: fields.trust_label,
+        verification: fields.verification,
+        lucid_error: fields.lucid_error,
+    };
     (out.into_bytes(), facts)
 }
 
@@ -669,6 +775,9 @@ pub async fn chat(
                         trust_label: None,
                         receipt_verified: None,
                         phase_receipt: None,
+                        lucid_route: None,
+                        lucid_verification: None,
+                        lucid_route_explanation: None,
                         request_id: completed
                             .request_id
                             .unwrap_or_else(|| Uuid::new_v4().to_string()),
@@ -711,6 +820,9 @@ pub async fn chat(
             }
             if local_only {
                 caller = caller.header(crate::local_only::HEADER, "1");
+            }
+            if provider.is_lucid() {
+                caller = caller.header(crate::local_only::NO_PUBLIC_FALLBACK_HEADER, "1");
             }
             match caller.json(&body).send().await {
                 Ok(response) if response.status() == StatusCode::SERVICE_UNAVAILABLE => {
@@ -808,6 +920,23 @@ pub async fn chat(
         let cost_cents = (facts.tokens_in as f64 / 1000.0) * in_price
             + (facts.tokens_out as f64 / 1000.0) * out_price;
 
+        // A LUCID answer whose final frame reports a verification error is a
+        // failed answer: do not bill it and do not return it. Backup providers
+        // keep their old behavior (their `error` chunk does not matter).
+        if answer_failed_by_lucid(provider.is_lucid(), facts.lucid_error) {
+            log_event(
+                &state.pool,
+                provider.provider_id,
+                "lucid_verification_error",
+                "the final frame reported a verification error",
+            )
+            .await;
+            return Err(RouteFailure::UpstreamError {
+                status: 502,
+                body: "the local engine could not verify the answer".into(),
+            });
+        }
+
         let routed_via = header_value(&upstream_headers, "x-lucid-routed-via")
             .or_else(|| local_only.then(|| "local".to_string()));
         let served_by = if provider.is_lucid() {
@@ -828,9 +957,21 @@ pub async fn chat(
             tokens_out: facts.tokens_out,
             cost_cents,
             routed_via,
-            trust_label: header_value(&upstream_headers, "x-lucid-trust-label"),
-            receipt_verified: header_value(&upstream_headers, "x-lucid-receipt-verified"),
+            trust_label: final_or_header(
+                facts.trust_label.clone(),
+                header_value(&upstream_headers, "x-lucid-trust-label"),
+            ),
+            receipt_verified: final_or_header(
+                facts.receipt_verified.clone(),
+                header_value(&upstream_headers, "x-lucid-receipt-verified"),
+            ),
             phase_receipt: header_value(&upstream_headers, "x-phase-receipt"),
+            lucid_route: header_value(&upstream_headers, "x-lucid-route"),
+            lucid_verification: final_or_header(
+                facts.verification.clone(),
+                header_value(&upstream_headers, "x-lucid-verification"),
+            ),
+            lucid_route_explanation: route_explanation(&upstream_headers),
             request_id: facts
                 .request_id
                 .unwrap_or_else(|| Uuid::new_v4().to_string()),
@@ -854,6 +995,9 @@ pub struct StreamStart {
     pub trust_label: Option<String>,
     pub receipt_verified: Option<String>,
     pub phase_receipt: Option<String>,
+    pub lucid_route: Option<String>,
+    pub lucid_verification: Option<String>,
+    pub lucid_route_explanation: Option<String>,
     /// The first chunk already read while checking that Strata answered.
     pub first_chunk: Option<Vec<u8>>,
     /// Remove thinking text and reasoning fields from this stream (Strata).
@@ -908,6 +1052,9 @@ pub async fn chat_stream(
                         trust_label: None,
                         receipt_verified: None,
                         phase_receipt: None,
+                        lucid_route: None,
+                        lucid_verification: None,
+                        lucid_route_explanation: None,
                         first_chunk: started.first_chunk,
                         strip_thinking: true,
                         stall: Some(Duration::from_secs(settings.stall_seconds.max(1) as u64)),
@@ -951,6 +1098,9 @@ pub async fn chat_stream(
             }
             if local_only {
                 caller = caller.header(crate::local_only::HEADER, "1");
+            }
+            if provider.is_lucid() {
+                caller = caller.header(crate::local_only::NO_PUBLIC_FALLBACK_HEADER, "1");
             }
             match caller.json(&body).send().await {
                 Ok(response) if response.status() == StatusCode::SERVICE_UNAVAILABLE => {
@@ -1014,6 +1164,9 @@ pub async fn chat_stream(
             trust_label: header_value(&headers, "x-lucid-trust-label"),
             receipt_verified: header_value(&headers, "x-lucid-receipt-verified"),
             phase_receipt: header_value(&headers, "x-phase-receipt"),
+            lucid_route: header_value(&headers, "x-lucid-route"),
+            lucid_verification: header_value(&headers, "x-lucid-verification"),
+            lucid_route_explanation: route_explanation(&headers),
             first_chunk: None,
             strip_thinking: caller_wants_no_thinking(&request),
             // No new chunk for the idle limit means the engine stalled.
@@ -1039,19 +1192,21 @@ pub struct StreamFacts {
     pub model: Option<String>,
     pub tokens_in: i64,
     pub tokens_out: i64,
+    /// `true`/`false`/`unverifiable`, from the answer's final chunk.
+    pub receipt_verified: Option<String>,
+    /// For example `remote-receipt-verified`, `local` or
+    /// `trusted-circle-sharded`, from the answer's final chunk.
+    pub trust_label: Option<String>,
+    /// The final verification value, from the answer's final chunk.
+    pub verification: Option<String>,
+    /// A `{"error":...}` frame; for LUCID this fails the answer.
+    pub lucid_error: bool,
 }
 
 /// Parse a complete OpenAI SSE body (all `data:` events joined).
 pub fn read_stream_facts(body: &[u8]) -> StreamFacts {
     let text_all = String::from_utf8_lossy(body);
-    let mut text = String::new();
-    let mut facts = StreamFacts {
-        text: String::new(),
-        request_id: None,
-        model: None,
-        tokens_in: 0,
-        tokens_out: 0,
-    };
+    let mut fields = ChunkFields::default();
     for line in text_all.lines() {
         let Some(rest) = line.strip_prefix("data:") else {
             continue;
@@ -1063,42 +1218,19 @@ pub fn read_stream_facts(body: &[u8]) -> StreamFacts {
         let Ok(chunk) = serde_json::from_str::<Value>(rest) else {
             continue;
         };
-        if let Some(id) = chunk.get("id").and_then(Value::as_str) {
-            if !id.is_empty() {
-                facts.request_id = Some(id.to_string());
-            }
-        }
-        if let Some(model) = chunk.get("model").and_then(Value::as_str) {
-            if !model.is_empty() {
-                facts.model = Some(model.to_string());
-            }
-        }
-        if let Some(choice) = chunk
-            .get("choices")
-            .and_then(Value::as_array)
-            .and_then(|choices| choices.first())
-        {
-            if let Some(piece) = choice
-                .get("delta")
-                .and_then(|delta| delta.get("content"))
-                .and_then(Value::as_str)
-            {
-                text.push_str(piece);
-            }
-        }
-        if let Some(usage) = chunk.get("usage").filter(|usage| !usage.is_null()) {
-            facts.tokens_in = usage
-                .get("prompt_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(facts.tokens_in);
-            facts.tokens_out = usage
-                .get("completion_tokens")
-                .and_then(Value::as_i64)
-                .unwrap_or(facts.tokens_out);
-        }
+        fields.read(&chunk);
     }
-    facts.text = text;
-    facts
+    StreamFacts {
+        text: fields.text,
+        request_id: fields.request_id,
+        model: fields.model,
+        tokens_in: fields.tokens_in,
+        tokens_out: fields.tokens_out,
+        receipt_verified: fields.receipt_verified,
+        trust_label: fields.trust_label,
+        verification: fields.verification,
+        lucid_error: fields.lucid_error,
+    }
 }
 
 /// Fetch the local engine's model list (for `GET /v1/models`). Falls back to
@@ -1171,5 +1303,113 @@ mod budget_tests {
     fn unknown_spend_skips_the_paid_provider() {
         assert_eq!(budget_check(None, 500), BudgetCheck::Unknown);
         assert_eq!(budget_check(None, 0), BudgetCheck::Unknown);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sse(chunks: &[&str]) -> Vec<u8> {
+        let mut body = String::new();
+        for chunk in chunks {
+            body.push_str("data: ");
+            body.push_str(chunk);
+            body.push_str("\n\n");
+        }
+        body.push_str("data: [DONE]\n\n");
+        body.into_bytes()
+    }
+
+    #[test]
+    fn final_chunk_fields_are_parsed() {
+        let body = sse(&[
+            r#"{"id":"req-1","model":"m","choices":[{"delta":{"content":"hi"}}]}"#,
+            r#"{"id":"req-1","model":"m","choices":[{"delta":{},"finish_reason":"stop"}],"x_lucid_receipt_verified":true,"x_lucid_trust_label":"local","x_lucid_verification":"ok"}"#,
+        ]);
+        let facts = read_stream_facts(&body);
+        assert_eq!(facts.text, "hi");
+        assert_eq!(facts.receipt_verified.as_deref(), Some("true"));
+        assert_eq!(facts.trust_label.as_deref(), Some("local"));
+        assert_eq!(facts.verification.as_deref(), Some("ok"));
+        assert!(!facts.lucid_error);
+    }
+
+    #[test]
+    fn final_value_wins_over_header() {
+        // The header said the answer was pending; the final chunk says it was
+        // verified. The merged value is the final one.
+        let body = sse(&[
+            r#"{"id":"req-1","choices":[{"delta":{"content":"hi"}}]}"#,
+            r#"{"id":"req-1","choices":[{"delta":{},"finish_reason":"stop"}],"x_lucid_receipt_verified":true,"x_lucid_trust_label":"remote-receipt-verified"}"#,
+        ]);
+        let facts = read_stream_facts(&body);
+        let header_verified = Some("remote-pending".to_string());
+        let header_trust = Some("remote-pending".to_string());
+        let verified = final_or_header(facts.receipt_verified.clone(), header_verified);
+        let trust = final_or_header(facts.trust_label.clone(), header_trust);
+        assert_eq!(verified.as_deref(), Some("true"));
+        assert_eq!(trust.as_deref(), Some("remote-receipt-verified"));
+    }
+
+    #[test]
+    fn error_frame_marks_lucid_error() {
+        let body = sse(&[
+            r#"{"error":{"message":"verification failed","type":"server_error"},"x_lucid_receipt_verified":"false"}"#,
+        ]);
+        let facts = read_stream_facts(&body);
+        assert!(facts.lucid_error);
+        assert_eq!(facts.receipt_verified.as_deref(), Some("false"));
+    }
+
+    #[test]
+    fn usage_still_parsed() {
+        let body = sse(&[
+            r#"{"id":"req-1","choices":[{"delta":{"content":"hi"}}]}"#,
+            r#"{"id":"req-1","choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2},"x_lucid_verification":"ok"}"#,
+        ]);
+        let facts = read_stream_facts(&body);
+        assert_eq!(facts.tokens_in, 3);
+        assert_eq!(facts.tokens_out, 2);
+        assert_eq!(facts.verification.as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn no_lucid_fields_keeps_header_values() {
+        let body = sse(&[r#"{"id":"req-1","choices":[{"delta":{"content":"hi"}}]}"#]);
+        let facts = read_stream_facts(&body);
+        assert!(facts.receipt_verified.is_none());
+        assert!(facts.trust_label.is_none());
+        assert!(facts.verification.is_none());
+        assert!(!facts.lucid_error);
+        let header = Some("remote-pending".to_string());
+        assert_eq!(
+            final_or_header(facts.receipt_verified, header).as_deref(),
+            Some("remote-pending")
+        );
+    }
+
+    #[test]
+    fn non_loopback_lucid_url_refused_in_local_only() {
+        assert!(!lucid_allowed(true, "https://lucid.example.com/v1"));
+        assert!(lucid_allowed(false, "https://lucid.example.com/v1"));
+        assert!(lucid_allowed(true, "http://127.0.0.1:11435/v1"));
+        assert!(lucid_allowed(true, "http://localhost:11435/v1"));
+        assert!(lucid_allowed(true, "http://[::1]:11435/v1"));
+    }
+
+    #[test]
+    fn no_public_fallback_header_name() {
+        assert_eq!(
+            crate::local_only::NO_PUBLIC_FALLBACK_HEADER,
+            "x-lucid-no-public-fallback"
+        );
+    }
+
+    #[test]
+    fn backup_provider_error_frame_does_not_fail_the_answer() {
+        assert!(answer_failed_by_lucid(true, true));
+        assert!(!answer_failed_by_lucid(false, true));
+        assert!(!answer_failed_by_lucid(true, false));
     }
 }

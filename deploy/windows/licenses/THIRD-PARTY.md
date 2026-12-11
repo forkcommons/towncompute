@@ -4,7 +4,7 @@ TownCompute itself is AGPL-3.0-or-later; see `LICENSE` and `NOTICE`.
 
 | Component | Version | License | Where |
 |---|---|---|---|
-| LUCID (`lucidd`) | fork of `scottconverse/phase`, tag `towncompute-pin-a45561d`, commit a45561d1c4b6; built and published by `forkcommons/towncompute-third-party` release `deps-a45561d-llama-b12994` | AGPL-3.0-or-later | `lucid\lucidd.exe` |
+| LUCID (`lucidd`) | fork of `scottconverse/phase`, branch `towncompute/reconcile-v0.3.1` (on upstream v0.3.1), commit 737f004d9b68; built and published by `forkcommons/towncompute-third-party` release `deps-737f004-llama-b12994` | AGPL-3.0-or-later | `lucid\lucidd.exe` |
 | llama.cpp runtime (`llama-server` and DLLs) | release b12994, republished from `ggml-org/llama.cpp` by `forkcommons/towncompute-third-party`; Vulkan build in `lucid\runtime\`, CUDA build in `lucid\runtime-cuda\` | MIT | `lucid\runtime\`, `lucid\runtime-cuda\` |
 | NVIDIA CUDA runtime (`cudart64_13.dll`, `cublas64_13.dll`, `cublasLt64_13.dll`) | CUDA 13.5 redistributable files from the llama.cpp `cudart-llama-bin-win-cuda-13.5-x64` asset | NVIDIA CUDA Toolkit EULA (redistributable files) | `lucid\runtime-cuda\` |
 | PostgreSQL | 17.6 | PostgreSQL License | `postgres\` |

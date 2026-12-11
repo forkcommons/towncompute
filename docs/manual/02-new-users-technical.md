@@ -390,7 +390,7 @@ powershell -ExecutionPolicy Bypass -File deploy\windows\build.ps1
 LUCID and llama.cpp are not built locally. `build.ps1` reads
 `deploy\third-party.lock` and downloads the Windows archive from the pinned
 `https://github.com/forkcommons/towncompute-third-party` release (tag
-`deps-a45561d-llama-b12994`: LUCID commit `a45561d`, llama.cpp release
+`deps-737f004-llama-b12994`: LUCID commit `737f004`, llama.cpp release
 `b12994`). The archive is cached in `C:\dev\tc-build\cache` and its SHA-256 is
 checked against the lock before it is used.
 
@@ -493,7 +493,7 @@ it is built and tested in CI. It
 packages the TownCompute service, the dashboard, and the pinned `lucidd` and
 llama.cpp `llama-server` runtime from
 `https://github.com/forkcommons/towncompute-third-party` (release
-`deps-a45561d-llama-b12994`: LUCID commit `a45561d`, llama.cpp release
+`deps-737f004-llama-b12994`: LUCID commit `737f004`, llama.cpp release
 `b12994`). The archive's SHA-256 is checked against `deploy/third-party.lock`.
 The package uses the distribution's PostgreSQL instead of bundling one.
 
@@ -1156,7 +1156,7 @@ is answered without search.
 Spend source: both the live check and the allowance listing sum the service's
 own `usage_receipts` within the current period.
 
-## Receipts and the four headers
+## Receipts and the route headers
 
 The router reads these LUCID response headers and the service saves them with
 each usage row.
@@ -1167,10 +1167,23 @@ each usage row.
 | `X-Lucid-Trust-Label` | `x_lucid_trust_label` | The trust label LUCID assigned. |
 | `X-Lucid-Receipt-Verified` | `x_lucid_receipt_verified` | Whether the receipt verified. |
 | `X-Phase-Receipt` | `x_phase_receipt` | The receipt value. |
+| `X-Lucid-Route` | `x_lucid_route` | The route LUCID took. |
+| `X-Lucid-Verification` | `x_lucid_verification` | The verification value. |
+| `X-Lucid-Route-Explanation` | `x_lucid_route_explanation` | A plain explanation of the route, capped at 500 characters. |
 
 `X-Lucid-Receipt-Verified` appears **only on peer-routed requests**. A local
 answer has no receipt to verify, so an empty value there is normal and is not an
-error.
+error. The verification value in the answer's final chunk (the one with
+`finish_reason`) is the final one and is what the service stores; the value in
+the stream's start headers is only a preview and may say `remote-pending`. If
+the final frame reports a verification error, the answer counts as failed: it is
+not billed and not stored.
+
+Two limits worth knowing. GPU pooling (split models) uses llama.cpp RPC, which
+is not built for untrusted networks: pool only computers your organization owns
+and runs. A signed receipt shows which computer answered and that the answer was
+not changed on the way; it does not prove which model ran or that the answer is
+correct.
 
 The service also records `served_by`: `lucid` for the local engine, otherwise
 the backup provider's label.
