@@ -20,11 +20,12 @@ All notable changes to TownCompute are recorded here. The format follows
 - **`POST /auth/check-token` no longer echoes its schema.** A missing or
   malformed body gets a plain `400 {"error":"bad request"}` instead of axum's
   serde message with field names.
-- **Removing staff unlinks guest invites first.** A guest row that pointed at
+- **Removing staff handles guest history.** A guest row that only pointed at
   the removed person or the account they used is detached in the same
-  transaction, so the delete succeeds instead of returning a 500. Database
-  errors are now logged and answered with a generic `internal error`, never
-  raw SQL text.
+  transaction. A person who created a guest invite cannot be removed, because
+  that invite is kept history; the answer is a plain `409` explaining it,
+  instead of a `500`. Database errors are now logged and answered with a
+  generic `internal error`, never raw SQL text.
 
 ## [0.1.5] - 2026-12-10
 

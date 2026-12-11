@@ -463,16 +463,25 @@ fn url_host(value: &str) -> &str {
         .unwrap_or_default()
 }
 
+/// The host the request was sent to. HTTP/1.1 carries it in `Host`; HTTP/2
+/// (what a browser uses over TLS, via ALPN) has no `Host` header and puts it
+/// in the URI authority instead. A request with neither has no own origin to
+/// compare against.
+fn request_host<'a>(headers: &'a HeaderMap, uri: &'a Uri) -> Option<&'a str> {
+    headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .filter(|host| !host.is_empty())
+        .or_else(|| uri.authority().map(|authority| authority.as_str()))
+}
+
 /// True when a state-changing request proves it came from the page's own
 /// origin. An `Origin` header wins when present; otherwise a `Referer` is
 /// compared the same way. A request with neither cannot prove its origin.
-fn request_is_same_origin(headers: &HeaderMap) -> bool {
-    let host = match headers
-        .get(header::HOST)
-        .and_then(|value| value.to_str().ok())
-    {
-        Some(host) if !host.is_empty() => host,
-        _ => return false,
+fn request_is_same_origin(headers: &HeaderMap, uri: &Uri) -> bool {
+    let host = match request_host(headers, uri) {
+        Some(host) => host,
+        None => return false,
     };
     if let Some(origin) = headers
         .get(header::ORIGIN)
@@ -507,7 +516,7 @@ async fn csrf_guard(request: Request, next: Next) -> Response {
             .and_then(|value| value.to_str().ok())
             .map(|cookies| cookies.contains(&format!("{}=", auth::SESSION_COOKIE)))
             .unwrap_or(false);
-        if has_session_cookie && !request_is_same_origin(request.headers()) {
+        if has_session_cookie && !request_is_same_origin(request.headers(), request.uri()) {
             return error_response(StatusCode::FORBIDDEN, "cross-origin request refused");
         }
     }
@@ -1860,13 +1869,32 @@ mod csrf_guard_tests {
     use tower::ServiceExt;
 
     async fn status(origin: Option<&str>, referer: Option<&str>, cookie: bool) -> StatusCode {
+        status_with(
+            "/anything",
+            Some("hub.example.com"),
+            origin,
+            referer,
+            cookie,
+        )
+        .await
+    }
+
+    /// A POST over HTTP/2 sends no `Host` header: the host lives only in the
+    /// request URI's authority (absolute-form), which the guard must accept.
+    async fn status_with(
+        uri: &str,
+        host: Option<&str>,
+        origin: Option<&str>,
+        referer: Option<&str>,
+        cookie: bool,
+    ) -> StatusCode {
         let app = Router::new()
             .route("/anything", post(|| async { StatusCode::NO_CONTENT }))
             .layer(middleware::from_fn(csrf_guard));
-        let mut request = Request::builder()
-            .method(Method::POST)
-            .uri("/anything")
-            .header(header::HOST, "hub.example.com");
+        let mut request = Request::builder().method(Method::POST).uri(uri);
+        if let Some(host) = host {
+            request = request.header(header::HOST, host);
+        }
         if let Some(origin) = origin {
             request = request.header(header::ORIGIN, origin);
         }
@@ -1898,6 +1926,47 @@ mod csrf_guard_tests {
             status(None, None, true).await,
             StatusCode::FORBIDDEN,
             "a session-cookie POST must prove its origin"
+        );
+    }
+
+    #[tokio::test]
+    async fn http2_request_without_host_uses_the_uri_authority() {
+        // No `Host` header at all, as over HTTP/2; the authority is the host.
+        assert_eq!(
+            status_with(
+                "https://hub.example.com/anything",
+                None,
+                Some("https://hub.example.com"),
+                None,
+                true,
+            )
+            .await,
+            StatusCode::NO_CONTENT,
+            "same-origin over HTTP/2 passes"
+        );
+        assert_eq!(
+            status_with(
+                "https://hub.example.com/anything",
+                None,
+                Some("https://evil.example"),
+                None,
+                true,
+            )
+            .await,
+            StatusCode::FORBIDDEN,
+            "cross-origin over HTTP/2 is still refused"
+        );
+        assert_eq!(
+            status_with(
+                "https://hub.example.com:8090/anything",
+                None,
+                Some("https://hub.example.com:8090"),
+                None,
+                true,
+            )
+            .await,
+            StatusCode::NO_CONTENT,
+            "the authority keeps its port"
         );
     }
 
