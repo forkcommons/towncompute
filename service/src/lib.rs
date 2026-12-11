@@ -451,13 +451,53 @@ async fn security_headers(State(state): State<AppState>, request: Request, next:
     response
 }
 
-/// CSRF guard for cookie-authenticated state-changing requests: when a browser
-/// sends an `Origin`, it must match the request's `Host`. Requests without an
-/// Origin (curl, tools, tests) and bearer-key calls are unaffected.
+/// The host part of an `Origin` or `Referer` URL: the scheme, path and query
+/// are dropped, and a bare `null` Origin never matches a real host.
+fn url_host(value: &str) -> &str {
+    value
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(value)
+        .split('/')
+        .next()
+        .unwrap_or_default()
+}
+
+/// True when a state-changing request proves it came from the page's own
+/// origin. An `Origin` header wins when present; otherwise a `Referer` is
+/// compared the same way. A request with neither cannot prove its origin.
+fn request_is_same_origin(headers: &HeaderMap) -> bool {
+    let host = match headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+    {
+        Some(host) if !host.is_empty() => host,
+        _ => return false,
+    };
+    if let Some(origin) = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+    {
+        return url_host(origin).eq_ignore_ascii_case(host);
+    }
+    if let Some(referer) = headers
+        .get(header::REFERER)
+        .and_then(|value| value.to_str().ok())
+    {
+        return url_host(referer).eq_ignore_ascii_case(host);
+    }
+    false
+}
+
+/// CSRF guard for cookie-authenticated state-changing requests: the request
+/// must come from the same origin as `Host`, proven by `Origin` (or, when
+/// there is no `Origin`, by `Referer`). A session-cookie request with neither
+/// header is refused, so an origin-stripping client cannot ride the cookie.
+/// Bearer-key calls, helper endpoints and other requests without the session
+/// cookie are unaffected.
 async fn csrf_guard(request: Request, next: Next) -> Response {
-    let method = request.method();
     let state_changing = matches!(
-        *method,
+        *request.method(),
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE
     );
     if state_changing {
@@ -467,28 +507,8 @@ async fn csrf_guard(request: Request, next: Next) -> Response {
             .and_then(|value| value.to_str().ok())
             .map(|cookies| cookies.contains(&format!("{}=", auth::SESSION_COOKIE)))
             .unwrap_or(false);
-        if has_session_cookie {
-            if let Some(origin) = request
-                .headers()
-                .get(header::ORIGIN)
-                .and_then(|value| value.to_str().ok())
-            {
-                let origin_host = origin
-                    .split_once("://")
-                    .map(|(_, rest)| rest)
-                    .unwrap_or(origin)
-                    .split('/')
-                    .next()
-                    .unwrap_or_default();
-                let host = request
-                    .headers()
-                    .get(header::HOST)
-                    .and_then(|value| value.to_str().ok())
-                    .unwrap_or_default();
-                if !host.is_empty() && !origin_host.eq_ignore_ascii_case(host) {
-                    return error_response(StatusCode::FORBIDDEN, "cross-origin request refused");
-                }
-            }
+        if has_session_cookie && !request_is_same_origin(request.headers()) {
+            return error_response(StatusCode::FORBIDDEN, "cross-origin request refused");
         }
     }
     next.run(request).await
@@ -803,6 +823,18 @@ impl IntoResponse for AppError {
         } = &self
         {
             return (*status, Json(json!({ "error": message, "code": code }))).into_response();
+        }
+        // Database text stays in the server log; the caller gets no schema or
+        // constraint names, only a generic message.
+        if let AppError::Database(error)
+        | AppError::Allowance(allowance::AllowanceError::Database(error)) = &self
+        {
+            tracing::error!(%error, "database error");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "internal error" })),
+            )
+                .into_response();
         }
         let status = match &self {
             AppError::AccountNotFound | AppError::PersonNotFound | AppError::ProviderNotFound => {
@@ -1817,5 +1849,109 @@ mod automatic_tls_tests {
             .await
             .unwrap();
         assert_ne!(same.status(), StatusCode::FORBIDDEN);
+    }
+}
+
+#[cfg(test)]
+mod csrf_guard_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    async fn status(origin: Option<&str>, referer: Option<&str>, cookie: bool) -> StatusCode {
+        let app = Router::new()
+            .route("/anything", post(|| async { StatusCode::NO_CONTENT }))
+            .layer(middleware::from_fn(csrf_guard));
+        let mut request = Request::builder()
+            .method(Method::POST)
+            .uri("/anything")
+            .header(header::HOST, "hub.example.com");
+        if let Some(origin) = origin {
+            request = request.header(header::ORIGIN, origin);
+        }
+        if let Some(referer) = referer {
+            request = request.header(header::REFERER, referer);
+        }
+        if cookie {
+            request = request.header(header::COOKIE, format!("{}=", auth::SESSION_COOKIE));
+        }
+        app.oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status()
+    }
+
+    #[test]
+    fn url_host_drops_scheme_path_and_query() {
+        assert_eq!(url_host("https://hub.example.com"), "hub.example.com");
+        assert_eq!(
+            url_host("https://hub.example.com:8443/path?q=1"),
+            "hub.example.com:8443"
+        );
+        assert_eq!(url_host("null"), "null");
+    }
+
+    #[tokio::test]
+    async fn cookie_post_with_neither_origin_nor_referer_is_refused() {
+        assert_eq!(
+            status(None, None, true).await,
+            StatusCode::FORBIDDEN,
+            "a session-cookie POST must prove its origin"
+        );
+    }
+
+    #[tokio::test]
+    async fn same_origin_and_same_referer_are_allowed() {
+        assert_eq!(
+            status(Some("https://hub.example.com"), None, true).await,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            status(None, Some("https://hub.example.com/me/chats"), true).await,
+            StatusCode::NO_CONTENT
+        );
+    }
+
+    #[tokio::test]
+    async fn cross_origin_and_cross_referer_are_refused() {
+        assert_eq!(
+            status(Some("https://evil.example"), None, true).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            status(None, Some("https://evil.example/x"), true).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            status(Some("null"), None, true).await,
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    #[tokio::test]
+    async fn requests_without_the_session_cookie_are_untouched() {
+        // Bearer-key, helper and login traffic does not carry `tc_session`.
+        assert_eq!(
+            status(None, None, false).await,
+            StatusCode::NO_CONTENT,
+            "non-cookie POST stays open"
+        );
+    }
+}
+
+#[cfg(test)]
+mod login_timing_tests {
+    use super::*;
+
+    /// The unknown-email branch verifies against this fixed hash so it costs
+    /// the same Argon2 work as a real password check.
+    #[test]
+    fn dummy_hash_is_a_real_argon2_hash_that_verifies() {
+        let hash = dummy_password_hash();
+        assert!(hash.starts_with("$argon2"), "{hash}");
+        assert!(auth::verify_password(hash, "not-a-real-password"));
+        assert!(!auth::verify_password(hash, "a-different-password"));
+        assert!(std::ptr::eq(hash, dummy_password_hash()), "made once");
     }
 }

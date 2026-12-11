@@ -545,25 +545,32 @@ pub async fn reset_password(
     Ok(Json(OkResponse { ok: true }))
 }
 
-#[derive(Debug, Deserialize)]
-pub struct CheckTokenRequest {
-    pub token: String,
-    /// `staff`, `member` or `reset`.
-    pub kind: String,
-}
-
 /// `POST /auth/check-token`: is this one-time link still usable? The invite
 /// pages ask before showing a form, so an expired link is one plain sentence.
+///
+/// The body is parsed by hand rather than with `Json<T>`: axum's rejection
+/// echoes the serde error, including field names. A malformed body gets one
+/// plain 400 instead.
 pub async fn check_token(
     State(state): State<AppState>,
-    Json(body): Json<CheckTokenRequest>,
-) -> Json<serde_json::Value> {
-    let token = body.token.trim();
+    body: axum::body::Bytes,
+) -> Result<Json<serde_json::Value>, Response> {
+    let bad_request = || crate::error_response(axum::http::StatusCode::BAD_REQUEST, "bad request");
+    let body: serde_json::Value = serde_json::from_slice(&body).map_err(|_| bad_request())?;
+    let token = body
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(bad_request)?
+        .trim();
+    let kind = body
+        .get("kind")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(bad_request)?;
     if token.is_empty() {
-        return Json(serde_json::json!({ "valid": false }));
+        return Ok(Json(serde_json::json!({ "valid": false })));
     }
     let hash = Sha256::digest(token.as_bytes()).to_vec();
-    let query = match body.kind.as_str() {
+    let query = match kind {
         "staff" => {
             "SELECT EXISTS (SELECT 1 FROM staff_invites \
              WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now())"
@@ -572,18 +579,19 @@ pub async fn check_token(
             "SELECT EXISTS (SELECT 1 FROM password_resets \
              WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now())"
         }
-        _ => {
+        "member" => {
             "SELECT EXISTS (SELECT 1 FROM member_invites \
              WHERE token_hash = $1 AND used_at IS NULL AND cancelled_at IS NULL \
                AND expires_at > now())"
         }
+        _ => return Err(bad_request()),
     };
     let valid: bool = sqlx::query_scalar(query)
         .bind(&hash)
         .fetch_one(&state.pool)
         .await
         .unwrap_or(false);
-    Json(serde_json::json!({ "valid": valid }))
+    Ok(Json(serde_json::json!({ "valid": valid })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -859,4 +867,95 @@ pub async fn usage(
     .fetch_all(&state.pool)
     .await?;
     Ok(Json(rows))
+}
+
+#[cfg(test)]
+mod check_token_tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use axum::routing::post;
+    use sqlx::postgres::PgPoolOptions;
+    use tower::ServiceExt;
+
+    /// A lazy pool: every request in these tests is refused before any query
+    /// runs, so nothing ever connects.
+    fn app() -> axum::Router {
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect_lazy("postgres://unused:unused@127.0.0.1:1/unused")
+            .expect("lazy pool");
+        let state = AppState {
+            pool,
+            crypto: crate::crypto::Crypto::from_base64(
+                "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+            )
+            .expect("crypto"),
+            default_model: "test".into(),
+            cookie_secure: false,
+            http: reqwest::Client::new(),
+            lucid_base_url: "http://127.0.0.1:1/v1".into(),
+            search_url: None,
+            search_plan_model: None,
+            local_only_forced: false,
+            dashboard_dir: None,
+            lucid_admin: crate::lucid_admin::LucidAdmin::from_env(),
+            database_url: None,
+            data_dir: std::env::temp_dir(),
+            trusted_proxies: Vec::new(),
+            tls: crate::TlsChoice::None,
+            acme: crate::acme::AcmeSlot::new(None),
+        };
+        axum::Router::new()
+            .route("/auth/check-token", post(check_token))
+            .with_state(state)
+    }
+
+    async fn post_body(body: &str) -> (StatusCode, serde_json::Value) {
+        let response = app()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/auth/check-token")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_missing_field_is_a_plain_400_without_field_names() {
+        let (status, body) = post_body(r#"{"token":"abc"}"#).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body, serde_json::json!({ "error": "bad request" }));
+        let text = body.to_string();
+        assert!(!text.contains("kind"), "no field names: {text}");
+    }
+
+    #[tokio::test]
+    async fn malformed_json_and_wrong_types_are_plain_400s() {
+        for body in ["not json", r#"{"token":7,"kind":"member"}"#, "{}"] {
+            let (status, body) = post_body(body).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            assert_eq!(
+                body,
+                serde_json::json!({ "error": "bad request" }),
+                "{body}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unknown_kind_is_a_plain_400() {
+        let (status, body) = post_body(r#"{"token":"abc","kind":"other"}"#).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body, serde_json::json!({ "error": "bad request" }));
+    }
 }

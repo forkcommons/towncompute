@@ -479,6 +479,20 @@ pub async fn remove(
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    // A guest invite keeps its own row after the person who used it goes, so
+    // drop the links first. Both FKs are optional; without this an account or
+    // person that a guest used cannot be deleted.
+    sqlx::query(
+        "UPDATE guests SET account_id = NULL \
+         WHERE account_id IN (SELECT id FROM accounts WHERE person_id = $1)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE guests SET guest_person_id = NULL WHERE guest_person_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     // Staff who have chatted have an account and its records. Remove those
     // first so the person row can go.
     for statement in [

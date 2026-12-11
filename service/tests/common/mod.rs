@@ -213,16 +213,40 @@ pub fn state(pool: &PgPool, lucid_url: &str) -> AppState {
     }
 }
 
+/// Stand in for the dashboard, which is a browser: a browser sends a
+/// same-origin `Origin` on every state-changing request, so the test client
+/// adds one from `Host` when the test did not set it. The CSRF guard then
+/// sees the same request a real page sends. Tests that need the no-Origin
+/// case build their own app instead of using `serve`.
+async fn browser_origin(
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if !request.headers().contains_key("origin") {
+        if let Some(host) = request
+            .headers()
+            .get("host")
+            .and_then(|value| value.to_str().ok())
+        {
+            if let Ok(origin) = format!("http://{host}").parse() {
+                request.headers_mut().insert("origin", origin);
+            }
+        }
+    }
+    next.run(request).await
+}
+
 /// Serve the app on an ephemeral loopback port. Call from a long-lived runtime.
 pub async fn serve(state: AppState) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
     let addr = listener.local_addr().expect("local addr");
+    let app = build_app(state).layer(axum::middleware::from_fn(browser_origin));
     tokio::spawn(async move {
         axum::serve(
             listener,
-            build_app(state).into_make_service_with_connect_info::<SocketAddr>(),
+            app.into_make_service_with_connect_info::<SocketAddr>(),
         )
         .await
         .expect("serve");
