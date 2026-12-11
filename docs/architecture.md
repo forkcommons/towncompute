@@ -606,6 +606,20 @@ organization controls. The router only talks to the LUCID on its own machine;
 LUCID handles peer routing. This split is why the router does not need to know
 the circle.
 
+From 0.1.5 a helper also runs a small update agent. Every 15 minutes
+`towncompute-service helper-agent` asks the hub which version it runs
+(`GET /helper/target-version`) and reports its own version
+(`POST /helper/report`). When the hub is newer, the agent downloads that exact
+release from GitHub, checks it against the published `SHA256SUMS.txt` (and the
+Authenticode signature on Windows), and installs it. It never goes past the
+hub's version and never goes back; a helper stays a helper and keeps its join.
+Both hub routes answer only callers on a local network, the tailnet or the same
+computer. The agent needs no database and writes to an update log
+(`/var/log/towncompute-update.log` on Linux,
+`/Library/Logs/TownCompute/update.log` on macOS,
+`C:\ProgramData\TownCompute\logs\helper-agent.log` on Windows). A helper on
+0.1.4 or older needs one update by hand first.
+
 ### Which engine runs
 
 Each installer picks the llama.cpp engine LUCID uses, and writes the choice
@@ -742,10 +756,11 @@ The design follows the plan in
   supported yet.
 - Email (invites, resets, alerts) needs SMTP settings; without them the
   dashboard shows the link to copy instead.
-- Installers exist for Windows, Linux and macOS but none is published, signed
-  (Windows) or ready for a general release; updates run from Settings > Updates
-  (Linux and macOS install from the screen from version 0.1.4, through
-  a root-owned trigger), and going back to the previous version works on
-  Windows only.
+- Installers are published on GitHub for Windows, Linux and macOS. The Windows
+  installer is Authenticode signed; the macOS package is Developer ID signed and
+  notarized. Updates run from Settings > Updates (Linux and macOS install from
+  the screen from version 0.1.4, through a root-owned trigger), helpers update
+  themselves to their hub's version from 0.1.5, and going back to the previous
+  version works on Windows only.
 - Web search runs only on the chat page's own route, not for `tc_` key clients,
   and not when the organization keeps no chat history.

@@ -957,6 +957,11 @@ from this screen. The daily check switch is on by default and only ever
 looks; nothing is downloaded or installed unless you press the button. A small
 **Update available** line at the top of the page reminds admins when one exists.
 
+Helpers update themselves. From version 0.1.5, each helper checks its hub every
+15 minutes and installs the same version the hub runs. There is nothing to press
+on a helper. A helper on 0.1.4 or older needs one update by hand first; after
+that it follows the hub by itself.
+
 **Go back to version X** (Windows) appears after an update that TownCompute made
 from this screen. Before the update installs, TownCompute keeps the previous
 installer and takes a database backup. Going back asks you to confirm first,

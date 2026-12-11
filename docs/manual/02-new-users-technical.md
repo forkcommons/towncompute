@@ -1329,6 +1329,19 @@ Admins update from the dashboard: **Settings > Updates**.
   wrong checksum and an unsafe source file, and on Linux runs a real
   older-to-newer upgrade through the trigger.
 
+- **Helpers (from 0.1.5).** Each helper runs `towncompute-service helper-agent`
+  every 15 minutes. It asks its hub for the hub's version
+  (`GET /helper/target-version`), reports its own (`POST /helper/report`), and
+  when the hub is newer it downloads that release from GitHub, checks
+  `SHA256SUMS.txt` (and the Authenticode signature on Windows) and installs it.
+  It never goes past the hub's version and never goes back, and it stays a
+  helper and keeps its join. Helpers on 0.1.4 or older need one update by hand;
+  after that they follow the hub. The hub's list of helper versions can lag one
+  check (15 minutes), because a helper reports before it updates. The agent logs
+  to `/var/log/towncompute-update.log` on Linux,
+  `/Library/Logs/TownCompute/update.log` on macOS, and
+  `C:\ProgramData\TownCompute\logs\helper-agent.log` on Windows.
+
 - **Go back to version X** (Windows only, staff admin only) reinstalls the
   previous version and restores the database from the backup taken just before
   the update. Before scheduling an install, the service runs `pg_dump` and
