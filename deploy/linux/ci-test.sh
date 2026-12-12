@@ -240,7 +240,7 @@ else
 fi
 
 # --- Chat: a plain service error, never a 500 -------------------------------
-chat_code=$(code -b "$JAR" -H 'content-type: application/json' \
+chat_code=$(code -b "$JAR" -H 'content-type: application/json' -H "Origin: $BASE" \
     -d '{"model":"phi4-mini:latest","messages":[{"role":"user","content":"hello"}]}' \
     "$BASE/v1/chat/completions")
 record chat_status "$chat_code"
