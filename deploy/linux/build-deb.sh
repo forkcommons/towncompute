@@ -143,6 +143,14 @@ install -D -m 0644 "$here/systemd/towncompute-helper-agent.service" \
 install -D -m 0644 "$here/systemd/towncompute-helper-agent.timer" \
     "$pkgroot/lib/systemd/system/towncompute-helper-agent.timer"
 
+# Release public key(s) for the update signature check. The folder is empty by
+# default; while it is empty the updater does not check a release signature.
+install -d -m 0755 "$pkgroot/usr/share/towncompute/release-keys"
+for key in "$here"/release-keys/*.pem; do
+    [ -f "$key" ] || continue
+    install -D -m 0644 "$key" "$pkgroot/usr/share/towncompute/release-keys/$(basename "$key")"
+done
+
 install -D -m 0755 "$here/debian/postinst" "$pkgroot/DEBIAN/postinst"
 install -D -m 0755 "$here/debian/prerm" "$pkgroot/DEBIAN/prerm"
 install -D -m 0755 "$here/debian/postrm" "$pkgroot/DEBIAN/postrm"

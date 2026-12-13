@@ -9,7 +9,8 @@
 #      regular file (not a symlink);
 #   2. copies the file into a root-only folder and checks THAT copy;
 #   3. checks the copy's SHA-256 against the SHA256SUMS.txt it downloads itself
-#      over HTTPS from the GitHub release of that version;
+#      over HTTPS from the GitHub release of that version, and (when a release
+#      public key is installed) checks that list's detached signature;
 #   4. checks the package is "towncompute" and newer than the installed one;
 #   5. installs it with apt-get so dependencies are fetched.
 # It writes a small result file the hub service can read, so the dashboard can
@@ -26,6 +27,11 @@ RELEASE_BASE=https://github.com/forkcommons/towncompute/releases/download
 # writable by anyone else; the hub service account cannot create or change it.
 SOURCE_FILE=${TOWNCOMPUTE_UPDATE_SOURCE_FILE:-/etc/towncompute/update-source}
 WORK_PARENT=${TOWNCOMPUTE_UPDATE_WORK_PARENT:-/var/tmp}
+# Root-owned public key(s) for the release signing key, one PEM (.pem) per file.
+# Empty by default: while no key is installed, an unsigned release is accepted
+# exactly as before. Once a key is installed, SHA256SUMS.txt must carry a valid
+# detached signature from one of these keys or nothing is installed.
+RELEASE_KEYS_DIR=${TOWNCOMPUTE_RELEASE_KEYS_DIR:-/usr/share/towncompute/release-keys}
 LOG_FILE=${TOWNCOMPUTE_UPDATE_LOG:-/var/log/towncompute-update.log}
 PACKAGE_NAME=towncompute
 
@@ -140,9 +146,44 @@ fetch_sums() {
     http://*) proto='=http' ;;
     *) proto='=https' ;;
     esac
+    SUMS_NAME=
     for name in SHA256SUMS.txt SHA256SUMS; do
         if curl -fsSL --proto "$proto" --tlsv1.2 --max-time 60 \
             -o "$2" "$BASE/v$1/$name" 2>/dev/null && [ -s "$2" ]; then
+            SUMS_NAME=$name
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Download the detached signature for the checksum list into $2. It must sit
+# beside the list with the same name and a .sig suffix (SHA256SUMS.txt.sig).
+fetch_sums_signature() {
+    case "$BASE" in
+    http://*) proto='=http' ;;
+    *) proto='=https' ;;
+    esac
+    [ -n "$SUMS_NAME" ] || return 1
+    curl -fsSL --proto "$proto" --tlsv1.2 --max-time 60 \
+        -o "$2" "$BASE/v$1/$SUMS_NAME.sig" 2>/dev/null && [ -s "$2" ]
+}
+
+# True when at least one release public key is installed. An empty or missing
+# key folder means the release signature is not checked (the old behaviour).
+have_release_keys() {
+    for key in "$RELEASE_KEYS_DIR"/*.pem; do
+        [ -f "$key" ] && return 0
+    done
+    return 1
+}
+
+# True when the signature in $2 is valid over the checksum list $1 for any
+# installed release key.
+sums_signature_valid() {
+    for key in "$RELEASE_KEYS_DIR"/*.pem; do
+        [ -f "$key" ] || continue
+        if openssl dgst -sha256 -verify "$key" -signature "$2" "$1" >/dev/null 2>&1; then
             return 0
         fi
     done
@@ -199,6 +240,16 @@ verify_and_install() {
     hint_sha=${3:-}
     resolve_release_base || refuse "The update source setting is not safe (it must be a root-owned file holding an https address), so nothing was installed."
     fetch_sums "$VERSION" "$WORK/sums" || refuse "TownCompute could not download the checksum list for version $VERSION from GitHub, so nothing was installed."
+    # When a release key is installed, the checksum list must be signed by it.
+    # No key installed: the signature is not checked and nothing changes.
+    if have_release_keys; then
+        command -v openssl >/dev/null 2>&1 || refuse "TownCompute has a release key installed but no openssl to check the update signature, so nothing was installed."
+        fetch_sums_signature "$VERSION" "$WORK/sums.sig" || refuse "The release for version $VERSION has no signature for its checksum list, so nothing was installed."
+        sums_signature_valid "$WORK/sums" "$WORK/sums.sig" || refuse "The checksum list for version $VERSION is not signed by TownCompute's release key, so nothing was installed."
+        log "checksum list signature verified for $VERSION"
+    else
+        log "no release key installed, checksum list signature not checked"
+    fi
     expected=$(sums_hash "$WORK/sums" "$file")
     [ -n "$expected" ] || refuse "The GitHub checksum list for version $VERSION does not list this file, so nothing was installed."
     actual=$(file_sha256 "$pkg")

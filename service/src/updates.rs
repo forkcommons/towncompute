@@ -441,7 +441,7 @@ pub async fn check(
 /// The asset name pattern for this computer.
 pub fn asset_matches(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    if is_checksums_name(&lower) {
+    if is_checksums_name(&lower) || is_checksums_signature_name(&lower) {
         return false;
     }
     if cfg!(windows) {
@@ -454,7 +454,13 @@ pub fn asset_matches(name: &str) -> bool {
 }
 
 fn is_checksums_name(lower: &str) -> bool {
-    lower == "sha256sums" || lower == "sha256sums.txt" || lower == "sha256sums.txt.sig"
+    lower == "sha256sums" || lower == "sha256sums.txt"
+}
+
+/// The detached signature of the checksum list, if the release has one. It is
+/// never the list itself, so it must not be picked as the checksum file.
+fn is_checksums_signature_name(lower: &str) -> bool {
+    lower == "sha256sums.sig" || lower == "sha256sums.txt.sig"
 }
 
 /// Pick the installer and the checksum list from a release.
@@ -1896,5 +1902,25 @@ mod tests {
         assert_eq!(super::read_install_progress(&status, &updates), None);
         std::fs::remove_dir_all(&updates).ok();
         std::fs::remove_dir_all(&status).ok();
+    }
+
+    #[test]
+    fn a_signature_asset_is_never_picked_as_the_checksum_list() {
+        // With SHA256SUMS.txt.sig listed first, pick_assets must still choose
+        // SHA256SUMS.txt as the checksum list and never the signature.
+        let release: super::Release = serde_json::from_value(serde_json::json!({
+            "tag_name": "v0.2.0",
+            "assets": [
+                {"name": "SHA256SUMS.txt.sig", "browser_download_url": "https://example.test/sig"},
+                {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.test/sums"},
+                {"name": "towncompute_0.2.0_amd64.deb", "browser_download_url": "https://example.test/deb"},
+                {"name": "TownCompute-Setup-0.2.0.exe", "browser_download_url": "https://example.test/exe"},
+                {"name": "TownCompute-0.2.0-arm64.pkg", "browser_download_url": "https://example.test/pkg"}
+            ]
+        }))
+        .unwrap();
+        let (installer, checksums) = super::pick_assets(&release).unwrap();
+        assert_eq!(checksums.name, "SHA256SUMS.txt");
+        assert_ne!(installer.name, "SHA256SUMS.txt.sig");
     }
 }
