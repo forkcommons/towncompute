@@ -289,3 +289,5 @@ and LibreChat; the current service routes chats itself and serves its own chat
 page.
 
 Built with AI coding assistants; designed, reviewed and tested by people.
+
+<!-- required-checks probe, do not merge -->
