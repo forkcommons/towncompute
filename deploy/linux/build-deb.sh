@@ -174,7 +174,7 @@ Version: $deb_version
 Architecture: $arch
 Maintainer: TownCompute <noreply@towncompute.invalid>
 Installed-Size: $installed_size
-Depends: curl, libgomp1, libstdc++6, libgcc-s1, ca-certificates, libvulkan1
+Depends: curl, openssl, libgomp1, libstdc++6, libgcc-s1, ca-certificates, libvulkan1
 Recommends: postgresql, postgresql-client, mesa-vulkan-drivers
 Section: web
 Priority: optional
