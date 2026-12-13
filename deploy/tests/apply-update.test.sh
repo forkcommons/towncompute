@@ -57,7 +57,13 @@ while [ $# -gt 0 ]; do
 done
 echo "$url" >>"$FAKE_DIR/curl.log"
 [ -z "${FAKE_CURL_FAIL:-}" ] || exit 22
-cp "$FAKE_DIR/sums" "$out"
+case "$url" in
+*.sig)
+    [ -z "${FAKE_SIG_MISSING:-}" ] || exit 22
+    cp "$FAKE_DIR/sums.sig" "$out"
+    ;;
+*) cp "$FAKE_DIR/sums" "$out" ;;
+esac
 FAKE
 cat >"$tmp/bin/dpkg-deb" <<'FAKE'
 #!/bin/sh
@@ -107,6 +113,9 @@ export TOWNCOMPUTE_UPDATE_STATUS_DIR=$tmp/status
 export TOWNCOMPUTE_UPDATE_WORK_PARENT=$tmp/work
 export TOWNCOMPUTE_UPDATE_LOG=$tmp/update.log
 export TOWNCOMPUTE_UPDATE_SOURCE_FILE=$tmp/no-such-source
+# No release key by default: the signature check stays off and every existing
+# case below runs the old way.
+export TOWNCOMPUTE_RELEASE_KEYS_DIR=$tmp/keys-empty
 # shellcheck source=/dev/null
 . "$script"
 
@@ -127,7 +136,7 @@ request() {
 }
 reset() {
     rm -f "$STATUS_DIR/install-result.json" "$tmp/install.log" "$tmp/curl.log" "$UPDATES_DIR/install-request.json"
-    unset FAKE_CURL_FAIL FAKE_PKG_NAME FAKE_PKG_VERSION FAKE_INSTALLED FAKE_SIGNATURE FAKE_SPCTL_RC FAKE_INSTALL_RC
+    unset FAKE_CURL_FAIL FAKE_SIG_MISSING FAKE_PKG_NAME FAKE_PKG_VERSION FAKE_INSTALLED FAKE_SIGNATURE FAKE_SPCTL_RC FAKE_INSTALL_RC
     TOWNCOMPUTE_UPDATE_SOURCE_FILE=$tmp/no-such-source
     SOURCE_FILE=$tmp/no-such-source
 }
@@ -325,6 +334,90 @@ refused_local "local: tampered file"
 reset
 ( apply_local "$tmp/local/sub/$good" 0.2.0 ) || true
 refused_local "local: missing file"
+
+# Release signature check. A throwaway key pair is made in the test's own
+# temporary folder; no real key and no committed key is involved.
+case "$variant" in
+linux)
+    mkdir -p "$tmp/keys" "$tmp/other-keys"
+    if command -v openssl >/dev/null 2>&1 \
+        && openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/key.pem" 2>/dev/null; then
+        openssl ec -in "$tmp/key.pem" -pubout -out "$tmp/keys/key.pem" 2>/dev/null
+        openssl ecparam -name prime256v1 -genkey -noout -out "$tmp/other.pem" 2>/dev/null
+        openssl ec -in "$tmp/other.pem" -pubout -out "$tmp/other-keys/key.pem" 2>/dev/null
+        cp "$tmp/sums" "$tmp/sums.good"
+        openssl dgst -sha256 -sign "$tmp/key.pem" -out "$tmp/sums.sig" "$tmp/sums" 2>/dev/null
+
+        # A key is installed and the signature is good: the update installs.
+        reset
+        RELEASE_KEYS_DIR=$tmp/keys
+        request "$good" "$good_sha"
+        ( apply_request )
+        check "signature: state done" done "$(state)"
+        check "signature: installed once" 1 "$(installs)"
+        check "signature: fetched from the release" \
+            "https://github.com/forkcommons/towncompute/releases/download/v0.2.0/SHA256SUMS.txt.sig" \
+            "$(grep '\.sig$' "$tmp/curl.log" | head -n 1)"
+
+        # The signature was made by a key that is not installed: refused.
+        reset
+        RELEASE_KEYS_DIR=$tmp/other-keys
+        request "$good" "$good_sha"
+        ( apply_request )
+        refused "signature: wrong key"
+
+        # The checksum list changed after it was signed: refused.
+        reset
+        RELEASE_KEYS_DIR=$tmp/keys
+        printf '%s  %s\n' "$good_sha" "$good" >"$tmp/sums"
+        printf 'extra\n' >>"$tmp/sums"
+        request "$good" "$good_sha"
+        ( apply_request )
+        refused "signature: altered checksum list"
+        cp "$tmp/sums.good" "$tmp/sums"
+
+        # The release has no signature file: refused.
+        reset
+        RELEASE_KEYS_DIR=$tmp/keys
+        export FAKE_SIG_MISSING=1
+        request "$good" "$good_sha"
+        ( apply_request )
+        refused "signature: missing signature file"
+
+        # The signature file is truncated: refused.
+        reset
+        RELEASE_KEYS_DIR=$tmp/keys
+        head -c 20 "$tmp/sums.sig" >"$tmp/sums.sig.short"
+        mv "$tmp/sums.sig" "$tmp/sums.sig.full"
+        cp "$tmp/sums.sig.short" "$tmp/sums.sig"
+        request "$good" "$good_sha"
+        ( apply_request )
+        refused "signature: truncated signature"
+        mv "$tmp/sums.sig.full" "$tmp/sums.sig"
+
+        # Empty key folder: the old behaviour, no signature needed.
+        reset
+        RELEASE_KEYS_DIR=$tmp/keys-empty
+        request "$good" "$good_sha"
+        ( apply_request )
+        check "signature: no key keeps the old behaviour" done "$(state)"
+        check "signature: no key does not fetch a signature" 0 \
+            "$(grep -c '\.sig$' "$tmp/curl.log" 2>/dev/null || true)"
+
+        # Helper path (--local) runs the same signed check.
+        reset
+        RELEASE_KEYS_DIR=$tmp/keys
+        mkdir -p "$tmp/local" && cp "$UPDATES_DIR/$good" "$tmp/local/$good"
+        ( apply_local "$tmp/local/$good" 0.2.0 )
+        check "signature: local install done" done "$(state)"
+        check "signature: local installed once" 1 "$(installs)"
+
+        RELEASE_KEYS_DIR=$tmp/keys-empty
+    else
+        echo "skip - release signature checks (openssl with ECDSA is not available)"
+    fi
+    ;;
+esac
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures check(s) failed"
