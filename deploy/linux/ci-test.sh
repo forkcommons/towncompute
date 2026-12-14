@@ -361,6 +361,14 @@ dpkg-deb --root-owner-group -b "$upg_work/pkg" "$upg_work/$new_deb" >/dev/null
 new_sha=$(sha256sum "$upg_work/$new_deb" | cut -d' ' -f1)
 mkdir -p "$upg_work/srv/v$new_version"
 printf '%s  %s\n' "$new_sha" "$new_deb" >"$upg_work/srv/v$new_version/SHA256SUMS.txt"
+# The installed package carries the project's release public key. This runner is
+# thrown away, so swap in a test key and sign the test checksum list with it.
+keys_dir=/usr/share/towncompute/release-keys
+record release_keys_shipped "$(find "$keys_dir" -name '*.pem' | wc -l)"
+rm -f "$keys_dir"/*.pem
+openssl genrsa -out "$upg_work/test-key.pem" 3072 2>/dev/null
+openssl rsa -in "$upg_work/test-key.pem" -pubout -out "$keys_dir/test.pem" 2>/dev/null
+chmod 0644 "$keys_dir/test.pem"
 (cd "$upg_work/srv" && exec python3 -m http.server 18765 --bind 127.0.0.1 >/dev/null 2>&1) &
 UPDATE_HTTP_PID=$!
 sleep 2
@@ -375,6 +383,13 @@ rm -f "$RES"
 send_request towncompute_9.0.0_amd64.deb "$new_sha"
 refused_for update_trigger_refuses_symlink "not a plain file"
 rm -f "$UPD/towncompute_9.0.0_amd64.deb"
+# A checksum list with no signature is refused; after that the list is signed.
+install -o towncompute -g towncompute -m 0640 "$upg_work/$new_deb" "$UPD/$new_deb"
+rm -f "$RES"
+send_request "$new_deb" "$new_sha"
+refused_for update_trigger_refuses_unsigned_list "has no signature"
+openssl dgst -sha256 -sign "$upg_work/test-key.pem" \
+    -out "$upg_work/srv/v$new_version/SHA256SUMS.txt.sig" "$upg_work/srv/v$new_version/SHA256SUMS.txt"
 cp "$upg_work/$new_deb" "$upg_work/tampered.deb"
 printf 'x' >>"$upg_work/tampered.deb"
 install -o towncompute -g towncompute -m 0640 "$upg_work/tampered.deb" "$UPD/$new_deb"
