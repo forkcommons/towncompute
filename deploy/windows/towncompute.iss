@@ -17,7 +17,7 @@
   #define OutDir "C:\dev\tc-build\win3\out"
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.1.6"
+  #define AppVersion "0.1.7"
 #endif
 #ifndef OutputBase
   #define OutputBase "TownCompute-Setup-inner"
