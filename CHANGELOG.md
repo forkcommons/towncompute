@@ -3,9 +3,19 @@
 All notable changes to TownCompute are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/). Release notes with download links:
-[docs/releases/v0.1.6.md](docs/releases/v0.1.6.md).
+[docs/releases/v0.1.7.md](docs/releases/v0.1.7.md).
 
 ## [Unreleased]
+
+## [0.1.7] - 2026-12-14
+
+### Security
+
+- **Linux updates are checked against a signature.** The Linux package now
+  installs the project's public release key. From 0.1.7 on, the in-app update
+  on Linux installs a new version only if `SHA256SUMS.txt` carries a valid
+  signature (`SHA256SUMS.txt.sig`) from that key. The update to 0.1.7 itself is
+  checked by checksum only, as before.
 
 ## [0.1.6] - 2026-12-11
 
