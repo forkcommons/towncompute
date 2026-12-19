@@ -89,6 +89,47 @@ async fn forward_change(
     }
 }
 
+/// What each enrolled helper offers. LUCID lists the computers it enrolled
+/// back under `enrolled_peers`; the model list's key has changed before, so
+/// read any of the documented spellings.
+pub(crate) fn peer_offers(cluster: Option<&Value>) -> HashMap<String, Vec<String>> {
+    let mut offers: HashMap<String, Vec<String>> = HashMap::new();
+    if let Some(rows) = cluster
+        .and_then(|value| value.get("enrolled_peers"))
+        .and_then(Value::as_array)
+    {
+        for row in rows {
+            let Some(peer_id) = string_at(row, &["peer_id"]) else {
+                continue;
+            };
+            let mut models = Vec::new();
+            for key in [
+                "models",
+                "providing_models",
+                "provided_models",
+                "approved_provide_models",
+            ] {
+                if let Some(list) = row.get(key).and_then(Value::as_array) {
+                    for item in list {
+                        if let Some(name) = item
+                            .as_str()
+                            .map(str::to_string)
+                            .or_else(|| string_at(item, &["name"]))
+                            .or_else(|| string_at(item, &["model_name"]))
+                        {
+                            if !models.contains(&name) {
+                                models.push(name);
+                            }
+                        }
+                    }
+                }
+            }
+            offers.insert(peer_id, models);
+        }
+    }
+    offers
+}
+
 /// `GET /admin/lucid/overview`: everything the "Your machines" page shows.
 pub async fn overview(
     State(state): State<AppState>,
@@ -165,44 +206,7 @@ pub async fn overview(
     // The software version each helper last reported to this hub.
     let versions = crate::helper_agent::load_versions(&state.pool).await;
 
-    // What each enrolled helper offers. LUCID lists the computers it enrolled
-    // back under `enrolled_peers`; the model list's key has changed before, so
-    // read any of the documented spellings.
-    let mut offers: HashMap<String, Vec<String>> = HashMap::new();
-    if let Some(rows) = cluster
-        .as_ref()
-        .and_then(|value| value.get("enrolled_peers"))
-        .and_then(Value::as_array)
-    {
-        for row in rows {
-            let Some(peer_id) = string_at(row, &["peer_id"]) else {
-                continue;
-            };
-            let mut models = Vec::new();
-            for key in [
-                "models",
-                "providing_models",
-                "provided_models",
-                "approved_provide_models",
-            ] {
-                if let Some(list) = row.get(key).and_then(Value::as_array) {
-                    for item in list {
-                        if let Some(name) = item
-                            .as_str()
-                            .map(str::to_string)
-                            .or_else(|| string_at(item, &["name"]))
-                            .or_else(|| string_at(item, &["model_name"]))
-                        {
-                            if !models.contains(&name) {
-                                models.push(name);
-                            }
-                        }
-                    }
-                }
-            }
-            offers.insert(peer_id, models);
-        }
-    }
+    let offers = peer_offers(cluster.as_ref());
 
     let peer_rows: Vec<Value> = peers
         .as_ref()

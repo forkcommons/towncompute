@@ -9,12 +9,14 @@
 //! Nothing here calls a backup provider: their saved state is reported, not
 //! checked live.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use axum::extract::State;
 use axum::Json;
 use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
 use serde::Serialize;
+use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -174,6 +176,39 @@ async fn database_part(state: &AppState) -> HealthPart {
     }
 }
 
+/// The peers connected to this hub right now, from `/cluster`.
+fn connected_peer_ids(cluster: &Value) -> Vec<String> {
+    cluster
+        .get("connected_peers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| crate::lucid_admin::string_at(row, &["peer_id"]))
+        .collect()
+}
+
+/// The AI part is ok when the member model is not on this computer but an
+/// enrolled helper offers it and is connected to this hub.
+fn helper_model_state(
+    member_model: &str,
+    offers: &HashMap<String, Vec<String>>,
+    connected_peers: &[String],
+) -> PartState {
+    let wanted = crate::lucid_admin::strip_latest(member_model);
+    let served = connected_peers.iter().any(|peer_id| {
+        offers.get(peer_id).is_some_and(|models| {
+            models
+                .iter()
+                .any(|name| crate::lucid_admin::strip_latest(name) == wanted)
+        })
+    });
+    if served {
+        PartState::Ok
+    } else {
+        PartState::Problem
+    }
+}
+
 async fn ai_part(state: &AppState) -> HealthPart {
     if let Err(error) = state.lucid_admin.get(state, "/status").await {
         return HealthPart::new(
@@ -214,6 +249,25 @@ async fn ai_part(state: &AppState) -> HealthPart {
         .iter()
         .any(|name| crate::lucid_admin::strip_latest(name) == wanted);
     if !ready {
+        let served = match state.lucid_admin.get(state, "/cluster").await {
+            Ok(cluster) => {
+                let offers = crate::lucid_control::peer_offers(Some(&cluster));
+                let connected = connected_peer_ids(&cluster);
+                helper_model_state(&member_model, &offers, &connected) == PartState::Ok
+            }
+            Err(_) => false,
+        };
+        if served {
+            return HealthPart::new(
+                "ai",
+                "AI on this computer",
+                PartState::Ok,
+                format!(
+                    "The AI is working. Members use {member_model}, from another computer in your group."
+                ),
+                None,
+            );
+        }
         return HealthPart::new(
             "ai",
             "AI on this computer",
@@ -1824,5 +1878,42 @@ mod tests {
     fn an_empty_file_is_not_a_certificate() {
         assert!(cert_expiry("").is_err());
         assert!(cert_expiry("-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n").is_err());
+    }
+
+    fn cluster_with(enrolled: Value, connected: Value) -> Value {
+        serde_json::json!({ "enrolled_peers": enrolled, "connected_peers": connected })
+    }
+
+    fn remote_state(member_model: &str, cluster: &Value) -> PartState {
+        let offers = crate::lucid_control::peer_offers(Some(cluster));
+        let connected = connected_peer_ids(cluster);
+        helper_model_state(member_model, &offers, &connected)
+    }
+
+    #[test]
+    fn member_model_on_a_connected_helper_is_ok() {
+        let cluster = cluster_with(
+            serde_json::json!([{"peer_id": "helper-1", "models": ["phi4-mini"]}]),
+            serde_json::json!([{"peer_id": "helper-1", "authorized": true}]),
+        );
+        assert_eq!(remote_state("phi4-mini:latest", &cluster), PartState::Ok);
+    }
+
+    #[test]
+    fn member_model_offered_by_a_disconnected_helper_is_a_problem() {
+        let cluster = cluster_with(
+            serde_json::json!([{"peer_id": "helper-1", "providing_models": ["phi4-mini"]}]),
+            serde_json::json!([]),
+        );
+        assert_eq!(remote_state("phi4-mini", &cluster), PartState::Problem);
+    }
+
+    #[test]
+    fn member_model_not_offered_is_a_problem() {
+        let cluster = cluster_with(
+            serde_json::json!([{"peer_id": "helper-1", "approved_provide_models": ["gemma4:12b"]}]),
+            serde_json::json!([{"peer_id": "helper-1", "authorized": true}]),
+        );
+        assert_eq!(remote_state("phi4-mini", &cluster), PartState::Problem);
     }
 }

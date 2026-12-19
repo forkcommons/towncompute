@@ -86,6 +86,7 @@ async fn stub_dispatch(
     let body = match path.as_str() {
         "/api/lucid/status" => STATUS_JSON,
         "/api/lucid/models" => MODELS_JSON,
+        "/api/lucid/cluster" => r#"{"enrolled_peers":[],"connected_peers":[]}"#,
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     let value: Value = serde_json::from_str(body).expect("fixture json");
