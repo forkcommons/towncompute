@@ -104,10 +104,6 @@ export default defineConfig({
               TOWNCOMPUTE_LUCID_URL: STUB_LUCID_URL,
               TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE: TOKEN_FILE,
             }),
-        // Keep test models out of a shared gateway (see harden1).
-        ...(process.env.TC_E2E_PREFIX
-          ? { TOWNCOMPUTE_LITELLM_PREFIX: process.env.TC_E2E_PREFIX }
-          : {}),
       },
     },
     {
