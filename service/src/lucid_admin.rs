@@ -623,6 +623,26 @@ pub(crate) fn models_on_device(models: &Value) -> Vec<String> {
     names
 }
 
+/// Free space to show on "Your machines": the service's own live measure when
+/// LUCID's folder exists on this computer, else LUCID's cached number from its
+/// hardware report.
+fn disk_free_for_path(
+    disk_free_path: Option<&str>,
+    lucid_free: Option<i64>,
+    live_measure: impl FnOnce(&Path) -> Option<(u64, u64)>,
+) -> Option<i64> {
+    let Some(path) = disk_free_path.map(str::trim).filter(|dir| !dir.is_empty()) else {
+        return lucid_free;
+    };
+    let path = Path::new(path);
+    if !path.is_dir() {
+        return lucid_free;
+    }
+    live_measure(path)
+        .map(|(free, _)| i64::try_from(free).unwrap_or(i64::MAX))
+        .or(lucid_free)
+}
+
 /// `GET /admin/machines`: one plain object for the "Your machines" page.
 pub async fn machines(
     State(state): State<AppState>,
@@ -684,7 +704,11 @@ pub async fn machines(
         "gpu_backend": string_at(&hardware, &["gpu_backend"]),
         "memory_total_bytes": number_at(&hardware, &["total_memory_bytes"]),
         "memory_free_bytes": number_at(&hardware, &["available_memory_bytes"]),
-        "disk_free_bytes": number_at(&hardware, &["free_disk_bytes"]),
+        "disk_free_bytes": disk_free_for_path(
+            disk_free_path.as_deref(),
+            number_at(&hardware, &["free_disk_bytes"]),
+            crate::health::disk_space,
+        ),
         "disk_free_path": disk_free_path,
         "busy": number_at(&queue, &["active_slots"]).unwrap_or(0) > 0,
         "queued": number_at(&queue, &["queued"]).unwrap_or(0),
@@ -1255,4 +1279,28 @@ pub async fn download_progress(
     require_staff_admin(&state, &session).await?;
     let progress = state.lucid_admin.download.lock().await.clone();
     Ok(Json(json!(progress)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disk_free_uses_live_number_for_an_existing_folder() {
+        let folder = std::env::temp_dir();
+        let chosen = disk_free_for_path(Some(&folder.to_string_lossy()), Some(1_000), live);
+        assert_eq!(chosen, Some(5_000));
+    }
+
+    #[test]
+    fn disk_free_keeps_lucid_number_for_missing_folder_or_no_path() {
+        let missing = std::env::temp_dir().join(format!("tc-no-such-dir-{}", uuid::Uuid::new_v4()));
+        let chosen = disk_free_for_path(Some(&missing.to_string_lossy()), Some(1_000), live);
+        assert_eq!(chosen, Some(1_000));
+        assert_eq!(disk_free_for_path(None, Some(1_000), live), Some(1_000));
+    }
+
+    fn live(_path: &Path) -> Option<(u64, u64)> {
+        Some((5_000, 10_000))
+    }
 }

@@ -338,7 +338,7 @@ fn human_bytes(value: u64) -> String {
 }
 
 /// Free and total space on the disk that holds `path`.
-fn disk_space(path: &Path) -> Option<(u64, u64)> {
+pub(crate) fn disk_space(path: &Path) -> Option<(u64, u64)> {
     use sysinfo::Disks;
     let disks = Disks::new_with_refreshed_list();
     let wanted = path.to_string_lossy().to_lowercase();
