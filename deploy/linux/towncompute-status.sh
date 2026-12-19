@@ -11,6 +11,11 @@ set -eu
 
 ENV_FILE=/etc/towncompute/hub.env
 
+if [ "$(id -u)" -ne 0 ] && [ ! -r "$ENV_FILE" ]; then
+    echo "Run this with sudo: sudo /opt/towncompute/bin/towncompute-status" >&2
+    exit 1
+fi
+
 if [ ! -f "$ENV_FILE" ]; then
     echo "TownCompute is not configured on this computer." >&2
     exit 1

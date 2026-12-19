@@ -13,6 +13,11 @@ ENV_FILE=/usr/local/etc/towncompute/hub.env
 SERVICE_LABEL=org.towncompute.service
 LUCID_LABEL=org.towncompute.lucid
 
+if [ "$(id -u)" -ne 0 ] && [ ! -r "$ENV_FILE" ]; then
+    echo "Run this with sudo: sudo /usr/local/towncompute/bin/towncompute-status" >&2
+    exit 1
+fi
+
 if [ ! -f "$ENV_FILE" ]; then
     echo "TownCompute is not configured on this computer." >&2
     exit 1
