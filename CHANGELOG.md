@@ -7,6 +7,13 @@ All notable changes to TownCompute are recorded here. The format follows
 
 ## [Unreleased]
 
+- The status script now tells non-root users to run it with sudo instead of saying TownCompute is not configured.
+- The allowance page now labels the grace state "Used up, grace period".
+- Removed the unused test-only gateway prefix setting from the dashboard end-to-end config.
+- Your machines now shows the live free disk space when the AI model folder exists on this computer.
+- System status now counts the AI as working when a connected helper in the group serves the model members use.
+- The Linux release key README now describes the RSA 4096 signature method, and the Windows build downloads the PostgreSQL zip when it is missing.
+
 ## [0.1.7] - 2026-12-14
 
 ### Security
