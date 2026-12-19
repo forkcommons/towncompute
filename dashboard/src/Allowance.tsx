@@ -10,7 +10,7 @@ import type { AllowanceRow, OrgSettings } from './types'
 const STATE: Record<AllowanceRow['state'], { label: string; tone: Tone }> = {
   ok: { label: 'Within allowance', tone: 'ready' },
   reminded: { label: 'Reminder sent', tone: 'warn' },
-  grace: { label: 'Grace period', tone: 'warn' },
+  grace: { label: 'Used up, grace period', tone: 'warn' },
   cutoff: { label: 'Cut off', tone: 'danger' },
 }
 
