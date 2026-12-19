@@ -42,9 +42,14 @@ New-Item -ItemType Directory -Force $Stage | Out-Null
 
 # --- Inputs -----------------------------------------------------------------
 $PostgresZip = Join-Path $CacheDir 'postgresql-17.6-1-windows-x64-binaries.zip'
+$PostgresUrl = 'https://get.enterprisedb.com/postgresql/postgresql-17.6-1-windows-x64-binaries.zip'
 $PostgresSha = 'd378882abd001a186735acd6f6ba716bca6ccd192e800412d4fd15ed25376b3e'
 
-if (-not (Test-Path $PostgresZip)) { throw "missing required input $PostgresZip" }
+if (-not (Test-Path $PostgresZip)) {
+    Write-Host "downloading $PostgresUrl"
+    New-Item -ItemType Directory -Force $CacheDir | Out-Null
+    Invoke-WebRequest -Uri $PostgresUrl -OutFile $PostgresZip -UseBasicParsing
+}
 $actual = (Get-FileHash $PostgresZip -Algorithm SHA256).Hash.ToLower()
 if ($actual -ne $PostgresSha) { throw "SHA256 mismatch for PostgreSQL zip: $actual" }
 
