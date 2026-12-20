@@ -172,7 +172,7 @@ cat >"$pkgroot/DEBIAN/control" <<EOF
 Package: towncompute
 Version: $deb_version
 Architecture: $arch
-Maintainer: TownCompute <noreply@towncompute.invalid>
+Maintainer: Scott Converse <sconverse@gmail.com>
 Installed-Size: $installed_size
 Depends: curl, openssl, libgomp1, libstdc++6, libgcc-s1, ca-certificates, libvulkan1
 Recommends: postgresql, postgresql-client, mesa-vulkan-drivers

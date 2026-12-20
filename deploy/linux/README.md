@@ -219,9 +219,7 @@ The GitHub runner has no GPU, so its `linux-result.txt` records
 
 ## Notes
 
-- `Maintainer:` in `build-deb.sh` uses `noreply@towncompute.invalid`, a
-  placeholder that cannot be a real address. Replace it with the project's
-  address before publishing the package anywhere.
+- `Maintainer:` in `build-deb.sh` is Scott Converse <sconverse@gmail.com>.
 - The package installs no AI model. The setup wizard downloads one through
   LUCID, as on Windows.
 
