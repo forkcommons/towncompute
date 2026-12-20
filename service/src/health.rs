@@ -209,6 +209,57 @@ fn helper_model_state(
     }
 }
 
+/// True when the member model is downloaded on this computer.
+fn has_member_model(downloaded: &[String], member_model: &str) -> bool {
+    let wanted = crate::lucid_admin::strip_latest(member_model);
+    downloaded
+        .iter()
+        .any(|name| crate::lucid_admin::strip_latest(name) == wanted)
+}
+
+/// The helper offers and connected peer ids from `/cluster`, or nothing when
+/// the cluster endpoint cannot be read.
+async fn helper_cluster(state: &AppState) -> (HashMap<String, Vec<String>>, Vec<String>) {
+    match state.lucid_admin.get(state, "/cluster").await {
+        Ok(cluster) => (
+            crate::lucid_control::peer_offers(Some(&cluster)),
+            connected_peer_ids(&cluster),
+        ),
+        Err(_) => (HashMap::new(), Vec::new()),
+    }
+}
+
+/// What the AI part should say, kept separate from the live checks so it can
+/// be unit tested.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AiKind {
+    /// The member model is downloaded on this computer.
+    Local,
+    /// A connected helper serves the member model.
+    Helper,
+    /// No model is downloaded on this computer and no helper serves it.
+    NoModel,
+    /// Models are downloaded, but not the member model, and no helper serves it.
+    OtherModel,
+}
+
+fn ai_model_state(
+    downloaded: &[String],
+    member_model: &str,
+    offers: &HashMap<String, Vec<String>>,
+    connected: &[String],
+) -> (PartState, AiKind) {
+    if has_member_model(downloaded, member_model) {
+        (PartState::Ok, AiKind::Local)
+    } else if helper_model_state(member_model, offers, connected) == PartState::Ok {
+        (PartState::Ok, AiKind::Helper)
+    } else if downloaded.is_empty() {
+        (PartState::Problem, AiKind::NoModel)
+    } else {
+        (PartState::Problem, AiKind::OtherModel)
+    }
+}
+
 async fn ai_part(state: &AppState) -> HealthPart {
     if let Err(error) = state.lucid_admin.get(state, "/status").await {
         return HealthPart::new(
@@ -232,57 +283,48 @@ async fn ai_part(state: &AppState) -> HealthPart {
         }
     };
     let downloaded = crate::lucid_admin::models_on_device(&models);
-    if downloaded.is_empty() {
-        return HealthPart::new(
-            "ai",
-            "AI on this computer",
-            PartState::Problem,
-            "There is no AI model on this computer yet.",
-            Some("Open Your machines and download an AI model.".into()),
-        );
-    }
     let member_model = crate::lucid_admin::member_model(&state.pool)
         .await
         .unwrap_or_else(|| state.default_model.clone());
-    let wanted = crate::lucid_admin::strip_latest(&member_model);
-    let ready = downloaded
-        .iter()
-        .any(|name| crate::lucid_admin::strip_latest(name) == wanted);
-    if !ready {
-        let served = match state.lucid_admin.get(state, "/cluster").await {
-            Ok(cluster) => {
-                let offers = crate::lucid_control::peer_offers(Some(&cluster));
-                let connected = connected_peer_ids(&cluster);
-                helper_model_state(&member_model, &offers, &connected) == PartState::Ok
-            }
-            Err(_) => false,
-        };
-        if served {
-            return HealthPart::new(
-                "ai",
-                "AI on this computer",
-                PartState::Ok,
-                format!(
-                    "The AI is working. Members use {member_model}, from another computer in your group."
-                ),
-                None,
-            );
-        }
-        return HealthPart::new(
+    // Skip the cluster check when a local model already serves members.
+    let (offers, connected) = if has_member_model(&downloaded, &member_model) {
+        (HashMap::new(), Vec::new())
+    } else {
+        helper_cluster(state).await
+    };
+    let (part_state, kind) = ai_model_state(&downloaded, &member_model, &offers, &connected);
+    match kind {
+        AiKind::Local => HealthPart::new(
             "ai",
             "AI on this computer",
-            PartState::Problem,
+            part_state,
+            format!("The AI is working. Members use {member_model}."),
+            None,
+        ),
+        AiKind::Helper => HealthPart::new(
+            "ai",
+            "AI on this computer",
+            part_state,
+            format!(
+                "The AI is working. Members use {member_model}, from another computer in your group."
+            ),
+            None,
+        ),
+        AiKind::NoModel => HealthPart::new(
+            "ai",
+            "AI on this computer",
+            part_state,
+            "There is no AI model on this computer yet.",
+            Some("Open Your machines and download an AI model.".into()),
+        ),
+        AiKind::OtherModel => HealthPart::new(
+            "ai",
+            "AI on this computer",
+            part_state,
             format!("The AI model members use ({member_model}) is not on this computer."),
             Some("Open Your machines and choose a model that is downloaded.".into()),
-        );
+        ),
     }
-    HealthPart::new(
-        "ai",
-        "AI on this computer",
-        PartState::Ok,
-        format!("The AI is working. Members use {member_model}."),
-        None,
-    )
 }
 
 async fn email_part(state: &AppState) -> HealthPart {
@@ -1915,5 +1957,24 @@ mod tests {
             serde_json::json!([{"peer_id": "helper-1", "authorized": true}]),
         );
         assert_eq!(remote_state("phi4-mini", &cluster), PartState::Problem);
+    }
+
+    #[test]
+    fn no_local_model_with_a_helper_serving_members_model_is_ok() {
+        let mut offers = HashMap::new();
+        offers.insert("helper-1".to_string(), vec!["phi4-mini".to_string()]);
+        let connected = vec!["helper-1".to_string()];
+        assert_eq!(
+            ai_model_state(&[], "phi4-mini:latest", &offers, &connected),
+            (PartState::Ok, AiKind::Helper)
+        );
+    }
+
+    #[test]
+    fn no_local_model_and_no_helper_is_a_problem() {
+        assert_eq!(
+            ai_model_state(&[], "phi4-mini:latest", &HashMap::new(), &[]),
+            (PartState::Problem, AiKind::NoModel)
+        );
     }
 }
