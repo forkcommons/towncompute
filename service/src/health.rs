@@ -433,23 +433,49 @@ fn human_bytes(value: u64) -> String {
     }
 }
 
+/// Strip a Windows verbatim prefix (`\\?\`) so `\\?\D:\models` can be matched
+/// against the plain `D:\` mount point.
+fn strip_verbatim(text: &str) -> &str {
+    text.strip_prefix(r"\\?\").unwrap_or(text)
+}
+
+/// Lowercase the path text on Windows for case-insensitive mount matching.
+fn normalize_for_mount(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
+}
+
+/// Index of the longest mount point that holds `path`, compared by path
+/// components so `/variety` does not match `/var`.
+fn best_mount(path: &Path, mounts: &[&Path]) -> Option<usize> {
+    let text = path.to_string_lossy();
+    let text = strip_verbatim(text.as_ref());
+    let path = normalize_for_mount(Path::new(text));
+    let mut best: Option<(usize, usize)> = None;
+    for (index, mount) in mounts.iter().enumerate() {
+        let mount = normalize_for_mount(mount);
+        let len = mount.as_os_str().len();
+        if path.starts_with(&mount) && best.is_none_or(|(_, best_len)| len > best_len) {
+            best = Some((index, len));
+        }
+    }
+    best.map(|(index, _)| index)
+}
+
 /// Free and total space on the disk that holds `path`.
 pub(crate) fn disk_space(path: &Path) -> Option<(u64, u64)> {
     use sysinfo::Disks;
     let disks = Disks::new_with_refreshed_list();
-    let wanted = path.to_string_lossy().to_lowercase();
-    disks
-        .list()
-        .iter()
-        .filter(|disk| wanted.starts_with(&disk.mount_point().to_string_lossy().to_lowercase()))
-        .max_by_key(|disk| disk.mount_point().to_string_lossy().len())
-        .map(|disk| (disk.available_space(), disk.total_space()))
-        .or_else(|| {
-            disks
-                .list()
-                .first()
-                .map(|disk| (disk.available_space(), disk.total_space()))
-        })
+    let mounts: Vec<&Path> = disks.list().iter().map(|disk| disk.mount_point()).collect();
+    let index = best_mount(path, &mounts)?;
+    let disk = &disks.list()[index];
+    Some((disk.available_space(), disk.total_space()))
 }
 
 /// A short name for the disk that holds `path`: `C:` on Windows, else the
@@ -1975,6 +2001,31 @@ mod tests {
         assert_eq!(
             ai_model_state(&[], "phi4-mini:latest", &HashMap::new(), &[]),
             (PartState::Problem, AiKind::NoModel)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn best_mount_matches_windows_drives_and_verbatim_paths() {
+        let mounts = [Path::new(r"C:\"), Path::new(r"D:\")];
+        assert_eq!(best_mount(Path::new(r"C:\data"), &mounts), Some(0));
+        assert_eq!(best_mount(Path::new(r"\\?\D:\models"), &mounts), Some(1));
+        assert_eq!(best_mount(Path::new(r"c:\Data"), &mounts), Some(0));
+        assert_eq!(best_mount(Path::new(r"E:\data"), &mounts), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn best_mount_picks_the_longest_matching_unix_mount() {
+        let mounts = [Path::new("/"), Path::new("/var")];
+        assert_eq!(best_mount(Path::new("/var/lib/x"), &mounts), Some(1));
+        assert_eq!(best_mount(Path::new("/variety"), &mounts), Some(0));
+        assert_eq!(
+            best_mount(
+                Path::new("/home/x"),
+                &[Path::new("/var"), Path::new("/opt")]
+            ),
+            None
         );
     }
 }
