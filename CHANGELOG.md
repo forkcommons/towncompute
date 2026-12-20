@@ -3,16 +3,22 @@
 All notable changes to TownCompute are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/). Release notes with download links:
-[docs/releases/v0.1.7.md](docs/releases/v0.1.7.md).
+[docs/releases/v0.1.8.md](docs/releases/v0.1.8.md).
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-20
+
+### Fixed
+
+- **The main hub runs its own MoE model again.** LUCID's startup check used the plain size formula for every model, so a hub with a launch profile for a large MoE model (Qwen4) said the model did not fit and sent its chats to helpers. Startup now uses the same exact check as an approval made while LUCID runs. This affected 0.1.5 to 0.1.7.
 - The status script now tells non-root users to run it with sudo instead of saying TownCompute is not configured.
 - The allowance page now labels the grace state "Used up, grace period".
 - Removed the unused test-only gateway prefix setting from the dashboard end-to-end config.
 - Your machines now shows the live free disk space when the AI model folder exists on this computer.
 - System status now counts the AI as working when a connected helper in the group serves the model members use.
 - The Linux release key README now describes the RSA 4096 signature method, and the Windows build downloads the PostgreSQL zip when it is missing.
+- LUCID is now pinned at fork commit LUCIDSHORT (deps-LUCIDSHORT-llama-b12994).
 
 ## [0.1.7] - 2026-12-14
 
