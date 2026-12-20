@@ -3,9 +3,18 @@
 All notable changes to TownCompute are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/). Release notes with download links:
-[docs/releases/v0.1.8.md](docs/releases/v0.1.8.md).
+[docs/releases/v0.1.9.md](docs/releases/v0.1.9.md).
 
 ## [Unreleased]
+
+## [0.1.9] - 2026-12-20
+
+### Fixed
+
+- System status no longer says there is no AI model on a computer without a model of its own when a connected helper serves the model members use.
+- Your machines now shows the free space of the disk that holds the AI model folder. It picks the closest matching drive or mount, and shows nothing instead of another disk's number when none matches.
+- The Windows build now checks each download's SHA-256 before it goes into the build cache, and downloads a cached file again when its hash is wrong.
+- The Linux package now names a real maintainer contact.
 
 ## [0.1.8] - 2026-12-20
 
