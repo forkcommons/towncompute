@@ -18,7 +18,7 @@ All notable changes to TownCompute are recorded here. The format follows
 - Your machines now shows the live free disk space when the AI model folder exists on this computer.
 - System status now counts the AI as working when a connected helper in the group serves the model members use.
 - The Linux release key README now describes the RSA 4096 signature method, and the Windows build downloads the PostgreSQL zip when it is missing.
-- LUCID is now pinned at fork commit LUCIDSHORT (deps-LUCIDSHORT-llama-b12994).
+- LUCID is now pinned at fork commit e81e313 (deps-e81e313-llama-b12994).
 
 ## [0.1.7] - 2026-12-14
 
