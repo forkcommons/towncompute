@@ -45,13 +45,26 @@ $PostgresZip = Join-Path $CacheDir 'postgresql-17.6-1-windows-x64-binaries.zip'
 $PostgresUrl = 'https://get.enterprisedb.com/postgresql/postgresql-17.6-1-windows-x64-binaries.zip'
 $PostgresSha = 'd378882abd001a186735acd6f6ba716bca6ccd192e800412d4fd15ed25376b3e'
 
+if (Test-Path $PostgresZip) {
+    $actual = (Get-FileHash $PostgresZip -Algorithm SHA256).Hash.ToLower()
+    if ($actual -ne $PostgresSha) {
+        Write-Host "cached $PostgresZip has the wrong sha256; downloading it again"
+        Remove-Item $PostgresZip -Force
+    }
+}
 if (-not (Test-Path $PostgresZip)) {
     Write-Host "downloading $PostgresUrl"
     New-Item -ItemType Directory -Force $CacheDir | Out-Null
-    Invoke-WebRequest -Uri $PostgresUrl -OutFile $PostgresZip -UseBasicParsing
+    $part = "$PostgresZip.part"
+    if (Test-Path $part) { Remove-Item $part -Force }
+    Invoke-WebRequest -Uri $PostgresUrl -OutFile $part -UseBasicParsing
+    $actual = (Get-FileHash $part -Algorithm SHA256).Hash.ToLower()
+    if ($actual -ne $PostgresSha) {
+        Remove-Item $part -Force
+        throw "SHA256 mismatch for PostgreSQL zip: $actual"
+    }
+    Move-Item -Path $part -Destination $PostgresZip -Force
 }
-$actual = (Get-FileHash $PostgresZip -Algorithm SHA256).Hash.ToLower()
-if ($actual -ne $PostgresSha) { throw "SHA256 mismatch for PostgreSQL zip: $actual" }
 
 # --- Pinned third-party release (LUCID + llama.cpp) ------------------------
 # One release for every installer. Values come from deploy\third-party.lock.
@@ -95,18 +108,23 @@ $WantSha = $Deps.Sha256.ToLower()
 if (Test-Path $DepsZip) {
     $CachedSha = (Get-FileHash $DepsZip -Algorithm SHA256).Hash.ToLower()
     if ($CachedSha -ne $WantSha) {
-        throw "cached $DepsZip has sha256 $CachedSha, expected $WantSha; remove it to download the pinned release"
+        Write-Host "cached $DepsZip has the wrong sha256; downloading it again"
+        Remove-Item $DepsZip -Force
     }
-} else {
+}
+if (-not (Test-Path $DepsZip)) {
     $DepsUrl = "$DepsRepo/releases/download/$DepsTag/$($Deps.File)"
     Write-Host "downloading $DepsUrl"
     New-Item -ItemType Directory -Force $CacheDir | Out-Null
-    Invoke-WebRequest -Uri $DepsUrl -OutFile $DepsZip -UseBasicParsing
-    $GotSha = (Get-FileHash $DepsZip -Algorithm SHA256).Hash.ToLower()
+    $part = "$DepsZip.part"
+    if (Test-Path $part) { Remove-Item $part -Force }
+    Invoke-WebRequest -Uri $DepsUrl -OutFile $part -UseBasicParsing
+    $GotSha = (Get-FileHash $part -Algorithm SHA256).Hash.ToLower()
     if ($GotSha -ne $WantSha) {
-        Remove-Item $DepsZip -Force
+        Remove-Item $part -Force
         throw "SHA256 mismatch for $($Deps.File): got $GotSha, expected $WantSha"
     }
+    Move-Item -Path $part -Destination $DepsZip -Force
 }
 
 $DepsDir = Join-Path $Work 'third-party'
@@ -180,19 +198,21 @@ function Get-PinnedInput([string]$Url, [string]$Path, [string]$Sha) {
     $want = $Sha.ToLower()
     if (Test-Path $Path) {
         $have = (Get-FileHash $Path -Algorithm SHA256).Hash.ToLower()
-        if ($have -ne $want) {
-            throw "cached $Path has sha256 $have, expected $want; remove it to download the pinned file"
-        }
-        return
+        if ($have -eq $want) { return }
+        Write-Host "cached $Path has the wrong sha256; downloading it again"
+        Remove-Item $Path -Force
     }
     Write-Host "downloading $Url"
     New-Item -ItemType Directory -Force $CacheDir | Out-Null
-    Invoke-WebRequest -Uri $Url -OutFile $Path -UseBasicParsing
-    $got = (Get-FileHash $Path -Algorithm SHA256).Hash.ToLower()
+    $part = "$Path.part"
+    if (Test-Path $part) { Remove-Item $part -Force }
+    Invoke-WebRequest -Uri $Url -OutFile $part -UseBasicParsing
+    $got = (Get-FileHash $part -Algorithm SHA256).Hash.ToLower()
     if ($got -ne $want) {
-        Remove-Item $Path -Force
+        Remove-Item $part -Force
         throw "SHA256 mismatch for $(Split-Path -Leaf $Path): got $got, expected $want"
     }
+    Move-Item -Path $part -Destination $Path -Force
 }
 
 $SearxStage = Join-Path $Stage 'searxng'
