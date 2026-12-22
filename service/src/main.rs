@@ -226,7 +226,7 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
          chat_messages, chats, overflow_providers, router_events, daily_metrics, people, \
          backups, alert_events, problem_reports, records_log, lucid_actions, \
          lucid_peer_names, staff_two_step, staff_recovery_codes, login_challenges, \
-         login_failures, login_lockouts, staff_audit_log \
+         login_failures, login_lockouts, staff_audit_log, known_origins \
          RESTART IDENTITY CASCADE",
     )
     .execute(&pool)

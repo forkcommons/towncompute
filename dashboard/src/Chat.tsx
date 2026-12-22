@@ -71,6 +71,20 @@ function chatErrorText(
   return serviceError(t, refused.code, refused.message)
 }
 
+/** True when the page is on plain HTTP and not on this computer. */
+function insecureConnection(): boolean {
+  if (typeof window === 'undefined') return false
+  const { protocol, hostname } = window.location
+  if (protocol !== 'http:') return false
+  const host = hostname.toLowerCase()
+  return (
+    host !== 'localhost' &&
+    host !== '127.0.0.1' &&
+    host !== '[::1]' &&
+    host !== '::1'
+  )
+}
+
 /** True on a touch screen or a narrow window, where the Enter hint is wrong. */
 function useTouchKeyboard(): boolean {
   const [touch, setTouch] = useState<boolean>(
@@ -156,6 +170,7 @@ export function Chat() {
   const touch = useTouchKeyboard()
   const navigate = useNavigate()
   const [summary, setSummary] = useState<MeSummary | null>(null)
+  const showHttpsWarning = insecureConnection()
   const [chats, setChats] = useState<ChatSummary[]>([])
   const [chatListState, setChatListState] = useState<
     'idle' | 'loading' | 'ready' | 'failed'
@@ -534,6 +549,15 @@ export function Chat() {
             </button>
           </span>
         </header>
+
+        {showHttpsWarning ? (
+          <p
+            className="notice notice-warn chat-insecure-warning"
+            role="status"
+          >
+            {t('chat.insecureConnection')}
+          </p>
+        ) : null}
 
         <div
           className="chat-log"

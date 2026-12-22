@@ -121,6 +121,21 @@ pub async fn require_admin(pool: &PgPool, staff: &StaffSession) -> Result<(), Ap
 /// The same check for a handler that holds a plain `Session` (one that has
 /// already established the caller is staff).
 pub async fn require_admin_person(pool: &PgPool, person_id: Uuid) -> Result<(), AppError> {
+    if is_admin_person(pool, person_id).await? {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden)
+    }
+}
+
+/// True when this staff session belongs to an administrator. A handler that
+/// only lets admins do something extra can ask this without refusing plain
+/// staff.
+pub async fn is_admin(pool: &PgPool, staff: &StaffSession) -> Result<bool, AppError> {
+    is_admin_person(pool, staff.id).await
+}
+
+pub async fn is_admin_person(pool: &PgPool, person_id: Uuid) -> Result<bool, AppError> {
     // A person with no staff role (a member or guest) has a NULL here; keep the
     // inner Option so that row decodes instead of failing.
     let role: Option<Option<String>> =
@@ -128,11 +143,7 @@ pub async fn require_admin_person(pool: &PgPool, person_id: Uuid) -> Result<(), 
             .bind(person_id)
             .fetch_optional(pool)
             .await?;
-    if role.flatten().as_deref() == Some("admin") {
-        Ok(())
-    } else {
-        Err(AppError::Forbidden)
-    }
+    Ok(role.flatten().as_deref() == Some("admin"))
 }
 
 #[derive(Debug, Serialize)]
@@ -345,6 +356,9 @@ pub async fn invite(
     }
     let role = clean_role(body.role)?;
     let mut invite = insert_invite(&state.pool, &email, &role, staff.id).await?;
+    if let Some(base) = body.invite_base.as_deref() {
+        crate::email::remember_origin(&state.pool, base).await?;
+    }
     crate::audit::record_staff(
         &state.pool,
         &staff,
@@ -569,20 +583,29 @@ pub async fn accept_invite(
     let password_hash = auth::hash_password(&body.password).map_err(|_| AppError::Forbidden)?;
 
     let mut tx = state.pool.begin().await?;
-    let invite: Option<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT id, email, role FROM staff_invites \
+    let invite: Option<(Uuid, String, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, email, role, created_by FROM staff_invites \
          WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() \
          FOR UPDATE",
     )
     .bind(&hash)
     .fetch_optional(&mut *tx)
     .await?;
-    let (invite_id, email, role) = invite
+    let (invite_id, email, role, created_by) = invite
         .ok_or_else(|| AppError::BadRequest("this invite link is invalid or has expired".into()))?;
     sqlx::query("UPDATE staff_invites SET used_at = now() WHERE id = $1")
         .bind(invite_id)
         .execute(&mut *tx)
         .await?;
+
+    // Find out whether this email already belongs to a person before the
+    // upsert rewrites the row. Accepting a staff invite or staff reset for an
+    // existing person resets their password, so their saved chats must go too.
+    let existing: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM people WHERE lower(email) = lower($1) FOR UPDATE")
+            .bind(&email)
+            .fetch_optional(&mut *tx)
+            .await?;
 
     let person_id: Uuid = sqlx::query_scalar(
         "INSERT INTO people (display_name, email, role, staff_role) \
@@ -606,6 +629,10 @@ pub async fn accept_invite(
     .bind(&password_hash)
     .execute(&mut *tx)
     .await?;
+    if existing.is_some() {
+        crate::records::wipe_person_chats_for_invite_reset(&mut tx, person_id, name, created_by)
+            .await?;
+    }
     // Staff can chat too, so every staff member gets an account.
     sqlx::query(
         "INSERT INTO accounts (person_id, kind, status) SELECT $1, 'staff', 'active' \

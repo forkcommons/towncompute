@@ -12,23 +12,23 @@ and [What members see](#what-members-see).
 If you will install or repair the parts, read the
 [technical guide](02-new-users-technical.md) instead.
 
-## Where to download TownCompute 0.1.10
+## Where to download TownCompute 0.1.11
 
-Version 0.1.10 is the latest release. (0.1.2 was the first public release.)
+Version 0.1.11 is the latest release. (0.1.2 was the first public release.)
 Whoever sets up your computer downloads one file from the
-[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.10).
+[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.11).
 Which file to pick depends on the computer:
 
 | The computer is... | Download this file |
 | --- | --- |
-| A Windows 10 or 11 PC (64-bit) | [TownCompute-Setup-0.1.10.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.10/TownCompute-Setup-0.1.10.exe) |
-| A Linux computer running Ubuntu 24.04 or Debian 12 | [towncompute_0.1.10_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.10/towncompute_0.1.10_amd64.deb) |
-| A Mac with an Apple silicon chip (M1 or newer) | [TownCompute-0.1.10-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.10/TownCompute-0.1.10-arm64.pkg) |
+| A Windows 10 or 11 PC (64-bit) | [TownCompute-Setup-0.1.11.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/TownCompute-Setup-0.1.11.exe) |
+| A Linux computer running Ubuntu 24.04 or Debian 12 | [towncompute_0.1.11_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/towncompute_0.1.11_amd64.deb) |
+| A Mac with an Apple silicon chip (M1 or newer) | [TownCompute-0.1.11-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/TownCompute-0.1.11-arm64.pkg) |
 
 If you are not sure, a Windows PC is the simplest start. There is also a
-[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.10/SHA256SUMS.txt) file on the release page; your technical
+[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/SHA256SUMS.txt) file on the release page; your technical
 helper uses it to check that the download is the real one. The
-[release notes](../releases/v0.1.10.md) say what is in this version and what it
+[release notes](../releases/v0.1.11.md) say what is in this version and what it
 cannot do yet.
 
 ## What TownCompute does
@@ -83,7 +83,7 @@ the **Take the tour** link at the bottom of the staff menu.
 
 ## Installing on Windows
 
-Download `TownCompute-Setup-0.1.10.exe` from the release page (see
+Download `TownCompute-Setup-0.1.11.exe` from the release page (see
 [Where to download](#where-to-download-towncompute-019)). It is signed by Scott
 Converse, so Windows shows the publisher's name. On the computer that will run
 the hub, double-click it. Windows asks for permission; allow it. The installer asks whether this computer is the **Main hub** or a
@@ -119,7 +119,7 @@ organization's data. Answer **No** to keep the data for a later reinstall.
 
 ## Installing on Linux
 
-Someone technical downloads `towncompute_0.1.10_amd64.deb` from the release page
+Someone technical downloads `towncompute_0.1.11_amd64.deb` from the release page
 (Ubuntu 24.04 or Debian 12, x86-64) and installs it on the computer that will
 run the hub. It sets up everything the same way the
 Windows installer does: the database, the TownCompute service and the local AI
@@ -129,7 +129,7 @@ place if you remove and reinstall; it is removed only if the package is purged.
 
 ## Installing on a Mac
 
-Someone technical downloads `TownCompute-0.1.10-arm64.pkg` from the release page
+Someone technical downloads `TownCompute-0.1.11-arm64.pkg` from the release page
 (Macs with an Apple silicon chip only). Apple has checked and notarized the
 package, so the Mac opens it without a warning. The package carries its own
 database program (PostgreSQL), so nothing else needs to be installed first.
@@ -272,9 +272,11 @@ finish, especially on a shared computer.
 
 If you forget your password, use **Forgot your password?** on the sign-in page.
 When email is set up, a one-time reset link arrives by email and works for one
-hour. When email is not set up, there is no member password reset today: the dashboard
-has no button for it. Set up email before the pilot, or decide with staff what to
-do if someone forgets a password.
+hour. When email is not set up, the dashboard has no direct reset button for a
+member. An admin can make a member invite for the member's email instead; when
+the member accepts it, it resets their password and deletes their saved chats.
+Set up email before the pilot, or decide with staff what to do if someone forgets
+a password.
 
 ### Two-step sign-in
 
@@ -444,6 +446,11 @@ and remove them.
 The link works once and lasts 7 days. The member chooses a name and a password,
 reads the privacy notice and agrees, then lands on the chat page. There is only
 one way to add someone; the old "Add person" and "Make key" buttons are gone.
+
+If you enter the email of a member who already exists, the screen warns you
+before you make the link. When that member accepts the link, their password is
+reset, their saved chats and messages are deleted, and their old sessions end.
+The action is written in the records log as **Invite password reset**.
 
 **Waiting to join** appears above the table while any invite is sent but not
 accepted yet. It lists the name, email, when the invite was sent, when it
@@ -701,13 +708,17 @@ This screen lists the people who can sign in to the dashboard.
 5. Copy the link and send it to them yourself.
 
 No email is sent. The link works once and expires in 7 days. The person opens
-it, chooses a name and password, and joins.
+it, chooses a name and password, and joins. If you enter the email of someone
+who already has an account, the screen warns you before you make the link:
+accepting it resets their password and deletes their saved chats.
 
 **To reset a staff password:**
 
 1. Find the person and click **Reset password**.
-2. Copy the one-time link and send it to them.
-3. They open the link and choose a new password.
+2. Read the warning: this resets the person's password and deletes their saved
+   chats. Click **Make reset link**.
+3. Copy the one-time link and send it to them.
+4. They open the link and choose a new password.
 
 **To remove a staff member:** click **Remove** and confirm. They are signed out
 and cannot sign in again. You cannot remove yourself or the last admin.
@@ -1047,11 +1058,11 @@ Each staff member can make one invite every 30 days. The code works for 30 days.
 After redeeming it, the guest gets up to $2.00 (200 credits) for 60 days.
 
 **Is there an installer?**
-Yes. Version 0.1.10 has a signed `TownCompute-Setup-0.1.10.exe` for Windows 10 and
-11, a `towncompute_0.1.10_amd64.deb` package for Ubuntu and Debian, and a
-`TownCompute-0.1.10-arm64.pkg` for Macs with Apple silicon, signed and notarized
+Yes. Version 0.1.11 has a signed `TownCompute-Setup-0.1.11.exe` for Windows 10 and
+11, a `towncompute_0.1.11_amd64.deb` package for Ubuntu and Debian, and a
+`TownCompute-0.1.11-arm64.pkg` for Macs with Apple silicon, signed and notarized
 by Apple. Each installs the database, the service and LUCID. Download them from
-the [release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.10).
+the [release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.11).
 
 ## Glossary
 

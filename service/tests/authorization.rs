@@ -360,6 +360,10 @@ fn a_guest_cannot_reset_into_a_password_account() {
         .execute(&env.pool)
         .await
         .expect("configure email");
+        sqlx::query("INSERT INTO known_origins (origin) VALUES ('http://localhost:8090')")
+            .execute(&env.pool)
+            .await
+            .expect("remember the dashboard origin");
 
         for email in ["guest@example.test", "member@example.test"] {
             let response = client()
@@ -766,6 +770,10 @@ fn forgot_password_is_throttled_per_email() {
         .execute(&env.pool)
         .await
         .expect("configure email");
+        sqlx::query("INSERT INTO known_origins (origin) VALUES ('http://localhost:8090')")
+            .execute(&env.pool)
+            .await
+            .expect("remember the dashboard origin");
 
         for _ in 0..5 {
             let response = client()

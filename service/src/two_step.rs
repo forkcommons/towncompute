@@ -6,7 +6,7 @@
 //! SHA-256 hashes only. A session is created only after the second step.
 
 use axum::extract::{Path, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use base64::Engine;
@@ -466,6 +466,7 @@ pub struct SecondStepRequest {
 /// `POST /auth/two-step`: finish a sign-in whose password step succeeded.
 pub async fn sign_in(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<SecondStepRequest>,
 ) -> Result<Response, AppError> {
     let token = body.challenge.trim();
@@ -491,12 +492,15 @@ pub async fn sign_in(
         AppError::PlainBadRequest("That sign-in took too long. Start again.".into())
     })?;
 
-    let (display_name, email): (String, Option<String>) =
-        sqlx::query_as("SELECT display_name, email FROM people WHERE id = $1 AND role = 'staff'")
-            .bind(person_id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(AppError::Forbidden)?;
+    let (display_name, email, staff_role): (String, Option<String>, Option<String>) =
+        sqlx::query_as(
+            "SELECT display_name, email, staff_role FROM people \
+             WHERE id = $1 AND role = 'staff'",
+        )
+        .bind(person_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AppError::Forbidden)?;
 
     // The password step no longer clears the account lock, so check it here
     // before any code is looked at.
@@ -611,6 +615,18 @@ pub async fn sign_in(
     let token = auth::create_session(&state.pool, person_id)
         .await
         .map_err(|_| AppError::Forbidden)?;
+    // An admin signing in teaches the hub its own web address, so an upgraded
+    // hub can send reset links without needing an invite first.
+    if staff_role.as_deref() == Some("admin") {
+        if let Some(origin) = headers
+            .get(header::ORIGIN)
+            .and_then(|value| value.to_str().ok())
+        {
+            if let Err(error) = crate::email::remember_origin(&state.pool, origin).await {
+                tracing::warn!(%error, "could not remember the dashboard origin");
+            }
+        }
+    }
     audit::record(
         &state.pool,
         Some(person_id),

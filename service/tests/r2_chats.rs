@@ -6,7 +6,15 @@
 
 mod common;
 
+use std::convert::Infallible;
 use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::body::{Body, Bytes};
+use axum::extract::State;
+use axum::http::{header, Method, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Router;
 
 use common::{env_var, fake_provider, fresh_database, serve, state, FakeProvider, Reply};
 use serde_json::{json, Value};
@@ -335,13 +343,24 @@ async fn chats_are_listed_newest_first_with_a_title() {
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
-async fn deleting_a_chat_hides_it() {
+async fn deleting_a_chat_removes_it_for_good() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
     let pool = pool(env).await;
     reset_globals(&pool).await;
-    let (cookie, _) = seed_member(env, &pool).await;
+    env.lucid
+        .set_reply(Reply::chat_stream(&["Hello", " from lucid"]));
+    let (cookie, person_id) = seed_member(env, &pool).await;
     let chat_id = create_chat(env, &cookie).await;
+    let answer = send_message(
+        env,
+        &cookie,
+        chat_id,
+        json!({ "content": "A private question" }),
+    )
+    .await;
+    assert_eq!(answer.status(), 200, "message stored");
+    let _ = answer.text().await.expect("answer stream");
 
     let response = client()
         .delete(format!("http://{}/me/chats/{chat_id}", env.addr))
@@ -369,6 +388,28 @@ async fn deleting_a_chat_hides_it() {
         .await
         .expect("chat list");
     assert!(rows.is_empty(), "deleted chat is not listed");
+
+    let chats: i64 = sqlx::query_scalar("SELECT count(*) FROM chats WHERE person_id = $1")
+        .bind(person_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count chats");
+    let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_messages WHERE chat_id = $1")
+        .bind(chat_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count messages");
+    let receipts: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM usage_receipts u JOIN accounts a ON a.id = u.account_id \
+         WHERE a.person_id = $1",
+    )
+    .bind(person_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count receipts");
+    assert_eq!(chats, 0, "chat row is hard-deleted");
+    assert_eq!(messages, 0, "chat messages are hard-deleted");
+    assert_eq!(receipts, 1, "usage receipt stays");
 }
 
 #[tokio::test]
@@ -629,4 +670,147 @@ async fn every_request_is_billed_even_when_the_provider_repeats_its_id() {
     .expect("count receipts");
     assert_eq!(receipts, 2, "both requests are billed");
     assert_eq!(distinct_ids, 2, "each has its own id");
+}
+
+/// A provider that sends one answer chunk, waits for `release`, then finishes
+/// the stream. Lets a test delete the chat while the answer is streaming.
+async fn slow_provider_dispatch(
+    State(release): State<Arc<tokio::sync::Notify>>,
+    method: Method,
+) -> Response {
+    if method == Method::GET {
+        return axum::Json(json!({
+            "object": "list",
+            "data": [{ "id": "phi4-mini:latest", "object": "model", "owned_by": "fake" }]
+        }))
+        .into_response();
+    }
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, Infallible>>(4);
+    tokio::spawn(async move {
+        let first = json!({
+            "id": "chatcmpl-slow",
+            "model": "phi4-mini:latest",
+            "choices": [{ "index": 0, "delta": { "content": "Hello" } }]
+        });
+        if tx
+            .send(Ok(Bytes::from(format!("data: {first}\n\n"))))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        release.notified().await;
+        let usage = json!({
+            "id": "chatcmpl-slow",
+            "model": "phi4-mini:latest",
+            "choices": [],
+            "usage": { "prompt_tokens": 7, "completion_tokens": 3 }
+        });
+        let _ = tx
+            .send(Ok(Bytes::from(format!(
+                "data: {usage}\n\ndata: [DONE]\n\n"
+            ))))
+            .await;
+    });
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .body(Body::from_stream(
+            tokio_stream::wrappers::ReceiverStream::new(rx),
+        ))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+async fn start_slow_provider(release: Arc<tokio::sync::Notify>) -> String {
+    let app = Router::new()
+        .fallback(slow_provider_dispatch)
+        .with_state(release);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind slow provider");
+    let addr = listener.local_addr().expect("slow provider addr");
+    tokio::spawn(async move {
+        axum::serve(listener, app)
+            .await
+            .expect("slow provider serve");
+    });
+    format!("http://{addr}/v1")
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn a_receipt_is_saved_when_the_chat_is_deleted_mid_stream() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    let (cookie, person_id) = seed_member(env, &pool).await;
+    let chat_id = create_chat(env, &cookie).await;
+
+    let release = Arc::new(tokio::sync::Notify::new());
+    let slow_url = start_slow_provider(release.clone()).await;
+    sqlx::query("UPDATE org_settings SET lucid_base_url = $1 WHERE id")
+        .bind(&slow_url)
+        .execute(&pool)
+        .await
+        .expect("point lucid at the slow provider");
+
+    // The provider sends one chunk and waits. Once the response headers arrive
+    // the question is stored and the answer is still streaming.
+    let response = send_message(env, &cookie, chat_id, json!({ "content": "Delete me" })).await;
+    assert_eq!(response.status(), 200, "message accepted");
+    let questions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM chat_messages WHERE chat_id = $1 AND role = 'user'",
+    )
+    .bind(chat_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count questions");
+    assert_eq!(questions, 1, "question is stored before the answer streams");
+
+    let deleted = client()
+        .delete(format!("http://{}/me/chats/{chat_id}", env.addr))
+        .header(reqwest::header::COOKIE, &cookie)
+        .send()
+        .await
+        .expect("delete chat");
+    assert_eq!(deleted.status(), 204, "chat deleted mid-stream");
+
+    release.notify_one();
+    let stream = response.text().await.expect("stream body");
+    sqlx::query("UPDATE org_settings SET lucid_base_url = $1 WHERE id")
+        .bind(env.lucid.url())
+        .execute(&pool)
+        .await
+        .expect("point lucid back at the fake");
+
+    let receipts: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM usage_receipts WHERE account_id = \
+             (SELECT id FROM accounts WHERE person_id = $1)",
+    )
+    .bind(person_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count receipts");
+    assert_eq!(receipts, 1, "the receipt is still saved");
+    let chats: i64 = sqlx::query_scalar("SELECT count(*) FROM chats WHERE person_id = $1")
+        .bind(person_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count chats");
+    assert_eq!(chats, 0, "the chat stays deleted");
+    let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_messages WHERE chat_id = $1")
+        .bind(chat_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count messages");
+    assert_eq!(messages, 0, "the answer is not saved into a deleted chat");
+    assert!(
+        stream.contains("\"done\":true"),
+        "the final event is sent: {stream}"
+    );
+    assert!(
+        stream.contains("\"receipt_id\":\""),
+        "the final event reports the saved receipt: {stream}"
+    );
 }

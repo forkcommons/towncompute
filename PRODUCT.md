@@ -20,7 +20,7 @@ Built on LUCID (Michael Sitarzewski's open-source peer-to-peer inference app). L
 A main hub computer (Windows, Linux .deb, or Apple silicon Mac) plus optional helper computers. Members use the chat page in a browser; staff use the dashboard on the same address. Optional backup providers and private web search (SearXNG on the hub).
 
 ## Capabilities and Constraints
-- Current release: 0.1.10, installers for Windows (.exe, Authenticode signed), Linux (.deb, Ubuntu 24.04 / Debian 12 x86-64), macOS (.pkg, Apple silicon, notarized). SHA256SUMS.txt for every file.
+- Current release: 0.1.11, installers for Windows (.exe, Authenticode signed), Linux (.deb, Ubuntu 24.04 / Debian 12 x86-64), macOS (.pkg, Apple silicon, notarized). SHA256SUMS.txt for every file.
 - All current facts, limits, links and the "Known limits" list on website/index.html are product truth and must be kept.
 - The site is static HTML/CSS in website/, deployed by the "Landing page" GitHub Pages workflow from main.
 

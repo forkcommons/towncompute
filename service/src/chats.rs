@@ -173,24 +173,35 @@ pub async fn get(
     Ok(Json(ChatDetail { chat, messages }))
 }
 
-/// `DELETE /me/chats/:id`: soft delete.
+/// `DELETE /me/chats/:id`: delete the chat and its messages for good. Usage
+/// receipts stay because they hold no chat text.
 pub async fn delete(
     State(state): State<AppState>,
     session: Session,
     Path(chat_id): Path<Uuid>,
 ) -> Result<StatusCode, AppError> {
     crate::notice::require_accepted(&state.pool, session.id, &session.role).await?;
-    let result = sqlx::query(
-        "UPDATE chats SET deleted_at = now() \
-         WHERE id = $1 AND person_id = $2 AND deleted_at IS NULL",
+    let mut tx = state.pool.begin().await?;
+    let found: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM chats WHERE id = $1 AND person_id = $2 AND deleted_at IS NULL FOR UPDATE",
     )
     .bind(chat_id)
     .bind(session.id)
-    .execute(&state.pool)
+    .fetch_optional(&mut *tx)
     .await?;
-    if result.rows_affected() == 0 {
+    if found.is_none() {
         return Err(AppError::NotFound("chat not found".into()));
     }
+    sqlx::query("DELETE FROM chat_messages WHERE chat_id = $1")
+        .bind(chat_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM chats WHERE id = $1 AND person_id = $2")
+        .bind(chat_id)
+        .bind(session.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -397,7 +408,7 @@ pub async fn post_message(
         Err(router::RouteFailure::UpstreamError { status, body }) => {
             reservation.release().await;
             let reference = reference_id();
-            tracing::error!(status, %reference, body = %body, "upstream AI error");
+            tracing::error!(status, %reference, body_len = body.len(), "upstream AI error");
             return Ok(crate::error_response_code(
                 StatusCode::BAD_GATEWAY,
                 &format!("The AI is not reachable right now. Please try again in a minute. Reference {reference}."),
@@ -664,40 +675,61 @@ pub async fn post_message(
             .await;
             match receipt {
                 Ok(_) => {
-                    if !facts.text.is_empty() {
-                        if let Err(error) = sqlx::query(
-                            "INSERT INTO chat_messages \
-                             (chat_id, role, content, usage_receipt_id, sources) \
-                             VALUES ($1, 'assistant', $2, $3, $4)",
-                        )
-                        .bind(chat_id)
-                        .bind(&facts.text)
-                        .bind(receipt_id)
-                        .bind(saved_sources.clone())
-                        .execute(&mut *tx)
-                        .await
-                        {
-                            tracing::error!(%error, "failed to save chat answer");
-                        }
-                    }
-                    // Replace the old answer only now that the new one is
-                    // saved; a failed regenerate keeps it (COR-6).
-                    if let Some(old) = replaced_message_id {
-                        if let Err(error) = sqlx::query("DELETE FROM chat_messages WHERE id = $1")
-                            .bind(old)
-                            .execute(&mut *tx)
-                            .await
-                        {
-                            tracing::error!(%error, "failed to remove the old answer");
-                        }
-                    }
-                    if let Err(error) =
-                        sqlx::query("UPDATE chats SET updated_at = now() WHERE id = $1")
-                            .bind(chat_id)
-                            .execute(&mut *tx)
-                            .await
+                    // A chat deleted while the answer streamed is now gone for
+                    // good. Lock its row so a delete waits for this transaction;
+                    // when it is already gone, skip the answer and still save
+                    // the receipt (a foreign key failure would abort the whole
+                    // transaction and lose the receipt).
+                    let chat_exists: bool = match sqlx::query_scalar::<_, Uuid>(
+                        "SELECT id FROM chats WHERE id = $1 FOR SHARE",
+                    )
+                    .bind(chat_id)
+                    .fetch_optional(&mut *tx)
+                    .await
                     {
-                        tracing::error!(%error, "failed to touch chat");
+                        Ok(found) => found.is_some(),
+                        Err(error) => {
+                            tracing::error!(%error, "failed to lock chat for the answer");
+                            false
+                        }
+                    };
+                    if chat_exists {
+                        if !facts.text.is_empty() {
+                            if let Err(error) = sqlx::query(
+                                "INSERT INTO chat_messages \
+                                 (chat_id, role, content, usage_receipt_id, sources) \
+                                 VALUES ($1, 'assistant', $2, $3, $4)",
+                            )
+                            .bind(chat_id)
+                            .bind(&facts.text)
+                            .bind(receipt_id)
+                            .bind(saved_sources.clone())
+                            .execute(&mut *tx)
+                            .await
+                            {
+                                tracing::error!(%error, "failed to save chat answer");
+                            }
+                        }
+                        // Replace the old answer only now that the new one is
+                        // saved; a failed regenerate keeps it (COR-6).
+                        if let Some(old) = replaced_message_id {
+                            if let Err(error) =
+                                sqlx::query("DELETE FROM chat_messages WHERE id = $1")
+                                    .bind(old)
+                                    .execute(&mut *tx)
+                                    .await
+                            {
+                                tracing::error!(%error, "failed to remove the old answer");
+                            }
+                        }
+                        if let Err(error) =
+                            sqlx::query("UPDATE chats SET updated_at = now() WHERE id = $1")
+                                .bind(chat_id)
+                                .execute(&mut *tx)
+                                .await
+                        {
+                            tracing::error!(%error, "failed to touch chat");
+                        }
                     }
                     match tx.commit().await {
                         Ok(()) => {

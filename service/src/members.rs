@@ -129,7 +129,6 @@ pub async fn invite(
             ));
         }
     }
-
     let (token, hash) = new_invite_token();
     let expires_at = Utc::now() + Duration::days(INVITE_TTL_DAYS);
     let invite_id: Uuid = sqlx::query_scalar(
@@ -143,6 +142,13 @@ pub async fn invite(
     .bind(expires_at)
     .fetch_one(&state.pool)
     .await?;
+    // Only an admin may teach the hub its web address. A plain staff invite
+    // still works, but does not remember the origin.
+    if let Some(base) = base.as_deref() {
+        if crate::accounts::is_admin(&state.pool, &staff).await? {
+            email::remember_origin(&state.pool, base).await?;
+        }
+    }
 
     let mut email_sent = false;
     let mut email_error = None;
@@ -203,7 +209,7 @@ pub struct OkResponse {
 /// just made. The dashboard still holds the plaintext token.
 pub async fn email_invite(
     State(state): State<AppState>,
-    _staff: StaffSession,
+    staff: StaffSession,
     Json(body): Json<EmailInviteRequest>,
 ) -> Result<Json<OkResponse>, AppError> {
     let base = body
@@ -222,6 +228,9 @@ pub async fn email_invite(
     .await?;
     let (invite_id, email_address) =
         found.ok_or_else(|| AppError::BadRequest("this invite has expired".into()))?;
+    if crate::accounts::is_admin(&state.pool, &staff).await? {
+        email::remember_origin(&state.pool, &base).await?;
+    }
     email::send(
         &state,
         &email_address,
@@ -291,7 +300,7 @@ pub struct ResendInviteResponse {
 /// email is set up; otherwise the caller copies the returned link.
 pub async fn resend_invite(
     State(state): State<AppState>,
-    _staff: StaffSession,
+    staff: StaffSession,
     Path(invite_id): Path<Uuid>,
     Json(body): Json<ResendInviteRequest>,
 ) -> Result<Json<ResendInviteResponse>, AppError> {
@@ -319,6 +328,11 @@ pub async fn resend_invite(
     let (email_address,) = row.ok_or_else(|| {
         AppError::NotFound("this invite is no longer waiting to be accepted".into())
     })?;
+    if let Some(base) = base.as_deref() {
+        if crate::accounts::is_admin(&state.pool, &staff).await? {
+            email::remember_origin(&state.pool, base).await?;
+        }
+    }
 
     let mut email_sent = false;
     let mut email_error = None;
@@ -416,7 +430,7 @@ pub async fn forgot_password(
     if !email::configured(&state.pool).await? {
         return Ok(ok);
     }
-    let Some(base) = body.invite_base.as_deref().and_then(email::valid_base_url) else {
+    let Some(base) = email::trusted_origin(&state.pool, body.invite_base.as_deref()).await? else {
         return Ok(ok);
     };
     // Only staff and members have passwords. A guest must not be able to
@@ -626,8 +640,8 @@ pub async fn accept_invite(
     let password_hash = auth::hash_password(&body.password).map_err(|_| AppError::Forbidden)?;
 
     let mut tx = state.pool.begin().await?;
-    let invite: Option<(Uuid, String, Option<String>)> = sqlx::query_as(
-        "SELECT id, email, display_name FROM member_invites \
+    let invite: Option<(Uuid, String, Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id, email, display_name, created_by FROM member_invites \
          WHERE token_hash = $1 AND used_at IS NULL AND cancelled_at IS NULL \
            AND expires_at > now() \
          FOR UPDATE",
@@ -635,7 +649,7 @@ pub async fn accept_invite(
     .bind(&hash)
     .fetch_optional(&mut *tx)
     .await?;
-    let (invite_id, email, invited_name) = invite
+    let (invite_id, email, invited_name, created_by) = invite
         .ok_or_else(|| AppError::BadRequest("this invite link is invalid or has expired".into()))?;
     sqlx::query("UPDATE member_invites SET used_at = now() WHERE id = $1")
         .bind(invite_id)
@@ -665,6 +679,16 @@ pub async fn accept_invite(
                 .bind(&display_name)
                 .execute(&mut *tx)
                 .await?;
+            // Accepting an invite for an existing person resets their
+            // password. Delete their saved chats and messages for good and end
+            // their old sessions, so whoever made the invite cannot read them.
+            crate::records::wipe_person_chats_for_invite_reset(
+                &mut tx,
+                person_id,
+                &display_name,
+                created_by,
+            )
+            .await?;
             person_id
         }
         None => {

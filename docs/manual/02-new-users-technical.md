@@ -4,28 +4,28 @@ This guide is for the person who installs, configures, backs up and repairs
 TownCompute. It assumes you are comfortable with a terminal, environment
 variables, Postgres and HTTP.
 
-It describes the code in this repository on Dec 11 2026 (release 0.1.10).
+It describes the code in this repository on Dec 11 2026 (release 0.1.11).
 Where a part is not built, it says so.
 
-## Download TownCompute 0.1.10
+## Download TownCompute 0.1.11
 
-Version 0.1.10 is the latest release. (0.1.2 was the first public release.)
+Version 0.1.11 is the latest release. (0.1.2 was the first public release.)
 Everything is on the
-[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.10).
+[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.11).
 Pick the file for the computer that will run the hub (or help it):
 
 | Computer | File | Notes |
 | --- | --- | --- |
-| Windows 10 or 11, 64-bit | [TownCompute-Setup-0.1.10.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.10/TownCompute-Setup-0.1.10.exe) | Signed by Scott Converse (Authenticode). See [Windows installer](#windows-installer). |
-| Ubuntu 24.04 or Debian 12, x86-64 | [towncompute_0.1.10_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.10/towncompute_0.1.10_amd64.deb) | See [Linux package](#linux-package-deb). |
-| macOS, Apple silicon | [TownCompute-0.1.10-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.10/TownCompute-0.1.10-arm64.pkg) | Developer ID signed and notarized by Apple. See [macOS package](#macos-package-pkg). |
-| any | [SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.10/SHA256SUMS.txt) | Check your download before you install it. |
+| Windows 10 or 11, 64-bit | [TownCompute-Setup-0.1.11.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/TownCompute-Setup-0.1.11.exe) | Signed by Scott Converse (Authenticode). See [Windows installer](#windows-installer). |
+| Ubuntu 24.04 or Debian 12, x86-64 | [towncompute_0.1.11_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/towncompute_0.1.11_amd64.deb) | See [Linux package](#linux-package-deb). |
+| macOS, Apple silicon | [TownCompute-0.1.11-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/TownCompute-0.1.11-arm64.pkg) | Developer ID signed and notarized by Apple. See [macOS package](#macos-package-pkg). |
+| any | [SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/SHA256SUMS.txt) | Check your download before you install it. |
 
 Check the checksum with `sha256sum -c SHA256SUMS.txt --ignore-missing` (Linux),
 `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` (macOS), or compare the
-output of `Get-FileHash .\TownCompute-Setup-0.1.10.exe` with the matching line
-(Windows). The [release notes](../releases/v0.1.10.md) and the
-[CHANGELOG](../../CHANGELOG.md) list what is in 0.1.10 and its known limits.
+output of `Get-FileHash .\TownCompute-Setup-0.1.11.exe` with the matching line
+(Windows). The [release notes](../releases/v0.1.11.md) and the
+[CHANGELOG](../../CHANGELOG.md) list what is in 0.1.11 and its known limits.
 
 The installers are built by `deploy\windows\build.ps1`,
 `deploy/linux/build-deb.sh` and `deploy/macos/build-pkg.sh`. Everything below
@@ -351,9 +351,9 @@ computer has not joined a hub.
 ## Windows installer
 
 `deploy\windows\build.ps1` builds one `.exe` that installs the whole hub on a
-Windows computer. The release file, `TownCompute-Setup-0.1.10.exe`, is signed by
+Windows computer. The release file, `TownCompute-Setup-0.1.11.exe`, is signed by
 Scott Converse (Authenticode); download it from the
-[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.10).
+[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.11).
 It installs PostgreSQL, the TownCompute service with the built dashboard,
 and LUCID with its llama.cpp runtime. No Python, Node or Prisma is
 installed for you to manage; the web search server brings its own private
@@ -371,7 +371,7 @@ nothing. For a silent install pass the mode and, for a
 helper, the join code:
 
 ```
-TownCompute-Setup-0.1.10.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MODE=helper /JOIN="tcjoin1...."
+TownCompute-Setup-0.1.11.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MODE=helper /JOIN="tcjoin1...."
 ```
 
 A fresh install defaults to hub; a repair install without `/MODE` keeps the
@@ -488,8 +488,8 @@ group, the Add/Remove Programs entry and the program folder.
 
 `deploy/linux/build-deb.sh` builds one `.deb` for Ubuntu 24.04 and Debian 12
 from parts that are already built. The release file is
-`towncompute_0.1.10_amd64.deb` on the
-[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.10);
+`towncompute_0.1.11_amd64.deb` on the
+[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.11);
 it is built and tested in CI. It
 packages the TownCompute service, the dashboard, and the pinned `lucidd` and
 llama.cpp `llama-server` runtime from
@@ -516,7 +516,7 @@ runner; the pinned LUCID commit and llama.cpp build are in
 ### Install
 
 ```sh
-sudo apt-get install -y ./towncompute_0.1.10_amd64.deb
+sudo apt-get install -y ./towncompute_0.1.11_amd64.deb
 ```
 
 `Recommends:` installs `postgresql` and `postgresql-client`, and a default
@@ -526,7 +526,7 @@ packages:
 
 ```sh
 sudo TOWNCOMPUTE_INSTALL_MODE=helper apt-get install -y --no-install-recommends \
-  ./towncompute_0.1.10_amd64.deb
+  ./towncompute_0.1.11_amd64.deb
 ```
 
 You can also choose the role after a plain install, in the browser. A fresh
@@ -671,7 +671,7 @@ run by launchd instead of systemd, and bundles PostgreSQL 17.6 as the Windows
 installer does (a private cluster on 127.0.0.1, started by the launchd job
 `org.towncompute.postgres`).
 
-The release package, `TownCompute-0.1.10-arm64.pkg`, is Developer ID signed and
+The release package, `TownCompute-0.1.11-arm64.pkg`, is Developer ID signed and
 notarized by Apple, so Gatekeeper accepts it. The `.pkg` that
 `build-pkg.sh` builds from this repository is unsigned and not notarized; it is
 the input to a separate public workflow,
@@ -700,7 +700,7 @@ for web search (SearXNG under `/usr/local/towncompute/searxng`).
 Nothing else needs to be installed first; the package carries PostgreSQL:
 
 ```sh
-sudo installer -pkg TownCompute-0.1.10-arm64.pkg -target /
+sudo installer -pkg TownCompute-0.1.11-arm64.pkg -target /
 ```
 
 The post-install script creates the hidden user `_towncompute`, writes
@@ -720,7 +720,7 @@ installer does not forward the caller's environment):
 
 ```sh
 printf '%s\n' helper | sudo tee /var/tmp/towncompute-install-mode
-sudo installer -pkg TownCompute-0.1.10-arm64.pkg -target /
+sudo installer -pkg TownCompute-0.1.11-arm64.pkg -target /
 ```
 
 The post-install script then runs `towncompute-configure --mode helper`, loads
@@ -835,8 +835,11 @@ Prices and optional monthly provider budgets are set in the dashboard.
 
 Staff use the first-run setup page, then invite staff from **Staff**. Staff can
 invite a member from **People**; the invite link is valid for 7 days and the
-member sets a password on it. Guests redeem a guest invite and are signed in
-with a 200-credit, 60-day window.
+member sets a password on it. An invite (member or staff) or a staff reset
+accepted for an email that already belongs to a person resets that person's
+password, hard-deletes their chats and messages, ends their old sessions, and
+writes an `invite_reset` line to `records_log`. Guests redeem a guest invite
+and are signed in with a 200-credit, 60-day window.
 
 ### Two-step sign-in, lockout and the staff activity log
 
@@ -1114,7 +1117,8 @@ Select-String -Path "$env:ProgramData\TownCompute\config\hub.env" -Pattern '^TOW
 "What is the weather in <your town> today?". The answer should list sources. If
 it says "No web results", read the SearXNG log and the service log (the service
 logs `web search plan` and `web search plan chosen` lines with the planner
-(`model` or `keywords`) and the phrases).
+(`model` or `keywords`) and the number of phrases; the phrases themselves are
+not logged).
 
 Common causes: SearXNG is not running (restart the unit, job or hub), the port in
 `hub.env` does not match `settings.yml`, the hub has no internet access, a
@@ -1248,7 +1252,8 @@ pg_restore -h 127.0.0.1 -p 5544 -U towncompute -d towncompute_dev towncompute_de
 | TownCompute service | standard output; `RUST_LOG` controls the level (default `info`) |
 
 The service logs a failed receipt write but keeps serving the chat. Check for
-`failed to save usage receipt` when Activity looks incomplete.
+`failed to save usage receipt` when Activity looks incomplete. Service logs do
+not include chat questions, answers, search phrases or upstream error bodies.
 
 ## Updating TownCompute
 
@@ -1484,6 +1489,13 @@ The code default is `127.0.0.1:8080`; the dashboard dev proxy expects 8090. Set
   characters in clear text.
 - **Invite and guest tokens** are 32 random bytes; only their SHA-256 hash is
   stored. Staff invites last 7 days and work once.
+- **Password reset links** use only a dashboard origin remembered in
+  `known_origins`. Only an admin sets an origin: when an admin makes an invite
+  or signs in (including the two-step sign-in). A plain staff invite does not.
+  An unauthenticated request cannot choose the address in the link; when the
+  requested origin is not known, the service uses its most recent non-loopback
+  origin, then the most recent loopback origin, and when no origin is known no
+  email is sent.
 - **Two-step secrets** are encrypted with the same AES-256-GCM key as provider
   keys. Recovery codes and sign-in challenges are stored as SHA-256 hashes only.
   A used TOTP step is remembered so a code cannot be replayed in its window.

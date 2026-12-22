@@ -55,5 +55,6 @@ describe('actionLabel', () => {
     expect(actionLabel('retention_delete')).toBe('Retention deletion')
     expect(actionLabel('export')).toBe('Export')
     expect(actionLabel('delete_on_request')).toBe('Deleted on request')
+    expect(actionLabel('invite_reset')).toBe('Invite password reset')
   })
 })

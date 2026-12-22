@@ -841,3 +841,195 @@ async fn unauthorized_control_token_is_re_read_once() {
         "retry used the re-read token"
     );
 }
+
+/// Make a member through the real invite flow and give them one saved chat
+/// with two messages. Returns the person id, the chat id and their session.
+async fn seed_member_with_a_chat(
+    env: &TestEnv,
+    pool: &PgPool,
+    admin_cookie: &str,
+) -> (Uuid, Uuid, String, String) {
+    let email = format!("member-{}@example.test", Uuid::new_v4());
+    let invite = client()
+        .post(format!("http://{}/admin/members/invite", env.addr))
+        .header(reqwest::header::COOKIE, admin_cookie)
+        .json(&json!({ "email": email, "display_name": "Old Member" }))
+        .send()
+        .await
+        .expect("member invite");
+    assert_eq!(invite.status(), 201, "member invite");
+    let token = invite.json::<Value>().await.expect("invite json")["token"]
+        .as_str()
+        .expect("token")
+        .to_string();
+    let accepted = client()
+        .post(format!("http://{}/auth/accept-member-invite", env.addr))
+        .json(&json!({ "token": token, "name": "Old Member", "password": "member password" }))
+        .send()
+        .await
+        .expect("accept member invite");
+    assert_eq!(accepted.status(), 200, "member accepted");
+    let cookie = set_cookie(&accepted);
+    let person_id: Uuid = accepted.json::<Value>().await.expect("member json")["id"]
+        .as_str()
+        .expect("id")
+        .parse()
+        .expect("uuid");
+    let chat_id: Uuid =
+        sqlx::query_scalar("INSERT INTO chats (person_id) VALUES ($1) RETURNING id")
+            .bind(person_id)
+            .fetch_one(pool)
+            .await
+            .expect("chat");
+    for content in ["first question", "first answer"] {
+        sqlx::query("INSERT INTO chat_messages (chat_id, role, content) VALUES ($1, 'user', $2)")
+            .bind(chat_id)
+            .bind(content)
+            .execute(pool)
+            .await
+            .expect("message");
+    }
+    (person_id, chat_id, cookie, email)
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn staff_invite_for_an_existing_member_deletes_chats_and_logs_it() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset(env, &pool).await;
+    let admin = seed_admin(env, &pool).await;
+    let (_, admin_me) = get_json(env, "/auth/me", &admin).await;
+    let admin_id: Uuid = admin_me["id"]
+        .as_str()
+        .expect("admin id")
+        .parse()
+        .expect("uuid");
+    let (member_id, chat_id, member_cookie, email) =
+        seed_member_with_a_chat(env, &pool, &admin).await;
+
+    let (status, invite) = send_json(
+        env,
+        Method::POST,
+        "/admin/staff",
+        &admin,
+        json!({ "email": email, "role": "staff" }),
+    )
+    .await;
+    assert_eq!(status, 201, "staff invite for an existing member");
+    let token = invite["token"].as_str().expect("token").to_string();
+    let accepted = client()
+        .post(format!("http://{}/auth/accept-invite", env.addr))
+        .json(&json!({ "token": token, "name": "Now Staff", "password": "brand new password" }))
+        .send()
+        .await
+        .expect("accept staff invite");
+    assert_eq!(accepted.status(), 200, "staff invite accepted");
+
+    let chats: i64 = sqlx::query_scalar("SELECT count(*) FROM chats WHERE person_id = $1")
+        .bind(member_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count chats");
+    assert_eq!(chats, 0, "the person's chats are hard-deleted");
+    let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_messages WHERE chat_id = $1")
+        .bind(chat_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count messages");
+    assert_eq!(messages, 0, "the chat's messages are hard-deleted");
+    let old_session = client()
+        .get(format!("http://{}/auth/me", env.addr))
+        .header(reqwest::header::COOKIE, &member_cookie)
+        .send()
+        .await
+        .expect("old session");
+    assert_eq!(old_session.status(), 401, "old sessions are ended");
+
+    let (action, person_name, log_staff_id, log_staff_name, reason, chat_count): (
+        String,
+        Option<String>,
+        Option<Uuid>,
+        Option<String>,
+        Option<String>,
+        i32,
+    ) = sqlx::query_as(
+        "SELECT action, person_name, staff_id, staff_name, reason, chat_count \
+         FROM records_log WHERE person_id = $1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(member_id)
+    .fetch_one(&pool)
+    .await
+    .expect("records log row");
+    assert_eq!(action, "invite_reset");
+    assert_eq!(person_name.as_deref(), Some("Now Staff"));
+    assert_eq!(log_staff_id, Some(admin_id), "logs who made the invite");
+    assert_eq!(log_staff_name.as_deref(), Some("Test Admin"));
+    assert_eq!(chat_count, 1, "logs the chats deleted");
+    let reason = reason.unwrap_or_default();
+    assert!(
+        reason.contains("1 chats") && reason.contains("2 messages"),
+        "logs both counts: {reason}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn staff_invite_for_a_new_email_deletes_nothing() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset(env, &pool).await;
+    let admin = seed_admin(env, &pool).await;
+    let (member_id, chat_id, _member_cookie, _email) =
+        seed_member_with_a_chat(env, &pool, &admin).await;
+
+    let new_email = format!("new-staff-{}@example.test", Uuid::new_v4());
+    let (status, invite) = send_json(
+        env,
+        Method::POST,
+        "/admin/staff",
+        &admin,
+        json!({ "email": new_email, "role": "staff" }),
+    )
+    .await;
+    assert_eq!(status, 201, "staff invite for a new email");
+    let token = invite["token"].as_str().expect("token").to_string();
+    let accepted = client()
+        .post(format!("http://{}/auth/accept-invite", env.addr))
+        .json(
+            &json!({ "token": token, "name": "Brand New Staff", "password": "brand new password" }),
+        )
+        .send()
+        .await
+        .expect("accept staff invite");
+    assert_eq!(accepted.status(), 200, "staff invite accepted");
+    let new_id: Uuid = accepted.json::<Value>().await.expect("staff json")["id"]
+        .as_str()
+        .expect("id")
+        .parse()
+        .expect("uuid");
+    assert_ne!(new_id, member_id);
+
+    let chats: i64 = sqlx::query_scalar("SELECT count(*) FROM chats WHERE person_id = $1")
+        .bind(member_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count chats");
+    assert_eq!(chats, 1, "an existing member's chats are untouched");
+    let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_messages WHERE chat_id = $1")
+        .bind(chat_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count messages");
+    assert_eq!(messages, 2, "messages are untouched");
+    let logged: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM records_log WHERE person_id = $1 AND action = 'invite_reset'",
+    )
+    .bind(new_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count log rows");
+    assert_eq!(logged, 0, "a new email writes no invite_reset line");
+}

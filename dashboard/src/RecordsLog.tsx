@@ -10,6 +10,7 @@ const ACTIONS: RecordsAction[] = [
   'retention_delete',
   'export',
   'delete_on_request',
+  'invite_reset',
 ]
 
 /** Settings > Records > Records log. Read-only: there is no delete route. */
