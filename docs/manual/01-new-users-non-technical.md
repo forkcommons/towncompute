@@ -12,23 +12,23 @@ and [What members see](#what-members-see).
 If you will install or repair the parts, read the
 [technical guide](02-new-users-technical.md) instead.
 
-## Where to download TownCompute 0.1.9
+## Where to download TownCompute 0.1.10
 
-Version 0.1.9 is the latest release. (0.1.2 was the first public release.)
+Version 0.1.10 is the latest release. (0.1.2 was the first public release.)
 Whoever sets up your computer downloads one file from the
-[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.9).
+[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.10).
 Which file to pick depends on the computer:
 
 | The computer is... | Download this file |
 | --- | --- |
-| A Windows 10 or 11 PC (64-bit) | [TownCompute-Setup-0.1.9.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.9/TownCompute-Setup-0.1.9.exe) |
-| A Linux computer running Ubuntu 24.04 or Debian 12 | [towncompute_0.1.9_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.9/towncompute_0.1.9_amd64.deb) |
-| A Mac with an Apple silicon chip (M1 or newer) | [TownCompute-0.1.9-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.9/TownCompute-0.1.9-arm64.pkg) |
+| A Windows 10 or 11 PC (64-bit) | [TownCompute-Setup-0.1.10.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.10/TownCompute-Setup-0.1.10.exe) |
+| A Linux computer running Ubuntu 24.04 or Debian 12 | [towncompute_0.1.10_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.10/towncompute_0.1.10_amd64.deb) |
+| A Mac with an Apple silicon chip (M1 or newer) | [TownCompute-0.1.10-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.10/TownCompute-0.1.10-arm64.pkg) |
 
 If you are not sure, a Windows PC is the simplest start. There is also a
-[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.9/SHA256SUMS.txt) file on the release page; your technical
+[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.10/SHA256SUMS.txt) file on the release page; your technical
 helper uses it to check that the download is the real one. The
-[release notes](../releases/v0.1.9.md) say what is in this version and what it
+[release notes](../releases/v0.1.10.md) say what is in this version and what it
 cannot do yet.
 
 ## What TownCompute does
@@ -83,7 +83,7 @@ the **Take the tour** link at the bottom of the staff menu.
 
 ## Installing on Windows
 
-Download `TownCompute-Setup-0.1.9.exe` from the release page (see
+Download `TownCompute-Setup-0.1.10.exe` from the release page (see
 [Where to download](#where-to-download-towncompute-019)). It is signed by Scott
 Converse, so Windows shows the publisher's name. On the computer that will run
 the hub, double-click it. Windows asks for permission; allow it. The installer asks whether this computer is the **Main hub** or a
@@ -119,7 +119,7 @@ organization's data. Answer **No** to keep the data for a later reinstall.
 
 ## Installing on Linux
 
-Someone technical downloads `towncompute_0.1.9_amd64.deb` from the release page
+Someone technical downloads `towncompute_0.1.10_amd64.deb` from the release page
 (Ubuntu 24.04 or Debian 12, x86-64) and installs it on the computer that will
 run the hub. It sets up everything the same way the
 Windows installer does: the database, the TownCompute service and the local AI
@@ -129,7 +129,7 @@ place if you remove and reinstall; it is removed only if the package is purged.
 
 ## Installing on a Mac
 
-Someone technical downloads `TownCompute-0.1.9-arm64.pkg` from the release page
+Someone technical downloads `TownCompute-0.1.10-arm64.pkg` from the release page
 (Macs with an Apple silicon chip only). Apple has checked and notarized the
 package, so the Mac opens it without a warning. The package carries its own
 database program (PostgreSQL), so nothing else needs to be installed first.
@@ -1047,11 +1047,11 @@ Each staff member can make one invite every 30 days. The code works for 30 days.
 After redeeming it, the guest gets up to $2.00 (200 credits) for 60 days.
 
 **Is there an installer?**
-Yes. Version 0.1.9 has a signed `TownCompute-Setup-0.1.9.exe` for Windows 10 and
-11, a `towncompute_0.1.9_amd64.deb` package for Ubuntu and Debian, and a
-`TownCompute-0.1.9-arm64.pkg` for Macs with Apple silicon, signed and notarized
+Yes. Version 0.1.10 has a signed `TownCompute-Setup-0.1.10.exe` for Windows 10 and
+11, a `towncompute_0.1.10_amd64.deb` package for Ubuntu and Debian, and a
+`TownCompute-0.1.10-arm64.pkg` for Macs with Apple silicon, signed and notarized
 by Apple. Each installs the database, the service and LUCID. Download them from
-the [release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.9).
+the [release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.10).
 
 ## Glossary
 

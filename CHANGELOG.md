@@ -3,9 +3,16 @@
 All notable changes to TownCompute are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/). Release notes with download links:
-[docs/releases/v0.1.9.md](docs/releases/v0.1.9.md).
+[docs/releases/v0.1.10.md](docs/releases/v0.1.10.md).
 
 ## [Unreleased]
+
+## [0.1.10] - 2026-12-21
+
+### Fixed
+
+- **A model too big for one computer can now be shared across computers.** In earlier versions, LUCID held back a model that does not fit its computer, and that also kept it out of Slice Quorum. With sharing across computers on, LUCID now plans such a model across helpers and runs it split when enough helpers are online, never on the one computer alone. If the split is not ready, a helper that runs the whole model can answer; if none can, the chat gets a clear reason.
+- LUCID is now pinned at fork commit 76a2d48 (deps-76a2d48-llama-b12994).
 
 ## [0.1.9] - 2026-12-20
 
