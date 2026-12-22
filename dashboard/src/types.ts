@@ -746,7 +746,11 @@ export interface RecordsPreview {
   messages: number
 }
 
-export type RecordsAction = 'retention_delete' | 'export' | 'delete_on_request'
+export type RecordsAction =
+  | 'retention_delete'
+  | 'export'
+  | 'delete_on_request'
+  | 'invite_reset'
 
 /** One line in the read-only records log. */
 export interface RecordsLogRow {

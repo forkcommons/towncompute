@@ -9,6 +9,8 @@ export function actionLabel(action: RecordsAction | string): string {
       return 'Export'
     case 'delete_on_request':
       return 'Deleted on request'
+    case 'invite_reset':
+      return 'Invite password reset'
     default:
       return action
   }

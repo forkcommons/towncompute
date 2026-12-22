@@ -835,8 +835,11 @@ Prices and optional monthly provider budgets are set in the dashboard.
 
 Staff use the first-run setup page, then invite staff from **Staff**. Staff can
 invite a member from **People**; the invite link is valid for 7 days and the
-member sets a password on it. Guests redeem a guest invite and are signed in
-with a 200-credit, 60-day window.
+member sets a password on it. An invite (member or staff) or a staff reset
+accepted for an email that already belongs to a person resets that person's
+password, hard-deletes their chats and messages, ends their old sessions, and
+writes an `invite_reset` line to `records_log`. Guests redeem a guest invite
+and are signed in with a 200-credit, 60-day window.
 
 ### Two-step sign-in, lockout and the staff activity log
 
@@ -1114,7 +1117,8 @@ Select-String -Path "$env:ProgramData\TownCompute\config\hub.env" -Pattern '^TOW
 "What is the weather in <your town> today?". The answer should list sources. If
 it says "No web results", read the SearXNG log and the service log (the service
 logs `web search plan` and `web search plan chosen` lines with the planner
-(`model` or `keywords`) and the phrases).
+(`model` or `keywords`) and the number of phrases; the phrases themselves are
+not logged).
 
 Common causes: SearXNG is not running (restart the unit, job or hub), the port in
 `hub.env` does not match `settings.yml`, the hub has no internet access, a
@@ -1248,7 +1252,8 @@ pg_restore -h 127.0.0.1 -p 5544 -U towncompute -d towncompute_dev towncompute_de
 | TownCompute service | standard output; `RUST_LOG` controls the level (default `info`) |
 
 The service logs a failed receipt write but keeps serving the chat. Check for
-`failed to save usage receipt` when Activity looks incomplete.
+`failed to save usage receipt` when Activity looks incomplete. Service logs do
+not include chat questions, answers, search phrases or upstream error bodies.
 
 ## Updating TownCompute
 
@@ -1484,6 +1489,13 @@ The code default is `127.0.0.1:8080`; the dashboard dev proxy expects 8090. Set
   characters in clear text.
 - **Invite and guest tokens** are 32 random bytes; only their SHA-256 hash is
   stored. Staff invites last 7 days and work once.
+- **Password reset links** use only a dashboard origin remembered in
+  `known_origins`. Only an admin sets an origin: when an admin makes an invite
+  or signs in (including the two-step sign-in). A plain staff invite does not.
+  An unauthenticated request cannot choose the address in the link; when the
+  requested origin is not known, the service uses its most recent non-loopback
+  origin, then the most recent loopback origin, and when no origin is known no
+  email is sent.
 - **Two-step secrets** are encrypted with the same AES-256-GCM key as provider
   keys. Recovery codes and sign-in challenges are stored as SHA-256 hashes only.
   A used TOTP step is remembered so a code cannot be replayed in its window.

@@ -647,7 +647,7 @@ async fn login(
     // Unknown email and wrong password get the same 401. A removed person is
     // refused exactly like an unknown one. Both count toward the lockout, so
     // a made-up address behaves like a real one.
-    let Some((id, display_name, email, role, _staff_role, password_hash, status)) = row else {
+    let Some((id, display_name, email, role, staff_role, password_hash, status)) = row else {
         // Verify against a dummy hash so an unknown address costs the same
         // Argon2 work as a known one; otherwise response time reveals which
         // emails have accounts despite the identical 401.
@@ -685,6 +685,18 @@ async fn login(
     lockout::clear(&state.pool, "account", &account_key).await?;
 
     let token = auth::create_session(&state.pool, id).await?;
+    // An admin signing in teaches the hub its own web address, so an upgraded
+    // hub can send reset links without needing an invite first.
+    if staff_role.as_deref() == Some("admin") {
+        if let Some(origin) = headers
+            .get(header::ORIGIN)
+            .and_then(|value| value.to_str().ok())
+        {
+            if let Err(error) = email::remember_origin(&state.pool, origin).await {
+                tracing::warn!(%error, "could not remember the dashboard origin");
+            }
+        }
+    }
     let me = accounts::MeResponse::load(&state.pool, id)
         .await
         .map_err(|_| AuthError::Unauthorized)?;
@@ -1120,7 +1132,7 @@ async fn injector_chat(
         Err(router::RouteFailure::UpstreamError { status, body }) => {
             reservation.release().await;
             let reference = reference_id();
-            tracing::error!(status, %reference, body = %body, "upstream AI error");
+            tracing::error!(status, %reference, body_len = body.len(), "upstream AI error");
             return error_response_code(
                 StatusCode::BAD_GATEWAY,
                 &format!("The AI service returned an error. Reference {reference}."),

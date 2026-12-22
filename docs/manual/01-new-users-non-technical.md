@@ -272,9 +272,11 @@ finish, especially on a shared computer.
 
 If you forget your password, use **Forgot your password?** on the sign-in page.
 When email is set up, a one-time reset link arrives by email and works for one
-hour. When email is not set up, there is no member password reset today: the dashboard
-has no button for it. Set up email before the pilot, or decide with staff what to
-do if someone forgets a password.
+hour. When email is not set up, the dashboard has no direct reset button for a
+member. An admin can make a member invite for the member's email instead; when
+the member accepts it, it resets their password and deletes their saved chats.
+Set up email before the pilot, or decide with staff what to do if someone forgets
+a password.
 
 ### Two-step sign-in
 
@@ -444,6 +446,11 @@ and remove them.
 The link works once and lasts 7 days. The member chooses a name and a password,
 reads the privacy notice and agrees, then lands on the chat page. There is only
 one way to add someone; the old "Add person" and "Make key" buttons are gone.
+
+If you enter the email of a member who already exists, the screen warns you
+before you make the link. When that member accepts the link, their password is
+reset, their saved chats and messages are deleted, and their old sessions end.
+The action is written in the records log as **Invite password reset**.
 
 **Waiting to join** appears above the table while any invite is sent but not
 accepted yet. It lists the name, email, when the invite was sent, when it
@@ -701,13 +708,17 @@ This screen lists the people who can sign in to the dashboard.
 5. Copy the link and send it to them yourself.
 
 No email is sent. The link works once and expires in 7 days. The person opens
-it, chooses a name and password, and joins.
+it, chooses a name and password, and joins. If you enter the email of someone
+who already has an account, the screen warns you before you make the link:
+accepting it resets their password and deletes their saved chats.
 
 **To reset a staff password:**
 
 1. Find the person and click **Reset password**.
-2. Copy the one-time link and send it to them.
-3. They open the link and choose a new password.
+2. Read the warning: this resets the person's password and deletes their saved
+   chats. Click **Make reset link**.
+3. Copy the one-time link and send it to them.
+4. They open the link and choose a new password.
 
 **To remove a staff member:** click **Remove** and confirm. They are signed out
 and cannot sign in again. You cannot remove yourself or the last admin.

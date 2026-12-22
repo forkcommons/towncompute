@@ -7,6 +7,32 @@ All notable changes to TownCompute are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **Password reset links no longer come from the caller.** A reset email now
+  uses only a web address the dashboard has used on this hub. Only an admin can
+  teach the hub a new address, when an admin makes an invite or signs in; a
+  plain staff invite does not. When the caller's address is not known, the hub
+  uses its most recent public address (not loopback), then loopback if it has
+  no other. If no address is known yet, no email is sent.
+- **A staff invite or reset for an existing person deletes their saved chats.**
+  Accepting an invite (member or staff) or a staff reset link for an email that
+  already belongs to a member, guest or staff member resets the password,
+  deletes all of that person's chats and messages, and ends their old sessions.
+  The records log shows who made the invite and how many chats and messages
+  were deleted.
+- **Logs and the support bundle no longer hold chat text.** Web search phrases,
+  upstream error text and member questions are no longer written to logs.
+
+### Fixed
+
+- **"Delete chat" now removes the chat for good.** Deleting a chat removes the
+  chat and its messages from the database. Usage receipts stay for billing.
+  Chats that were deleted before this version are removed too.
+- **The chat page warns when HTTPS is off.** On a plain HTTP connection from
+  another computer, the page says the connection is not encrypted and asks
+  staff to turn on HTTPS.
+
 ## [0.1.10] - 2026-12-21
 
 ### Fixed

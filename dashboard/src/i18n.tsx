@@ -167,6 +167,8 @@ export const en = {
   'chat.waitingForSlot': 'Waiting for the AI to be ready…',
   'chat.genericError':
     'The AI is not reachable right now. Please try again in a minute.',
+  'chat.insecureConnection':
+    'This connection is not encrypted. Other people on this network could read your chats. Ask staff to turn on HTTPS.',
   'models.recommended': 'Recommended',
   'models.download': 'Download',
   'models.downloaded': 'Downloaded',
@@ -417,6 +419,8 @@ export const es: Record<MessageKey, string> = {
   'chat.waitingForSlot': 'Esperando a que la IA esté lista…',
   'chat.genericError':
     'La IA no está disponible ahora. Inténtalo de nuevo en un minuto.',
+  'chat.insecureConnection':
+    'Esta conexión no está cifrada. Otras personas en esta red podrían leer tus chats. Pide al personal que active HTTPS.',
   'models.recommended': 'Recomendado',
   'models.download': 'Descargar',
   'models.downloaded': 'Descargado',

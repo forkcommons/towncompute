@@ -536,7 +536,12 @@ pub async fn plan(
             reply_text(&routed.body)
         }
         Ok(Err(error)) => {
-            tracing::info!(?error, "web search plan failed");
+            let (kind, status) = match &error {
+                router::RouteFailure::Unreachable => ("unreachable", 0u16),
+                router::RouteFailure::NoProvider => ("no_provider", 0u16),
+                router::RouteFailure::UpstreamError { status, .. } => ("upstream_error", *status),
+            };
+            tracing::info!(kind, status, "web search plan failed");
             None
         }
         Err(_) => {
@@ -557,7 +562,7 @@ pub async fn plan(
     };
     tracing::info!(
         planner = plan.planner.as_str(),
-        queries = ?plan.queries,
+        query_count = plan.queries.len(),
         "web search plan chosen"
     );
     plan

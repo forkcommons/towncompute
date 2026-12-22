@@ -255,3 +255,110 @@ pub fn valid_base_url(value: &str) -> Option<String> {
     }
     Some(trimmed.to_string())
 }
+
+/// Scheme, host and an optional port only, lower case and with no path,
+/// query or trailing slash. `None` when `value` is not an http(s) URL.
+pub fn normalize_origin(value: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(value.trim()).ok()?;
+    let scheme = parsed.scheme();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    let host = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host
+    };
+    match parsed.port() {
+        Some(port) => Some(format!("{scheme}://{host}:{port}")),
+        None => Some(format!("{scheme}://{host}")),
+    }
+}
+
+/// Remember an origin the dashboard used on a staff-authenticated request, so
+/// a later link can point to it.
+pub async fn remember_origin(pool: &PgPool, base: &str) -> Result<(), AppError> {
+    let Some(origin) = normalize_origin(base) else {
+        return Ok(());
+    };
+    sqlx::query(
+        "INSERT INTO known_origins (origin, last_seen_at) VALUES ($1, now()) \
+         ON CONFLICT (origin) DO UPDATE SET last_seen_at = now()",
+    )
+    .bind(&origin)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// True when this origin points at this computer (a local test or dev page).
+fn is_loopback_origin(origin: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(origin) else {
+        return false;
+    };
+    matches!(
+        parsed.host_str().map(str::to_ascii_lowercase).as_deref(),
+        Some("localhost") | Some("127.0.0.1") | Some("[::1]") | Some("::1")
+    )
+}
+
+/// The origin to put in an emailed link. The caller's choice is used only
+/// when it matches a remembered origin; otherwise the most recently seen
+/// origin that is not loopback is used, then the most recent loopback one,
+/// and `None` when none is known yet.
+pub async fn trusted_origin(
+    pool: &PgPool,
+    wanted: Option<&str>,
+) -> Result<Option<String>, AppError> {
+    if let Some(origin) = wanted.and_then(normalize_origin) {
+        let found: Option<String> =
+            sqlx::query_scalar("SELECT origin FROM known_origins WHERE origin = $1")
+                .bind(&origin)
+                .fetch_optional(pool)
+                .await?;
+        if found.is_some() {
+            return Ok(found);
+        }
+    }
+    let origins: Vec<String> =
+        sqlx::query_scalar("SELECT origin FROM known_origins ORDER BY last_seen_at DESC, origin")
+            .fetch_all(pool)
+            .await?;
+    Ok(origins
+        .iter()
+        .find(|origin| !is_loopback_origin(origin))
+        .or_else(|| origins.first())
+        .cloned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_origin;
+
+    #[test]
+    fn normalize_origin_keeps_only_scheme_host_and_port() {
+        assert_eq!(
+            normalize_origin("HTTPS://Chat.Example.ORG/some/path/?x=1#top").as_deref(),
+            Some("https://chat.example.org")
+        );
+        assert_eq!(
+            normalize_origin("  http://App.Example.Test:8080/  ").as_deref(),
+            Some("http://app.example.test:8080")
+        );
+        assert_eq!(
+            normalize_origin("http://[::1]:8090/chat").as_deref(),
+            Some("http://[::1]:8090")
+        );
+    }
+
+    #[test]
+    fn normalize_origin_rejects_values_that_are_not_http_urls() {
+        for value in ["", "not a url", "ftp://example.test", "javascript:alert(1)"] {
+            assert_eq!(normalize_origin(value), None, "{value}");
+        }
+    }
+}

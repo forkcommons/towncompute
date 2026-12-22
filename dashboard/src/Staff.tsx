@@ -18,10 +18,12 @@ function roleLabel(role: StaffMember['staff_role']): string {
 
 function InviteStaffDrawer({
   emailConfigured,
+  existingEmails,
   onClose,
   onInvited,
 }: {
   emailConfigured: boolean
+  existingEmails: string[]
   onClose: () => void
   onInvited: (invite: StaffInvite) => void
 }) {
@@ -31,6 +33,8 @@ function InviteStaffDrawer({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const valid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+  const existingPerson =
+    valid && existingEmails.includes(email.trim().toLowerCase())
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -73,6 +77,12 @@ function InviteStaffDrawer({
       }
     >
       <form id="invite-form" className="stack" onSubmit={(event) => void submit(event)}>
+        {existingPerson ? (
+          <p className="notice notice-warn" role="alert">
+            This resets the person&apos;s password. Their saved chats will be
+            deleted.
+          </p>
+        ) : null}
         <div className="field">
           <label htmlFor="invite-email">
             Email<span className="required">*</span>
@@ -135,16 +145,21 @@ function InviteStaffDrawer({
 export function Staff() {
   const load = useCallback(() => api.staff(), [])
   const { data, error, loading, reload } = useApiData(load)
+  const allPeople = useApiData(useCallback(() => api.people(true), []))
   const emailStatus = useApiData(useCallback(() => api.emailStatus(), []))
   const emailConfigured = emailStatus.data?.configured ?? false
   const shareBase = useApiData(useCallback(() => api.shareBase(), []))
   const base = shareBase.data?.base ?? window.location.origin
   const noAddress = shareBase.data ? !shareBase.data.has_address : false
   const { me } = useAuth()
+  const existingEmails = (allPeople.data ?? [])
+    .map((person) => (person.email ?? '').trim().toLowerCase())
+    .filter((email) => email !== '')
   const [inviting, setInviting] = useState(false)
   const [invite, setInvite] = useState<{ invite: StaffInvite; reset: boolean } | null>(
     null,
   )
+  const [pendingReset, setPendingReset] = useState<StaffMember | null>(null)
   const [copied, setCopied] = useState(false)
   const [pendingRemove, setPendingRemove] = useState<StaffMember | null>(null)
   const [pendingTwoStep, setPendingTwoStep] = useState<StaffMember | null>(null)
@@ -187,6 +202,7 @@ export function Staff() {
     setActionError(null)
     try {
       const created = await api.resetStaff(member.id)
+      setPendingReset(null)
       setCopied(false)
       setInvite({ invite: created, reset: true })
     } catch (cause) {
@@ -303,7 +319,7 @@ export function Staff() {
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
-                              onClick={() => void resetPassword(member)}
+                              onClick={() => setPendingReset(member)}
                             >
                               Reset password
                             </button>
@@ -343,12 +359,43 @@ export function Staff() {
       {inviting ? (
         <InviteStaffDrawer
           emailConfigured={emailConfigured}
+          existingEmails={existingEmails}
           onClose={() => setInviting(false)}
           onInvited={(created) => {
             setCopied(false)
             setInvite({ invite: created, reset: false })
           }}
         />
+      ) : null}
+
+      {pendingReset ? (
+        <Modal
+          title="Reset this person's password?"
+          onClose={() => setPendingReset(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setPendingReset(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void resetPassword(pendingReset)}
+              >
+                Make reset link
+              </button>
+            </>
+          }
+        >
+          <p>
+            This resets the person&apos;s password. Their saved chats will be
+            deleted.
+          </p>
+        </Modal>
       ) : null}
 
       {invite ? (

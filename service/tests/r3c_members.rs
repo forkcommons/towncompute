@@ -93,6 +93,10 @@ async fn reset_globals(pool: &PgPool) {
     .execute(pool)
     .await
     .expect("reset settings");
+    sqlx::query("DELETE FROM known_origins")
+        .execute(pool)
+        .await
+        .expect("clear known origins");
 }
 
 async fn seed_staff(env: &TestEnv, pool: &PgPool) -> String {
@@ -716,6 +720,23 @@ async fn forgot_password_answers_the_same_for_known_and_unknown_email() {
     let smtp = fake_smtp().await;
     let staff_cookie = seed_staff(env, &pool).await;
     let (_, _, member_email, _) = seed_member(env, &staff_cookie).await;
+    // The reset link may use only an origin the dashboard has used with a
+    // staff session. Make one known first.
+    let seed_invite = client()
+        .post(format!("http://{}/admin/members/invite", env.addr))
+        .header(reqwest::header::COOKIE, &staff_cookie)
+        .json(&json!({
+            "email": format!("origin-seed-{}@example.test", Uuid::new_v4()),
+            "invite_base": "http://app.example.test",
+        }))
+        .send()
+        .await
+        .expect("seed invite");
+    assert_eq!(
+        seed_invite.status(),
+        201,
+        "seed invite remembers the origin"
+    );
     configure_email(env, &staff_cookie, &smtp).await;
 
     let ask = |email: String| {
@@ -777,4 +798,545 @@ fn body_link_token(message: &str) -> String {
         .chars()
         .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
         .collect()
+}
+
+/// Remember one origin the way the dashboard does: through a staff-session
+/// invite request.
+async fn remember_origin(env: &TestEnv, staff_cookie: &str, base: &str) {
+    let invite = client()
+        .post(format!("http://{}/admin/members/invite", env.addr))
+        .header(reqwest::header::COOKIE, staff_cookie)
+        .json(&json!({
+            "email": format!("origin-seed-{}@example.test", Uuid::new_v4()),
+            "invite_base": base,
+        }))
+        .send()
+        .await
+        .expect("remember origin invite");
+    assert_eq!(invite.status(), 201, "staff invite remembers the origin");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn forgot_password_sends_nothing_when_no_origin_is_known() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    let smtp = fake_smtp().await;
+    let staff_cookie = seed_staff(env, &pool).await;
+    let (_, person_id, member_email, _) = seed_member(env, &staff_cookie).await;
+    configure_email(env, &staff_cookie, &smtp).await;
+    // The admin sign-in above remembers the loopback address. Clear it so this
+    // test checks a hub that has never seen an origin.
+    sqlx::query("DELETE FROM known_origins")
+        .execute(&pool)
+        .await
+        .expect("clear known origins");
+
+    let response = client()
+        .post(format!("http://{}/auth/forgot-password", env.addr))
+        .json(&json!({
+            "email": member_email,
+            "invite_base": "http://evil.example.test",
+        }))
+        .send()
+        .await
+        .expect("forgot password");
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.expect("forgot json");
+    assert_eq!(body["ok"], true, "same quiet ok");
+    assert!(
+        smtp.messages().is_empty(),
+        "no email without a known origin"
+    );
+    let resets: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM password_resets WHERE person_id = $1")
+            .bind(person_id)
+            .fetch_one(&pool)
+            .await
+            .expect("count resets");
+    assert_eq!(resets, 0, "no reset row is made either");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn forgot_password_does_not_use_an_unknown_origin() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    let smtp = fake_smtp().await;
+    let staff_cookie = seed_staff(env, &pool).await;
+    let (_, _, member_email, _) = seed_member(env, &staff_cookie).await;
+    remember_origin(env, &staff_cookie, "http://app.example.test").await;
+    configure_email(env, &staff_cookie, &smtp).await;
+
+    let response = client()
+        .post(format!("http://{}/auth/forgot-password", env.addr))
+        .json(&json!({
+            "email": member_email,
+            "invite_base": "http://evil.example.test",
+        }))
+        .send()
+        .await
+        .expect("forgot password");
+    assert_eq!(response.status(), 200);
+    let messages = smtp.messages();
+    assert_eq!(messages.len(), 1, "one reset email");
+    assert!(
+        messages[0].contains("http://app.example.test/reset-password/"),
+        "linked to the known origin"
+    );
+    assert!(
+        !messages[0].contains("evil.example.test"),
+        "never linked to an unknown origin"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn forgot_password_uses_a_known_origin() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    let smtp = fake_smtp().await;
+    let staff_cookie = seed_staff(env, &pool).await;
+    let (_, _, member_email, _) = seed_member(env, &staff_cookie).await;
+    remember_origin(env, &staff_cookie, "HTTP://Known.Example.Test/some/path").await;
+    // Remember a second, newer origin. The requested origin is the older one
+    // and must still be the one used.
+    remember_origin(env, &staff_cookie, "http://newer.example.test").await;
+    sqlx::query(
+        "UPDATE known_origins SET last_seen_at = now() - interval '1 hour' \
+         WHERE origin = 'http://known.example.test'",
+    )
+    .execute(&pool)
+    .await
+    .expect("make the requested origin the older one");
+    configure_email(env, &staff_cookie, &smtp).await;
+
+    let response = client()
+        .post(format!("http://{}/auth/forgot-password", env.addr))
+        .json(&json!({
+            "email": member_email,
+            "invite_base": "http://known.example.test/other/page",
+        }))
+        .send()
+        .await
+        .expect("forgot password");
+    assert_eq!(response.status(), 200);
+    let messages = smtp.messages();
+    assert_eq!(messages.len(), 1, "one reset email");
+    assert!(
+        messages[0].contains("http://known.example.test/reset-password/"),
+        "linked to the normalised known origin"
+    );
+    assert!(
+        !messages[0].contains("newer.example.test"),
+        "the newer origin is not used when the wanted one is known"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn a_staff_invite_does_not_remember_the_origin() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    let smtp = fake_smtp().await;
+    let admin_email = format!("admin-{}@example.test", Uuid::new_v4());
+    let admin_password = "correct horse battery staple";
+    create_staff(&pool, &admin_email, "Admin Person", admin_password)
+        .await
+        .expect("create admin");
+    let login = client()
+        .post(format!("http://{}/auth/login", env.addr))
+        .json(&json!({ "email": admin_email, "password": admin_password }))
+        .send()
+        .await
+        .expect("admin login");
+    assert_eq!(login.status(), 200, "admin login");
+    let admin_cookie = set_cookie(&login);
+
+    let staff_email = format!("plain-staff-{}@example.test", Uuid::new_v4());
+    let staff_id = create_staff(&pool, &staff_email, "Plain Staff", "plain staff password")
+        .await
+        .expect("create staff");
+    sqlx::query("UPDATE people SET staff_role = 'staff' WHERE id = $1")
+        .bind(staff_id)
+        .execute(&pool)
+        .await
+        .expect("make plain staff");
+    let login = client()
+        .post(format!("http://{}/auth/login", env.addr))
+        .json(&json!({ "email": staff_email, "password": "plain staff password" }))
+        .send()
+        .await
+        .expect("staff login");
+    assert_eq!(login.status(), 200, "plain staff login");
+    let staff_cookie = set_cookie(&login);
+
+    let invite = client()
+        .post(format!("http://{}/admin/members/invite", env.addr))
+        .header(reqwest::header::COOKIE, &staff_cookie)
+        .json(&json!({
+            "email": format!("invited-{}@example.test", Uuid::new_v4()),
+            "invite_base": "https://evil.example.test",
+        }))
+        .send()
+        .await
+        .expect("staff invite");
+    assert_eq!(
+        invite.status(),
+        201,
+        "a plain staff member can still make an invite"
+    );
+    let known: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM known_origins WHERE origin = 'https://evil.example.test'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("count origin");
+    assert_eq!(
+        known, 0,
+        "a plain staff invite does not remember the origin"
+    );
+
+    configure_email(env, &admin_cookie, &smtp).await;
+    let response = client()
+        .post(format!("http://{}/auth/forgot-password", env.addr))
+        .json(&json!({
+            "email": admin_email,
+            "invite_base": "https://evil.example.test",
+        }))
+        .send()
+        .await
+        .expect("forgot password");
+    assert_eq!(response.status(), 200);
+    let messages = smtp.messages();
+    assert_eq!(messages.len(), 1, "the admin gets one reset email");
+    assert!(
+        !messages[0].contains("evil.example.test"),
+        "the caller's address is never used in the link"
+    );
+    assert!(
+        messages[0].contains("/reset-password/"),
+        "the link uses the remembered origin"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn an_admin_invite_remembers_the_origin() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    let staff_cookie = seed_staff(env, &pool).await;
+    remember_origin(env, &staff_cookie, "https://admin-invite.example.test").await;
+    let known: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM known_origins WHERE origin = 'https://admin-invite.example.test'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("count origin");
+    assert_eq!(known, 1, "an admin invite remembers the origin");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn admin_sign_in_remembers_the_origin_and_member_sign_in_does_not() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    let admin_email = format!("admin-{}@example.test", Uuid::new_v4());
+    let admin_password = "correct horse battery staple";
+    create_staff(&pool, &admin_email, "Sign In Admin", admin_password)
+        .await
+        .expect("create admin");
+    let login = client()
+        .post(format!("http://{}/auth/login", env.addr))
+        .header("origin", "https://admin-signin.example.test")
+        .json(&json!({ "email": admin_email, "password": admin_password }))
+        .send()
+        .await
+        .expect("admin login");
+    assert_eq!(login.status(), 200, "admin login");
+    let admin_cookie = set_cookie(&login);
+    let known: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM known_origins WHERE origin = 'https://admin-signin.example.test'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("count admin origin");
+    assert_eq!(known, 1, "an admin sign-in remembers the Origin header");
+
+    let (_, _, member_email, member_password) = seed_member(env, &admin_cookie).await;
+    let login = client()
+        .post(format!("http://{}/auth/login", env.addr))
+        .header("origin", "https://member-signin.example.test")
+        .json(&json!({ "email": member_email, "password": member_password }))
+        .send()
+        .await
+        .expect("member login");
+    assert_eq!(login.status(), 200, "member login");
+    let known: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM known_origins WHERE origin = 'https://member-signin.example.test'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("count member origin");
+    assert_eq!(known, 0, "a member sign-in does not remember an origin");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn forgot_password_fallback_prefers_a_non_loopback_origin() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    let smtp = fake_smtp().await;
+    let staff_cookie = seed_staff(env, &pool).await;
+    let (_, _, member_email, _) = seed_member(env, &staff_cookie).await;
+    configure_email(env, &staff_cookie, &smtp).await;
+    // The admin sign-in above remembered the loopback address. Add an older
+    // public address; the fallback must pick it over the newer loopback one.
+    sqlx::query(
+        "INSERT INTO known_origins (origin, last_seen_at) \
+         VALUES ('https://public.example.test', now() - interval '1 hour')",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed public origin");
+
+    let response = client()
+        .post(format!("http://{}/auth/forgot-password", env.addr))
+        .json(&json!({
+            "email": member_email,
+            "invite_base": "https://unknown.example.test",
+        }))
+        .send()
+        .await
+        .expect("forgot password");
+    assert_eq!(response.status(), 200);
+    let messages = smtp.messages();
+    assert_eq!(messages.len(), 1, "one reset email");
+    assert!(
+        messages[0].contains("https://public.example.test/reset-password/"),
+        "linked to the non-loopback origin"
+    );
+    assert!(
+        !messages[0].contains("127.0.0.1"),
+        "loopback is not used when a public origin is known"
+    );
+
+    // With no public origin left, the most recent loopback origin is used.
+    smtp.clear();
+    sqlx::query("DELETE FROM known_origins WHERE origin = 'https://public.example.test'")
+        .execute(&pool)
+        .await
+        .expect("remove public origin");
+    let response = client()
+        .post(format!("http://{}/auth/forgot-password", env.addr))
+        .json(&json!({
+            "email": member_email,
+            "invite_base": "https://unknown.example.test",
+        }))
+        .send()
+        .await
+        .expect("forgot password");
+    assert_eq!(response.status(), 200);
+    let messages = smtp.messages();
+    assert_eq!(messages.len(), 1, "one reset email");
+    assert!(
+        messages[0].contains("http://127.0.0.1:"),
+        "loopback is the last fallback"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn accepting_an_invite_for_an_existing_member_deletes_chats_and_logs_it() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    let staff_cookie = seed_staff(env, &pool).await;
+    let staff_me: Value = client()
+        .get(format!("http://{}/auth/me", env.addr))
+        .header(reqwest::header::COOKIE, &staff_cookie)
+        .send()
+        .await
+        .expect("staff me")
+        .json()
+        .await
+        .expect("staff me json");
+    let staff_id: Uuid = staff_me["id"]
+        .as_str()
+        .expect("staff id")
+        .parse()
+        .expect("uuid");
+    let (member_cookie, person_id, email, _) = seed_member(env, &staff_cookie).await;
+
+    let active_chat = create_chat(env, &member_cookie).await;
+    let answer = send_message(env, &member_cookie, active_chat).await;
+    assert_eq!(answer.status(), 200, "message stored");
+    let _ = answer.text().await.expect("answer body");
+    let old_chat = create_chat(env, &member_cookie).await;
+    sqlx::query("UPDATE chats SET deleted_at = now() WHERE id = $1")
+        .bind(old_chat)
+        .execute(&pool)
+        .await
+        .expect("mark one chat deleted");
+
+    let invite = client()
+        .post(format!("http://{}/admin/members/invite", env.addr))
+        .header(reqwest::header::COOKIE, &staff_cookie)
+        .json(&json!({ "email": email, "display_name": "Reset Member" }))
+        .send()
+        .await
+        .expect("invite existing member");
+    assert_eq!(invite.status(), 201, "admin invite for existing member");
+    let token = invite.json::<Value>().await.expect("invite json")["token"]
+        .as_str()
+        .expect("token")
+        .to_string();
+
+    let accept = client()
+        .post(format!("http://{}/auth/accept-member-invite", env.addr))
+        .json(&json!({
+            "token": token,
+            "name": "Reset Member",
+            "password": "a brand new member password",
+        }))
+        .send()
+        .await
+        .expect("accept invite");
+    assert_eq!(accept.status(), 200, "invite accepted");
+
+    let chats: i64 = sqlx::query_scalar("SELECT count(*) FROM chats WHERE person_id = $1")
+        .bind(person_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count chats");
+    assert_eq!(
+        chats, 0,
+        "every chat is gone, including the soft-deleted one"
+    );
+    for chat_id in [active_chat, old_chat] {
+        let messages: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM chat_messages WHERE chat_id = $1")
+                .bind(chat_id)
+                .fetch_one(&pool)
+                .await
+                .expect("count messages");
+        assert_eq!(messages, 0, "messages are hard-deleted with the chat");
+    }
+
+    let old_session = client()
+        .get(format!("http://{}/me", env.addr))
+        .header(reqwest::header::COOKIE, &member_cookie)
+        .send()
+        .await
+        .expect("old session");
+    assert_eq!(old_session.status(), 401, "old sessions were ended");
+
+    let (action, person_name, log_staff_id, log_staff_name, reason, chat_count): (
+        String,
+        Option<String>,
+        Option<Uuid>,
+        Option<String>,
+        Option<String>,
+        i32,
+    ) = sqlx::query_as(
+        "SELECT action, person_name, staff_id, staff_name, reason, chat_count \
+         FROM records_log WHERE person_id = $1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(person_id)
+    .fetch_one(&pool)
+    .await
+    .expect("records log row");
+    assert_eq!(action, "invite_reset");
+    assert_eq!(person_name.as_deref(), Some("Reset Member"));
+    assert_eq!(log_staff_id, Some(staff_id), "logs who made the invite");
+    assert_eq!(log_staff_name.as_deref(), Some("Test Staff"));
+    assert_eq!(chat_count, 2, "logs the chats deleted");
+    let reason = reason.unwrap_or_default();
+    assert!(
+        reason.contains("2 chats") && reason.contains("2 messages"),
+        "logs both counts: {reason}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn accepting_an_invite_for_a_new_person_deletes_nothing() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    let staff_cookie = seed_staff(env, &pool).await;
+    let (member_cookie, member_id, _, _) = seed_member(env, &staff_cookie).await;
+    let chat_id = create_chat(env, &member_cookie).await;
+    let answer = send_message(env, &member_cookie, chat_id).await;
+    assert_eq!(answer.status(), 200, "message stored");
+    let _ = answer.text().await.expect("answer body");
+
+    let new_email = format!("new-member-{}@example.test", Uuid::new_v4());
+    let invite = client()
+        .post(format!("http://{}/admin/members/invite", env.addr))
+        .header(reqwest::header::COOKIE, &staff_cookie)
+        .json(&json!({ "email": new_email, "display_name": "Brand New Member" }))
+        .send()
+        .await
+        .expect("invite new person");
+    assert_eq!(invite.status(), 201);
+    let token = invite.json::<Value>().await.expect("invite json")["token"]
+        .as_str()
+        .expect("token")
+        .to_string();
+
+    let accept = client()
+        .post(format!("http://{}/auth/accept-member-invite", env.addr))
+        .json(&json!({
+            "token": token,
+            "name": "Brand New Member",
+            "password": "a brand new member password",
+        }))
+        .send()
+        .await
+        .expect("accept invite");
+    assert_eq!(accept.status(), 200, "invite accepted");
+    let new_id: Uuid = accept.json::<Value>().await.expect("member json")["id"]
+        .as_str()
+        .expect("id")
+        .parse()
+        .expect("uuid");
+    assert_ne!(new_id, member_id);
+
+    let chats: i64 = sqlx::query_scalar("SELECT count(*) FROM chats WHERE person_id = $1")
+        .bind(member_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count chats");
+    assert_eq!(chats, 1, "an existing member's chats are untouched");
+    let messages: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_messages WHERE chat_id = $1")
+        .bind(chat_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count messages");
+    assert_eq!(messages, 2, "messages are untouched");
+    let logged: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM records_log WHERE person_id = $1 AND action = 'invite_reset'",
+    )
+    .bind(new_id)
+    .fetch_one(&pool)
+    .await
+    .expect("count log rows");
+    assert_eq!(logged, 0, "a new person writes no invite_reset line");
 }

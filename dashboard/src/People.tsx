@@ -35,10 +35,12 @@ function StatusChip({ status }: { status: Person['status'] }) {
 
 function InviteMemberDrawer({
   emailConfigured,
+  existingEmails,
   onClose,
   onInvited,
 }: {
   emailConfigured: boolean
+  existingEmails: string[]
   onClose: () => void
   onInvited: (invite: MemberInvite) => void
 }) {
@@ -48,6 +50,8 @@ function InviteMemberDrawer({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+  const existingMember =
+    emailValid && existingEmails.includes(email.trim().toLowerCase())
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -100,6 +104,12 @@ function InviteMemberDrawer({
           This makes a one-time link. The person chooses their name and a
           password, then goes straight to the chat page. The link lasts 7 days.
         </p>
+        {existingMember ? (
+          <p className="notice notice-warn" role="alert">
+            This resets the person&apos;s password. Their saved chats will be
+            deleted.
+          </p>
+        ) : null}
         <div className="field">
           <label htmlFor="member-invite-email">
             Email<span className="required">*</span>
@@ -480,6 +490,9 @@ export function People() {
   const [showRemoved, setShowRemoved] = useState(false)
   const load = useCallback(() => api.people(showRemoved), [showRemoved])
   const { data, error, loading, reload } = useApiData(load)
+  // The invite warning must also cover removed people: accepting an invite for
+  // their email still resets the password and deletes their chats.
+  const allPeople = useApiData(useCallback(() => api.people(true), []))
   const emailStatus = useApiData(useCallback(() => api.emailStatus(), []))
   const emailConfigured = emailStatus.data?.configured ?? false
   const invitesLoad = useCallback(() => api.pendingInvites(), [])
@@ -492,6 +505,9 @@ export function People() {
   const [cancelBusy, setCancelBusy] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
   const [inviteBusy, setInviteBusy] = useState<string | null>(null)
+  const existingEmails = (allPeople.data ?? [])
+    .map((person) => (person.email ?? '').trim().toLowerCase())
+    .filter((email) => email !== '')
 
   const [busyId, setBusyId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -964,6 +980,7 @@ export function People() {
       {inviting ? (
         <InviteMemberDrawer
           emailConfigured={emailConfigured}
+          existingEmails={existingEmails}
           onClose={() => setInviting(false)}
           onInvited={(invite) => {
             setInviteCopied(false)

@@ -525,9 +525,8 @@ pub async fn start_stream(
         )));
     }
     if !status.is_success() {
-        let text = response.text().await.unwrap_or_default();
         return Err(EngineError::Upstream(format!(
-            "Strata returned {}: {text}",
+            "Strata returned {}",
             status.as_u16()
         )));
     }
@@ -568,9 +567,8 @@ pub async fn complete(
         )));
     }
     if !status.is_success() {
-        let text = response.text().await.unwrap_or_default();
         return Err(EngineError::Upstream(format!(
-            "Strata returned {}: {text}",
+            "Strata returned {}",
             status.as_u16()
         )));
     }

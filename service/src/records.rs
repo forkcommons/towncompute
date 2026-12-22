@@ -357,6 +357,90 @@ async fn log(
     Ok(())
 }
 
+/// Write the records log line for an invite accepted by an existing person:
+/// the invite reset their password and deleted their saved chats. Runs on the
+/// caller's transaction so the delete and its log line commit together.
+pub async fn log_invite_reset(
+    tx: &mut sqlx::PgConnection,
+    created_by: Option<Uuid>,
+    person: (Uuid, &str),
+    chats_deleted: i64,
+    messages_deleted: i64,
+) -> Result<(), AppError> {
+    let staff_name: Option<String> = match created_by {
+        Some(id) => {
+            sqlx::query_scalar("SELECT display_name FROM people WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?
+        }
+        None => None,
+    };
+    let reason = format!(
+        "password reset by invite; deleted {chats_deleted} chats and {messages_deleted} messages"
+    );
+    sqlx::query(
+        "INSERT INTO records_log \
+         (action, person_id, person_name, staff_id, staff_name, reason, chat_count) \
+         VALUES ('invite_reset', $1, $2, $3, $4, $5, $6)",
+    )
+    .bind(person.0)
+    .bind(person.1)
+    .bind(created_by)
+    .bind(staff_name)
+    .bind(&reason)
+    .bind(chats_deleted as i32)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
+/// An invite or staff reset accepted for an existing person resets their
+/// password. Delete all their saved chats and messages for good, end their old
+/// sessions, and write the `invite_reset` records log line, all on the caller's
+/// transaction. A brand-new person is not passed here.
+pub async fn wipe_person_chats_for_invite_reset(
+    tx: &mut sqlx::PgConnection,
+    person_id: Uuid,
+    person_name: &str,
+    created_by: Option<Uuid>,
+) -> Result<(), AppError> {
+    let chat_count: i64 = sqlx::query_scalar("SELECT count(*) FROM chats WHERE person_id = $1")
+        .bind(person_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let message_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM chat_messages m JOIN chats c ON c.id = m.chat_id \
+         WHERE c.person_id = $1",
+    )
+    .bind(person_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM chat_messages WHERE chat_id IN \
+         (SELECT id FROM chats WHERE person_id = $1)",
+    )
+    .bind(person_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM chats WHERE person_id = $1")
+        .bind(person_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM sessions WHERE person_id = $1")
+        .bind(person_id)
+        .execute(&mut *tx)
+        .await?;
+    log_invite_reset(
+        tx,
+        created_by,
+        (person_id, person_name),
+        chat_count,
+        message_count,
+    )
+    .await
+}
+
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct LogRow {
     pub id: Uuid,
@@ -376,7 +460,12 @@ pub struct LogQuery {
     pub action: Option<String>,
 }
 
-const ACTIONS: [&str; 3] = ["retention_delete", "export", "delete_on_request"];
+const ACTIONS: [&str; 4] = [
+    "retention_delete",
+    "export",
+    "delete_on_request",
+    "invite_reset",
+];
 
 /// `GET /admin/records/log` (admin session): newest first, optionally filtered
 /// by action. There is no delete route for the log.
