@@ -954,6 +954,8 @@ async fn a_staff_invite_does_not_remember_the_origin() {
         .expect("create admin");
     let login = client()
         .post(format!("http://{}/auth/login", env.addr))
+        // The admin's sign-in teaches the hub its real address.
+        .header("origin", format!("http://{}", env.addr))
         .json(&json!({ "email": admin_email, "password": admin_password }))
         .send()
         .await
@@ -1104,11 +1106,12 @@ async fn forgot_password_fallback_prefers_a_non_loopback_origin() {
     let staff_cookie = seed_staff(env, &pool).await;
     let (_, _, member_email, _) = seed_member(env, &staff_cookie).await;
     configure_email(env, &staff_cookie, &smtp).await;
-    // The admin sign-in above remembered the loopback address. Add an older
-    // public address; the fallback must pick it over the newer loopback one.
+    // A newer loopback address and an older public one; the fallback must
+    // pick the public one over the newer loopback one.
     sqlx::query(
         "INSERT INTO known_origins (origin, last_seen_at) \
-         VALUES ('https://public.example.test', now() - interval '1 hour')",
+         VALUES ('https://public.example.test', now() - interval '1 hour'), \
+                ('http://127.0.0.1:8090', now())",
     )
     .execute(&pool)
     .await

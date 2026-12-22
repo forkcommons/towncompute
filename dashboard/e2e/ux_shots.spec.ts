@@ -625,6 +625,7 @@ test('3: every staff screen and dialog with data', async ({ browser }) => {
     .getByRole('button', { name: 'Reset password' })
     .first()
     .click()
+  await page.getByRole('button', { name: 'Make reset link' }).click()
   await expect(page.getByRole('dialog', { name: 'Password reset link' })).toBeVisible()
   await capture(page, 'staff', 'dialog-reset', 'Password reset link for a staff member', 'Staff > Reset password')
   await page.getByRole('button', { name: 'Done' }).click()

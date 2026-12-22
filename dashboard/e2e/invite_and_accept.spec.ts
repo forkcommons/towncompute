@@ -73,6 +73,8 @@ test('invite_and_accept: an admin invites staff, they accept once, then are list
 
   // Reset password makes another one-time link.
   await row.getByRole('button', { name: 'Reset password' }).click()
+  // The reset asks first, because it deletes the person's saved chats.
+  await page.getByRole('button', { name: 'Make reset link' }).click()
   await expect(
     page.getByRole('dialog', { name: 'Password reset link' }),
   ).toBeVisible()

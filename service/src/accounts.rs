@@ -630,7 +630,7 @@ pub async fn accept_invite(
     .execute(&mut *tx)
     .await?;
     if existing.is_some() {
-        crate::records::wipe_person_chats_for_invite_reset(&mut *tx, person_id, name, created_by)
+        crate::records::wipe_person_chats_for_invite_reset(&mut tx, person_id, name, created_by)
             .await?;
     }
     // Staff can chat too, so every staff member gets an account.

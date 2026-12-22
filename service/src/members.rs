@@ -683,7 +683,7 @@ pub async fn accept_invite(
             // password. Delete their saved chats and messages for good and end
             // their old sessions, so whoever made the invite cannot read them.
             crate::records::wipe_person_chats_for_invite_reset(
-                &mut *tx,
+                &mut tx,
                 person_id,
                 &display_name,
                 created_by,
