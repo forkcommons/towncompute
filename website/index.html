@@ -16,7 +16,7 @@
 <meta name="twitter:image" content="assets/og.png">
 <meta name="theme-color" content="#d9dcd3" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#13261d" media="(prefers-color-scheme: dark)">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f1b33'/%3E%3Ccircle cx='11' cy='12' r='3.2' fill='%2390b8ff'/%3E%3Ccircle cx='21' cy='12' r='3.2' fill='%235f8ff0'/%3E%3Ccircle cx='16' cy='21' r='3.2' fill='%23cfe0ff'/%3E%3Cpath d='M11 12 16 21 21 12' fill='none' stroke='%23cfe0ff' stroke-width='1.4'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -55,21 +55,21 @@
           <a class="arrow" href="https://github.com/forkcommons/towncompute/releases/download/v0.1.10/TownCompute-Setup-0.1.10.exe">
             <span class="arrow-body">
               <span class="arrow-name">Windows</span>
-              <span class="arrow-note">10 or 11 · signed .exe</span>
+              <span class="arrow-note">10 or 11<span class="sep" aria-hidden="true">&nbsp;·</span> signed .exe</span>
               <span class="arrow-go">Download <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg></span>
             </span>
           </a>
           <a class="arrow" href="https://github.com/forkcommons/towncompute/releases/download/v0.1.10/towncompute_0.1.10_amd64.deb">
             <span class="arrow-body">
               <span class="arrow-name">Linux</span>
-              <span class="arrow-note">Ubuntu 24.04 / Debian 12 · .deb</span>
+              <span class="arrow-note">Ubuntu 24.04 / Debian 12<span class="sep" aria-hidden="true">&nbsp;·</span> .deb</span>
               <span class="arrow-go">Download <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg></span>
             </span>
           </a>
           <a class="arrow" href="https://github.com/forkcommons/towncompute/releases/download/v0.1.10/TownCompute-0.1.10-arm64.pkg">
             <span class="arrow-body">
               <span class="arrow-name">Mac</span>
-              <span class="arrow-note">Apple silicon · notarized .pkg</span>
+              <span class="arrow-note">Apple silicon<span class="sep" aria-hidden="true">&nbsp;·</span> notarized .pkg</span>
               <span class="arrow-go">Download <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg></span>
             </span>
           </a>
@@ -83,10 +83,9 @@
           <ul>
             <li>Chats stay on your machines by default.</li>
             <li>Receipts on every answer.
-              <span class="receipt"><span class="sample">sample</span> routed via peer · receipt verified</span>
+              <span class="receipt"><span class="sample">sample</span> routed via peer<span class="sep" aria-hidden="true">&nbsp;·</span> receipt verified</span>
             </li>
             <li>Free software, AGPL-3.0.</li>
-            <li>Built on <a href="https://phasebased.net/">LUCID</a>, by Michael Sitarzewski.</li>
           </ul>
         </section>
         <section class="plate amber caution">
@@ -97,7 +96,7 @@
           </ul>
           <a class="all" href="#limits">All known limits <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></svg></a>
         </section>
-        <p class="release"><span class="stamp-line">A Fork Commons project · built on LUCID · Release 0.1.10 · 2026-12-21</span></p>
+        <p class="release"><span class="stamp-line">A Fork Commons project<span class="sep" aria-hidden="true">&nbsp;·</span> built on LUCID</span> <span class="stamp-line">Release 0.1.10<span class="sep" aria-hidden="true">&nbsp;·</span> 2026-12-21</span></p>
       </aside>
     </div>
   </section>
@@ -163,7 +162,7 @@
       <div class="dl-foot">
         <p><strong>Then:</strong> open the setup page the installer prints (<code>http://localhost:8090/setup</code> on Windows, <code>http://&lt;this computer&gt;:8090/setup</code> on Linux and Mac) and follow the seven-step setup wizard.</p>
         <p><strong>Check your download.</strong> Get <a href="https://github.com/forkcommons/towncompute/releases/download/v0.1.10/SHA256SUMS.txt">SHA256SUMS.txt</a> and compare: <code>sha256sum -c SHA256SUMS.txt --ignore-missing</code> on Linux, <code>shasum -a 256 -c SHA256SUMS.txt --ignore-missing</code> on Mac, or <code>Get-FileHash</code> in PowerShell on Windows.</p>
-        <p class="dl-links"><a href="https://github.com/forkcommons/towncompute/releases/tag/v0.1.10">Release page</a> · <a href="https://github.com/forkcommons/towncompute/blob/main/docs/releases/v0.1.10.md">Release notes</a> · <a href="https://github.com/forkcommons/towncompute/blob/main/CHANGELOG.md">Changelog</a> · <a href="https://github.com/forkcommons/towncompute/blob/main/docs/manual/02-new-users-technical.md">Operator guide</a> · <a href="https://github.com/forkcommons/towncompute/blob/main/docs/manual/01-new-users-non-technical.md">Staff guide</a></p>
+        <p class="dl-links"><a href="https://github.com/forkcommons/towncompute/releases/tag/v0.1.10">Release page</a><span class="sep" aria-hidden="true">&nbsp;·</span> <a href="https://github.com/forkcommons/towncompute/blob/main/docs/releases/v0.1.10.md">Release notes</a><span class="sep" aria-hidden="true">&nbsp;·</span> <a href="https://github.com/forkcommons/towncompute/blob/main/CHANGELOG.md">Changelog</a><span class="sep" aria-hidden="true">&nbsp;·</span> <a href="https://github.com/forkcommons/towncompute/blob/main/docs/manual/02-new-users-technical.md">Operator guide</a><span class="sep" aria-hidden="true">&nbsp;·</span> <a href="https://github.com/forkcommons/towncompute/blob/main/docs/manual/01-new-users-non-technical.md">Staff guide</a></p>
       </div>
     </div>
   </section>
@@ -229,7 +228,7 @@
           </li>
         </ol>
         <figure class="diagram">
-          <svg viewBox="0 0 600 400" role="img" aria-labelledby="diagram-title">
+          <svg class="diagram-wide" viewBox="0 0 600 400" role="img" aria-labelledby="diagram-title">
             <title id="diagram-title">A member chats on the chat page. The hub applies the allowance and sends the question to LUCID on your machines, which can include helper computers. For current facts the hub asks its private search server. A backup provider is used only if your machines cannot answer.</title>
             <defs>
               <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -259,6 +258,39 @@
             <line class="d-line" x1="336" y1="192" x2="406" y2="192" marker-end="url(#arrow)"/>
             <path class="d-line d-dashed" d="M336 226 C376 226 376 308 406 308" fill="none" marker-end="url(#arrow)"/>
             <text class="d-legend" x="300" y="384" text-anchor="middle">Solid lines: the normal path. Dashed: a fallback you turn on.</text>
+          </svg>
+          <svg class="diagram-narrow d-vert" viewBox="0 0 320 664" role="img" aria-labelledby="diagram-title-narrow">
+            <title id="diagram-title-narrow">A member chats on the chat page. The hub applies the allowance and sends the question to LUCID on your machines, which can include helper computers. For current facts the hub asks its private search server. A backup provider is used only if your machines cannot answer.</title>
+            <defs>
+              <marker id="arrow-narrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0 0 10 5 0 10z" class="d-arrow"/>
+              </marker>
+            </defs>
+            <rect class="d-box" x="70" y="6" width="180" height="64" rx="12"/>
+            <text class="d-title" x="160" y="33" text-anchor="middle">Member</text>
+            <text class="d-sub" x="160" y="54" text-anchor="middle">chat page</text>
+            <line class="d-line" x1="160" y1="72" x2="160" y2="102" marker-end="url(#arrow-narrow)"/>
+            <rect class="d-box" x="36" y="106" width="248" height="112" rx="12"/>
+            <text class="d-title" x="160" y="136" text-anchor="middle">Your hub</text>
+            <text class="d-sub" x="160" y="160" text-anchor="middle">sign-in, allowance</text>
+            <text class="d-sub" x="160" y="181" text-anchor="middle">router, receipts</text>
+            <text class="d-sub" x="160" y="202" text-anchor="middle">database</text>
+            <rect class="d-box d-accent" x="36" y="262" width="248" height="92" rx="12"/>
+            <text class="d-title" x="160" y="294" text-anchor="middle">Your machines</text>
+            <text class="d-sub" x="160" y="317" text-anchor="middle">LUCID on the hub</text>
+            <text class="d-sub" x="160" y="337" text-anchor="middle">and on helper computers</text>
+            <rect class="d-box" x="36" y="390" width="248" height="78" rx="12"/>
+            <text class="d-title" x="160" y="421" text-anchor="middle">Private web search</text>
+            <text class="d-sub" x="160" y="445" text-anchor="middle">on the hub, for current facts</text>
+            <rect class="d-box d-muted" x="36" y="504" width="248" height="78" rx="12"/>
+            <text class="d-title d-dark" x="160" y="535" text-anchor="middle">Backup AI</text>
+            <text class="d-sub d-dark" x="160" y="559" text-anchor="middle">only if your machines can't</text>
+            <path class="d-line" d="M84 218 V240 H16 V429" fill="none"/>
+            <line class="d-line" x1="16" y1="308" x2="32" y2="308" marker-end="url(#arrow-narrow)"/>
+            <line class="d-line" x1="16" y1="429" x2="32" y2="429" marker-end="url(#arrow-narrow)"/>
+            <path class="d-line d-dashed" d="M16 429 V543 H32" fill="none" marker-end="url(#arrow-narrow)"/>
+            <text class="d-legend" x="160" y="620" text-anchor="middle">Solid lines: the normal path.</text>
+            <text class="d-legend" x="160" y="642" text-anchor="middle">Dashed: a fallback you turn on.</text>
           </svg>
         </figure>
       </div>
@@ -350,7 +382,6 @@
         </ul>
       </div>
       <aside class="plate brown quote-card" aria-label="Design credit">
-        <svg class="quote-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h4v4H9c0 2 1 3 2 4H7c-1-1.3-2-3-2-5 0-1.7 1-3 2-3zm9 0h4v4h-2c0 2 1 3 2 4h-4c-1-1.3-2-3-2-5 0-1.7 1-3 2-3z" fill="currentColor"/></svg>
         <p>“Designed with ideas from the Inference Cooperative's member portal.”</p>
         <p class="quote-attr">A note on where the design came from</p>
       </aside>
@@ -360,11 +391,11 @@
   <section class="section" id="limits">
     <div class="wrap">
       <header class="section-head">
-        <h2 class="blade plate green">Known limits and what comes next</h2>
+        <h2 class="blade plate amber">Known limits and what comes next</h2>
         <p class="section-sub">This is the first public release and the project is early. Here is the honest list, so nobody is promised a feature that is not there yet.</p>
       </header>
       <div class="readiness">
-        <div class="plate green readiness-col">
+        <div class="plate blue readiness-col">
           <h3>Working today</h3>
           <ul role="list">
             <li>One sign-in for staff, members and guests</li>
@@ -387,7 +418,7 @@
             <li>Capacity numbers come from a load test with simulated web search: 72 members with a small planner model, slowest 5% of answers 47 seconds. The hub limit is 30 web searches a minute.</li>
           </ul>
         </div>
-        <div class="plate orange readiness-col">
+        <div class="plate amber readiness-col readiness-next">
           <h3>Not built yet</h3>
           <ul role="list">
             <li>Automatic HTTPS with a DNS provider other than Hostinger</li>
@@ -578,7 +609,7 @@
         </nav>
       </div>
       <div class="footer-bottom">
-        <p>© 2026 Fork Commons · TownCompute v0.1.10</p>
+        <p>© 2026 Fork Commons<span class="sep" aria-hidden="true">&nbsp;·</span> TownCompute v0.1.10</p>
         <p>Free software under the AGPL-3.0-or-later. <a href="https://github.com/forkcommons/towncompute">Source on GitHub</a>.</p>
       </div>
     </div>

@@ -1,0 +1,452 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-22T06:43:19+00:00",
+  "title": "Design System: TownCompute",
+  "extensions": {
+    "colorMeta": {
+      "civic-green": {
+        "role": "primary",
+        "displayName": "Civic Green",
+        "canonical": "#0b5d3b",
+        "tonalRamp": [
+          "#000f06",
+          "#042d1b",
+          "#194d34",
+          "#2f704f",
+          "#529270",
+          "#7eb395",
+          "#abd5bc",
+          "#d8f8e4"
+        ]
+      },
+      "civic-green-deep": {
+        "role": "primary",
+        "displayName": "Civic Green Deep",
+        "canonical": "#08472d",
+        "tonalRamp": [
+          "#000f06",
+          "#0d2c1d",
+          "#234b37",
+          "#3b6d53",
+          "#5c8f74",
+          "#86b198",
+          "#b0d3bf",
+          "#dcf6e7"
+        ]
+      },
+      "service-blue": {
+        "role": "secondary",
+        "displayName": "Service Blue",
+        "canonical": "#1f4e9c",
+        "tonalRamp": [
+          "#000924",
+          "#0a234d",
+          "#1e4079",
+          "#345fa8",
+          "#5482cd",
+          "#7ea6e7",
+          "#abcbfd",
+          "#e6efff"
+        ]
+      },
+      "caution-amber": {
+        "role": "tertiary",
+        "displayName": "Caution Amber",
+        "canonical": "#f2b705",
+        "tonalRamp": [
+          "#110a00",
+          "#312200",
+          "#543e03",
+          "#7a5c0d",
+          "#a47b01",
+          "#c99e38",
+          "#e7c47b",
+          "#ffedc8"
+        ]
+      },
+      "park-brown": {
+        "role": "tertiary",
+        "displayName": "Park Brown",
+        "canonical": "#6b4423",
+        "tonalRamp": [
+          "#150701",
+          "#35200e",
+          "#583b23",
+          "#7d583a",
+          "#a0795a",
+          "#c09d83",
+          "#dfc3ae",
+          "#ffeadb"
+        ]
+      },
+      "night-green": {
+        "role": "tertiary",
+        "displayName": "Night Green",
+        "canonical": "#0e2119",
+        "tonalRamp": [
+          "#060d0a",
+          "#1d2823",
+          "#37463f",
+          "#53665d",
+          "#74887e",
+          "#99aaa1",
+          "#bfcdc6",
+          "#e7f1ec"
+        ]
+      },
+      "sign-ink": {
+        "role": "neutral",
+        "displayName": "Sign Ink",
+        "canonical": "#13261d",
+        "tonalRamp": [
+          "#060d09",
+          "#1d2822",
+          "#37463e",
+          "#53665c",
+          "#74887d",
+          "#99aaa1",
+          "#bfcdc6",
+          "#e7f2ec"
+        ]
+      },
+      "enamel-white": {
+        "role": "neutral",
+        "displayName": "Enamel White",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#f7f8f4",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#252523",
+          "#424240",
+          "#61625e",
+          "#82837f",
+          "#a5a5a2",
+          "#c9c9c7",
+          "#eeefed"
+        ]
+      },
+      "concrete": {
+        "role": "neutral",
+        "displayName": "Concrete",
+        "canonical": "#d9dcd3",
+        "tonalRamp": [
+          "#0b0c09",
+          "#242622",
+          "#41433d",
+          "#60625b",
+          "#81837c",
+          "#a4a69f",
+          "#c8cac5",
+          "#eeefeb"
+        ]
+      },
+      "galvanised-post": {
+        "role": "neutral",
+        "displayName": "Galvanised Post",
+        "canonical": "#9aa19b",
+        "tonalRamp": [
+          "#0a0c0a",
+          "#232623",
+          "#3f433f",
+          "#5d635e",
+          "#7e847f",
+          "#a1a7a2",
+          "#c6cac7",
+          "#ecefed"
+        ]
+      },
+      "bracket-strap": {
+        "role": "neutral",
+        "displayName": "Bracket Strap",
+        "canonical": "#6b726c",
+        "tonalRamp": [
+          "#0a0c0a",
+          "#232623",
+          "#3f433f",
+          "#5d635e",
+          "#7e847f",
+          "#a1a7a2",
+          "#c6cbc6",
+          "#ecefec"
+        ]
+      },
+      "on-green-soft": {
+        "role": "neutral",
+        "displayName": "On Green Soft",
+        "canonical": "#d9e8df",
+        "tonalRamp": [
+          "#080c0a",
+          "#202723",
+          "#3b453f",
+          "#59655e",
+          "#79867e",
+          "#9da8a2",
+          "#c3ccc6",
+          "#eaf0ec"
+        ]
+      },
+      "on-blue-soft": {
+        "role": "neutral",
+        "displayName": "On Blue Soft",
+        "canonical": "#dbe5f5",
+        "tonalRamp": [
+          "#090b10",
+          "#21252c",
+          "#3c424c",
+          "#5a626e",
+          "#7b8390",
+          "#9ea6b1",
+          "#c4cad3",
+          "#eaeff6"
+        ]
+      },
+      "on-brown-soft": {
+        "role": "neutral",
+        "displayName": "On Brown Soft",
+        "canonical": "#f1e7db",
+        "tonalRamp": [
+          "#0d0b07",
+          "#29241f",
+          "#47413a",
+          "#686056",
+          "#898177",
+          "#aba49b",
+          "#cec8c1",
+          "#f2eee8"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Hero headline plate only."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section blade headings."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Headings inside plates."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Text on concrete."
+      },
+      "body-plate": {
+        "displayName": "Body Plate",
+        "purpose": "Text and lists inside plates."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Buttons."
+      },
+      "plate-legend": {
+        "displayName": "Plate Legend",
+        "purpose": "Uppercase own title of the Services and Caution plates."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "File names and commands."
+      }
+    },
+    "shadows": [
+      {
+        "name": "plate",
+        "value": "0 14px 28px rgba(19,38,29,.20), 0 4px 8px rgba(19,38,29,.14)",
+        "purpose": "Large plates, button hover, open FAQ row, screenshot frames."
+      },
+      {
+        "name": "plate-small",
+        "value": "0 8px 16px rgba(19,38,29,.18), 0 2px 4px rgba(19,38,29,.12)",
+        "purpose": "Buttons, blades, captions, FAQ rows."
+      },
+      {
+        "name": "enamel-line",
+        "value": "inset 0 0 0 5px #0b5d3b, inset 0 0 0 8px rgba(255,255,255,.92)",
+        "purpose": "Rim in the plate's own colour (green shown) and white line on large plates, before the outer shadow."
+      },
+      {
+        "name": "arrow",
+        "value": "0 6px 8px rgba(19,38,29,.22), 0 2px 2px rgba(19,38,29,.16)",
+        "purpose": "Clipped arrow plates; applied as filter: drop-shadow() per layer."
+      },
+      {
+        "name": "focus-ring",
+        "value": "0 0 0 5px #13261d",
+        "purpose": "Keyboard focus, dark half. Pair with outline 3px solid #f2b705, offset 5px (ink outline inside amber plates); plate controls keep their inset lines."
+      }
+    ],
+    "motion": [
+      {
+        "name": "arrow-out",
+        "value": "cubic-bezier(.16, 1, .3, 1)",
+        "purpose": "The one load motion: 500ms, delays 50/170/290ms, from translateX(-38px) at opacity 0; none under reduced motion."
+      },
+      {
+        "name": "hover",
+        "value": "ease",
+        "purpose": "Button and arrow hover, 140ms."
+      },
+      {
+        "name": "chevron",
+        "value": "ease",
+        "purpose": "FAQ chevron flip, 160ms."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "wide",
+        "value": "1320px"
+      },
+      {
+        "name": "stack",
+        "value": "1020px"
+      },
+      {
+        "name": "nav-wrap",
+        "value": "900px"
+      },
+      {
+        "name": "phone",
+        "value": "720px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "description": "Main action on the concrete ground.",
+      "html": "<a class=\"ds-btn\" href=\"#\">Download v0.1.10</a>",
+      "css": ".ds-btn { --c:var(--green); font-family:'Overpass',system-ui,sans-serif; display:inline-flex; align-items:center; gap:10px; padding:13px 22px; border:0; border-radius:11px; font-size:16px; font-weight:800; line-height:1.15; text-decoration:none; color:#fff; background:var(--c); box-shadow:inset 0 0 0 4px var(--c), inset 0 0 0 6px rgba(255,255,255,.92), var(--shadow-sm); transition:transform .14s ease, box-shadow .14s ease; } .ds-btn:hover { transform:translateY(-1px); color:#fff; box-shadow:inset 0 0 0 4px var(--c), inset 0 0 0 6px rgba(255,255,255,.92), var(--shadow); } .ds-btn:focus-visible { outline:3px solid var(--amber); outline-offset:5px; box-shadow:inset 0 0 0 4px var(--c), inset 0 0 0 6px rgba(255,255,255,.92), 0 0 0 5px var(--ink); } @media (prefers-reduced-motion:reduce) { .ds-btn { transition:none; } }",
+      "refersTo": "button-primary"
+    },
+    {
+      "name": "Paper Button",
+      "kind": "button",
+      "description": "Main action on a coloured plate.",
+      "html": "<a class=\"ds-btn-paper\" href=\"#\">Get LUCID</a>",
+      "css": ".ds-btn-paper { --c:#ffffff; font-family:'Overpass',system-ui,sans-serif; display:inline-flex; align-items:center; gap:10px; padding:13px 22px; border:0; border-radius:11px; font-size:16px; font-weight:800; line-height:1.15; text-decoration:none; color:var(--green); background:var(--c); box-shadow:inset 0 0 0 4px var(--c), inset 0 0 0 6px rgba(255,255,255,.92), var(--shadow-sm); transition:transform .14s ease, box-shadow .14s ease; } .ds-btn-paper:hover { transform:translateY(-1px); color:var(--green-deep); box-shadow:inset 0 0 0 4px var(--c), inset 0 0 0 6px rgba(255,255,255,.92), var(--shadow); } .ds-btn-paper:focus-visible { outline:3px solid var(--amber); outline-offset:5px; box-shadow:inset 0 0 0 4px var(--c), inset 0 0 0 6px rgba(255,255,255,.92), 0 0 0 5px var(--ink); } @media (prefers-reduced-motion:reduce) { .ds-btn-paper { transition:none; } }",
+      "refersTo": "button-paper"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Second action on a coloured plate.",
+      "html": "<div class=\"ds-ghost-ground\"><a class=\"ds-btn-ghost\" href=\"#\">LUCID on GitHub</a></div>",
+      "css": ".ds-ghost-ground { background:var(--brown); padding:20px; } .ds-btn-ghost { font-family:'Overpass',system-ui,sans-serif; display:inline-flex; align-items:center; gap:10px; padding:13px 22px; border:0; border-radius:11px; font-size:16px; font-weight:800; line-height:1.15; text-decoration:none; color:#fff; background:rgba(255,255,255,.12); box-shadow:inset 0 0 0 2px rgba(255,255,255,.75), 0 6px 12px rgba(19,38,29,.18); transition:transform .14s ease, box-shadow .14s ease; } .ds-btn-ghost:hover { transform:translateY(-1px); color:#fff; background:rgba(255,255,255,.2); box-shadow:inset 0 0 0 2px #fff, 0 10px 16px rgba(19,38,29,.2); } .ds-btn-ghost:focus-visible { outline:3px solid var(--amber); outline-offset:5px; box-shadow:inset 0 0 0 2px #fff, 0 0 0 5px var(--ink); } @media (prefers-reduced-motion:reduce) { .ds-btn-ghost { transition:none; } }"
+    },
+    {
+      "name": "Direction Arrow",
+      "kind": "custom",
+      "description": "One download link per operating system.",
+      "html": "<a class=\"ds-arrow\" href=\"#\"><span class=\"ds-arrow-body\"><span class=\"ds-arrow-name\">Windows</span><span class=\"ds-arrow-go\">Download <svg viewBox=\"0 0 24 24\" width=\"22\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 12h15\"/><path d=\"m13 6 6 6-6 6\"/></svg></span></span></a>",
+      "css": ".ds-arrow { font-family:'Overpass',system-ui,sans-serif; position:relative; display:block; height:66px; color:#fff; text-decoration:none; filter:drop-shadow(0 6px 8px rgba(19,38,29,.22)) drop-shadow(0 2px 2px rgba(19,38,29,.16)); transition:transform .14s ease; } .ds-arrow::before,.ds-arrow::after { content:''; position:absolute; inset:0; background:#fff; clip-path:polygon(0 10px,10px 0,calc(100% - 46px) 0,100% 50%,calc(100% - 46px) 100%,10px 100%,0 calc(100% - 10px)); } .ds-arrow::after { inset:4px; background:var(--green); clip-path:polygon(0 9px,9px 0,calc(100% - 44px) 0,100% 50%,calc(100% - 44px) 100%,9px 100%,0 calc(100% - 9px)); } .ds-arrow-body { position:relative; z-index:1; height:100%; display:flex; align-items:center; justify-content:space-between; padding:0 66px 0 26px; } .ds-arrow-name { font-size:25px; font-weight:900; } .ds-arrow-go { display:inline-flex; align-items:center; gap:7px; font-size:15px; font-weight:800; } .ds-arrow:hover { transform:translateX(4px); color:#fff; } .ds-arrow:focus-visible { outline:3px solid var(--amber); outline-offset:5px; box-shadow:0 0 0 5px var(--ink); border-radius:6px; } @media (prefers-reduced-motion:reduce) { .ds-arrow { transition:none; } }",
+      "refersTo": "arrow-plate"
+    },
+    {
+      "name": "Section Blade",
+      "kind": "custom",
+      "description": "Street-name heading that opens a section.",
+      "html": "<h2 class=\"ds-blade\">How it works</h2>",
+      "css": ".ds-blade { font-family:'Overpass',system-ui,sans-serif; display:inline-block; margin:0; padding:13px 26px 14px; border-radius:12px; background:var(--green); color:#fff; font-size:clamp(1.6rem,2.7vw,2.2rem); font-weight:900; line-height:1.1; letter-spacing:-.01em; box-shadow:inset 0 0 0 4px var(--green), inset 0 0 0 7px rgba(255,255,255,.92), var(--shadow-sm); }"
+    },
+    {
+      "name": "Service Plate",
+      "kind": "card",
+      "description": "Blue plate for what you get.",
+      "html": "<div class=\"ds-plate-blue\"><h3>Your machines first</h3><p>Requests stay on your network by default.</p></div>",
+      "css": ".ds-plate-blue { --c:var(--blue); font-family:'Overpass',system-ui,sans-serif; background:var(--c); color:#fff; border-radius:16px; padding:24px 26px; box-shadow:inset 0 0 0 5px var(--c), inset 0 0 0 8px rgba(255,255,255,.92), var(--shadow); } .ds-plate-blue h3 { margin:0 0 8px; font-size:20px; font-weight:900; line-height:1.25; } .ds-plate-blue p { margin:0; font-size:15.5px; line-height:1.5; }",
+      "refersTo": "plate-blue"
+    },
+    {
+      "name": "Caution Plate",
+      "kind": "card",
+      "description": "Amber plate with legend for limits.",
+      "html": "<section class=\"ds-caution\"><h3>Caution ahead</h3><p>No outside security review yet.</p></section>",
+      "css": ".ds-caution { --c:var(--amber); font-family:'Overpass',system-ui,sans-serif; background:var(--c); color:var(--ink); border-radius:16px; padding:24px 26px; box-shadow:inset 0 0 0 5px var(--c), inset 0 0 0 8px rgba(255,255,255,.92), var(--shadow); } .ds-caution h3 { margin:0 0 8px; font-size:20px; font-weight:900; line-height:1.25; } .ds-caution p { margin:0; font-size:15.5px; line-height:1.5; } .ds-caution h3 { padding-bottom:12px; margin-bottom:12px; text-transform:uppercase; letter-spacing:.11em; line-height:1; border-bottom:2px solid rgba(19,38,29,.32); } .ds-caution p { font-weight:700; }",
+      "refersTo": "plate-amber"
+    },
+    {
+      "name": "Route Step",
+      "kind": "card",
+      "description": "Numbered step on a green plate.",
+      "html": "<div class=\"ds-step\"><span class=\"ds-step-n\">1</span><div><h3>A member opens the chat page</h3><p>They sign in with their own account.</p></div></div>",
+      "css": ".ds-step { --c:var(--green); font-family:'Overpass',system-ui,sans-serif; background:var(--c); color:#fff; border-radius:16px; padding:24px 26px; box-shadow:inset 0 0 0 5px var(--c), inset 0 0 0 8px rgba(255,255,255,.92), var(--shadow); } .ds-step h3 { margin:0 0 8px; font-size:20px; font-weight:900; line-height:1.25; } .ds-step p { margin:0; font-size:15.5px; line-height:1.5; } .ds-step { display:grid; grid-template-columns:40px 1fr; gap:16px; } .ds-step-n { display:flex; align-items:center; justify-content:center; width:40px; height:40px; border-radius:50%; background:var(--amber); color:var(--ink); font-size:20px; font-weight:900; box-shadow:0 0 0 4px var(--green), 0 4px 8px rgba(19,38,29,.25); }",
+      "refersTo": "step-marker"
+    },
+    {
+      "name": "FAQ Row",
+      "kind": "custom",
+      "description": "Paper row that turns amber when open.",
+      "html": "<details class=\"ds-faq\"><summary>Is it ready?<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m6 9 6 6 6-6\"/></svg></summary><p>Version 0.1.10 is the latest release.</p></details>",
+      "css": ".ds-faq { font-family:'Overpass',system-ui,sans-serif; border-radius:14px; background:var(--paper); color:var(--ink); box-shadow:inset 0 0 0 4px var(--green), inset 0 0 0 7px rgba(255,255,255,.92), var(--shadow-sm); } .ds-faq summary { display:flex; justify-content:space-between; gap:12px; list-style:none; cursor:pointer; padding:17px 22px; font-weight:800; } .ds-faq summary svg { width:22px; height:22px; color:var(--green); } .ds-faq[open] { box-shadow:inset 0 0 0 4px var(--amber), inset 0 0 0 7px rgba(255,255,255,.92), var(--shadow); } .ds-faq[open] summary { margin:7px 7px 0; padding:14px 16px; border-radius:9px 9px 0 0; background:var(--amber); } .ds-faq[open] summary svg { transform:rotate(180deg); color:var(--ink); } .ds-faq summary:focus-visible { outline:3px solid var(--amber); outline-offset:5px; box-shadow:0 0 0 5px var(--ink); border-radius:10px; } .ds-faq p { margin:0; padding:14px 22px 20px; }"
+    },
+    {
+      "name": "Navigation",
+      "kind": "nav",
+      "description": "Brand plate and plain ink links.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-brand\" href=\"#\">TownCompute</a><a href=\"#\">Download</a><a href=\"#\">Known limits</a></nav>",
+      "css": ".ds-nav { font-family:'Overpass',system-ui,sans-serif; display:flex; flex-wrap:wrap; align-items:center; gap:22px; font-size:14.5px; font-weight:800; } .ds-nav a { color:var(--ink); text-decoration:none; } .ds-nav a:hover { color:var(--green); text-decoration:underline; text-underline-offset:5px; } .ds-nav .ds-brand { padding:9px 18px 10px; border-radius:10px; font-size:21px; font-weight:900; color:#fff; background:var(--green); box-shadow:inset 0 0 0 4px var(--green), inset 0 0 0 6px rgba(255,255,255,.92), 0 6px 12px rgba(19,38,29,.18); } .ds-nav a:focus-visible { outline:3px solid var(--amber); outline-offset:5px; box-shadow:0 0 0 5px var(--ink); border-radius:6px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Town Sign System",
+    "overview": "The page is a town's own sign system: porcelain-enamel plates on a galvanised post, pointing the way to running AI yourself. A plate is solid colour, with rounded corners, an inset white line and a soft shadow as if it hangs a little off the wall. The ground behind is pale concrete, the post runs the full height of the page, and flat grey straps join the main plates to it. Lettering is highway style (Overpass), heavy and tight on headings, plain and open in running text.\n\nColour tells the visitor what kind of sign they are reading, so limits are posted as plainly as services. The system rejects the dark-SaaS hero with a glowing screenshot, and it puts no eyebrow kicker over the headline.",
+    "keyCharacteristics": [
+      "Enamel plates with an inset white line, not borderless cards.",
+      "A strict colour code: each plate colour has one meaning.",
+      "One post and its straps organise the page down the left side.",
+      "One entrance motion: the hero arrow plates slide out.",
+      "Light scheme only; night green is a plate colour, not a theme."
+    ],
+    "rules": [
+      {
+        "name": "The Colour Code Rule",
+        "body": "A plate's colour states its kind: green is the path, blue is a service, amber is caution, brown is credit and history, night green is the footer and frames. Never pick a plate colour for decoration or variety.",
+        "section": "colors"
+      },
+      {
+        "name": "The Amber Marker Rule",
+        "body": "Every amber plate is a caution. In small doses amber is also the \"you are here\" marker: focus ring, text selection, skip link, step numbers and the open FAQ row.",
+        "section": "colors"
+      },
+      {
+        "name": "The Enamel Line Rule",
+        "body": "A plate's edge is built from inset shadows: a rim of its own colour, then a white line at 92% (5px and 8px on large plates, 4px and 7px on blades, 3px and 5px on captions, 4px and 6px on buttons), then the outer shadow. On paper surfaces the line is coloured: green, or amber when an FAQ row is open.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** pick a plate's colour by its meaning: green path, blue service, amber caution, brown credit, night green footer and frames.",
+      "**Do** put Sign Ink on amber and white on green, blue, brown and night green.",
+      "**Do** give every plate its inset line and a soft shadow.",
+      "**Do** post limits on amber plates as plainly as services.",
+      "**Do** keep the amber-over-ink double focus ring, switching the outline to ink inside amber plates.",
+      "**Do** switch off the arrow slide and hover transitions under reduced motion."
+    ],
+    "donts": [
+      "**Don't** build a dark-SaaS hero with a glowing screenshot.",
+      "**Don't** put an eyebrow kicker over a headline or blade; a plate legend is the title of its own plate, not a line above another title.",
+      "**Don't** put white text on amber.",
+      "**Don't** use amber as a decorative plate colour.",
+      "**Don't** add further entrance animations; the arrows are the one load motion."
+    ]
+  }
+}
