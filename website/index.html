@@ -35,7 +35,6 @@
       <a href="#how">How it works</a>
       <a href="#features">Features</a>
       <a href="#security">Security</a>
-      <a href="#limits">Known limits</a>
       <a href="#faq">FAQ</a>
     </nav>
     <a class="btn header-cta" href="#download">Download v0.1.10</a>
@@ -380,48 +379,6 @@
     </div>
   </section>
 
-  <section class="section" id="limits">
-    <div class="wrap">
-      <header class="section-head">
-        <h2 class="blade plate amber">Known limits and what comes next</h2>
-        <p class="section-sub">This is the first public release and the project is early. Here is the honest list, so nobody is promised a feature that is not there yet.</p>
-      </header>
-      <div class="readiness">
-        <div class="plate blue readiness-col">
-          <h3>Working today</h3>
-          <ul role="list">
-            <li>One sign-in for staff, members and guests</li>
-            <li>Member chat with streamed answers, history and English/Spanish</li>
-            <li>Allowances, guest invites, problem reports and records screens</li>
-            <li>Helpers, model sharing and CUDA, Vulkan or Metal engines</li>
-            <li>Web search with sources, backups, restore and updates</li>
-            <li>HTTPS from your certificate or Let's Encrypt</li>
-            <li>Signed installers for Windows, Linux and Mac</li>
-          </ul>
-        </div>
-        <div class="plate amber readiness-col">
-          <h3>Known limits in 0.1.10</h3>
-          <ul role="list">
-            <li>A big model split across Windows, Linux and Mac computers together is not supported yet. Linux uses its graphics card only through Vulkan, when the runtime sees it; split planning runs only on helpers.</li>
-            <li>Tested in a phone-size browser window, not yet on a real phone.</li>
-            <li>No outside security review yet.</li>
-            <li>The Mac package is Apple silicon only; the Linux package is an x86-64 .deb only.</li>
-            <li>Web search sends short search phrases from the hub's address, and is off in local-only mode.</li>
-            <li>Capacity numbers come from a load test with simulated web search: 72 members with a small planner model, slowest 5% of answers 47 seconds. The hub limit is 30 web searches a minute.</li>
-          </ul>
-        </div>
-        <div class="plate amber readiness-col readiness-next">
-          <h3>Not built yet</h3>
-          <ul role="list">
-            <li>Automatic HTTPS with a DNS provider other than Hostinger</li>
-            <li>Library-card sign-in</li>
-            <li>A web search switch for members</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </section>
-
   <section class="section" id="screenshots">
     <div class="wrap">
       <header class="section-head">
@@ -482,7 +439,7 @@
         </details>
         <details>
           <summary>Is it ready?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
-          <p>Version 0.1.10 is the latest release, and TownCompute is still early. The chat page, staff dashboard, setup wizard, backups and the installers work. We will not call it finished before it is: the <a href="#limits">known limits</a> name what is missing, including that there has been no outside security review yet.</p>
+          <p>Version 0.1.10 is the latest release, and TownCompute is still early. The chat page, staff dashboard, setup wizard, backups and the installers work. We will not call it finished before it is.</p>
         </details>
         <details>
           <summary>Where does the AI actually run?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
@@ -583,7 +540,6 @@
             <li><a href="#how">How it works</a></li>
             <li><a href="#features">Features</a></li>
             <li><a href="#security">Security and privacy</a></li>
-            <li><a href="#limits">Known limits</a></li>
             <li><a href="#faq">FAQ</a></li>
           </ul>
         </nav>
