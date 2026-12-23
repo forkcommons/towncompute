@@ -22,7 +22,7 @@ Each keeps its own license; the license of TownCompute does not replace them.
 | SearXNG | commit 41017942909eb759cf3f0ed820d7b8001582ef0a (2026.12.6+4101794) | AGPL-3.0-or-later | Bundled in the Windows installer, the Linux `.deb` and the macOS `.pkg` as the hub's private web search server on loopback. Source of the exact version shipped: https://github.com/searxng/searxng/commit/41017942909eb759cf3f0ed820d7b8001582ef0a . On Windows we change `searx/valkeydb.py` with the shipped patch `deploy/searxng/valkeydb-pwd.patch` so it runs there (Windows has no `pwd` module). The full AGPL text is in the package's `SEARXNG.txt`. |
 | CPython | 3.12.16 (python-build-standalone release 20261208) | PSF-2.0 | Bundled beside SearXNG in the Windows installer, the Linux `.deb` and the macOS `.pkg`; only that server uses it. Full text in the package's `PYTHON.txt`. |
 
-Rust crate dependencies (TownCompute service, `service/Cargo.toml`): 285
+Rust crate dependencies (TownCompute service, `service/Cargo.toml`): 389
 packages, all under permissive licenses. Summary of the `license` fields from
 `cargo metadata`: MIT, Apache-2.0, MIT OR Apache-2.0, Unicode-3.0, ISC, Zlib,
 BSD-2-Clause, BSD-3-Clause, CDLA-Permissive-2.0, Apache-2.0 WITH LLVM-exception,

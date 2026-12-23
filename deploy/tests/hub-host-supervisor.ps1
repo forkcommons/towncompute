@@ -239,6 +239,22 @@ try {
     New-Item -ItemType File -Path (Join-Path $own.Run 'stop.flag') -Force | Out-Null
     Check 'this supervisor stops cleanly' $true (Wait-Exit $ownSuper 30)
     Check 'nothing of it is left running' 0 @(Get-Running 'lucidd.exe' '').Count
+
+    # --- An engine folder that another user prepared is refused -------------
+    $badPort = Get-FreePort
+    $bad = New-FakeRoot 'own engine, bad folder' 'hub' $badPort (Get-FreePort) $pgPort
+    Add-Content -LiteralPath (Join-Path $bad.Root 'config\hub.env') -Value "`nTOWNCOMPUTE_ENGINE=own"
+    $planted = Join-Path $bad.Root 'engine\state.json'
+    New-Item -ItemType File -Path $planted -Force | Out-Null
+    & icacls.exe $planted /setowner '*S-1-5-32-545' | Out-Null
+    $badSuper = Start-Supervisor $bad
+    Check 'the log names the planted file' $true (Wait-Until {
+            (Test-Path -LiteralPath $bad.Log) -and
+            (Get-Content -LiteralPath $bad.Log -Raw) -match 'was not started: .*state\.json was made by S-1-5-32-545'
+        } 20)
+    Check 'the engine does not run with it' $false (Test-Listening $badPort)
+    New-Item -ItemType File -Path (Join-Path $bad.Run 'stop.flag') -Force | Out-Null
+    Check 'that supervisor stops cleanly too' $true (Wait-Exit $badSuper 30)
 }
 finally {
     foreach ($process in $supervisors) {

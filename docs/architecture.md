@@ -649,6 +649,41 @@ flowchart TB
 On Windows the check runs again on every install or configure run, so a driver update can
 switch the engine. Linux has no CUDA build.
 
+### TownCompute's own engine (experimental)
+
+LUCID is the engine unless a computer's `hub.env` has this line:
+
+```
+TOWNCOMPUTE_ENGINE=own
+```
+
+Then the same service program runs as `towncompute-service engine` in LUCID's
+place, on the same ports, with the same llama.cpp and the same model files. It
+loads one model per `llama-server`, sends a question to the hub's own computer
+first and then to a helper, and passes to the next computer when one fails
+before the answer starts. A helper calls the hub over one TLS 1.3 connection
+and trusts only the hub key from its join code. The engine's own files are in
+an `engine` folder beside LUCID's folder; it does not change LUCID's files.
+
+To switch, on the hub and on every helper:
+
+1. Add the line to `hub.env` (`C:\ProgramData\TownCompute\config\hub.env`,
+   `/etc/towncompute/hub.env` or `/usr/local/etc/towncompute/hub.env`).
+2. Run configure again. Linux and macOS: `sudo towncompute-configure`.
+   Windows, as administrator, in `C:\Program Files\TownCompute\scripts`:
+   `.\configure.ps1 -InstallDir "C:\Program Files\TownCompute"`, then
+   `.\hubctl.ps1 start`.
+3. Join each helper again with a new code. The two engines cannot talk to each
+   other.
+
+To go back, remove the line and run configure again. LUCID keeps its old links.
+A model that was downloaded while the own engine ran may need a new download.
+
+Not built in the own engine: a model split over several computers, signed
+receipts, models from Ollama or LM Studio, joining a second group, a relay for
+computers on other networks, and removing one helper. The hub needs an address
+that does not change; if it changes, join the helpers again.
+
 ## 8. Security model
 
 | Asset | Protection |
