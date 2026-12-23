@@ -172,7 +172,7 @@ pub fn control_token(path: &Path) -> Result<String> {
     Ok(token)
 }
 
-/// Windows folders under ProgramData are readable by every local user. Leave
+/// Close a file or folder of the engine: leave access for
 /// only the system, the administrators and the account that runs the engine.
 #[cfg(windows)]
 pub fn protect(path: &Path) -> Result<()> {

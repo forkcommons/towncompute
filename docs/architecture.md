@@ -669,7 +669,9 @@ To switch, on the hub and on every helper:
 
 1. Add the line to `hub.env` (`C:\ProgramData\TownCompute\config\hub.env`,
    `/etc/towncompute/hub.env` or `/usr/local/etc/towncompute/hub.env`).
-2. Run configure again. Linux and macOS: `sudo towncompute-configure`.
+2. Run configure again. Linux:
+   `sudo /opt/towncompute/bin/towncompute-configure`. macOS:
+   `sudo /usr/local/towncompute/bin/towncompute-configure`.
    Windows, as administrator, in `C:\Program Files\TownCompute\scripts`:
    `.\configure.ps1 -InstallDir "C:\Program Files\TownCompute"`, then
    `.\hubctl.ps1 start`.

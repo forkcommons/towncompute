@@ -417,7 +417,7 @@ ThreadingHTTPServer(('127.0.0.1', int(arg('--port'))), H).serve_forever()
     }
 
     // A Mac has only one loopback address, so it cannot play many strangers.
-    #[cfg(target_os = "linux")]
+    #[cfg_attr(not(target_os = "linux"), ignore)]
     #[tokio::test(flavor = "multi_thread")]
     async fn strangers_cannot_stop_helpers_from_joining() {
         let hub = pc(true, &[]).await;
