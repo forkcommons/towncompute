@@ -218,8 +218,21 @@ function Stop-FromPidFile([string]$Name, [string]$ExpectedPathPrefix) {
     Remove-Item -Path $pidFile -Force -ErrorAction SilentlyContinue
 }
 
+# TownCompute's own engine (TOWNCOMPUTE_ENGINE=own) is the service program,
+# started with "engine". The hub's dashboard service is the same program
+# without that word.
+function Get-OwnEngineProcess {
+    $exe = Join-Path $InstallDir 'service\towncompute-service.exe'
+    Get-CimInstance Win32_Process -Filter "Name = 'towncompute-service.exe'" -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.ExecutablePath -and $_.ExecutablePath.Equals($exe, [StringComparison]::OrdinalIgnoreCase) -and
+            $_.CommandLine -match '\.exe"?\s+engine(\s|$)'
+        }
+}
+
 # Anything still running out of this install's lucid folder is LUCID's tree.
 function Stop-LucidLeftovers {
+    foreach ($process in @(Get-OwnEngineProcess)) { Stop-ProcessTree ([int]$process.ProcessId) }
     Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
         Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith((Join-Path $InstallDir 'lucid'), [StringComparison]::OrdinalIgnoreCase) } |
         ForEach-Object { Stop-Process -Id ([int]$_.ProcessId) -Force -ErrorAction SilentlyContinue }
@@ -1020,6 +1033,7 @@ switch ($Action) {
                 $_.ExecutablePath.StartsWith((Join-Path $InstallDir 'lucid'), [StringComparison]::OrdinalIgnoreCase)
             } |
             Select-Object -First 1
+        if (-not $lucidProcess) { $lucidProcess = Get-OwnEngineProcess | Select-Object -First 1 }
         $lucidUp = $null -ne $lucidProcess
         $lucidLine = "lucid:     " + $(if ($lucidUp) { 'running' } else { 'down' }) + " on 127.0.0.1:$LucidPort"
         if (-not $lucidUp) {

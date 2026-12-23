@@ -221,6 +221,14 @@ $ExistingOfferModels = if ($existing.ContainsKey('TOWNCOMPUTE_OFFER_MODELS')) {
 } else { '' }
 $OfferModelsLine = if ($ExistingOfferModels) { "TOWNCOMPUTE_OFFER_MODELS=$ExistingOfferModels" } else { $null }
 
+# Set by whoever looks after the computer: "own" starts TownCompute's own AI
+# engine in place of LUCID. Never set here; a re-configure keeps it.
+$ExistingEngine = if ($existing.ContainsKey('TOWNCOMPUTE_ENGINE')) {
+    ([string]$existing['TOWNCOMPUTE_ENGINE']).Trim()
+} else { '' }
+$EngineLine = if ($ExistingEngine) { "TOWNCOMPUTE_ENGINE=$ExistingEngine" } else { $null }
+$EngineExe = Join-Path $InstallDir $(if ($ExistingEngine -eq 'own') { 'service\towncompute-service.exe' } else { 'lucid\lucidd.exe' })
+
 # --- Ports ------------------------------------------------------------------
 # Every port was once fixed. Another program (an Ollama daemon on 11435, for
 # example) may already listen there, so check 127.0.0.1 and 0.0.0.0 and pick the
@@ -502,6 +510,7 @@ if ($Mode -eq 'hub') {
     if ($existing.ContainsKey('TOWNCOMPUTE_SEARCH_PLAN_MODEL')) {
         $envLines += "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$($existing['TOWNCOMPUTE_SEARCH_PLAN_MODEL'])"
     }
+    if ($EngineLine) { $envLines += $EngineLine }
 }
 else {
     # --- Convert to helper: stop and drop the hub-only pieces --------------
@@ -538,6 +547,7 @@ else {
     if ($existing.ContainsKey('TOWNCOMPUTE_SEARCH_PLAN_MODEL')) {
         $envLines += "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$($existing['TOWNCOMPUTE_SEARCH_PLAN_MODEL'])"
     }
+    if ($EngineLine) { $envLines += $EngineLine }
 }
 Set-Content -Path $EnvFile -Value $envLines -Encoding ASCII
 
@@ -676,13 +686,13 @@ if (-not (Test-FirewallRuleCurrent -Name $LucidFirewallRule -Ports "$P2pPort" -P
 
 # Windows marks many home networks "Public". The peer port must still accept
 # the hub (or its helpers) from the local subnet only, and only for our own
-# LUCID, so the rule cannot be used to reach anything else.
+# AI engine, so the rule cannot be used to reach anything else.
 if (-not (Test-FirewallRuleCurrent -Name $LucidPublicFirewallRule -Ports "$P2pPort" -Profiles 'public' `
-            -RemoteAddress 'LocalSubnet' -Program (Join-Path $InstallDir 'lucid\lucidd.exe'))) {
+            -RemoteAddress 'LocalSubnet' -Program $EngineExe)) {
     & netsh advfirewall firewall delete rule name="$LucidPublicFirewallRule" | Out-Null
     & netsh advfirewall firewall add rule name="$LucidPublicFirewallRule" dir=in action=allow `
         protocol=TCP localport=$P2pPort profile=public remoteip=LocalSubnet `
-        program="$(Join-Path $InstallDir 'lucid\lucidd.exe')" | Out-Null
+        program="$EngineExe" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'could not add the public-network LUCID firewall rule' }
 }
 

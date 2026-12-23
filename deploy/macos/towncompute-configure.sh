@@ -95,6 +95,9 @@ OFFER_MODELS=$(existing TOWNCOMPUTE_OFFER_MODELS)
 # Set by whoever looks after the computer: a small model that plans web
 # searches. Never set here; a re-configure keeps it.
 SEARCH_PLAN_MODEL=$(existing TOWNCOMPUTE_SEARCH_PLAN_MODEL)
+# Set by whoever looks after the computer: "own" starts TownCompute's own AI
+# engine in place of LUCID. Never set here; a re-configure keeps it.
+ENGINE=$(existing TOWNCOMPUTE_ENGINE)
 
 if [ -z "$MODE" ]; then
     MODE=$(existing TOWNCOMPUTE_MODE)
@@ -499,6 +502,9 @@ EOF
     if [ -n "$SEARCH_PLAN_MODEL" ]; then
         echo "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$SEARCH_PLAN_MODEL" >>"$tmp"
     fi
+    if [ -n "$ENGINE" ]; then
+        echo "TOWNCOMPUTE_ENGINE=$ENGINE" >>"$tmp"
+    fi
     chown "root:$GROUP_NAME" "$tmp"
     chmod 640 "$tmp"
     mv -f "$tmp" "$ENV_FILE"
@@ -786,6 +792,9 @@ TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:$SEARXNG_PORT
 EOF
 if [ -n "$SEARCH_PLAN_MODEL" ]; then
     echo "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$SEARCH_PLAN_MODEL" >>"$tmp"
+fi
+if [ -n "$ENGINE" ]; then
+    echo "TOWNCOMPUTE_ENGINE=$ENGINE" >>"$tmp"
 fi
 if [ "$PG_MODE" = bundled ]; then
     cat >>"$tmp" <<ENVEOF

@@ -4,6 +4,8 @@
 #   - the startup wait is 20 minutes by default and injectable for this test
 #   - hub mode starts the service while LUCID is still verifying
 #   - helper mode waits for a slow LUCID and does not exit
+#   - TOWNCOMPUTE_ENGINE=own starts the service program as the engine, and
+#     taking the line out plus a restart request brings LUCID back
 #   - a stop flag still ends the supervisor with exit 0
 #
 # The fake lucidd is a compiled listener that opens its control port after a
@@ -119,7 +121,7 @@ public static class FakeListener
         string exe = Path.GetFileNameWithoutExtension(Environment.GetCommandLineArgs()[0]).ToLowerInvariant();
         int port;
         int delay = 0;
-        if (exe.Contains("lucid"))
+        if (exe.Contains("lucid") || (args.Length > 0 && args[0] == "engine"))
         {
             port = int.Parse(Environment.GetEnvironmentVariable("LUCIDD_PORT"));
             int.TryParse(Environment.GetEnvironmentVariable("TOWNCOMPUTE_TEST_LUCID_DELAY_MS"), out delay);
@@ -202,6 +204,41 @@ try {
     Check 'the helper supervisor stops cleanly' $true (Wait-Exit $helperSuper 30)
     $helperSuper.Refresh()
     Check 'the helper supervisor exits 0' 0 $helperSuper.ExitCode
+
+    # --- TownCompute's own engine, and back to LUCID ------------------------
+    $env:TOWNCOMPUTE_TEST_LUCID_DELAY_MS = '0'
+    $ownPort = Get-FreePort
+    $ownServicePort = Get-FreePort
+    $own = New-FakeRoot 'own engine' 'hub' $ownPort $ownServicePort $pgPort
+    $ownEnv = Join-Path $own.Root 'config\hub.env'
+    Add-Content -LiteralPath $ownEnv -Value "`nTOWNCOMPUTE_ENGINE=own"
+    function Get-Running([string]$Exe, [string]$Pattern) {
+        return @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+                $_.ExecutablePath -and
+                $_.ExecutablePath.StartsWith((Join-Path $tmp 'own engine'), [StringComparison]::OrdinalIgnoreCase) -and
+                $_.Name -eq $Exe -and $_.CommandLine -match $Pattern
+            })
+    }
+    $ownSuper = Start-Supervisor $own
+    Check 'the own engine opens the engine port' $true (Wait-Until { Test-Listening $ownPort } 20)
+    Check 'the dashboard service runs beside it' $true (Wait-Until { Test-Listening $ownServicePort } 20)
+    $engines = Get-Running 'towncompute-service.exe' ' engine --mode worker .*--node-config '
+    Check 'one own engine runs, with the LUCID options' 1 $engines.Count
+    Check 'LUCID does not run' 0 @(Get-Running 'lucidd.exe' '').Count
+    $dashboard = @(Get-Running 'towncompute-service.exe' '' | Where-Object { $_.ProcessId -ne $engines[0].ProcessId })
+    Check 'the dashboard service is a different process' 1 $dashboard.Count
+
+    (Get-Content -LiteralPath $ownEnv) | Where-Object { $_ -notmatch '^TOWNCOMPUTE_ENGINE=' } |
+        Set-Content -LiteralPath $ownEnv
+    New-Item -ItemType File -Path (Join-Path $own.Run 'restart.flag') -Force | Out-Null
+    Check 'without the line, a restart starts LUCID' $true (Wait-Until { @(Get-Running 'lucidd.exe' '').Count -eq 1 } 30)
+    Check 'the own engine is gone' 0 @(Get-Running 'towncompute-service.exe' ' engine ').Count
+    $still = @(Get-Running 'towncompute-service.exe' '')
+    Check 'the dashboard service was not touched' "$($dashboard[0].ProcessId)" "$($still.ProcessId)"
+
+    New-Item -ItemType File -Path (Join-Path $own.Run 'stop.flag') -Force | Out-Null
+    Check 'this supervisor stops cleanly' $true (Wait-Exit $ownSuper 30)
+    Check 'nothing of it is left running' 0 @(Get-Running 'lucidd.exe' '').Count
 }
 finally {
     foreach ($process in $supervisors) {

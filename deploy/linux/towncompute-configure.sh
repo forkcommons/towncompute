@@ -81,6 +81,9 @@ OFFER_MODELS=$(existing TOWNCOMPUTE_OFFER_MODELS)
 # Set by whoever looks after the computer: a small model that plans web
 # searches. Never set here; a re-configure keeps it.
 SEARCH_PLAN_MODEL=$(existing TOWNCOMPUTE_SEARCH_PLAN_MODEL)
+# Set by whoever looks after the computer: "own" starts TownCompute's own AI
+# engine in place of LUCID. Never set here; a re-configure keeps it.
+ENGINE=$(existing TOWNCOMPUTE_ENGINE)
 
 # The mode stays as installed unless --mode says otherwise.
 if [ -z "$MODE" ]; then
@@ -91,6 +94,15 @@ case "$MODE" in
 hub | helper) ;;
 *) echo "towncompute-configure: unknown mode '$MODE'; use hub or helper" >&2; exit 2 ;;
 esac
+
+# --- AI engine starter ---
+# An older join saved a start line that names LUCID itself. Point it at the
+# starter script, or TOWNCOMPUTE_ENGINE has no effect on that computer.
+use_engine_starter() {
+    drop_in=/etc/systemd/system/towncompute-lucid.service.d/bootstrap.conf
+    [ -f "$drop_in" ] || return 0
+    sed -i "s|^ExecStart=$INSTALL_DIR/lucid/lucidd |ExecStart=$INSTALL_DIR/bin/towncompute-engine |" "$drop_in"
+}
 
 # --- Power and clock --------------------------------------------------------
 # A hub or helper has to stay awake and keep the right time: a sleeping computer
@@ -434,6 +446,9 @@ EOF
     if [ -n "$SEARCH_PLAN_MODEL" ]; then
         echo "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$SEARCH_PLAN_MODEL" >>"$tmp"
     fi
+    if [ -n "$ENGINE" ]; then
+        echo "TOWNCOMPUTE_ENGINE=$ENGINE" >>"$tmp"
+    fi
     chown root:towncompute "$tmp"
     chmod 600 "$tmp"
     mv -f "$tmp" "$ENV_FILE"
@@ -443,8 +458,10 @@ EOF
     open_tcp_ports "$LUCID_P2P_PORT"
 
     configure_system_tuning
+    use_engine_starter
 
     if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload >/dev/null 2>&1 || true
         systemctl enable towncompute-lucid.service >/dev/null 2>&1 || true
         systemctl restart towncompute-lucid.service >/dev/null 2>&1 || true
         # A helper follows the hub's version. Only the timer is enabled and
@@ -606,6 +623,9 @@ EOF
 if [ -n "$SEARCH_PLAN_MODEL" ]; then
     echo "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$SEARCH_PLAN_MODEL" >>"$tmp"
 fi
+if [ -n "$ENGINE" ]; then
+    echo "TOWNCOMPUTE_ENGINE=$ENGINE" >>"$tmp"
+fi
 chown root:towncompute "$tmp"
 chmod 600 "$tmp"
 mv -f "$tmp" "$ENV_FILE"
@@ -615,6 +635,7 @@ mv -f "$tmp" "$ENV_FILE"
 open_tcp_ports "$SERVICE_PORT" "$LUCID_P2P_PORT" 443
 
 configure_system_tuning
+use_engine_starter
 
 if [ -d /run/systemd/system ]; then
     systemctl --system daemon-reload >/dev/null 2>&1 || true

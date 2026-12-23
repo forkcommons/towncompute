@@ -115,6 +115,7 @@ install -m 0755 "$here/towncompute-get-model.sh" "$install_dir/bin/towncompute-g
 install -m 0755 "$here/towncompute-offer.sh" "$install_dir/bin/towncompute-offer"
 install -m 0755 "$here/towncompute-apply-update.sh" "$install_dir/bin/towncompute-apply-update"
 install -m 0755 "$repo_root/deploy/towncompute-apply-role.sh" "$install_dir/bin/towncompute-apply-role"
+install -m 0755 "$repo_root/deploy/towncompute-engine.sh" "$install_dir/bin/towncompute-engine"
 install -m 0755 "$here/hardware-check.sh" "$install_dir/bin/hardware-check"
 install -m 0644 "$repo_root/deploy/model-tools.sh" "$install_dir/bin/towncompute-model-lib"
 install -m 0644 "$repo_root/deploy/node-toml-update.sh" "$install_dir/bin/towncompute-node-toml-lib"

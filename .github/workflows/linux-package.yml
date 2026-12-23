@@ -16,6 +16,7 @@ on:
       - 'deploy/searxng/**'
       - 'deploy/models.lock'
       - 'deploy/model-tools.sh'
+      - 'deploy/towncompute-engine.sh'
       - 'deploy/third-party.lock'
       - 'deploy/third-party-fetch.sh'
       - '.github/workflows/linux-package.yml'

@@ -35,6 +35,8 @@ trap {
 if (-not (Test-Path $EnvFile)) { throw "missing config $EnvFile" }
 
 function Import-EnvFile {
+    # A line taken out of hub.env must not live on in this process.
+    Remove-Item Env:TOWNCOMPUTE_ENGINE -ErrorAction SilentlyContinue
     Get-Content -Path $EnvFile | ForEach-Object {
         if ($_ -match '^([A-Z0-9_]+)=(.*)$') { Set-Item -Path ('env:' + $Matches[1]) -Value $Matches[2] }
     }
@@ -212,6 +214,21 @@ function Stop-ProcessTree([int]$ProcessId) {
     Stop-Process -Id $ProcessId -Force -ErrorAction SilentlyContinue
 }
 
+# TownCompute's own engine is the service program, started with "engine". The
+# hub's dashboard service is the same program without that word.
+function Get-OwnEngineProcess {
+    $exe = Join-Path $InstallDir 'service\towncompute-service.exe'
+    Get-CimInstance Win32_Process -Filter "Name = 'towncompute-service.exe'" -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.ExecutablePath -and $_.ExecutablePath.Equals($exe, [StringComparison]::OrdinalIgnoreCase) -and
+            $_.CommandLine -match '\.exe"?\s+engine(\s|$)'
+        }
+}
+
+# TOWNCOMPUTE_ENGINE=own in hub.env starts TownCompute's own engine. Anything
+# else, or no line, starts LUCID. Both read the same options.
+function Test-OwnEngine { return $env:TOWNCOMPUTE_ENGINE -eq 'own' }
+
 function Stop-Lucid {
     $pidFile = Join-Path $RunDir 'lucid.pid'
     if (Test-Path $pidFile) {
@@ -221,6 +238,7 @@ function Stop-Lucid {
         }
         Remove-Item -Path $pidFile -Force -ErrorAction SilentlyContinue
     }
+    foreach ($process in @(Get-OwnEngineProcess)) { Stop-ProcessTree ([int]$process.ProcessId) }
     # Anything still running out of this install's lucid folder is ours too.
     Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
         Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($LucidDir, [StringComparison]::OrdinalIgnoreCase) } |
@@ -248,6 +266,7 @@ function Invoke-AutoOffer {
 }
 
 function Get-LucidProcess {
+    if (Test-OwnEngine) { return Get-OwnEngineProcess | Select-Object -First 1 }
     Get-CimInstance Win32_Process -Filter "Name = 'lucidd.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($LucidDir, [StringComparison]::OrdinalIgnoreCase) } |
         Select-Object -First 1
@@ -270,8 +289,13 @@ function Start-Lucid {
         '--no-default-bootstrap'
     )
     $arguments += Get-BootstrapArguments
+    $program = $LucidExe
+    if (Test-OwnEngine) {
+        $program = Join-Path $InstallDir 'service\towncompute-service.exe'
+        $arguments = @('engine') + $arguments
+    }
     $arguments = $arguments -join ' '
-    $process = Start-Process -FilePath $LucidExe -ArgumentList $arguments -WindowStyle Hidden -PassThru `
+    $process = Start-Process -FilePath $program -ArgumentList $arguments -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput $log -RedirectStandardError ($log + '.err')
     Set-Content -Path (Join-Path $RunDir 'lucid.pid') -Value $process.Id
     # A new lucidd verifies models before it listens: do not treat that as hung.
