@@ -11,6 +11,7 @@ pub mod backups;
 pub mod chats;
 pub mod crypto;
 pub mod email;
+pub mod engine;
 pub mod feedback;
 pub mod guests;
 pub mod hardware;

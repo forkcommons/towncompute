@@ -12,6 +12,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("helper-agent") {
         std::process::exit(towncompute_service::helper_agent::run().await);
     }
+    // The AI engine runs on helpers too, so it also needs no database.
+    if std::env::args().nth(1).as_deref() == Some("engine") {
+        std::process::exit(towncompute_service::engine::run().await);
+    }
     dotenvy::dotenv().ok();
     tracing_subscriber::fmt()
         .with_env_filter(
