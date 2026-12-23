@@ -48,6 +48,16 @@ if [ "$(uname)" = Linux ]; then
     (
         INSTALL_DIR=/opt/towncompute
         eval "$fix"
+        ENGINE=
+        use_engine_starter
+    )
+    check "with LUCID, an old join line stays as it is" \
+        "ExecStart=/opt/towncompute/lucid/lucidd --mode worker --bootstrap-peer /ip4/10.0.0.1/tcp/4002" \
+        "$(tail -n 1 "$conf")"
+    (
+        INSTALL_DIR=/opt/towncompute
+        ENGINE=own
+        eval "$fix"
         use_engine_starter
         use_engine_starter
     )

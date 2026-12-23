@@ -114,6 +114,8 @@ impl Options {
 
 /// Everything the parts share.
 pub(crate) struct Engine {
+    /// Held while the engine runs: two engines must not share one folder.
+    _only_one: std::fs::File,
     pub options: Options,
     pub token: String,
     pub identity: link::Identity,
@@ -153,9 +155,14 @@ pub(crate) async fn start(options: Options) -> Result<Arc<Engine>> {
     std::fs::create_dir_all(options.dir.join("models"))
         .with_context(|| format!("create {}", options.dir.display()))?;
     state::protect(&options.dir)?;
+    let only_one = std::fs::File::create(options.dir.join("lock"))?;
+    if only_one.try_lock().is_err() {
+        bail!("another AI engine uses {}", options.dir.display());
+    }
     let hardware = models::Hardware::probe(&options.llama_server).await;
     tracing::info!(gpu = ?hardware.gpu_name, backend = %hardware.backend, "hardware");
     Ok(Arc::new(Engine {
+        _only_one: only_one,
         token: state::control_token(&options.control_token_file)?,
         identity: link::Identity::load_or_make(&options.dir)?,
         saved: state::Store::open(options.dir.join("state.json"))?,
@@ -194,12 +201,31 @@ async fn serve(options: Options) -> Result<()> {
 }
 
 /// Load the models marked `keep_loaded` at the start, and again if one stops.
+/// A model that keeps failing is tried less and less often.
 async fn keep_loaded(engine: Arc<Engine>) {
+    let second = std::time::Duration::from_secs(1);
+    let mut tries: std::collections::HashMap<String, (std::time::Instant, std::time::Duration)> =
+        Default::default();
     loop {
         for model in models::here(&engine).await {
-            if model.fits && model.profile.as_ref().is_some_and(|p| p.keep_loaded) {
-                engine.runner.preload(&model);
+            if !model.fits || !model.profile.as_ref().is_some_and(|p| p.keep_loaded) {
+                continue;
             }
+            let started = engine.runner.status();
+            if let Some((_, ready, ..)) = started.iter().find(|m| m.0 == model.name) {
+                if *ready {
+                    tries.remove(&model.name);
+                }
+                continue;
+            }
+            let now = std::time::Instant::now();
+            let wait = match tries.get(&model.name) {
+                Some((next, _)) if *next > now => continue,
+                Some((_, wait)) => (*wait * 2).min(second * 600),
+                None => second * 20,
+            };
+            tries.insert(model.name.clone(), (now + wait, wait));
+            engine.runner.preload(&model);
         }
         tokio::time::sleep(std::time::Duration::from_secs(20)).await;
     }

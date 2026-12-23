@@ -96,6 +96,12 @@ async fn status(State(engine): Shared) -> Json<Value> {
     let saved = engine.saved.get();
     let (state, message) = engine.join.status(&engine);
     let linked = linked(&engine).len();
+    // The join scripts read "connected" as "the hub let this computer in".
+    let on = if engine.options.hub {
+        linked > 0
+    } else {
+        state == "connected"
+    };
     let known = saved.helpers.len() + usize::from(saved.hub.is_some());
     Json(json!({
         "engine": "own",
@@ -118,7 +124,7 @@ async fn status(State(engine): Shared) -> Json<Value> {
         "providing_enabled": !saved.offered.is_empty(),
         "providing_models": saved.offered,
         "serve_model_content": false,
-        "state": "connected",
+        "state": if on { "connected" } else { "offline" },
     }))
 }
 

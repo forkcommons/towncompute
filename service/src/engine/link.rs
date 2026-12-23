@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::Notify;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 use super::state::{hash, lock, now, random_secret, write_private, HelperRef, HubRef, Invite};
@@ -47,6 +47,9 @@ const PING: Duration = Duration::from_secs(5);
 /// Computers that have not proved who they are yet: in total and per address.
 const STRANGERS: usize = 64;
 const STRANGERS_PER_ADDRESS: usize = 8;
+/// How long a new invitation is tried before the old hub gets its turn again.
+const GIVE_UP_JOIN: Duration = Duration::from_secs(10 * 60);
+const SHOW_REFUSED: Duration = Duration::from_secs(5 * 60);
 const STREAM_WINDOW: u32 = 1024 * 1024;
 const LINK_WINDOW: u32 = 8 * 1024 * 1024;
 
@@ -102,11 +105,14 @@ impl Identity {
             write_private(&key_path, &made.key_pair.serialize_der())?;
         }
         let cert = std::fs::read(&cert_path).context("read link-cert.der")?;
-        Ok(Self {
+        let identity = Self {
             id: key_id(&cert),
             cert: cert.into(),
             key: std::fs::read(&key_path).context("read link-key.der")?,
-        })
+        };
+        // A damaged key must stop the start, not every link later.
+        identity.hub_config().context("link-key.der is damaged")?;
+        Ok(identity)
     }
 
     fn key(&self) -> PrivateKeyDer<'static> {
@@ -336,21 +342,20 @@ fn plain(text: &str, limit: usize) -> String {
 /// The ONLY place that lets a computer in or adds one to the trusted list.
 fn welcome(engine: &Engine, id: &str, hello: &Hello) -> Result<bool> {
     engine.saved.change(|saved| {
-        if saved.helpers.contains_key(id) {
-            return true;
+        let known = saved.helpers.contains_key(id);
+        // Also a known computer uses its invitation up, so nobody else can.
+        let place = hello.secret.as_deref().map(hash).and_then(|wanted| {
+            let invites = saved.invites.iter();
+            invites
+                .clone()
+                .position(|invite| invite.hash == wanted && invite.expires_at > now())
+        });
+        if let Some(place) = place {
+            saved.invites.remove(place);
         }
-        let Some(secret) = &hello.secret else {
-            return false;
-        };
-        let wanted = hash(secret);
-        let place = saved
-            .invites
-            .iter()
-            .position(|invite| invite.hash == wanted && invite.expires_at > now());
-        let Some(place) = place else {
-            return false;
-        };
-        saved.invites.remove(place);
+        if known || place.is_none() {
+            return known;
+        }
         let helper = HelperRef {
             name: plain(&hello.name, 80),
             os: plain(&hello.os, 20),
@@ -473,22 +478,38 @@ impl Helpers {
     }
 }
 
-/// Counts connections that have not proved who they are.
-struct Stranger {
+/// A connection that has not proved who it is, in the order of arrival.
+struct Waiting {
+    serial: u64,
     address: IpAddr,
-    count: Arc<Mutex<HashMap<IpAddr, usize>>>,
-    _place: tokio::sync::OwnedSemaphorePermit,
+    leave: Arc<Notify>,
+}
+
+type WaitingList = Arc<Mutex<Vec<Waiting>>>;
+
+/// Takes its connection off the list when dropped.
+struct Stranger {
+    serial: u64,
+    list: WaitingList,
 }
 
 impl Drop for Stranger {
     fn drop(&mut self) {
-        let mut count = lock(&self.count);
-        if let Some(number) = count.get_mut(&self.address) {
-            *number -= 1;
-            if *number == 0 {
-                count.remove(&self.address);
-            }
-        }
+        lock(&self.list).retain(|waiting| waiting.serial != self.serial);
+    }
+}
+
+/// When the list is full, the OLDEST connection leaves. A real helper needs
+/// only a moment to prove who it is, so silent strangers cannot keep it out.
+fn make_room(list: &mut Vec<Waiting>, address: IpAddr) {
+    let from_there = list.iter().filter(|w| w.address == address).count();
+    let oldest = if from_there >= STRANGERS_PER_ADDRESS {
+        list.iter().position(|w| w.address == address)
+    } else {
+        (list.len() >= STRANGERS).then_some(0)
+    };
+    if let Some(oldest) = oldest {
+        list.remove(oldest).leave.notify_one();
     }
 }
 
@@ -497,8 +518,8 @@ pub async fn accept_helpers(engine: Arc<Engine>, listener: TcpListener) {
         Ok(config) => TlsAcceptor::from(config),
         Err(error) => return tracing::error!("helpers cannot join: {error:#}"),
     };
-    let places = Arc::new(Semaphore::new(STRANGERS));
-    let count: Arc<Mutex<HashMap<IpAddr, usize>>> = Arc::default();
+    let list = WaitingList::default();
+    let mut serial = 0;
     loop {
         let (tcp, from) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -510,26 +531,30 @@ pub async fn accept_helpers(engine: Arc<Engine>, listener: TcpListener) {
             }
         };
         let address = from.ip();
-        let Ok(place) = places.clone().try_acquire_owned() else {
-            continue;
-        };
+        let leave = Arc::new(Notify::new());
+        serial += 1;
         {
-            let mut count = lock(&count);
-            let number = count.entry(address).or_default();
-            if *number >= STRANGERS_PER_ADDRESS {
-                continue;
-            }
-            *number += 1;
+            let mut list = lock(&list);
+            make_room(&mut list, address);
+            list.push(Waiting {
+                serial,
+                address,
+                leave: leave.clone(),
+            });
         }
         let stranger = Stranger {
-            address,
-            count: count.clone(),
-            _place: place,
+            serial,
+            list: list.clone(),
         };
         let (engine, acceptor) = (engine.clone(), acceptor.clone());
         tokio::spawn(async move {
-            if let Err(error) = serve_helper(engine, acceptor, tcp, stranger).await {
-                tracing::info!(%address, "helper link: {error:#}");
+            tokio::select! {
+                end = serve_helper(engine, acceptor, tcp, stranger) => {
+                    if let Err(error) = end {
+                        tracing::debug!(%address, "helper link: {error:#}");
+                    }
+                }
+                () = leave.notified() => {}
             }
         });
     }
@@ -562,7 +587,8 @@ async fn serve_helper(
             tls.shutdown().await
         })
         .await;
-        bail!("refused: not a helper of this hub, and no good invitation");
+        tracing::info!(helper = %id, "refused: not a helper of this hub, and no good invitation");
+        bail!("refused");
     }
     tls.write_all(b"ok\n").await?;
     tls.flush().await?;
@@ -640,7 +666,16 @@ async fn report(sender: &mut SendRequest<Body>) -> Result<Report> {
             .await
             .map_err(|error| anyhow::anyhow!("{error}"))?;
         let mut report: Report = serde_json::from_slice(&body.to_bytes())?;
+        // The names reach web pages, consoles and scripts.
+        report.models.retain(|offer| {
+            let bad = |c: char| c.is_control() || "{}\"\\".contains(c);
+            (1..=200).contains(&offer.name.len()) && !offer.name.contains(bad)
+        });
         report.models.truncate(500);
+        for offer in &mut report.models {
+            offer.slots = offer.slots.min(32);
+        }
+        report.paused = report.paused.map(|why| plain(&why, 200));
         Ok(report)
     };
     tokio::time::timeout(HANDSHAKE, ask).await?
@@ -652,13 +687,15 @@ async fn report(sender: &mut SendRequest<Body>) -> Result<Report> {
 struct Pending {
     hub: HubRef,
     secret: String,
+    since: Instant,
 }
 
 #[derive(Default)]
 struct JoinState {
     pending: Option<Pending>,
     linked_to: Option<String>,
-    message: String,
+    /// When a hub said no, or never answered.
+    refused: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -674,6 +711,10 @@ impl Join {
         let saved = engine.saved.get();
         if state.pending.is_some() {
             ("pending", "Asked the hub to join.".into())
+        } else if state.refused.is_some_and(|at| at.elapsed() < SHOW_REFUSED) {
+            // Say it, also when an older link to another hub works: the join
+            // script must not take that link for the new one.
+            ("idle", "The hub did not accept the invitation.".into())
         } else if state.linked_to.is_some() {
             ("connected", "This computer is linked to its hub.".into())
         } else if saved.hub.is_some() {
@@ -682,7 +723,7 @@ impl Join {
                 "Joined. The hub cannot be reached now.".into(),
             )
         } else {
-            ("idle", state.message.clone())
+            ("idle", "Not joined to a hub.".into())
         }
     }
 
@@ -691,14 +732,30 @@ impl Join {
     }
 
     pub fn ask(&self, hub: HubRef, secret: String) {
-        lock(&self.state).pending = Some(Pending { hub, secret });
+        let mut state = lock(&self.state);
+        state.refused = None;
+        state.pending = Some(Pending {
+            hub,
+            secret,
+            since: Instant::now(),
+        });
+        drop(state);
         self.changed.notify_one();
     }
 }
 
 pub async fn dial_hub(engine: Arc<Engine>) {
     loop {
-        let pending = lock(&engine.join.state).pending.clone();
+        let pending = {
+            let mut state = lock(&engine.join.state);
+            // Nobody answered: go back to the hub from before.
+            let old = |p: &Pending| p.since.elapsed() > GIVE_UP_JOIN;
+            if state.pending.as_ref().is_some_and(old) {
+                state.pending = None;
+                state.refused = Some(Instant::now());
+            }
+            state.pending.clone()
+        };
         let hub = pending
             .as_ref()
             .map(|pending| pending.hub.clone())
@@ -722,9 +779,10 @@ pub async fn dial_hub(engine: Arc<Engine>) {
                         tracing::warn!("the hub refused this computer");
                         if secret.is_some() {
                             state.pending = None;
-                            state.message = "The hub did not accept the invitation.".into();
+                            state.refused = Some(Instant::now());
+                        } else {
+                            wait = Duration::from_secs(30);
                         }
-                        wait = Duration::from_secs(30);
                         break;
                     }
                     (mut state, Err(error)) => {

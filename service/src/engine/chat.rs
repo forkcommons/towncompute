@@ -25,6 +25,8 @@ const WAIT_FOR_PLACE: Duration = Duration::from_secs(20);
 const MAX_WAITING: usize = 64;
 /// From a loaded model to its first word.
 const FIRST_WORD: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 110 });
+/// For loading a model, when the answer comes in one piece.
+const LOAD: Duration = Duration::from_secs(90);
 /// Between two pieces of an answer.
 const NEXT_WORD: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
 /// An answer sent in one piece, or loading a model at a helper.
@@ -204,7 +206,13 @@ fn finish(mut answer: Response, helper: Option<&str>) -> Response {
 }
 
 async fn answer_here(mut seat: Seat, question: &Question, edge: bool) -> Result<Response, Failure> {
-    seat.ready().await.map_err(Failure::Broken)?;
+    // The service hears nothing during a load, and drops a question that is not
+    // streamed after 120 silent seconds. Say "busy" first; the load goes on.
+    let patience = if question.streaming { WHOLE } else { LOAD };
+    timeout(patience, seat.ready())
+        .await
+        .map_err(|_| Failure::Busy)?
+        .map_err(Failure::Broken)?;
     let limit = if question.streaming {
         FIRST_WORD
     } else {
@@ -224,6 +232,7 @@ async fn answer_there(mut place: Place, question: &Question) -> Result<Response,
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(question.body.clone()))
         .map_err(|error| Failure::Broken(error.to_string()))?;
+    let asked = Instant::now();
     // The helper has its own, shorter limits. This one only stops a helper
     // that never says anything; a vanished one is noticed by the link itself.
     let answer = timeout(WHOLE + FIRST_WORD, place.sender.send_request(request))
@@ -232,10 +241,16 @@ async fn answer_there(mut place: Place, question: &Question) -> Result<Response,
         .map_err(|error| Failure::Broken(error.to_string()))?;
     match answer.status() {
         StatusCode::SERVICE_UNAVAILABLE => return Err(Failure::Busy),
-        StatusCode::GATEWAY_TIMEOUT => return Err(Failure::Slow),
+        // Believe "too slow" only after a long time.
+        StatusCode::GATEWAY_TIMEOUT if asked.elapsed() > WHOLE / 2 => {
+            return Err(Failure::Slow);
+        }
         // The offer list was a few seconds old.
         StatusCode::NOT_FOUND => return Err(Failure::Broken("it has no such model".into())),
-        _ => {}
+        // The question itself is wrong. Another computer would say the same.
+        StatusCode::BAD_REQUEST | StatusCode::PAYLOAD_TOO_LARGE => {}
+        status if status.is_success() => {}
+        status => return Err(Failure::Broken(format!("status {status}"))),
     }
     let limit = if question.streaming {
         FIRST_WORD

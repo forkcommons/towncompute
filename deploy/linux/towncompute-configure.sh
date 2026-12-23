@@ -100,7 +100,7 @@ esac
 # starter script, or TOWNCOMPUTE_ENGINE has no effect on that computer.
 use_engine_starter() {
     drop_in=/etc/systemd/system/towncompute-lucid.service.d/bootstrap.conf
-    [ -f "$drop_in" ] || return 0
+    [ "$ENGINE" = own ] && [ -f "$drop_in" ] || return 0
     sed -i "s|^ExecStart=$INSTALL_DIR/lucid/lucidd |ExecStart=$INSTALL_DIR/bin/towncompute-engine |" "$drop_in"
 }
 

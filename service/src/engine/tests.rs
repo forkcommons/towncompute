@@ -35,6 +35,17 @@ fn the_best_graphics_card_wins() {
     assert_eq!(hardware.gpu_name.as_deref(), Some("NVIDIA RTX"));
     assert_eq!(hardware.device.as_deref(), Some("Vulkan1"));
     assert_eq!(hardware.budget().gpu, (16u64 << 30) / 100 * 80);
+    // A real computer: the Intel chip may borrow more than the card has.
+    let text = "  Vulkan0: NVIDIA GeForce GTX 1660 Ti (6390 MiB, 5882 MiB free)\n  \
+                Vulkan1: Intel(R) UHD Graphics 630 (CFL GT2) (11389 MiB, 10250 MiB free)\n";
+    let hardware = models::Hardware::from_devices(text, 15 << 30);
+    assert_eq!(hardware.device.as_deref(), Some("Vulkan0"));
+    assert!(!hardware.shared);
+    // Borrowed memory counts one time.
+    let text = "  Vulkan0: AMD Radeon 780M Graphics (48898 MiB, 46453 MiB free)\n";
+    let hardware = models::Hardware::from_devices(text, 40 << 30);
+    let budget = hardware.budget();
+    assert_eq!((budget.gpu, budget.ram), ((40u64 << 30) / 100 * 80, 0));
     let none = models::Hardware::from_devices("", 10_000);
     assert_eq!((none.backend.as_str(), none.budget().ram), ("cpu", 5_000));
 }
@@ -339,6 +350,42 @@ ThreadingHTTPServer(('127.0.0.1', int(arg('--port'))), H).serve_forever()
             1,
             "the secret was used"
         );
+        // What the join scripts look for in the raw text.
+        let connected = r#""state":"connected""#;
+        assert!(!second.get("/status").await.to_string().contains(connected));
+        assert!(first.get("/status").await.to_string().contains(connected));
+
+        // A known computer uses its new invitation up.
+        first
+            .post("/api/lucid/enroll", enroll(&hub.invitation().await))
+            .await;
+        until("used up", || async {
+            first.state().await == "connected" && hub.engine.saved.get().invites.len() == 1
+        })
+        .await;
+
+        // A refusal by another hub shows, although the old hub still works.
+        let (late, _) = link::invite(&other.engine, -1).unwrap();
+        let Some(link::Invitation::Join {
+            hub: id, secret, ..
+        }) = link::Invitation::decode(&late)
+        else {
+            panic!("no invitation")
+        };
+        let text = link::Invitation::Join {
+            hub: id,
+            secret,
+            addresses: vec![format!("127.0.0.1:{}", other.link)],
+        };
+        first
+            .post("/api/lucid/enroll", enroll(&text.encode()))
+            .await;
+        until("linked to the old hub", || async {
+            first.engine.join.hub().is_some() && first.state().await != "pending"
+        })
+        .await;
+        assert_eq!(first.state().await, "idle");
+        assert!(!first.get("/status").await.to_string().contains(connected));
 
         // The step back from a helper never adds a computer.
         let (_, back) = second.post("/api/lucid/invitations", json!({})).await;
@@ -374,9 +421,11 @@ ThreadingHTTPServer(('127.0.0.1', int(arg('--port'))), H).serve_forever()
         let hub = pc(true, &[]).await;
         // Many silent connections from another address, and some noise.
         let mut open = Vec::new();
-        for number in 0..100 {
+        for number in 0..200 {
             let socket = tokio::net::TcpSocket::new_v4().unwrap();
-            socket.bind("127.0.0.9:0".parse().unwrap()).unwrap();
+            // From many addresses, and also from the helper's own.
+            let from = format!("127.0.0.{}:0", number % 20 + 1);
+            socket.bind(from.parse().unwrap()).unwrap();
             let to = format!("127.0.0.1:{}", hub.link).parse().unwrap();
             let mut tcp = socket.connect(to).await.unwrap();
             if number % 2 == 0 {
@@ -465,6 +514,31 @@ ThreadingHTTPServer(('127.0.0.1', int(arg('--port'))), H).serve_forever()
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_waiting_model_gets_one_turn_and_no_more() {
+        let hub = pc(true, &[("a", 30), ("b", 30)]).await;
+        let here = models::here(&hub.engine).await;
+        let find = |name: &str| here.iter().find(|m| m.name == name).unwrap().clone();
+        let (mut a, b) = (find("a"), find("b"));
+        let profile = json!({"model": "a", "parallel_slots": 4, "ctx_per_slot": 4096});
+        a.profile = Some(serde_json::from_value(profile).unwrap());
+        let go = |model: &models::Model| match hub.engine.runner.admit(model) {
+            runner::Admit::Go(seat) => Some(seat),
+            runner::Admit::Busy => None,
+        };
+        let running = go(&a).expect("the first question");
+        assert!(go(&b).is_none(), "no room");
+        assert!(go(&a).is_none(), "it is the turn of b");
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(1200) {
+            assert!(go(&b).is_none());
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(go(&a).is_some(), "b had its turn");
+        drop(running);
+        assert!(go(&b).is_some(), "now there is room");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn an_imported_model_survives_the_deleted_download() {
         let hub = pc(true, &[("gemma-1b", 1)]).await;
         let (code, _) = hub.post("/api/pull", json!({"name": "gemma:1b"})).await;
@@ -522,6 +596,11 @@ ThreadingHTTPServer(('127.0.0.1', int(arg('--port'))), H).serve_forever()
         let path = hub.root.join("engine/state.json");
         std::fs::write(&path, "{").unwrap();
         assert!(state::Store::open(path).is_err());
+        // Two engines never share a folder, and a damaged key stops the start.
+        assert!(start(hub.engine.options.clone()).await.is_err());
+        let folder = hub.root.join("engine");
+        std::fs::write(folder.join("link-key.der"), "").unwrap();
+        assert!(link::Identity::load_or_make(&folder).is_err());
     }
 }
 

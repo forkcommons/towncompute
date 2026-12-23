@@ -229,6 +229,24 @@ function Get-OwnEngineProcess {
 # else, or no line, starts LUCID. Both read the same options.
 function Test-OwnEngine { return $env:TOWNCOMPUTE_ENGINE -eq 'own' }
 
+# Every local user may add folders under ProgramData\TownCompute. The engine
+# folder says which computers are trusted, so make it here, close it, and
+# refuse one that somebody else prepared.
+function Test-EngineFolder {
+    $folder = Join-Path $Root 'engine'
+    New-Item -ItemType Directory -Path $folder -Force | Out-Null
+    & icacls.exe $folder /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    $trusted = @('S-1-5-18', 'S-1-5-32-544', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    foreach ($item in @(Get-Item -LiteralPath $folder -Force) + @(Get-ChildItem -LiteralPath $folder -Recurse -Force)) {
+        $owner = (Get-Acl -LiteralPath $item.FullName).GetOwner([Security.Principal.SecurityIdentifier]).Value
+        if ($owner -notin $trusted -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Add-Content -Path $SupervisorLog -Value ("[{0}] the AI engine was not started: {1} was made by {2}, not by TownCompute. Remove it and start again." -f (Get-Date -Format o), $item.FullName, $owner) -ErrorAction SilentlyContinue
+            return $false
+        }
+    }
+    return $true
+}
+
 function Stop-Lucid {
     $pidFile = Join-Path $RunDir 'lucid.pid'
     if (Test-Path $pidFile) {
@@ -293,6 +311,7 @@ function Start-Lucid {
     if (Test-OwnEngine) {
         $program = Join-Path $InstallDir 'service\towncompute-service.exe'
         $arguments = @('engine') + $arguments
+        if (-not (Test-EngineFolder)) { return $null }
     }
     $arguments = $arguments -join ' '
     $process = Start-Process -FilePath $program -ArgumentList $arguments -WindowStyle Hidden -PassThru `

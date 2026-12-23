@@ -20,7 +20,7 @@ use super::state::{lock, random_secret};
 /// A very big model on a slow disk needs minutes to load.
 const LOAD_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// How long one waiting model may hold back new questions for the others.
-const TURN: Duration = Duration::from_secs(15);
+const TURN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
 
 #[derive(Clone, Debug, PartialEq)]
 enum Stage {
@@ -34,6 +34,7 @@ struct Loaded {
     port: u16,
     key: String,
     need: Memory,
+    limit: Memory,
     slots: usize,
     active: usize,
     keep: bool,
@@ -137,7 +138,8 @@ pub fn llama_command(bin: &Path) -> Command {
         command
             .env("SystemRoot", &root)
             .env("WINDIR", &root)
-            .env("PATH", format!(r"{root}\System32;{root}"));
+            // The installer's folder with the Visual C++ files is in PATH.
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default());
         for name in ["TEMP", "TMP"] {
             if let Some(value) = std::env::var_os(name) {
                 command.env(name, value);
@@ -217,13 +219,19 @@ impl Runner {
             return Admit::Go(seat);
         }
 
-        // Stop idle models, the oldest first, until this one has room.
-        let budget = self.hardware.budget();
+        // Stop idle models, the oldest first, until this one has room. As with
+        // LUCID, a model marked `keep_loaded` is never stopped for another one.
+        let budget = inner
+            .loaded
+            .values()
+            .fold(self.hardware.budget().smaller(model.limit), |least, l| {
+                least.smaller(l.limit)
+            });
         let mut idle: Vec<_> = inner
             .loaded
             .iter()
-            .filter(|(_, l)| l.active == 0)
-            .map(|(name, l)| ((l.keep, l.last_used), name.clone()))
+            .filter(|(_, l)| l.active == 0 && !l.keep)
+            .map(|(name, l)| (l.last_used, name.clone()))
             .collect();
         idle.sort();
         let mut used = inner
@@ -244,7 +252,13 @@ impl Runner {
         // it) may run alone.
         let alone = used == Memory::default();
         if !alone && !used.plus(model.need).fits_in(budget) {
-            if may_push && !other_waits {
+            // One turn, then the others get one: a renewed turn on every try
+            // would shut out the users of the running model.
+            let had_turn = inner
+                .waiting
+                .as_ref()
+                .is_some_and(|(name, since)| *name == model.name && since.elapsed() < TURN * 2);
+            if may_push && !other_waits && !had_turn {
                 inner.waiting = Some((model.name.clone(), Instant::now()));
             }
             return Admit::Busy;
@@ -286,6 +300,7 @@ impl Runner {
                 port,
                 key: key.clone(),
                 need: model.need,
+                limit: model.limit,
                 slots: model.slots(),
                 active: 1,
                 keep: model.profile.as_ref().is_some_and(|p| p.keep_loaded),

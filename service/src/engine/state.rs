@@ -99,11 +99,7 @@ impl Store {
         let mut next = saved.clone();
         let out = change(&mut next);
         if next != *saved {
-            let part = self.path.with_extension("json.part");
-            let _ = std::fs::remove_file(&part);
-            write_private(&part, &serde_json::to_vec_pretty(&next)?)?;
-            std::fs::rename(&part, &self.path)
-                .with_context(|| format!("save {}", self.path.display()))?;
+            write_private(&self.path, &serde_json::to_vec_pretty(&next)?)?;
             *saved = next;
         }
         Ok(out)
@@ -135,8 +131,11 @@ pub fn random_secret() -> String {
     hex(&bytes)
 }
 
-/// Create a file that only this account can read. Never overwrites.
+/// Write a file that only this account can read. A full disk or a power cut
+/// leaves the old file, or no file, but never half a file.
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    let part = path.with_added_extension("part");
+    let _ = std::fs::remove_file(&part);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -145,11 +144,12 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
         options.mode(0o600);
     }
     let mut file = options
-        .open(path)
-        .with_context(|| format!("create {}", path.display()))?;
+        .open(&part)
+        .with_context(|| format!("create {}", part.display()))?;
     file.write_all(bytes)?;
     file.sync_all()?;
-    Ok(())
+    drop(file);
+    std::fs::rename(&part, path).with_context(|| format!("save {}", path.display()))
 }
 
 /// The secret for the control routes. LUCID's own file is used as it is, so
@@ -158,9 +158,10 @@ pub fn control_token(path: &Path) -> Result<String> {
     if let Ok(text) = std::fs::read_to_string(path) {
         let token = text.trim();
         if token.len() >= 16 {
+            // On Windows, LUCID leaves this file readable for every user.
+            protect(path)?;
             return Ok(token.to_string());
         }
-        std::fs::remove_file(path)?;
     }
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;

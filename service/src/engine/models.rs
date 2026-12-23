@@ -100,8 +100,31 @@ impl Memory {
             ram: self.ram.saturating_add(other.ram),
         }
     }
+    pub fn smaller(self, other: Memory) -> Memory {
+        Memory {
+            gpu: self.gpu.min(other.gpu),
+            ram: self.ram.min(other.ram),
+        }
+    }
     pub fn fits_in(self, budget: Memory) -> bool {
         self.gpu <= budget.gpu && self.ram <= budget.ram
+    }
+}
+
+/// Known by its name, the same rule as LUCID: Intel (except Arc) and the
+/// graphics part of an AMD processor borrow normal memory.
+fn has_own_memory(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    if name.contains("nvidia") || name.contains("geforce") {
+        true
+    } else if name.contains("intel") {
+        name.contains("arc")
+    } else if name.contains("amd") || name.contains("radeon") {
+        ["rx ", "pro w", "firepro"]
+            .iter()
+            .any(|own| name.contains(own))
+    } else {
+        true
     }
 }
 
@@ -110,6 +133,8 @@ pub struct Hardware {
     pub backend: String,
     pub gpu_name: Option<String>,
     pub gpu_total: u64,
+    /// The graphics chip has no memory of its own; it uses the normal memory.
+    pub shared: bool,
     pub ram_total: u64,
     /// The one card to use when a computer has more than one (Vulkan). Without
     /// this, llama.cpp may spread a model over a slow built-in card.
@@ -170,7 +195,13 @@ impl Hardware {
                 continue;
             }
             devices += 1;
-            if total > best.gpu_total {
+            // A real card wins from a chip that borrows normal memory, also
+            // when the chip may borrow more than the card has.
+            let shared = backend == "vulkan" && !has_own_memory(name);
+            let better =
+                best.gpu_name.is_none() || (!shared, total) > (!best.shared, best.gpu_total);
+            if better {
+                best.shared = shared;
                 best.device = (backend == "vulkan").then(|| device.to_string());
                 best.backend = backend.into();
                 best.gpu_name = Some(name.trim().to_string());
@@ -196,6 +227,10 @@ impl Hardware {
                 gpu: 0,
                 ram: share(self.ram_total, 50),
             },
+            _ if self.shared => Memory {
+                gpu: share(self.gpu_total.min(self.ram_total), 80),
+                ram: 0,
+            },
             _ => Memory {
                 gpu: share(self.gpu_total, 80),
                 ram: self.ram_total,
@@ -212,6 +247,8 @@ pub struct Model {
     pub profile: Option<Profile>,
     pub need: Memory,
     pub fits: bool,
+    /// The memory all models together may use while this one is loaded.
+    pub limit: Memory,
 }
 
 impl Model {
@@ -407,13 +444,15 @@ fn list(engine: &Engine) -> Vec<Model> {
                 .find(|profile| same(&profile.model, &name))
                 .cloned();
             let need = need(&engine.hardware, size, profile.as_ref(), &files);
-            let fits = need.is_some_and(|need| need.fits_in(limit(&engine.hardware, &profile)));
+            let limit = limit(&engine.hardware, &profile);
+            let fits = need.is_some_and(|need| need.fits_in(limit));
             models.push(Model {
                 name,
                 path,
                 size,
                 profile,
                 need: need.unwrap_or_default(),
+                limit,
                 fits,
             });
         }
@@ -426,7 +465,12 @@ fn limit(hardware: &Hardware, profile: &Option<Profile>) -> Memory {
     if let Some(p) = profile {
         if p.n_cpu_moe.is_some() {
             let reserve = p.ram_reserve_gib.saturating_mul(GIB);
-            budget.ram = hardware.ram_total.saturating_sub(reserve);
+            let ram = hardware.ram_total.saturating_sub(reserve);
+            if hardware.shared {
+                budget.gpu = budget.gpu.min(ram);
+            } else {
+                budget.ram = ram;
+            }
         }
     }
     budget
@@ -459,13 +503,21 @@ fn need(
                     }
                 }
             }
-            Some(Memory {
+            let need = Memory {
                 gpu: size
                     .saturating_sub(experts)
                     .saturating_sub(table)
                     .saturating_add(p.moe_cache_mib.unwrap_or(0).saturating_mul(MIB))
                     .saturating_add(p.gpu_reserve_mib.saturating_mul(MIB)),
                 ram: experts,
+            };
+            Some(if hardware.shared {
+                Memory {
+                    gpu: need.gpu.saturating_add(need.ram),
+                    ram: 0,
+                }
+            } else {
+                need
             })
         }
         None if gpu => Some(Memory { gpu: size, ram: 0 }),
