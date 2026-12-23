@@ -222,7 +222,7 @@ try {
     $ownSuper = Start-Supervisor $own
     Check 'the own engine opens the engine port' $true (Wait-Until { Test-Listening $ownPort } 20)
     Check 'the dashboard service runs beside it' $true (Wait-Until { Test-Listening $ownServicePort } 20)
-    $engines = Get-Running 'towncompute-service.exe' ' engine --mode worker .*--node-config '
+    $engines = @(Get-Running 'towncompute-service.exe' ' engine --mode worker .*--node-config ')
     Check 'one own engine runs, with the LUCID options' 1 $engines.Count
     Check 'LUCID does not run' 0 @(Get-Running 'lucidd.exe' '').Count
     $dashboard = @(Get-Running 'towncompute-service.exe' '' | Where-Object { $_.ProcessId -ne $engines[0].ProcessId })
