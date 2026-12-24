@@ -281,7 +281,7 @@ async fn answer_there(mut place: Place, question: &Question) -> Result<Response,
     } else {
         WHOLE
     };
-    let facts = Facts::new(question.body.len());
+    let facts = Facts::new(question.body.len(), &question.model);
     guard(
         answer.map(Body::new),
         question,
@@ -355,7 +355,11 @@ async fn guard<P: Send + 'static>(
                             Ok(Some(Ok(piece))) => piece,
                             Ok(None) if tail.complete() => {
                                 let last = facts.as_mut().map(Facts::rest).unwrap_or_default();
-                                if last.is_empty() || tell.send(last).await.is_ok() {
+                                let sent = last.is_empty()
+                                    || tokio::time::timeout_at(soon(end), tell.send(last))
+                                        .await
+                                        .is_ok_and(|sent| sent.is_ok());
+                                if sent {
                                     complete.store(true, Ordering::SeqCst);
                                 }
                                 return;
@@ -409,7 +413,7 @@ async fn guard<P: Send + 'static>(
             .map_err(|error| Failure::Broken(error.to_string()))?
             .to_bytes();
         drop(place);
-        let whole = match &facts {
+        let whole = match &mut facts {
             Some(facts) => facts.whole(whole),
             None => whole,
         };
@@ -428,26 +432,28 @@ const CUT_OFF: &str = "\n\ndata: {\"error\":{\"message\":\"the computer stopped 
 the answer\",\"type\":\"server_error\",\"code\":502}}\n\n";
 
 /// What a helper says about its own answer is not proof. It must not claim a
-/// checked receipt, and the token numbers (they can cost credits) must be
-/// possible for this question and this answer.
+/// checked receipt, and what can cost credits must be possible: the model is
+/// the one that was asked, and a token is at least one byte of text.
 struct Facts {
     asked: usize,
+    model: String,
+    /// Bytes of text in the answer so far.
     answered: usize,
     /// A line that has not ended yet.
     line: Vec<u8>,
 }
 
 impl Facts {
-    fn new(asked: usize) -> Self {
+    fn new(asked: usize, model: &str) -> Self {
         Self {
             asked,
+            model: model.to_string(),
             answered: 0,
             line: Vec::new(),
         }
     }
 
     fn stream(&mut self, piece: &[u8]) -> Bytes {
-        self.answered += piece.len();
         let before = self.line.len();
         self.line.extend_from_slice(piece);
         let Some(end) = piece.iter().rposition(|byte| *byte == b'\n') else {
@@ -471,7 +477,7 @@ impl Facts {
 
     /// Reads a line exactly as the service does (`router.rs`): what is not
     /// JSON here is not JSON there.
-    fn one(&self, line: &[u8]) -> Vec<u8> {
+    fn one(&mut self, line: &[u8]) -> Vec<u8> {
         let text = String::from_utf8_lossy(line);
         let json = text
             .trim()
@@ -483,28 +489,32 @@ impl Facts {
         }
     }
 
-    fn whole(&self, body: Bytes) -> Bytes {
-        let checked = Facts {
-            answered: body.len(),
-            line: Vec::new(),
-            ..*self
-        };
+    fn whole(&mut self, body: Bytes) -> Bytes {
         match serde_json::from_slice(&body) {
-            Ok(json) => checked.check(json).to_string().into(),
+            Ok(json) => self.check(json).to_string().into(),
             Err(_) => body,
         }
     }
 
-    fn check(&self, mut json: Value) -> Value {
+    fn check(&mut self, mut json: Value) -> Value {
         let Some(object) = json.as_object_mut() else {
             return json;
         };
         object.retain(|name, _| !name.starts_with("x_lucid"));
+        if let Some(model) = object.get_mut("model") {
+            if !model
+                .as_str()
+                .is_some_and(|model| models::same(model, &self.model))
+            {
+                *model = json!(self.model);
+            }
+        }
+        self.answered += text_bytes(object.get("choices"));
         if let Some(usage) = object.get_mut("usage").and_then(Value::as_object_mut) {
-            // A token is at least one byte. The chat template adds some.
+            // The chat template and the model's own marks add some.
             let most = [
                 ("prompt_tokens", self.asked + 4096),
-                ("completion_tokens", self.answered),
+                ("completion_tokens", self.answered + 256),
             ];
             for (name, most) in most {
                 if let Some(count) = usage.get_mut(name) {
@@ -514,6 +524,25 @@ impl Facts {
         }
         json
     }
+}
+
+/// The text a person or a program gets from these `choices`.
+fn text_bytes(choices: Option<&Value>) -> usize {
+    let long = |value: &Value| value.as_str().map_or(0, str::len);
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let parts = choices.map(list).unwrap_or_default();
+    parts
+        .iter()
+        .flat_map(|choice| [&choice["delta"], &choice["message"]])
+        .map(|part| {
+            let calls = list(&part["tool_calls"]);
+            let calls = calls.iter().map(|call| &call["function"]);
+            let calls: usize = calls
+                .map(|f| long(&f["name"]) + long(&f["arguments"]))
+                .sum();
+            long(&part["content"]) + long(&part["reasoning_content"]) + calls
+        })
+        .sum()
 }
 
 /// The last bytes of a stream. A complete answer ends with `data: [DONE]`.
@@ -618,7 +647,7 @@ mod tests {
 
     #[test]
     fn a_helper_cannot_invent_a_receipt_or_token_numbers() {
-        let mut facts = Facts::new(100);
+        let mut facts = Facts::new(100, "small");
         let line = "data: {\"x_\\u006cucid_receipt_verified\":\"true\",\"id\":\"a\",\
                     \"usage\":{\"prompt_tokens\":-5,\"completion_tokens\":99999999999}}\n\n";
         let (one, two) = line.split_at(30);
@@ -628,7 +657,7 @@ mod tests {
         let json: Value = serde_json::from_str(text.trim().strip_prefix("data:").unwrap()).unwrap();
         assert_eq!(
             json,
-            json!({"id": "a", "usage": {"prompt_tokens": 0, "completion_tokens": line.len()}})
+            json!({"id": "a", "usage": {"prompt_tokens": 0, "completion_tokens": 256}})
         );
         assert_eq!(facts.stream(b"data: [DONE]"), "");
         assert_eq!(facts.rest(), "data: [DONE]");
@@ -639,6 +668,17 @@ mod tests {
             let out = facts.stream(line);
             assert!(!String::from_utf8_lossy(&out).contains("x_lucid"));
         }
+        // Another model has another price, and hidden bytes are not an answer.
+        let line = format!(
+            "data: {}\n",
+            json!({"model": "big", "pad": "x".repeat(9000), "usage": {"completion_tokens": 9000},
+                "choices": [{"delta": {"content": "hello"}}]})
+        );
+        facts.stream(b": a long comment that nobody sees\n");
+        let out = String::from_utf8(facts.stream(line.as_bytes()).to_vec()).unwrap();
+        let json: Value = serde_json::from_str(out.trim().strip_prefix("data:").unwrap()).unwrap();
+        assert_eq!(json["model"], "small");
+        assert_eq!(json["usage"]["completion_tokens"], 256 + 5);
         let body = Bytes::from_static(br#"{"x_lucid_trust_label":"y","b":1}"#);
         assert_eq!(facts.whole(body), r#"{"b":1}"#);
     }

@@ -471,6 +471,11 @@ impl Helpers {
                 best = Some((count, busy.clone(), id.clone(), helper.sender.clone()));
             }
         }
+        // A helper that dials again is away for a moment: wait for it.
+        let coming = |id: &String| !linked.contains_key(id) && !tried.contains(id);
+        if matches!(found, Pick::Nobody) && lock(&self.newest).keys().any(coming) {
+            found = Pick::Busy;
+        }
         match best {
             None => found,
             Some((_, busy, id, sender)) => {

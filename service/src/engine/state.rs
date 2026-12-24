@@ -134,14 +134,14 @@ pub fn random_secret() -> String {
 /// Write a file that only this account can read. A full disk or a power cut
 /// leaves the old file, or no file, but never half a file.
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    write(path, bytes, false)
+    let part = path.with_added_extension("part");
+    write(path, bytes, &part, false)
 }
 
-/// `close`: the folder is open to others, so close the file before the secret
-/// is in it. (The engine's own folder is closed as a whole.)
-fn write(path: &Path, bytes: &[u8], close: bool) -> Result<()> {
-    let part = path.with_added_extension("part");
-    let _ = std::fs::remove_file(&part);
+/// `close`: the file moves to a folder that is open to others, so it needs its
+/// own rights. `part` is in the engine's closed folder the whole time.
+fn write(path: &Path, bytes: &[u8], part: &Path, close: bool) -> Result<()> {
+    let _ = std::fs::remove_file(part);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -150,15 +150,15 @@ fn write(path: &Path, bytes: &[u8], close: bool) -> Result<()> {
         options.mode(0o600);
     }
     let mut file = options
-        .open(&part)
+        .open(part)
         .with_context(|| format!("create {}", part.display()))?;
     if close {
-        protect(&part)?;
+        protect(part)?;
     }
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    std::fs::rename(&part, path).with_context(|| format!("save {}", path.display()))
+    std::fs::rename(part, path).with_context(|| format!("save {}", path.display()))
 }
 
 /// The secret for the control routes. It is in LUCID's own file, so the
@@ -177,7 +177,7 @@ pub fn control_token(path: &Path, engine_dir: &Path) -> Result<String> {
         std::fs::create_dir_all(folder)?;
     }
     let token = random_secret();
-    write(path, token.as_bytes(), true)?;
+    write(path, token.as_bytes(), &engine_dir.join("token.part"), true)?;
     write_private(&ours, hash(&token).as_bytes())?;
     Ok(token)
 }

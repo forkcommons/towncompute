@@ -663,7 +663,9 @@ loads one model per `llama-server`, sends a question to the hub's own computer
 first and then to a helper, and passes to the next computer when one fails
 before the answer starts. A helper calls the hub over one TLS 1.3 connection
 and trusts only the hub key from its join code. The engine's own files are in
-an `engine` folder beside LUCID's folder; it does not change LUCID's files.
+an `engine` folder beside LUCID's folder. At the first start it replaces LUCID's
+control token with a new one that other users of the computer cannot read. It
+changes no other file of LUCID.
 
 To switch, on the hub and on every helper:
 
