@@ -453,6 +453,8 @@ export interface LucidModel extends AiModel {
   provided: boolean
   /** The model that always stays loaded and leaves no room for this one. */
   blocked_by?: string | null
+  /** The AI engine tried this file and can never load it. */
+  unreadable?: boolean
   local_path: string | null
   quantization: string | null
   cid: string | null

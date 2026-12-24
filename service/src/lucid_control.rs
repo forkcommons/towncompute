@@ -312,6 +312,7 @@ fn overview_models(models: Option<&Value>, member_model: &str) -> Vec<Value> {
                 "on_device": bool_at(row, &["on_device"]),
                 "fits_hardware": bool_at(row, &["fits_hardware"]),
                 "blocked_by": string_at(row, &["blocked_by"]),
+                "unreadable": bool_at(row, &["unreadable"]),
                 "source": string_at(row, &["source"]),
                 "provided": bool_at(row, &["providing"]),
                 "local_path": string_at(row, &["local_path"]),

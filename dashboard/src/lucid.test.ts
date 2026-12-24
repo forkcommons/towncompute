@@ -57,6 +57,7 @@ describe('plain wording', () => {
     expect(cannotRun({ fits_hardware: true })).toBeNull()
     expect(cannotRun({ fits_hardware: false })).toContain('too large')
     expect(cannotRun({ fits_hardware: false, blocked_by: 'gemma' })).toContain('gemma')
+    expect(cannotRun({ fits_hardware: false, unreadable: true })).toContain('cannot read')
   })
 
   it('prefers a nickname over a long peer id', () => {

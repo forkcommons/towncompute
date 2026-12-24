@@ -253,6 +253,8 @@ pub struct Model {
     /// The model that always stays loaded and leaves no room for this one.
     /// Then `fits` is false: a question for it could only wait for nothing.
     pub blocked_by: Option<String>,
+    /// llama.cpp cannot load this file. Then `fits` is false too.
+    pub unreadable: bool,
     /// The memory all models together may use while this one is loaded.
     pub limit: Memory,
 }
@@ -611,7 +613,8 @@ fn list(engine: &Engine) -> Vec<Model> {
                 .cloned();
             let need = need(&engine.hardware, size, profile.as_ref(), &one.files);
             let limit = limit(&engine.hardware, &profile);
-            let fits = need.is_some_and(|need| need.fits_in(limit));
+            let unreadable = engine.runner.unreadable(&one.files[0], size);
+            let fits = !unreadable && need.is_some_and(|need| need.fits_in(limit));
             models.push(Model {
                 name,
                 path: one.files[0].clone(),
@@ -622,6 +625,7 @@ fn list(engine: &Engine) -> Vec<Model> {
                 limit,
                 fits,
                 blocked_by: None,
+                unreadable,
             });
         }
     }

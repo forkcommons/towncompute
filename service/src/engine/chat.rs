@@ -136,9 +136,10 @@ pub async fn ask(State(engine): State<Arc<Engine>>, headers: HeaderMap, body: By
     };
     // Any value counts. When in doubt, the question stays here.
     let here_only = headers.contains_key(crate::local_only::HEADER);
-    let here = models::find(&engine, &question.model)
-        .await
-        .filter(|model| model.fits);
+    let found = models::find(&engine, &question.model).await;
+    // "Broken" and not "nobody has it": so the service tries a backup provider.
+    let unreadable = found.as_ref().is_some_and(|model| model.unreadable);
+    let here = found.filter(|model| model.fits);
     let give_up = Instant::now() + WAIT_FOR_PLACE;
     let mut tried_here = here.is_none();
     let mut tried: Vec<String> = Vec::new();
@@ -195,7 +196,7 @@ pub async fn ask(State(engine): State<Arc<Engine>>, headers: HeaderMap, body: By
             return problem(StatusCode::GATEWAY_TIMEOUT, "the answer took too long");
         }
         if !full {
-            let nobody_has_it = here.is_none() && tried.is_empty();
+            let nobody_has_it = here.is_none() && tried.is_empty() && !unreadable;
             return if nobody_has_it {
                 problem(StatusCode::NOT_FOUND, "no computer has this AI model")
             } else {

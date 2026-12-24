@@ -70,8 +70,10 @@ export function helperName(peer_id: string): string {
 export function cannotRun(model: {
   fits_hardware: boolean
   blocked_by?: string | null
+  unreadable?: boolean
 }): string | null {
   if (model.fits_hardware) return null
+  if (model.unreadable) return 'the AI engine cannot read this type of model file'
   return model.blocked_by
     ? `no room beside ${model.blocked_by}, which always stays loaded`
     : 'too large for this computer'

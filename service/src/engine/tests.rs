@@ -106,6 +106,9 @@ if '--list-devices' in sys.argv: sys.exit(0)
 def arg(n): return sys.argv[sys.argv.index(n) + 1]
 name, key = arg('--alias'), 'Bearer ' + os.environ['LLAMA_API_KEY']
 assert '--no-cache-prompt' in sys.argv
+if name == 'strange': sys.exit("E llama_model_load: error loading model: unknown model architecture: 'x'")
+if name == 'picture': sys.exit("E clip_init: missing tensor 'v.x'")
+if name == 'unlucky': sys.exit('E llama_model_load: error loading model: unable to allocate buffer')
 HANGS = False
 class H(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -726,6 +729,43 @@ server.serve_forever()
         let (code, why) = hub.post("/api/lucid/provide", offer).await;
         assert_eq!(code, 400);
         assert!(why["message"].as_str().unwrap().contains("keep always"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_that_llama_cannot_read_is_offered_no_more() {
+        let hub = pc(true, &[("strange", 1), ("unlucky", 1), ("picture", 1)]).await;
+        let usable = |name: &'static str| {
+            let hub = &hub;
+            async move {
+                let models = hub.get("/models").await;
+                let rows = models["models"].as_array().unwrap();
+                let row = rows.iter().find(|m| m["name"] == name).unwrap();
+                assert_ne!(row["fits_hardware"], row["unreadable"]);
+                row["fits_hardware"] == json!(true)
+            }
+        };
+        assert!(usable("strange").await);
+        assert_eq!(hub.ask("strange", "hi").await.0, 502);
+        until("refused", || async { !usable("strange").await }).await;
+        // Not 404: with 404 the service would not try a backup provider.
+        assert_eq!(hub.ask("strange", "hi").await.0, 502);
+        let offer = json!({"model_name": "strange", "enable": true, "confirm_permission": true});
+        let (code, why) = hub.post("/api/lucid/provide", offer).await;
+        assert_eq!(code, 400);
+        assert!(why["message"].as_str().unwrap().contains("cannot read"));
+        // Too little memory can pass, so this one gets a new chance.
+        // A bad picture file says nothing about the model.
+        for name in ["unlucky", "picture"] {
+            assert_eq!(hub.ask(name, "hi").await.0, 502);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(usable(name).await);
+        }
+        // Another file with the same name gets one too.
+        let file = std::fs::File::options()
+            .write(true)
+            .open(hub.root.join("models/strange.gguf"));
+        file.unwrap().set_len(5000).unwrap();
+        assert!(usable("strange").await);
     }
 
     #[tokio::test(flavor = "multi_thread")]

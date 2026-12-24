@@ -3,7 +3,7 @@
 //! A question needs a seat. Only an idle model is ever stopped to make room,
 //! so a swap cannot cut off an answer.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,6 +29,20 @@ const QUIET: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 55 });
 /// After so long a doubt, new questions wait. Else people who ask all the time
 /// would keep a program busy that hangs, and the proof would never come.
 const HOLD: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 3 * 60 });
+
+/// What llama.cpp says about a file that it can never load. Other failures,
+/// such as too little memory, can pass, so they do not count.
+/// They count only in a line with `error loading model`: a bad picture file
+/// is no reason to refuse the model.
+const UNREADABLE: [&str; 7] = [
+    "unknown model architecture",
+    "unknown pre-tokenizer type",
+    "wrong number of tensors",
+    "missing tensor",
+    "not within the file bounds",
+    "key not found in model",
+    "wrong array length",
+];
 
 #[derive(Clone, Debug, PartialEq)]
 enum Stage {
@@ -69,6 +83,8 @@ pub struct Runner {
     bin: PathBuf,
     hardware: Hardware,
     inner: Mutex<Inner>,
+    /// Files (with their size) that this llama.cpp can never load.
+    unreadable: Arc<Mutex<BTreeSet<(PathBuf, u64)>>>,
     /// Rings when a seat or memory becomes free.
     pub freed: Notify,
     pub http: reqwest::Client,
@@ -203,6 +219,7 @@ impl Runner {
             bin,
             hardware,
             inner: Mutex::default(),
+            unreadable: Arc::default(),
             freed: Notify::new(),
             http: reqwest::Client::builder()
                 .no_proxy()
@@ -522,6 +539,8 @@ impl Runner {
         let (tell, listens) = tokio::sync::oneshot::channel();
         if let Some(stderr) = child.stderr.take() {
             let last_words = last_words.clone();
+            let unreadable = self.unreadable.clone();
+            let file = (model.path.clone(), model.size);
             tokio::spawn(async move {
                 let mut tell = Some(tell);
                 let mut lines = BufReader::new(stderr).split(b'\n');
@@ -529,6 +548,13 @@ impl Runner {
                     let line = String::from_utf8_lossy(&line[..line.len().min(400)]).into_owned();
                     if line.contains("listening on http") {
                         tell.take().map(|tell| tell.send(()));
+                    }
+                    // Only before it is loaded: later lines can hold other text.
+                    if tell.is_some()
+                        && line.contains("error loading model")
+                        && UNREADABLE.iter().any(|sign| line.contains(sign))
+                    {
+                        lock(&unreadable).insert(file.clone());
                     }
                     let mut last = lock(&last_words);
                     if last.len() == 20 {
@@ -562,6 +588,12 @@ impl Runner {
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
+    }
+
+    /// llama.cpp said that it can never load this file. A file with another
+    /// size, or a new start of the engine, gets a new chance.
+    pub fn unreadable(&self, path: &Path, size: u64) -> bool {
+        lock(&self.unreadable).contains(&(path.to_path_buf(), size))
     }
 
     /// (name, loaded, active, slots) of each started model.

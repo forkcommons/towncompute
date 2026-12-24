@@ -687,7 +687,9 @@ A model that was downloaded while the own engine ran may need a new download.
 Models from Ollama or LM Studio: add their folder on "Your computers"
 (`.ollama/models`, `.lmstudio/models`). The engine reads the files there and
 copies nothing. On Linux the service cannot read folders in `/home` (as with
-LUCID), so the folder must be somewhere else.
+LUCID), so the folder must be somewhere else. Ollama keeps some models in
+a form that only Ollama can read. After the first try, the page says so and the
+model is not offered.
 
 To remove a helper, press Remove on "Your computers". Its link closes at once,
 and it needs a new code to come back. All unused codes stop working.

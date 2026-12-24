@@ -286,6 +286,7 @@ async fn model_list(State(engine): Shared) -> Json<Value> {
             "fits_local": model.fits,
             "fits_pool": model.fits,
             "blocked_by": model.blocked_by,
+            "unreadable": model.unreadable,
             "providing": offered.iter().any(|name| models::same(name, &model.name)),
             "cid": null,
             "quantization": null,
@@ -475,6 +476,10 @@ async fn provide(State(engine): Shared, Json(ask): Json<Provide>) -> Response {
                  not enough memory for both."
             );
             return refuse(StatusCode::BAD_REQUEST, &message);
+        }
+        if model.unreadable {
+            let message = "The AI engine cannot read this type of model file. Choose another one.";
+            return refuse(StatusCode::BAD_REQUEST, message);
         }
         if !model.fits {
             let message = "This AI model is larger than this computer can run.";
