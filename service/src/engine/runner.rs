@@ -348,8 +348,9 @@ impl Runner {
         tracing::info!(model = %model.name, "loading");
         let why = match self.spawn(&model, port, &key) {
             Err(error) => format!("the model program did not start: {error}"),
-            Ok((mut child, last_words)) => {
-                let loading = tokio::time::timeout(LOAD_LIMIT, self.wait_ready(port, &key));
+            Ok((mut child, last_words, listens)) => {
+                let loading =
+                    tokio::time::timeout(LOAD_LIMIT, self.wait_ready(port, &key, listens));
                 let why = tokio::select! {
                     status = child.wait() => stopped(status),
                     () = stop.notified() => "the model made room for another one".into(),
@@ -396,7 +397,11 @@ impl Runner {
         model: &Model,
         port: u16,
         key: &str,
-    ) -> Result<(Child, Arc<Mutex<VecDeque<String>>>)> {
+    ) -> Result<(
+        Child,
+        Arc<Mutex<VecDeque<String>>>,
+        tokio::sync::oneshot::Receiver<()>,
+    )> {
         let mut command = llama_command(&self.bin);
         command
             .args(["--host", "127.0.0.1", "--port", &port.to_string()])
@@ -411,12 +416,17 @@ impl Runner {
             self.job.assign_process(handle as isize)?;
         }
         let last_words = Arc::new(Mutex::new(VecDeque::new()));
+        let (tell, listens) = tokio::sync::oneshot::channel();
         if let Some(stderr) = child.stderr.take() {
             let last_words = last_words.clone();
             tokio::spawn(async move {
+                let mut tell = Some(tell);
                 let mut lines = BufReader::new(stderr).split(b'\n');
                 while let Ok(Some(line)) = lines.next_segment().await {
                     let line = String::from_utf8_lossy(&line[..line.len().min(400)]).into_owned();
+                    if line.contains("listening on http") {
+                        tell.take().map(|tell| tell.send(()));
+                    }
                     let mut last = lock(&last_words);
                     if last.len() == 20 {
                         last.pop_front();
@@ -425,13 +435,18 @@ impl Runner {
                 }
             });
         }
-        Ok((child, last_words))
+        Ok((child, last_words, listens))
     }
 
-    /// The key is part of the check, so another program on this port (or an
-    /// old llama-server) cannot pass as ours. llama.cpp answers 503 to this
-    /// route until the model is loaded.
-    async fn wait_ready(&self, port: u16, key: &str) {
+    /// Another program could take the port first and answer in place of ours.
+    /// So our own child must say that it has the port: the system gives one
+    /// port to one user only. llama.cpp answers 503 to this route until the
+    /// model is loaded.
+    async fn wait_ready(&self, port: u16, key: &str, listens: tokio::sync::oneshot::Receiver<()>) {
+        if listens.await.is_err() {
+            // Its output ended, so the program ends too. The caller sees that.
+            std::future::pending::<()>().await;
+        }
         loop {
             let ask = self
                 .http

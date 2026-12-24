@@ -368,6 +368,9 @@ fn welcome(engine: &Engine, id: &str, hello: &Hello) -> Result<bool> {
 
 // --- Hub side ----------------------------------------------------------------
 
+/// Questions at one helper at the same time. Each can take 32 MB of memory.
+const STREAMS: usize = 48;
+
 /// What a helper says about itself every few seconds.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Report {
@@ -395,6 +398,8 @@ struct Helper {
 #[derive(Default)]
 pub struct Helpers {
     linked: Mutex<BTreeMap<String, Helper>>,
+    /// The newest connection of each helper: a new one closes the old one.
+    newest: Mutex<HashMap<String, (usize, Arc<Notify>)>>,
     serial: AtomicUsize,
 }
 
@@ -427,6 +432,13 @@ impl Helpers {
             .collect()
     }
 
+    /// (open links, links ever made)
+    #[cfg(test)]
+    pub fn links(&self) -> (usize, usize) {
+        let open = lock(&self.newest).len();
+        (open, self.serial.load(Ordering::SeqCst))
+    }
+
     pub fn active(&self) -> usize {
         lock(&self.linked)
             .values()
@@ -449,9 +461,11 @@ impl Helpers {
                 continue;
             };
             found = Pick::Busy;
+            let all: usize = helper.busy.values().map(|b| b.load(Ordering::SeqCst)).sum();
             let busy = helper.busy.entry(offer.name.clone()).or_default();
             let count = busy.load(Ordering::SeqCst);
-            let free = count < offer.slots && helper.rest_until <= Instant::now();
+            // One stream stays free for the report.
+            let free = count < offer.slots && all < STREAMS && helper.rest_until <= Instant::now();
             if free && best.as_ref().is_none_or(|(least, ..)| count < *least) {
                 best = Some((count, busy.clone(), id.clone(), helper.sender.clone()));
             }
@@ -473,7 +487,7 @@ impl Helpers {
 
     pub fn rest(&self, id: &str, time: Duration) {
         if let Some(helper) = lock(&self.linked).get_mut(id) {
-            helper.rest_until = Instant::now() + time;
+            helper.rest_until = helper.rest_until.max(Instant::now() + time);
         }
     }
 }
@@ -594,6 +608,47 @@ async fn serve_helper(
     tls.flush().await?;
     drop(stranger);
 
+    let replaced = Arc::new(Notify::new());
+    let (serial, before) = {
+        let mut newest = lock(&engine.helpers.newest);
+        let serial = engine.helpers.serial.fetch_add(1, Ordering::SeqCst);
+        (
+            serial,
+            newest.insert(id.clone(), (serial, replaced.clone())),
+        )
+    };
+    if let Some((_, before)) = before {
+        before.notify_one();
+    }
+    let end = tokio::select! {
+        end = run_link(&engine, &id, serial, tls) => end,
+        () = replaced.notified() => Ok("the helper dialed again".into()),
+    };
+    lock(&engine.helpers.newest).retain(|known, (at, _)| *known != id || *at != serial);
+    let mut linked = lock(&engine.helpers.linked);
+    if linked.get(&id).is_some_and(|h| h.serial == serial) {
+        linked.remove(&id);
+    }
+    drop(linked);
+    tracing::info!(helper = %id, "helper link ended: {}", end?);
+    Ok(())
+}
+
+/// Stops the task of a link when its owner goes away.
+struct Stop(tokio::task::AbortHandle);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+async fn run_link(
+    engine: &Arc<Engine>,
+    id: &str,
+    serial: usize,
+    tls: tokio_rustls::server::TlsStream<TcpStream>,
+) -> Result<String> {
     let (mut sender, link) = hyper::client::conn::http2::Builder::new(TokioExecutor::new())
         .timer(TokioTimer::new())
         .keep_alive_interval(PING)
@@ -604,17 +659,17 @@ async fn serve_helper(
         .handshake::<_, Body>(TokioIo::new(tls))
         .await?;
     let mut link = tokio::spawn(link);
-    let serial = engine.helpers.serial.fetch_add(1, Ordering::SeqCst);
+    let _stop = Stop(link.abort_handle());
     let mut misses = 0;
-    let end = loop {
+    loop {
         match report(&mut sender).await {
             Ok(report) => {
                 misses = 0;
                 let mut linked = lock(&engine.helpers.linked);
-                match linked.get_mut(&id) {
+                match linked.get_mut(id) {
                     Some(helper) if helper.serial == serial => helper.report = report,
                     // The same helper dialed again: the newest link wins.
-                    Some(helper) if helper.serial > serial => break "replaced".to_string(),
+                    Some(helper) if helper.serial > serial => return Ok("replaced".into()),
                     _ => {
                         tracing::info!(helper = %id, "helper linked");
                         let helper = Helper {
@@ -624,7 +679,7 @@ async fn serve_helper(
                             busy: HashMap::new(),
                             rest_until: Instant::now(),
                         };
-                        linked.insert(id.clone(), helper);
+                        linked.insert(id.to_string(), helper);
                     }
                 }
                 drop(linked);
@@ -633,26 +688,15 @@ async fn serve_helper(
             Err(error) => {
                 misses += 1;
                 if misses == 3 {
-                    break format!("it does not report: {error:#}");
+                    return Ok(format!("it does not report: {error:#}"));
                 }
             }
         }
         tokio::select! {
-            end = &mut link => break format!("{end:?}"),
+            end = &mut link => return Ok(format!("{end:?}")),
             () = tokio::time::sleep(PING) => {}
         }
-    };
-    link.abort();
-    let mut linked = lock(&engine.helpers.linked);
-    if linked
-        .get(&id)
-        .is_some_and(|helper| helper.serial == serial)
-    {
-        linked.remove(&id);
     }
-    drop(linked);
-    tracing::info!(helper = %id, "helper link ended: {end}");
-    Ok(())
 }
 
 async fn report(sender: &mut SendRequest<Body>) -> Result<Report> {
@@ -855,7 +899,7 @@ async fn dial(
         .keep_alive_timeout(PING)
         .initial_stream_window_size(STREAM_WINDOW)
         .initial_connection_window_size(LINK_WINDOW)
-        .max_concurrent_streams(128)
+        .max_concurrent_streams(STREAMS as u32 + 1)
         .serve_connection(TokioIo::new(tls), service)
         .await?;
     Ok(true)

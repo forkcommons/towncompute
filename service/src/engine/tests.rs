@@ -106,7 +106,9 @@ class H(BaseHTTPRequestHandler):
             time.sleep(0.2 if text.startswith('slow') else 0.01)
         self.piece('data: [DONE]\n\n'); self.piece('')
         self.wfile.write(b'0\r\n\r\n')
-ThreadingHTTPServer(('127.0.0.1', int(arg('--port'))), H).serve_forever()
+server = ThreadingHTTPServer(('127.0.0.1', int(arg('--port'))), H)
+print('listening on http://127.0.0.1', file=sys.stderr, flush=True)
+server.serve_forever()
 "#;
 
     struct Pc {
@@ -487,6 +489,51 @@ ThreadingHTTPServer(('127.0.0.1', int(arg('--port'))), H).serve_forever()
             assert_eq!(here.1, "local");
             assert!(here.2.contains("stopped in the middle"), "{}", here.2);
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_person_who_leaves_frees_the_place() {
+        let hub = pc(true, &[("m", 1)]).await;
+        assert_eq!(hub.ask("m", "first").await.0, 200);
+        let mut answer = hub.question("m", "hang later", true).send().await.unwrap();
+        answer.chunk().await.unwrap();
+        assert_eq!(hub.engine.runner.status()[0].2, 1);
+        drop(answer);
+        until("place free", || async {
+            hub.engine.runner.status()[0].2 == 0
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_helper_has_one_link_only() {
+        let hub = pc(true, &[]).await;
+        let helper = pc(false, &[]).await;
+        helper.join(&hub).await;
+        until("linked", || async {
+            hub.engine.helpers.reports().len() == 1
+        })
+        .await;
+        // The same helper dials a second time, without waiting for the first.
+        tokio::spawn(link::dial_hub(helper.engine.clone()));
+        until("replaced", || async {
+            let (open, made) = hub.engine.helpers.links();
+            open == 1 && made >= 2
+        })
+        .await;
+    }
+
+    #[test]
+    fn a_secret_that_lucid_left_is_replaced_once() {
+        let root = std::env::temp_dir().join(format!("tc-token-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("token");
+        std::fs::write(&file, "an old secret of lucid").unwrap();
+        let first = state::control_token(&file, &root).unwrap();
+        assert_ne!(first, "an old secret of lucid");
+        assert_eq!(state::control_token(&file, &root).unwrap(), first);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), first);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]

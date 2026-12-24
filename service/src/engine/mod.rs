@@ -163,7 +163,7 @@ pub(crate) async fn start(options: Options) -> Result<Arc<Engine>> {
     tracing::info!(gpu = ?hardware.gpu_name, backend = %hardware.backend, "hardware");
     Ok(Arc::new(Engine {
         _only_one: only_one,
-        token: state::control_token(&options.control_token_file)?,
+        token: state::control_token(&options.control_token_file, &options.dir)?,
         identity: link::Identity::load_or_make(&options.dir)?,
         saved: state::Store::open(options.dir.join("state.json"))?,
         runner: runner::Runner::new(options.llama_server.clone(), hardware.clone())?,

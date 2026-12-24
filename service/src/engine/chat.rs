@@ -1,6 +1,6 @@
 //! Pick a computer for each question, and guard the answer on its way back.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -82,6 +82,9 @@ fn read_question(body: &[u8]) -> Result<Question, Response> {
     }
     let model = model.trim().to_string();
     let streaming = object.get("stream").and_then(Value::as_bool) == Some(true);
+    if has_link(object.get("messages")) {
+        return Err(bad("send a picture with the question, not as a link"));
+    }
     // llama.cpp must not reuse text between people, also not on request.
     object.insert("cache_prompt".into(), json!(false));
     object.remove("id_slot");
@@ -90,6 +93,24 @@ fn read_question(body: &[u8]) -> Result<Question, Response> {
         streaming,
         body: json.to_string().into(),
     })
+}
+
+/// llama.cpp would fetch a link itself, also from inside the building's
+/// network. So a picture must be in the question (`data:`).
+fn has_link(messages: Option<&Value>) -> bool {
+    let list = |value: Option<&Value>| value.and_then(Value::as_array).cloned();
+    list(messages)
+        .into_iter()
+        .flatten()
+        .filter_map(|message| list(message.get("content")))
+        .flatten()
+        .filter_map(|part| part.as_object().cloned())
+        .flatten()
+        .filter(|(key, value)| key.ends_with("_url") && !value.is_null())
+        .any(|(_, value)| {
+            let url = value.get("url").unwrap_or(&value).as_str();
+            !url.is_some_and(|url| url.starts_with("data:"))
+        })
 }
 
 /// `POST /v1/chat/completions` on this computer.
@@ -142,7 +163,10 @@ pub async fn ask(State(engine): State<Arc<Engine>>, headers: HeaderMap, body: By
                             engine.helpers.rest(&id, Duration::from_secs(1));
                             full = true;
                         }
-                        Err(Failure::Slow) => slow = true,
+                        Err(Failure::Slow) => {
+                            engine.helpers.rest(&id, Duration::from_secs(30));
+                            slow = true;
+                        }
                         Err(Failure::Broken(why)) => {
                             tracing::warn!(helper = %id, "no answer from a helper: {why}");
                             tried.push(id);
@@ -224,7 +248,7 @@ async fn answer_here(mut seat: Seat, question: &Question, edge: bool) -> Result<
         .map_err(Failure::Broken)?;
     let answer: axum::http::Response<Body> =
         axum::http::Response::<reqwest::Body>::from(answer).map(Body::new);
-    guard(answer, question, seat, limit, edge).await
+    guard(answer, question, seat, limit, edge, None).await
 }
 
 async fn answer_there(mut place: Place, question: &Question) -> Result<Response, Failure> {
@@ -257,7 +281,16 @@ async fn answer_there(mut place: Place, question: &Question) -> Result<Response,
     } else {
         WHOLE
     };
-    guard(answer.map(Body::new), question, place, limit, true).await
+    let facts = Facts::new(question.body.len());
+    guard(
+        answer.map(Body::new),
+        question,
+        place,
+        limit,
+        true,
+        Some(facts),
+    )
+    .await
 }
 
 fn late(question: &Question) -> Failure {
@@ -273,12 +306,14 @@ fn late(question: &Question) -> Failure {
 /// Before the first piece, a failure lets another computer try. After it, the
 /// person already sees words, so a failure must be visible: with `edge` it
 /// becomes an error line, else the stream breaks and the hub writes that line.
+/// `facts` checks what a helper claims about its answer.
 async fn guard<P: Send + 'static>(
     answer: axum::http::Response<Body>,
     question: &Question,
     place: P,
     limit: Duration,
     edge: bool,
+    mut facts: Option<Facts>,
 ) -> Result<Response, Failure> {
     let status = answer.status();
     if status.is_server_error() {
@@ -296,34 +331,75 @@ async fn guard<P: Send + 'static>(
             .map_err(|_| late(question))?
             .ok_or_else(|| Failure::Broken("empty answer".into()))?
             .map_err(|error| Failure::Broken(error.to_string()))?;
-        let mut tail = Tail::default();
-        tail.add(&first);
-        let rest = futures_util::stream::unfold(
-            Some((pieces, place, tail, first.len())),
-            move |state| async move {
-                let (mut pieces, place, mut tail, mut size) = state?;
-                let why = match timeout(NEXT_WORD, pieces.next()).await {
-                    Ok(Some(Ok(piece))) if size + piece.len() <= MAX_ANSWER => {
-                        tail.add(&piece);
-                        size += piece.len();
-                        return Some((Ok(piece), Some((pieces, place, tail, size))));
+        // Its own task, so that the time limits also run while the person's side
+        // does not read. If nobody listens any more, the place is free at once.
+        let (tell, hear) = tokio::sync::mpsc::channel::<Bytes>(8);
+        let complete = Arc::new(AtomicBool::new(false));
+        let is_complete = complete.clone();
+        tokio::spawn(async move {
+            let _place = place;
+            let mut tail = Tail::default();
+            let mut size = 0;
+            let mut next = Some(first);
+            let end = Instant::now() + WHOLE;
+            let why = loop {
+                let piece = match next.take() {
+                    Some(piece) => piece,
+                    None => {
+                        let read = tokio::time::timeout_at(soon(end), pieces.next());
+                        let read = tokio::select! {
+                            read = read => read,
+                            () = tell.closed() => return,
+                        };
+                        match read {
+                            Ok(Some(Ok(piece))) => piece,
+                            Ok(None) if tail.complete() => {
+                                let last = facts.as_mut().map(Facts::rest).unwrap_or_default();
+                                if last.is_empty() || tell.send(last).await.is_ok() {
+                                    complete.store(true, Ordering::SeqCst);
+                                }
+                                return;
+                            }
+                            Ok(None) => break "it ended without the end mark".to_string(),
+                            Ok(Some(Err(error))) => break error.to_string(),
+                            Err(_) => break "no next word in time".to_string(),
+                        }
                     }
-                    Ok(None) if tail.complete() => return None,
-                    Ok(None) => "it ended without the end mark".to_string(),
-                    Ok(Some(Ok(_))) => "it was too long".to_string(),
-                    Ok(Some(Err(error))) => error.to_string(),
-                    Err(_) => "no next word in time".to_string(),
                 };
-                tracing::warn!("an answer was cut off: {why}");
-                let last = if edge {
-                    Ok(Bytes::from_static(CUT_OFF.as_bytes()))
-                } else {
-                    Err(std::io::Error::other(why))
+                size += piece.len();
+                if size > MAX_ANSWER {
+                    break "it was too long".to_string();
+                }
+                if Instant::now() >= end {
+                    break "it took too long".to_string();
+                }
+                tail.add(&piece);
+                let piece = match &mut facts {
+                    Some(facts) => facts.stream(&piece),
+                    None => piece,
                 };
-                Some((last, None))
-            },
-        );
-        let all = futures_util::stream::once(async move { Ok(first) }).chain(rest);
+                if !piece.is_empty() {
+                    match tokio::time::timeout_at(soon(end), tell.send(piece)).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(_)) => return, // The person left.
+                        Err(_) => break "nobody read it".to_string(),
+                    }
+                }
+            };
+            tracing::warn!("an answer was cut off: {why}");
+        });
+        let all = futures_util::stream::unfold(Some(hear), move |hear| {
+            let complete = is_complete.clone();
+            async move {
+                let mut hear = hear?;
+                match hear.recv().await {
+                    Some(piece) => Some((Ok(piece), Some(hear))),
+                    None if complete.load(Ordering::SeqCst) => None,
+                    None if edge => Some((Ok(Bytes::from_static(CUT_OFF.as_bytes())), None)),
+                    None => Some((Err(std::io::Error::other("cut off")), None)),
+                }
+            }
+        });
         out.body(Body::from_stream(all))
     } else {
         let read = http_body_util::Limited::new(body, MAX_ANSWER).collect();
@@ -333,14 +409,112 @@ async fn guard<P: Send + 'static>(
             .map_err(|error| Failure::Broken(error.to_string()))?
             .to_bytes();
         drop(place);
+        let whole = match &facts {
+            Some(facts) => facts.whole(whole),
+            None => whole,
+        };
         out.body(Body::from(whole))
     };
     built.map_err(|error| Failure::Broken(error.to_string()))
 }
 
+/// The end of the wait for the next step of a stream.
+fn soon(end: Instant) -> Instant {
+    (Instant::now() + NEXT_WORD).min(end)
+}
+
 /// Starts with an empty line, because half a line may be there already.
 const CUT_OFF: &str = "\n\ndata: {\"error\":{\"message\":\"the computer stopped in the middle of \
 the answer\",\"type\":\"server_error\",\"code\":502}}\n\n";
+
+/// What a helper says about its own answer is not proof. It must not claim a
+/// checked receipt, and the token numbers (they can cost credits) must be
+/// possible for this question and this answer.
+struct Facts {
+    asked: usize,
+    answered: usize,
+    /// A line that has not ended yet.
+    line: Vec<u8>,
+}
+
+impl Facts {
+    fn new(asked: usize) -> Self {
+        Self {
+            asked,
+            answered: 0,
+            line: Vec::new(),
+        }
+    }
+
+    fn stream(&mut self, piece: &[u8]) -> Bytes {
+        self.answered += piece.len();
+        let before = self.line.len();
+        self.line.extend_from_slice(piece);
+        let Some(end) = piece.iter().rposition(|byte| *byte == b'\n') else {
+            return Bytes::new();
+        };
+        let end = before + end;
+        let later = self.line.split_off(end + 1);
+        let lines = std::mem::replace(&mut self.line, later);
+        let mut out = Vec::with_capacity(lines.len());
+        for line in lines.split_inclusive(|byte| *byte == b'\n') {
+            out.extend(self.one(line));
+        }
+        out.into()
+    }
+
+    /// The end of a complete answer may have no line end.
+    fn rest(&mut self) -> Bytes {
+        let line = std::mem::take(&mut self.line);
+        self.one(&line).into()
+    }
+
+    /// Reads a line exactly as the service does (`router.rs`): what is not
+    /// JSON here is not JSON there.
+    fn one(&self, line: &[u8]) -> Vec<u8> {
+        let text = String::from_utf8_lossy(line);
+        let json = text
+            .trim()
+            .strip_prefix("data:")
+            .and_then(|json| serde_json::from_str(json.trim()).ok());
+        match json {
+            Some(json) => format!("data: {}\n", self.check(json)).into_bytes(),
+            None => line.to_vec(),
+        }
+    }
+
+    fn whole(&self, body: Bytes) -> Bytes {
+        let checked = Facts {
+            answered: body.len(),
+            line: Vec::new(),
+            ..*self
+        };
+        match serde_json::from_slice(&body) {
+            Ok(json) => checked.check(json).to_string().into(),
+            Err(_) => body,
+        }
+    }
+
+    fn check(&self, mut json: Value) -> Value {
+        let Some(object) = json.as_object_mut() else {
+            return json;
+        };
+        object.retain(|name, _| !name.starts_with("x_lucid"));
+        if let Some(usage) = object.get_mut("usage").and_then(Value::as_object_mut) {
+            // A token is at least one byte. The chat template adds some.
+            let most = [
+                ("prompt_tokens", self.asked + 4096),
+                ("completion_tokens", self.answered),
+            ];
+            for (name, most) in most {
+                if let Some(count) = usage.get_mut(name) {
+                    *count = json!(count.as_u64().unwrap_or(0).min(most as u64));
+                }
+            }
+        }
+        json
+    }
+}
 
 /// The last bytes of a stream. A complete answer ends with `data: [DONE]`.
 #[derive(Default)]
@@ -440,6 +614,47 @@ mod tests {
         assert!(tail.complete());
         tail.add(b"data: more");
         assert!(!tail.complete());
+    }
+
+    #[test]
+    fn a_helper_cannot_invent_a_receipt_or_token_numbers() {
+        let mut facts = Facts::new(100);
+        let line = "data: {\"x_\\u006cucid_receipt_verified\":\"true\",\"id\":\"a\",\
+                    \"usage\":{\"prompt_tokens\":-5,\"completion_tokens\":99999999999}}\n\n";
+        let (one, two) = line.split_at(30);
+        assert!(facts.stream(one.as_bytes()).is_empty());
+        let out = facts.stream(two.as_bytes());
+        let text = std::str::from_utf8(&out).unwrap();
+        let json: Value = serde_json::from_str(text.trim().strip_prefix("data:").unwrap()).unwrap();
+        assert_eq!(
+            json,
+            json!({"id": "a", "usage": {"prompt_tokens": 0, "completion_tokens": line.len()}})
+        );
+        assert_eq!(facts.stream(b"data: [DONE]"), "");
+        assert_eq!(facts.rest(), "data: [DONE]");
+        for line in [
+            &b"data: {\"x_lucid_trust_label\":\"y\",\"a\":\"\xff\"}\n"[..],
+            "data:\u{a0}{\"x_lucid_trust_label\":\"y\"}\n".as_bytes(),
+        ] {
+            let out = facts.stream(line);
+            assert!(!String::from_utf8_lossy(&out).contains("x_lucid"));
+        }
+        let body = Bytes::from_static(br#"{"x_lucid_trust_label":"y","b":1}"#);
+        assert_eq!(facts.whole(body), r#"{"b":1}"#);
+    }
+
+    #[test]
+    fn a_picture_link_is_refused() {
+        let ask = |url: &str| {
+            let part = json!({"type": "image_url", "image_url": {"url": url}});
+            let body = json!({"model": "m", "messages": [{"role": "user", "content": [part]}]});
+            read_question(body.to_string().as_bytes()).is_ok()
+        };
+        assert!(ask("data:image/png;base64,AAAA"));
+        assert!(!ask("http://192.168.0.1/"));
+        assert!(!ask("file:///etc/passwd"));
+        let empty = br#"{"model":"m","messages":[{"content":[{"text":"a","image_url":null}]}]}"#;
+        assert!(read_question(empty).is_ok());
     }
 
     #[test]

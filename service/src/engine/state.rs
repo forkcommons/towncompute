@@ -134,6 +134,12 @@ pub fn random_secret() -> String {
 /// Write a file that only this account can read. A full disk or a power cut
 /// leaves the old file, or no file, but never half a file.
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    write(path, bytes, false)
+}
+
+/// `close`: the folder is open to others, so close the file before the secret
+/// is in it. (The engine's own folder is closed as a whole.)
+fn write(path: &Path, bytes: &[u8], close: bool) -> Result<()> {
     let part = path.with_added_extension("part");
     let _ = std::fs::remove_file(&part);
     let mut options = std::fs::OpenOptions::new();
@@ -146,19 +152,23 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = options
         .open(&part)
         .with_context(|| format!("create {}", part.display()))?;
+    if close {
+        protect(&part)?;
+    }
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
     std::fs::rename(&part, path).with_context(|| format!("save {}", path.display()))
 }
 
-/// The secret for the control routes. LUCID's own file is used as it is, so
-/// the service and the scripts read the same file with either engine.
-pub fn control_token(path: &Path) -> Result<String> {
+/// The secret for the control routes. It is in LUCID's own file, so the
+/// service and the scripts read the same file with either engine. A secret
+/// that LUCID left is replaced: on Windows every user could read it.
+pub fn control_token(path: &Path, engine_dir: &Path) -> Result<String> {
+    let ours = engine_dir.join("token-hash");
     if let Ok(text) = std::fs::read_to_string(path) {
         let token = text.trim();
-        if token.len() >= 16 {
-            // On Windows, LUCID leaves this file readable for every user.
+        if std::fs::read_to_string(&ours).is_ok_and(|known| known == hash(token)) {
             protect(path)?;
             return Ok(token.to_string());
         }
@@ -167,8 +177,8 @@ pub fn control_token(path: &Path) -> Result<String> {
         std::fs::create_dir_all(folder)?;
     }
     let token = random_secret();
-    write_private(path, token.as_bytes())?;
-    protect(path)?;
+    write(path, token.as_bytes(), true)?;
+    write_private(&ours, hash(&token).as_bytes())?;
     Ok(token)
 }
 
