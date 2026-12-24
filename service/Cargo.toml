@@ -63,6 +63,8 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 win32job = "2"
+# Reads whether the computer runs on its battery. `tokio` builds it already.
+windows-sys = { version = "0.61", features = ["Win32_System_Power"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

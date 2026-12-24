@@ -272,6 +272,9 @@ pub async fn overview(
 
     Ok(Json(json!({
         "reachable": true,
+        // Only TownCompute's own engine sends these two.
+        "engine": status.get("engine").cloned().unwrap_or_else(|| json!("lucid")),
+        "notice": status.get("notice").cloned().unwrap_or(Value::Null),
         "this_machine": this_machine,
         "settings": settings,
         "peers": peer_rows,
@@ -308,6 +311,7 @@ fn overview_models(models: Option<&Value>, member_model: &str) -> Vec<Value> {
                 "on_this_computer": on_this_computer(row),
                 "on_device": bool_at(row, &["on_device"]),
                 "fits_hardware": bool_at(row, &["fits_hardware"]),
+                "blocked_by": string_at(row, &["blocked_by"]),
                 "source": string_at(row, &["source"]),
                 "provided": bool_at(row, &["providing"]),
                 "local_path": string_at(row, &["local_path"]),
@@ -440,6 +444,22 @@ pub async fn put_nickname(
     .await?;
     log_action(&state, &session, "peer_nickname", Some(peer_id), "ok", "").await;
     Ok(Json(json!({ "peer_id": peer_id, "nickname": nickname })))
+}
+
+/// `DELETE /admin/lucid/peers/{peer_id}`: put a computer out of the group. It
+/// needs a new join code to come back. Only TownCompute's own engine can do it.
+pub async fn remove_peer(
+    State(state): State<AppState>,
+    session: Session,
+    Path(peer_id): Path<String>,
+) -> Result<Json<Value>, AppError> {
+    require_staff_admin(&state, &session).await?;
+    let peer_id = peer_id.trim();
+    let body = json!({ "peer_id": peer_id });
+    let path = "/peers/remove";
+    forward_change(&state, &session, "peer_remove", Some(peer_id), path, body)
+        .await
+        .map(Json)
 }
 
 /// `DELETE /admin/lucid/peers/{peer_id}/nickname`: forget a name.

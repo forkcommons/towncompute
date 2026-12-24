@@ -25,6 +25,7 @@ pub fn router(engine: Arc<Engine>) -> Router {
         .route("/api/lucid/runtime", get(runtime))
         .route("/api/lucid/telemetry", get(telemetry))
         .route("/api/lucid/peers", get(peers))
+        .route("/api/lucid/peers/remove", post(remove_peer))
         .route("/api/lucid/models", get(model_list))
         .route("/api/lucid/cluster", get(cluster))
         .route("/api/lucid/probe", get(probe))
@@ -103,6 +104,13 @@ async fn status(State(engine): Shared) -> Json<Value> {
         state == "connected"
     };
     let known = saved.helpers.len() + usize::from(saved.hub.is_some());
+    // The helper's updater asks the hub at the address that works now.
+    let hub_host = saved
+        .hub
+        .as_ref()
+        .filter(|_| state == "connected")
+        .and_then(|hub| hub.addresses.first()?.rsplit_once(':'))
+        .map(|(host, _)| host.to_string());
     Json(json!({
         "engine": "own",
         "active_path": (linked > 0).then_some("direct"),
@@ -111,7 +119,9 @@ async fn status(State(engine): Shared) -> Json<Value> {
         "peer_labels": {},
         "cluster_enabled": false,
         "device_name": sysinfo::System::host_name(),
-        "enrollment": { "state": state, "message": message },
+        "enrollment": { "state": state, "message": message, "refused": engine.join.refused() },
+        "hub_host": hub_host,
+        "notice": engine.notice(),
         "model_count": models::here(&engine).await.len(),
         "onboarding_completed": saved.onboarding_completed,
         "paused_reason": engine.policy.paused(&saved),
@@ -275,6 +285,7 @@ async fn model_list(State(engine): Shared) -> Json<Value> {
             "fits_hardware": model.fits,
             "fits_local": model.fits,
             "fits_pool": model.fits,
+            "blocked_by": model.blocked_by,
             "providing": offered.iter().any(|name| models::same(name, &model.name)),
             "cid": null,
             "quantization": null,
@@ -426,6 +437,22 @@ async fn settings(State(engine): Shared, Json(change): Json<Map<String, Value>>)
 }
 
 #[derive(Deserialize)]
+struct RemovePeer {
+    peer_id: String,
+}
+
+async fn remove_peer(State(engine): Shared, Json(ask): Json<RemovePeer>) -> Response {
+    match engine.helpers.remove(&engine, &ask.peer_id) {
+        Ok(true) => Json(json!({ "removed": true })).into_response(),
+        Ok(false) => refuse(
+            StatusCode::BAD_REQUEST,
+            "This computer is not in the group.",
+        ),
+        Err(error) => failed(&error),
+    }
+}
+
+#[derive(Deserialize)]
 struct Provide {
     model_name: String,
     enable: bool,
@@ -442,6 +469,13 @@ async fn provide(State(engine): Shared, Json(ask): Json<Provide>) -> Response {
             let message = "This AI model is not on this computer.";
             return refuse(StatusCode::BAD_REQUEST, message);
         };
+        if let Some(other) = &model.blocked_by {
+            let message = format!(
+                "This AI model cannot run here: {other} always stays loaded, and there is \
+                 not enough memory for both."
+            );
+            return refuse(StatusCode::BAD_REQUEST, &message);
+        }
         if !model.fits {
             let message = "This AI model is larger than this computer can run.";
             return refuse(StatusCode::BAD_REQUEST, message);

@@ -102,8 +102,23 @@ async fn on_battery() -> bool {
         .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("'Battery Power'"))
 }
 
-/// Not measured on Windows, as with LUCID.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+async fn on_battery() -> bool {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut status = SYSTEM_POWER_STATUS::default();
+    // SAFETY: the call only writes into this structure.
+    let known = unsafe { GetSystemPowerStatus(&mut status) } != 0;
+    known && windows_on_battery(status.ACLineStatus, status.BatteryFlag)
+}
+
+/// `line` 0 means "not on mains power". `battery` 128 means "no battery", and
+/// 255 means "not known": some desktop computers report that.
+#[cfg(any(windows, test))]
+pub fn windows_on_battery(line: u8, battery: u8) -> bool {
+    line == 0 && battery & 128 == 0
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 async fn on_battery() -> bool {
     false
 }

@@ -61,6 +61,32 @@ fn heat_needs_to_drop_5_degrees_before_helping_again() {
     assert_eq!(policy::reason(&saved, cool), None);
     let battery = policy::next(cool, Some(75.0), true, None);
     assert!(policy::reason(&saved, battery).is_some());
+    // Windows: a laptop without its plug, with it, and two desktop computers.
+    assert!(policy::windows_on_battery(0, 1));
+    assert!(!policy::windows_on_battery(1, 8));
+    assert!(!policy::windows_on_battery(0, 128));
+    assert!(!policy::windows_on_battery(255, 255));
+}
+
+#[test]
+fn the_same_line_is_not_said_again_and_again() {
+    let seldom = state::Seldom::default();
+    assert_eq!(seldom.now(), Some(0));
+    assert_eq!((seldom.now(), seldom.now()), (None, None));
+}
+
+#[test]
+fn a_helper_searches_only_its_own_small_networks() {
+    let hub = state::HubRef {
+        id: "x".into(),
+        addresses: vec!["192.168.0.7:4010".into()],
+    };
+    let own = ["192.168.0.9", "192.168.0.10", "8.8.8.8", "100.64.0.1"].map(String::from);
+    let places = link::neighbours(&own, &hub);
+    assert_eq!(places.len(), 252);
+    assert!(places.contains(&"192.168.0.200:4010".to_string()));
+    assert!(places.iter().all(|place| place.starts_with("192.168.0.")));
+    assert!(!places.contains(&"192.168.0.9:4010".to_string()));
 }
 
 /// Tests with a pretend llama-server. It is a Python script, so these tests
@@ -80,6 +106,7 @@ if '--list-devices' in sys.argv: sys.exit(0)
 def arg(n): return sys.argv[sys.argv.index(n) + 1]
 name, key = arg('--alias'), 'Bearer ' + os.environ['LLAMA_API_KEY']
 assert '--no-cache-prompt' in sys.argv
+HANGS = False
 class H(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     def log_message(self, *a): pass
@@ -91,6 +118,10 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         q = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         text = q['messages'][-1]['content']
+        global HANGS
+        if text == 'hang all': HANGS = True
+        while HANGS: time.sleep(30)
+        if text == 'pid': text = str(os.getpid())
         if text == 'die first ' + name: os._exit(1)
         if text == 'hang first': time.sleep(30)
         if not q.get('stream'):
@@ -552,6 +583,200 @@ server.serve_forever()
             open == 1 && made >= 2
         })
         .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_removed_helper_is_out_at_once_and_needs_a_new_code() {
+        let hub = pc(true, &[]).await;
+        let helper = pc(false, &[("m", 1)]).await;
+        helper.join(&hub).await;
+        helper.offer("m").await;
+        until("offer seen", || async { hub.ask("m", "hi").await.0 == 200 }).await;
+        let id = helper.engine.identity.id.clone();
+        let label = hub.question("m", "hi", true).send().await.unwrap();
+        let label = label.headers()["x-lucid-trust-label"].to_str().unwrap();
+        assert_eq!(label, format!("helper {}", &id[..8]));
+
+        let remove = || hub.post("/api/lucid/peers/remove", json!({ "peer_id": id }));
+        assert_eq!(remove().await.0, 200);
+        until("link closed", || async {
+            hub.engine.helpers.links().0 == 0 && hub.engine.helpers.reports().is_empty()
+        })
+        .await;
+        assert_eq!(hub.ask("m", "hi").await.0, 404);
+        until("told", || async { helper.state().await == "idle" }).await;
+        let status = helper.get("/status").await;
+        let message = status["enrollment"]["message"].as_str().unwrap();
+        assert!(message.contains("removed"), "{message}");
+        assert_eq!(remove().await.0, 400, "not known any more");
+        assert_eq!(hub.get("/cluster").await["enrolled_peers"], json!([]));
+
+        helper.join(&hub).await;
+        until("back", || async { hub.ask("m", "hi").await.0 == 200 }).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_hub_is_found_by_its_key_at_another_address() {
+        let hub = pc(true, &[]).await;
+        let other = pc(true, &[]).await;
+        let helper = pc(false, &[]).await;
+        helper.join(&hub).await;
+        let at = |pc: &Pc| format!("127.0.0.1:{}", pc.link);
+        let known = helper.engine.saved.get().hub.unwrap();
+        assert_eq!(helper.get("/status").await["hub_host"], "127.0.0.1");
+        // Nobody there, a web server, another hub, and the right one.
+        let web = hub.url.strip_prefix("http://").unwrap().to_string();
+        let wrong = vec!["127.0.0.1:1".to_string(), web, at(&other)];
+        let found = link::find_hub(&helper.engine, &known, wrong.clone()).await;
+        assert_eq!(found, None);
+        let all = [wrong, vec![at(&hub)]].concat();
+        let found = link::find_hub(&helper.engine, &known, all).await;
+        assert_eq!(found, Some(at(&hub)));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn staff_are_told_that_the_key_file_was_lost() {
+        let hub = pc(true, &[]).await;
+        let helper = pc(false, &[]).await;
+        assert_eq!(hub.get("/status").await["notice"], Value::Null);
+        helper.join(&hub).await;
+        for pc in [&hub, &helper] {
+            assert_eq!(pc.get("/status").await["notice"], Value::Null);
+            let old = |saved: &mut state::Saved| saved.own_id = Some("the old key".into());
+            pc.engine.saved.change(old).unwrap();
+            let notice = pc.get("/status").await["notice"].to_string();
+            assert!(notice.contains("lost"), "{notice}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_code_is_reported_at_once() {
+        let hub = pc(true, &[]).await;
+        let helper = pc(false, &[]).await;
+        let status = helper.get("/status").await;
+        assert_eq!(status["enrollment"]["refused"], json!(false));
+        let mut invitation = link::Invitation::decode(&hub.invitation().await).unwrap();
+        if let link::Invitation::Join { secret, .. } = &mut invitation {
+            *secret = "wrong".into();
+        }
+        let ask = json!({ "invitation": invitation.encode() });
+        helper.post("/api/lucid/enroll", ask).await;
+        until("refused", || async {
+            helper.get("/status").await["enrollment"]["refused"] == json!(true)
+        })
+        .await;
+    }
+
+    fn pinned(name: &str) -> String {
+        format!(
+            "[[model_profiles]]\nmodel = \"{name}\"\nparallel_slots = 1\n\
+             ctx_per_slot = 4096\nkeep_loaded = true\n"
+        )
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_model_without_room_beside_a_kept_one_is_refused_at_once() {
+        // Half of the memory may be used.
+        let hub = pc(
+            true,
+            &[("keep", 30), ("late", 30), ("big", 30), ("small", 1)],
+        )
+        .await;
+        let settings = pinned("keep") + &pinned("late");
+        std::fs::write(hub.root.join("node.toml"), settings).unwrap();
+        assert_eq!(hub.ask("keep", "hi").await.0, 200);
+        let start = Instant::now();
+        assert_eq!(hub.ask("big", "hi").await.0, 404);
+        assert_eq!(hub.ask("late", "hi").await.0, 404);
+        assert!(start.elapsed() < Duration::from_secs(5), "it waited");
+        assert_eq!(hub.ask("small", "hi").await.0, 200);
+        assert_eq!(hub.ask("keep", "hi").await.0, 200);
+        let models = hub.get("/models").await;
+        let row = |name: &str| {
+            let rows = models["models"].as_array().unwrap();
+            rows.iter().find(|m| m["name"] == name).unwrap().clone()
+        };
+        assert_eq!(row("big")["blocked_by"], "keep");
+        assert_eq!(row("late")["blocked_by"], "keep");
+        assert_eq!(row("small")["blocked_by"], Value::Null);
+        assert_eq!(row("keep")["fits_local"], json!(true));
+        let offer = json!({"model_name": "big", "enable": true, "confirm_permission": true});
+        let (code, why) = hub.post("/api/lucid/provide", offer).await;
+        assert_eq!(code, 400);
+        assert!(why["message"].as_str().unwrap().contains("keep always"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_model_program_that_hangs_is_started_again() {
+        let hub = pc(true, &[("m", 1)]).await;
+        let pid = || async {
+            let answer = hub.question("m", "pid", false).send().await.unwrap();
+            answer.json::<Value>().await.unwrap()["text"].clone()
+        };
+        let first = pid().await;
+        // One slow question is no proof.
+        assert_eq!(hub.ask("m", "hang first").await.0, 502);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(pid().await, first);
+        assert_eq!(hub.ask("m", "hang all").await.0, 502);
+        let stopped = || async { hub.engine.runner.status().is_empty() };
+        until("stopped", stopped).await;
+        let second = pid().await;
+        assert_ne!(second, first);
+        // The person, or the service, may give up before the engine does.
+        let ask = hub.question("m", "hang all", false);
+        let gone = ask.timeout(Duration::from_secs(3)).send().await;
+        assert!(gone.is_err());
+        until("stopped again", stopped).await;
+        assert_ne!(pid().await, second);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn it_finds_models_of_lm_studio_and_ollama_in_an_added_folder() {
+        let hub = pc(true, &[]).await;
+        let write = |path: &str, text: &str| {
+            let path = hub.root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("lm/maker/Gem-GGUF/gem-Q4.gguf", "x");
+        write("lm/maker/Gem-GGUF/mmproj-model-f16.gguf", "x");
+        write("lm/a/b/c/d/too-deep.gguf", "x");
+        let (sum, eye) = ("a".repeat(64), "b".repeat(64));
+        write(&format!("ol/blobs/sha256-{sum}"), "xy");
+        write(&format!("ol/blobs/sha256-{eye}"), "x");
+        let layer = |kind: &str, sum: &str| {
+            json!({"mediaType": format!("application/vnd.ollama.image.{kind}"),
+                "digest": format!("sha256:{sum}")})
+        };
+        let good = json!({"layers": [layer("model", &sum), layer("projector", &eye)]});
+        let tag = "ol/manifests/registry.ollama.ai/library/gemma/4b";
+        write(tag, &good.to_string());
+        let there = "ol/manifests/hf.co/maker/other/latest";
+        write(
+            there,
+            &json!({"layers": [layer("model", &sum)]}).to_string(),
+        );
+        let bad = json!({"layers": [layer("model", "../../../../etc/passwd")]});
+        write(
+            "ol/manifests/registry.ollama.ai/library/bad/1",
+            &bad.to_string(),
+        );
+        write("ol/manifests/registry.ollama.ai/library/half/1", "{");
+        for folder in ["lm", "ol"] {
+            let add = json!({"action": "add", "path": hub.root.join(folder)});
+            assert_eq!(hub.post("/api/lucid/folders", add).await.0, 200);
+        }
+        let here = models::here(&hub.engine).await;
+        let names: Vec<_> = here.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["gem-Q4", "hf.co/maker/other:latest", "gemma:4b"]);
+        let eyes: Vec<_> = here.iter().map(|m| m.projector.is_some()).collect();
+        assert_eq!(eyes, [true, false, true]);
+        assert_eq!(
+            hub.ask("gemma:4b", "hi").await,
+            (200, "local".into(), whole("hi"))
+        );
+        assert_eq!(hub.ask("GEM-q4", "hi").await.0, 200);
     }
 
     #[test]

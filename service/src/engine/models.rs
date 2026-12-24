@@ -245,8 +245,13 @@ pub struct Model {
     pub path: PathBuf,
     pub size: u64,
     pub profile: Option<Profile>,
+    /// The file with which the model can see pictures.
+    pub projector: Option<PathBuf>,
     pub need: Memory,
     pub fits: bool,
+    /// The model that always stays loaded and leaves no room for this one.
+    /// Then `fits` is false: a question for it could only wait for nothing.
+    pub blocked_by: Option<String>,
     /// The memory all models together may use while this one is loaded.
     pub limit: Memory,
 }
@@ -256,6 +261,10 @@ impl Model {
         self.profile
             .as_ref()
             .map_or(1, |p| p.parallel_slots as usize)
+    }
+
+    pub fn keep_loaded(&self) -> bool {
+        self.profile.as_ref().is_some_and(|p| p.keep_loaded)
     }
 
     /// The same options LUCID gives to llama-server (`build_llama_command`),
@@ -276,7 +285,7 @@ impl Model {
         if let Some(device) = &hardware.device {
             add(&["--device", device]);
         }
-        match projector(&self.path) {
+        match &self.projector {
             Some(path) => add(&["--mmproj", &path.to_string_lossy()]),
             None => add(&["--no-mmproj-auto"]),
         }
@@ -349,35 +358,170 @@ fn part_of(stem: &str) -> Option<(&str, u32, u32)> {
     Some((name, number(part)?, number(total)?))
 }
 
-/// The model files directly in one folder: (name, first file, all files).
-fn scan(folder: &Path) -> Vec<(String, PathBuf, Vec<PathBuf>)> {
+/// One model on the disk.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Found {
+    name: String,
+    /// All its files, the first part first.
+    files: Vec<PathBuf>,
+    projector: Option<PathBuf>,
+}
+
+/// LM Studio keeps a model in `<maker>/<model>/`. The limits are for somebody
+/// who adds a whole disk: these folders are read for every question.
+const DEEP: usize = 3;
+const MOST_FOLDERS: usize = 300;
+
+/// The models in a folder and in the folders inside it.
+fn scan_deep(folder: &Path) -> Vec<Found> {
+    if let Some(models) = ollama(folder) {
+        return models;
+    }
+    let mut all = scan(folder);
+    let mut level = vec![folder.to_path_buf()];
+    let mut seen = 0;
+    for _ in 0..DEEP {
+        let mut next = Vec::new();
+        for folder in level {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                if seen < MOST_FOLDERS && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    seen += 1;
+                    next.push(entry.path());
+                }
+            }
+        }
+        next.sort();
+        for folder in &next {
+            let mut models = scan(folder);
+            // Here a folder holds one model, and its picture file has any name.
+            let mut pictures = files(folder)
+                .into_iter()
+                .filter(|(stem, _)| is_projector(stem));
+            if let (Some((_, one)), None) = (pictures.next(), pictures.next()) {
+                for model in &mut models {
+                    model.projector.get_or_insert_with(|| one.clone());
+                }
+            }
+            all.extend(models);
+        }
+        level = next;
+    }
+    all
+}
+
+/// Ollama's own folder. `manifests/<server>/<owner>/<model>/<tag>` names the
+/// files in `blobs`, which have a checksum as their name. `None`: not such a
+/// folder.
+fn ollama(folder: &Path) -> Option<Vec<Found>> {
+    let (manifests, blobs) = (folder.join("manifests"), folder.join("blobs"));
+    if !manifests.is_dir() || !blobs.is_dir() {
+        return None;
+    }
+    let inside = |folder: &Path| {
+        let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        let mut paths: Vec<PathBuf> = entries.map(|entry| entry.path()).collect();
+        paths.sort();
+        paths
+    };
+    let mut models = Vec::new();
+    for server in inside(&manifests) {
+        for owner in inside(&server) {
+            for tag in inside(&owner).iter().flat_map(|model| inside(model)) {
+                if models.len() < MOST_FOLDERS {
+                    models.extend(ollama_model(&manifests, &blobs, &tag));
+                }
+            }
+        }
+    }
+    Some(models)
+}
+
+fn ollama_model(manifests: &Path, blobs: &Path, manifest: &Path) -> Option<Found> {
+    #[derive(Deserialize)]
+    struct Manifest {
+        layers: Vec<Layer>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Layer {
+        media_type: String,
+        digest: String,
+    }
+    let small = std::fs::metadata(manifest).is_ok_and(|m| m.is_file() && m.len() < 1 << 20);
+    let text = small.then(|| std::fs::read(manifest).ok()).flatten()?;
+    let layers = serde_json::from_slice::<Manifest>(&text).ok()?.layers;
+    let blob = |kind: &str| {
+        let kind = format!("application/vnd.ollama.image.{kind}");
+        let layer = layers.iter().find(|layer| layer.media_type == kind)?;
+        let sum = layer.digest.strip_prefix("sha256:")?;
+        // It becomes a file name, so it must be a checksum and nothing else.
+        let good = sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit());
+        let path = blobs.join(format!("sha256-{sum}"));
+        (good && path.is_file()).then_some(path)
+    };
+    let parts: Option<Vec<&str>> = manifest
+        .strip_prefix(manifests)
+        .ok()?
+        .iter()
+        .map(|part| part.to_str())
+        .collect();
+    let [server, owner, model, tag] = parts?[..] else {
+        return None;
+    };
+    // The names that Ollama itself shows.
+    let name = match (server, owner) {
+        ("registry.ollama.ai", "library") => format!("{model}:{tag}"),
+        ("registry.ollama.ai", _) => format!("{owner}/{model}:{tag}"),
+        _ => format!("{server}/{owner}/{model}:{tag}"),
+    };
+    Some(Found {
+        name,
+        files: vec![blob("model")?],
+        projector: blob("projector"),
+    })
+}
+
+/// The `.gguf` files directly in one folder, with their names.
+fn files(folder: &Path) -> Vec<(String, PathBuf)> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    entries
+        .map(|entry| entry.path())
+        .filter(|path| {
+            let kind = path.extension();
+            kind.is_some_and(|kind| kind.eq_ignore_ascii_case("gguf")) && path.is_file()
+        })
+        .filter_map(|path| Some((path.file_stem()?.to_str()?.to_string(), path)))
+        .collect()
+}
+
+/// The models directly in one folder.
+fn scan(folder: &Path) -> Vec<Found> {
     let mut whole = Vec::new();
     let mut split: BTreeMap<(String, u32), BTreeMap<u32, PathBuf>> = BTreeMap::new();
-    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-        let path = entry.path();
-        let is_model = path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf"));
-        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
-            continue;
-        };
-        if !is_model || !path.is_file() || is_projector(stem) {
+    let mut add = |name: String, files: Vec<PathBuf>| {
+        let projector = projector(&files[0]);
+        whole.push(Found {
+            name,
+            files,
+            projector,
+        });
+    };
+    for (stem, path) in files(folder) {
+        if is_projector(&stem) {
             continue;
         }
-        match part_of(stem) {
+        match part_of(&stem) {
             Some((name, part, total)) => {
                 let key = (name.to_string(), total);
-                split.entry(key).or_default().insert(part, path.clone());
+                split.entry(key).or_default().insert(part, path);
             }
-            None => whole.push((stem.to_string(), path.clone(), vec![path])),
+            None => add(stem, vec![path]),
         }
     }
     for ((name, total), parts) in split {
         // Show a split file only when every part is there.
-        if parts.len() == total as usize {
-            if let Some(first) = parts.get(&1) {
-                whole.push((name, first.clone(), parts.values().cloned().collect()));
-            }
+        if parts.len() == total as usize && parts.contains_key(&1) {
+            add(name, parts.into_values().collect());
         }
     }
     whole.sort();
@@ -421,8 +565,15 @@ fn list(engine: &Engine) -> Vec<Model> {
     let mut models: Vec<Model> = Vec::new();
     let mut imported: Vec<(String, u64)> = Vec::new();
     for folder in folders(engine) {
-        for (stem, path, files) in scan(&folder) {
-            let size = files
+        let found = if folder == own {
+            scan(&folder)
+        } else {
+            scan_deep(&folder)
+        };
+        for one in found {
+            let stem = one.name;
+            let size = one
+                .files
                 .iter()
                 .filter_map(|file| std::fs::metadata(file).ok())
                 .map(|meta| meta.len())
@@ -443,21 +594,57 @@ fn list(engine: &Engine) -> Vec<Model> {
                 .iter()
                 .find(|profile| same(&profile.model, &name))
                 .cloned();
-            let need = need(&engine.hardware, size, profile.as_ref(), &files);
+            let need = need(&engine.hardware, size, profile.as_ref(), &one.files);
             let limit = limit(&engine.hardware, &profile);
             let fits = need.is_some_and(|need| need.fits_in(limit));
             models.push(Model {
                 name,
-                path,
+                path: one.files[0].clone(),
                 size,
                 profile,
+                projector: one.projector,
                 need: need.unwrap_or_default(),
                 limit,
                 fits,
+                blocked_by: None,
             });
         }
     }
+    block(&engine.hardware, &mut models);
     models
+}
+
+/// A model marked `keep_loaded` is never stopped for another one. So a model
+/// without room beside it can never run here, and must not be offered. Of two
+/// such models that do not fit together, the first one counts.
+fn block(hardware: &Hardware, models: &mut [Model]) {
+    let mut used = Memory::default();
+    let mut budget = hardware.budget();
+    let mut kept: Option<String> = None;
+    for pinned in [true, false] {
+        for model in models.iter_mut() {
+            if !model.fits || model.keep_loaded() != pinned {
+                continue;
+            }
+            let Some(name) = &kept else {
+                // The first one may run alone, also when it needs more than the
+                // usual share: its own limit allowed that.
+                if pinned {
+                    kept = Some(model.name.clone());
+                    used = model.need;
+                    budget = budget.smaller(model.limit);
+                }
+                continue;
+            };
+            let (all, limit) = (used.plus(model.need), budget.smaller(model.limit));
+            if !all.fits_in(limit) {
+                model.fits = false;
+                model.blocked_by = Some(name.clone());
+            } else if pinned {
+                (used, budget) = (all, limit);
+            }
+        }
+    }
 }
 
 fn limit(hardware: &Hardware, profile: &Option<Profile>) -> Memory {

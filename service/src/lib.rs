@@ -316,6 +316,10 @@ pub fn build_app(state: AppState) -> Router {
         .route("/admin/lucid/models", get(lucid_control::models_list))
         .route("/admin/lucid/peers", get(lucid_control::peers))
         .route(
+            "/admin/lucid/peers/{peer_id}",
+            axum::routing::delete(lucid_control::remove_peer),
+        )
+        .route(
             "/admin/lucid/peers/{peer_id}/nickname",
             axum::routing::put(lucid_control::put_nickname).delete(lucid_control::delete_nickname),
         )

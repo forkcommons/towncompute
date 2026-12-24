@@ -293,6 +293,22 @@ pub fn hub_url(env: &HashMap<String, String>) -> Option<String> {
     }
 }
 
+/// The same address with another host. A name stays: it follows the hub by
+/// itself. An IP address does not, so take the one that TownCompute's own
+/// engine uses at this moment.
+pub fn with_host(hub: &str, host: Option<&str>) -> String {
+    let now = host.and_then(|host| host.parse::<Ipv4Addr>().ok());
+    let old = hub.strip_prefix("https://").unwrap_or(hub);
+    let (name, port) = match old.rsplit_once(':') {
+        Some((name, port)) => (name, format!(":{port}")),
+        None => (old, String::new()),
+    };
+    match now {
+        Some(now) if name.parse::<Ipv4Addr>().is_ok() => format!("https://{now}{port}"),
+        _ => hub.to_string(),
+    }
+}
+
 /// The release asset for this operating system and CPU, or nothing when the
 /// release has none (a helper on another CPU is left alone).
 pub fn asset_name(os: Os, arch: &str, version: &str) -> Option<String> {
@@ -576,6 +592,16 @@ fn http_client(accept_any_certificate: bool, https_only: bool) -> Result<reqwest
 /// This computer's LUCID peer id, from the local control API; None if LUCID is
 /// not answering.
 async fn local_peer_id(env: &HashMap<String, String>) -> Option<String> {
+    let value = ask_engine(env, "cluster").await?;
+    let id = value
+        .get("local_node")?
+        .get("peer_id")?
+        .as_str()?
+        .to_string();
+    valid_peer_id(&id).then_some(id)
+}
+
+async fn ask_engine(env: &HashMap<String, String>, what: &str) -> Option<Value> {
     let port = env
         .get("LUCIDD_PORT")
         .map(String::as_str)
@@ -586,21 +612,15 @@ async fn local_peer_id(env: &HashMap<String, String>) -> Option<String> {
         .timeout(Duration::from_secs(10))
         .build()
         .ok()?;
-    let value: Value = client
-        .get(format!("http://127.0.0.1:{port}/api/lucid/cluster"))
+    client
+        .get(format!("http://127.0.0.1:{port}/api/lucid/{what}"))
         .bearer_auth(token.trim())
         .send()
         .await
         .ok()?
         .json()
         .await
-        .ok()?;
-    let id = value
-        .get("local_node")?
-        .get("peer_id")?
-        .as_str()?
-        .to_string();
-    valid_peer_id(&id).then_some(id)
+        .ok()
 }
 
 async fn get_limited(client: &reqwest::Client, url: &str, limit: usize) -> Result<Vec<u8>, String> {
@@ -709,6 +729,9 @@ async fn run_inner(os: Os, paths: &Paths, env: &HashMap<String, String>) -> Resu
     let Some(hub) = hub_url(env) else {
         return Ok("no hub address saved (join a hub first)".into());
     };
+    // Only the own engine says this. With LUCID the saved address stays.
+    let status = ask_engine(env, "status").await.unwrap_or_default();
+    let hub = with_host(&hub, status["hub_host"].as_str());
     let hub_client = http_client(true, true)?;
 
     // Tell the hub which version this helper runs. Never fatal.
@@ -862,6 +885,20 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    #[test]
+    fn the_hub_address_of_the_engine_replaces_only_an_old_ip() {
+        let new = Some("192.168.0.9");
+        let old = "https://192.168.0.7:8090";
+        assert_eq!(with_host(old, new), "https://192.168.0.9:8090");
+        assert_eq!(
+            with_host("https://hub.example:1", new),
+            "https://hub.example:1"
+        );
+        for bad in [None, Some(""), Some("x/@y")] {
+            assert_eq!(with_host(old, bad), old);
+        }
     }
 
     #[test]

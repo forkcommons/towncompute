@@ -504,6 +504,12 @@ export const api = {
       { method: 'PUT', body: JSON.stringify({ nickname }) },
     ),
 
+  removePeer: (peer_id: string) =>
+    request<{ removed: boolean }>(
+      `/admin/lucid/peers/${encodeURIComponent(peer_id)}`,
+      { method: 'DELETE' },
+    ),
+
   clearPeerNickname: (peer_id: string) =>
     request<{ peer_id: string; nickname: null }>(
       `/admin/lucid/peers/${encodeURIComponent(peer_id)}/nickname`,

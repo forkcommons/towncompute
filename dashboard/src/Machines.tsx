@@ -6,6 +6,8 @@ import {
   bytesToGb,
   expiryText,
   gbToBytes,
+  cannotRun,
+  helperName,
   peerLabel,
   restartNotice,
   validateFolderPath,
@@ -71,11 +73,11 @@ function plainState(value: string | null | undefined): string {
   return STATE_WORDS[value.toLowerCase()] ?? value.replace(/_/g, ' ')
 }
 
-/** Which disk LUCID's free-space number is about, e.g. "C: (LUCID models)". */
-function lucidDiskLabel(path: string | null | undefined): string | null {
+/** Which disk the free-space number is about, e.g. "C: (LUCID models)". */
+function diskLabel(path: string | null | undefined, own: boolean): string | null {
   if (!path) return null
   const drive = /^([A-Za-z]:)/.exec(path)
-  return `${drive ? drive[1] : path} (LUCID models)`
+  return `${drive ? drive[1] : path} (${own ? 'AI' : 'LUCID'} models)`
 }
 
 function stateTone(state: string | undefined): 'ready' | 'warn' | 'danger' | 'off' {
@@ -161,8 +163,15 @@ export function Machines() {
 
   const overview = data?.overview
   const ok = overview && overview.reachable ? (overview as LucidOverviewOk) : null
-  // LUCID's free-space number is for the disk that holds its model folder.
-  const lucidDisk = lucidDiskLabel(ok?.model_dirs?.[0] ?? ok?.this_machine?.disk_free_path)
+  // TownCompute's own engine. It cannot do everything that LUCID can, so the
+  // page hides those controls.
+  const own = ok?.engine === 'own'
+  // LUCID's free-space number is for the disk that holds its model folder. The
+  // own engine has its own folder, which is not in this list.
+  const lucidDisk = diskLabel(
+    own ? ok?.this_machine?.disk_free_path : (ok?.model_dirs?.[0] ?? ok?.this_machine?.disk_free_path),
+    own,
+  )
   const settings = ok?.settings
   const cluster: LucidCluster | null = ok?.cluster ?? null
   const progress = data?.progress
@@ -311,6 +320,19 @@ export function Machines() {
         : 'Folder added.'
     })
   }
+
+  const removePeer = (peer: LucidPeer) =>
+    setConfirm({
+      title: `Remove ${peerLabel(peer)}?`,
+      body: 'It leaves your group now. It needs a new join code to come back.',
+      label: 'Remove this computer',
+      run: async () => {
+        await act('remove computer', async () => {
+          await api.removePeer(peer.peer_id)
+          return `${peerLabel(peer)} is no longer in your group.`
+        })
+      },
+    })
 
   const saveNickname = (peer: LucidPeer) => {
     const draft = nicknameDrafts[peer.peer_id] ?? peer.nickname ?? ''
@@ -474,6 +496,12 @@ export function Machines() {
         </div>
       ) : null}
 
+      {ok?.notice ? (
+        <div className="notice notice-danger" role="alert" data-testid="engine-notice">
+          <p>{ok.notice}</p>
+        </div>
+      ) : null}
+
       {ok && settings ? (
         <>
           {/* 1. This computer */}
@@ -554,7 +582,7 @@ export function Machines() {
             <ul className="model-list">
               <li className="model-row" data-testid="engine-lucid">
                 <span className="model-name">
-                  <strong>LUCID</strong>
+                  <strong>{own ? 'TownCompute engine' : 'LUCID'}</strong>
                   <span className="muted small">
                     Answers chats on your own computers.
                   </span>
@@ -674,16 +702,18 @@ export function Machines() {
                 blank for no limit.
               </span>
             </label>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={serveContent ?? settings.serve_model_content}
-                disabled={!isAdmin}
-                onChange={(event) => setServeContent(event.target.checked)}
-                data-testid="serve-content"
-              />
-              <span>Serve model files to your group</span>
-            </label>
+            {own ? null : (
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={serveContent ?? settings.serve_model_content}
+                  disabled={!isAdmin}
+                  onChange={(event) => setServeContent(event.target.checked)}
+                  data-testid="serve-content"
+                />
+                <span>Serve model files to your group</span>
+              </label>
+            )}
             <div data-testid="allowed-models">
               <h3>{t('machines.allowedTitle')}</h3>
               <p className="muted small">{t('machines.allowedHelp')}</p>
@@ -724,7 +754,12 @@ export function Machines() {
                     {
                       auto_pause_on_battery: autoBattery ?? settings.auto_pause_on_battery,
                       thermal_limit_c: limit === '' ? null : Number(limit),
-                      serve_model_content: serveContent ?? settings.serve_model_content,
+                      ...(own
+                        ? {}
+                        : {
+                            serve_model_content:
+                              serveContent ?? settings.serve_model_content,
+                          }),
                     },
                     'save sharing rules',
                   )
@@ -758,7 +793,9 @@ export function Machines() {
                     <span className="model-name">
                       <strong>{peerLabel(peer)}</strong>
                       <span className="muted small">
-                        {peer.path ?? 'unknown connection'}
+                        {own
+                          ? `${helperName(peer.peer_id)} · ${peer.path ? 'connected' : 'not connected'}`
+                          : (peer.path ?? 'unknown connection')}
                         {peer.nickname ? '' : ' · still needs a name'}
                       </span>
                       {peer.authorized ? (
@@ -797,6 +834,18 @@ export function Machines() {
                         >
                           Save name
                         </button>
+                        {own ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            aria-label={`Remove ${peerLabel(peer)}`}
+                            disabled={busy !== null}
+                            onClick={() => removePeer(peer)}
+                            data-testid="remove-computer"
+                          >
+                            Remove
+                          </button>
+                        ) : null}
                       </span>
                     ) : null}
                   </li>
@@ -849,6 +898,7 @@ export function Machines() {
               </div>
             ) : null}
 
+            {own ? null : (
             <div className="invite-box">
               <label className="field">
                 <span>Join another group</span>
@@ -878,6 +928,7 @@ export function Machines() {
                 </p>
               ) : null}
             </div>
+            )}
           </div>
 
           {/* 3. Models */}
@@ -940,6 +991,7 @@ export function Machines() {
                             : model.source
                               ? ` · ${model.source}`
                               : ''}
+                          {own && cannotRun(model) ? ` · ${cannotRun(model)}` : ''}
                         </span>
                       </span>
                       <span className="btn-row">
@@ -967,7 +1019,7 @@ export function Machines() {
                               ? t('models.useFromOllama')
                               : t('models.useFromLmStudio')}
                           </button>
-                        ) : isAdmin ? (
+                        ) : isAdmin && !(own && model.source === 'network') ? (
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
@@ -1085,6 +1137,9 @@ export function Machines() {
             <h3>Model folders</h3>
             <p className="muted small">
               Use AI model files that are already in a folder on this computer.
+              {own
+                ? ' For Ollama, add its “.ollama/models” folder. For LM Studio, add its “.lmstudio/models” folder.'
+                : ''}
             </p>
             {ok.model_dirs.length > 0 ? (
               <ul className="model-list" data-testid="model-folders">
@@ -1144,6 +1199,7 @@ export function Machines() {
           </div>
 
           {/* 4. Big models across computers */}
+          {own ? null : (
           <div className="card" data-testid="big-models">
             <div className="settings-head">
               <h2>Big models across computers</h2>
@@ -1368,6 +1424,8 @@ export function Machines() {
             </details>
           </div>
 
+          )}
+
           {/* 5. AI engine */}
           <div className="card" data-testid="ai-engine">
             <div className="settings-head">
@@ -1410,6 +1468,8 @@ export function Machines() {
                 >
                   Check hardware again
                 </button>
+                {own ? null : (
+                <>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -1459,6 +1519,8 @@ export function Machines() {
                 >
                   Install the pinned engine
                 </button>
+                </>
+                )}
               </div>
             ) : (
               <p className="muted small">Only an admin can change the AI engine.</p>

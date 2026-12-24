@@ -25,6 +25,29 @@ pub struct HelperRef {
     pub joined_at: i64,
 }
 
+/// Says the same thing at most once a minute, so that nobody outside can fill
+/// the log.
+#[derive(Default)]
+pub struct Seldom(Mutex<Option<(std::time::Instant, u64)>>);
+
+impl Seldom {
+    /// `Some(n)`: say it now; `n` times were left out since the last time.
+    pub fn now(&self) -> Option<u64> {
+        let mut last = lock(&self.0);
+        match &mut *last {
+            Some((at, skipped)) if at.elapsed() < std::time::Duration::from_secs(60) => {
+                *skipped += 1;
+                None
+            }
+            _ => {
+                let skipped = last.map_or(0, |(_, skipped)| skipped);
+                *last = Some((std::time::Instant::now(), 0));
+                Some(skipped)
+            }
+        }
+    }
+}
+
 /// One unused invitation. Only the hash of its secret is kept.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Invite {
@@ -35,6 +58,9 @@ pub struct Invite {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
+    /// This computer's own key id when it last joined or let somebody join.
+    /// Another id now means that the key file was lost.
+    pub own_id: Option<String>,
     /// Helper: the hub that accepted this computer.
     pub hub: Option<HubRef>,
     /// Hub: every computer that may link, by key id.
@@ -53,6 +79,7 @@ pub struct Saved {
 impl Default for Saved {
     fn default() -> Self {
         Self {
+            own_id: None,
             hub: None,
             helpers: BTreeMap::new(),
             invites: Vec::new(),

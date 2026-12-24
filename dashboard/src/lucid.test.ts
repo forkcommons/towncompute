@@ -4,6 +4,8 @@ import {
   expiryText,
   gbToBytes,
   peerLabel,
+  cannotRun,
+  helperName,
   restartNotice,
   validateFolderPath,
   validateNickname,
@@ -47,6 +49,16 @@ describe('validation messages', () => {
 })
 
 describe('plain wording', () => {
+  it('names a helper as the saved answers do', () => {
+    expect(helperName('8hJk2LmN9pQr')).toBe('helper 8hJk2LmN')
+  })
+
+  it('says why a model cannot run', () => {
+    expect(cannotRun({ fits_hardware: true })).toBeNull()
+    expect(cannotRun({ fits_hardware: false })).toContain('too large')
+    expect(cannotRun({ fits_hardware: false, blocked_by: 'gemma' })).toContain('gemma')
+  })
+
   it('prefers a nickname over a long peer id', () => {
     expect(peerLabel({ peer_id: '12D3KooWTESTPEER', nickname: 'Library desk 2' })).toBe(
       'Library desk 2',

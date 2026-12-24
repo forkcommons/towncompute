@@ -236,6 +236,10 @@ export function Activity() {
                 </div>
                 <details className="details activity-details">
                   <summary>Details: tokens and technical</summary>
+                  <p className="muted small">
+                    “helper” and a number under “Trust check” is the computer
+                    that answered. “Your computers” shows the same number.
+                  </p>
                   <div className="table-scroll">
                     <table className="responsive-table">
                       <thead>

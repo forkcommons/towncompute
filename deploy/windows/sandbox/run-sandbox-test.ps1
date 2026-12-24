@@ -73,6 +73,7 @@ function Invoke-Api([string]$Method, [string]$Url, $Body, $WebSession) {
         $params = @{ Uri = $Url; Method = $Method; UseBasicParsing = $true; TimeoutSec = 180 }
         if ($null -ne $Body) {
             $params.ContentType = 'application/json'
+            $params.Headers = @{ Origin = ([Uri]$Url).GetLeftPart([UriPartial]::Authority) }
             $params.Body = if ($Body -is [string]) { $Body } else { $Body | ConvertTo-Json -Depth 6 }
         }
         if ($WebSession) { $params.WebSession = $WebSession }

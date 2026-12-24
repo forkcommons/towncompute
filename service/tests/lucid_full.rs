@@ -231,6 +231,7 @@ async fn stub_dispatch(
                 }
             }),
         ),
+        "/api/lucid/peers/remove" => json_status(StatusCode::OK, json!({ "removed": true })),
         "/api/lucid/provide" => {
             if body.get("enable").and_then(Value::as_bool) == Some(true)
                 && body.get("confirm_permission").and_then(Value::as_bool) != Some(true)
@@ -1114,6 +1115,33 @@ async fn nickname_crud_on_peers() {
     assert_eq!(response.status(), 200);
     let (_, body) = get_json(env, "/admin/lucid/peers", &admin).await;
     assert_eq!(body["peers"][0]["nickname"], Value::Null);
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn only_an_admin_removes_a_computer_and_it_is_logged() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset(env, &pool).await;
+    let admin = seed_admin(env, &pool).await;
+    let remove = |cookie: Option<String>| {
+        let url = format!("http://{}/admin/lucid/peers/12D3KooWTESTPEER", env.addr);
+        let request = client().delete(url);
+        let request = match cookie {
+            Some(cookie) => request.header(reqwest::header::COOKIE, cookie),
+            None => request,
+        };
+        async move { request.send().await.expect("remove").status().as_u16() }
+    };
+    assert_eq!(remove(None).await, 401);
+    assert_eq!(remove(Some(admin)).await, 200);
+    let logged: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM lucid_actions WHERE action = 'peer_remove'")
+            .fetch_one(&pool)
+            .await
+            .expect("action log");
+    assert_eq!(logged, 1);
 }
 
 #[tokio::test]

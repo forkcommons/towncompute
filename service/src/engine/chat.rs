@@ -15,7 +15,7 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tokio::time::{timeout, Instant};
 
-use super::link::{Offer, Pick, Place, Report};
+use super::link::{self, Offer, Pick, Place, Report};
 use super::models::{self, Model};
 use super::runner::{Admit, Seat};
 use super::Engine;
@@ -60,6 +60,21 @@ fn busy() -> Response {
     let headers = response.headers_mut();
     headers.insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
     response
+}
+
+/// A place at a model, held until the end of an answer.
+trait Held: Send + 'static {
+    /// A piece of the answer arrived.
+    fn sign_of_life(&self) {}
+}
+
+/// A helper looks after its own model programs.
+impl Held for Place {}
+
+impl Held for Seat {
+    fn sign_of_life(&self) {
+        Seat::sign_of_life(self);
+    }
 }
 
 struct Question {
@@ -223,8 +238,10 @@ fn finish(mut answer: Response, helper: Option<&str>) -> Response {
     let headers = answer.headers_mut();
     let via = if helper.is_some() { "peer" } else { "local" };
     headers.insert("x-lucid-routed-via", HeaderValue::from_static(via));
-    if let Some(id) = helper.and_then(|id| HeaderValue::from_str(id).ok()) {
-        headers.insert("x-towncompute-helper", id);
+    // The service saves this one, and staff see it under "Activity".
+    let label = helper.map(|id| format!("helper {}", link::short(id)));
+    if let Some(label) = label.and_then(|label| HeaderValue::from_str(&label).ok()) {
+        headers.insert("x-lucid-trust-label", label);
     }
     answer
 }
@@ -307,7 +324,7 @@ fn late(question: &Question) -> Failure {
 /// person already sees words, so a failure must be visible: with `edge` it
 /// becomes an error line, else the stream breaks and the hub writes that line.
 /// `facts` checks what a helper claims about its answer.
-async fn guard<P: Send + 'static>(
+async fn guard<P: Held>(
     answer: axum::http::Response<Body>,
     question: &Question,
     place: P,
@@ -337,7 +354,6 @@ async fn guard<P: Send + 'static>(
         let complete = Arc::new(AtomicBool::new(false));
         let is_complete = complete.clone();
         tokio::spawn(async move {
-            let _place = place;
             let mut tail = Tail::default();
             let mut size = 0;
             let mut next = Some(first);
@@ -370,6 +386,7 @@ async fn guard<P: Send + 'static>(
                         }
                     }
                 };
+                place.sign_of_life();
                 size += piece.len();
                 if size > MAX_ANSWER {
                     break "it was too long".to_string();
@@ -412,6 +429,7 @@ async fn guard<P: Send + 'static>(
             .map_err(|_| late(question))?
             .map_err(|error| Failure::Broken(error.to_string()))?
             .to_bytes();
+        place.sign_of_life();
         drop(place);
         let whole = match &mut facts {
             Some(facts) => facts.whole(whole),

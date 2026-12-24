@@ -61,6 +61,22 @@ export function peerLabel(peer: {
   return nickname || 'Unnamed computer'
 }
 
+/** The name that the own engine saves with each answer from a helper. */
+export function helperName(peer_id: string): string {
+  return `helper ${peer_id.slice(0, 8)}`
+}
+
+/** Why a model on this computer cannot run here, or null when it can. */
+export function cannotRun(model: {
+  fits_hardware: boolean
+  blocked_by?: string | null
+}): string | null {
+  if (model.fits_hardware) return null
+  return model.blocked_by
+    ? `no room beside ${model.blocked_by}, which always stays loaded`
+    : 'too large for this computer'
+}
+
 /** The one sentence to show when LUCID says a restart is needed. */
 export function restartNotice(required: boolean | null | undefined): string | null {
   return required

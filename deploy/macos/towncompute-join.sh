@@ -210,6 +210,13 @@ case "$HTTP" in
 *) die "$(sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$BODY_FILE" | head -n 1)" ;;
 esac
 
+# TownCompute's own engine says at once that the hub refused the code.
+refused() {
+    printf '%s' "$(lucid_get /status 2>/dev/null || true)" \
+        | sed -n 's/.*"enrollment":{\([^}]*\)}.*/\1/p' \
+        | grep -q '"refused":true'
+}
+
 enrollment_state() {
     status=$(lucid_get /status 2>/dev/null || true)
     printf '%s' "$status" \
@@ -238,6 +245,9 @@ while [ $i -lt 60 ]; do
     esac
     if printf '%s' "$(lucid_get /status 2>/dev/null || true)" | grep -q '"state":"connected"'; then
         joined=1
+        break
+    fi
+    if refused; then
         break
     fi
     i=$((i + 1))

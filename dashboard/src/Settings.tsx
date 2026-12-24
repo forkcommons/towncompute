@@ -986,7 +986,8 @@ function StrataBody({
       <div>
         <h2 id="strata-heading">AI engines</h2>
         <p className="muted small">
-          LUCID answers chats on your own computers. Strata is a second engine
+          The first engine answers chats on your own computers. “Your
+          computers” shows its name. Strata is a second engine
           for very large models: it keeps the most-used parts on the graphics
           card, others in memory and the rest on disk. Start Strata yourself on
           the computer that has the big model; TownCompute connects to it and

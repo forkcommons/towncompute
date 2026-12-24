@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,13 @@ use super::state::{lock, random_secret};
 const LOAD_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// How long one waiting model may hold back new questions for the others.
 const TURN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
+/// How long a silent model program gets for a question of one word.
+const PROOF: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 120 });
+/// A question that ends after so long a silence is a reason to look.
+const QUIET: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 55 });
+/// Silent for so long, a model program is stopped without that proof. No
+/// answer may take longer (`WHOLE` in `chat.rs`).
+const SILENT: Duration = Duration::from_secs(16 * 60);
 
 #[derive(Clone, Debug, PartialEq)]
 enum Stage {
@@ -41,6 +49,10 @@ struct Loaded {
     last_used: Instant,
     stage: watch::Receiver<Stage>,
     stop: Arc<Notify>,
+    /// Counts every piece of an answer: a sign of life.
+    signs: Arc<AtomicU64>,
+    /// `watch_silent` looks at it now.
+    doubted: bool,
 }
 
 #[derive(Default)]
@@ -77,10 +89,20 @@ pub struct Seat {
     port: u16,
     key: String,
     stage: watch::Receiver<Stage>,
+    signs: Arc<AtomicU64>,
+    /// When the question was sent, or its newest piece of answer arrived.
+    heard: Mutex<Option<Instant>>,
 }
 
 impl Drop for Seat {
     fn drop(&mut self) {
+        // A time limit ended the question, or the person left. Whoever ended
+        // it: after a long silence, find out whether the program hangs.
+        if lock(&self.heard).is_some_and(|at| at.elapsed() >= QUIET) {
+            if let Ok(here) = tokio::runtime::Handle::try_current() {
+                here.spawn((self.runner.clone()).watch_silent(self.name.clone(), self.serial));
+            }
+        }
         let mut inner = lock(&self.runner.inner);
         if let Some(loaded) = inner.loaded.get_mut(&self.name) {
             if loaded.serial == self.serial {
@@ -94,6 +116,12 @@ impl Drop for Seat {
 }
 
 impl Seat {
+    /// A piece of an answer arrived.
+    pub fn sign_of_life(&self) {
+        self.signs.fetch_add(1, Ordering::Relaxed);
+        *lock(&self.heard) = Some(Instant::now());
+    }
+
     /// Wait until the model is loaded.
     pub async fn ready(&mut self) -> Result<(), String> {
         let stage = self
@@ -109,6 +137,7 @@ impl Seat {
     }
 
     pub async fn ask(&self, body: axum::body::Bytes) -> Result<reqwest::Response, String> {
+        *lock(&self.heard) = Some(Instant::now());
         self.runner
             .http
             .post(format!(
@@ -215,6 +244,8 @@ impl Runner {
                 port: loaded.port,
                 key: loaded.key.clone(),
                 stage: loaded.stage.clone(),
+                signs: loaded.signs.clone(),
+                heard: Mutex::default(),
             };
             return Admit::Go(seat);
         }
@@ -293,6 +324,7 @@ impl Runner {
         let (serial, key) = (inner.serial, random_secret());
         let (tell, stage) = watch::channel(Stage::Loading);
         let stop = Arc::new(Notify::new());
+        let signs = Arc::new(AtomicU64::new(0));
         inner.loaded.insert(
             model.name.clone(),
             Loaded {
@@ -303,10 +335,12 @@ impl Runner {
                 limit: model.limit,
                 slots: model.slots(),
                 active: 1,
-                keep: model.profile.as_ref().is_some_and(|p| p.keep_loaded),
+                keep: model.keep_loaded(),
                 last_used: Instant::now(),
                 stage: stage.clone(),
                 stop: stop.clone(),
+                signs: signs.clone(),
+                doubted: false,
             },
         );
         tokio::spawn(self.clone().own_process(
@@ -325,7 +359,77 @@ impl Runner {
             port,
             key,
             stage,
+            signs,
+            heard: Mutex::default(),
         })
+    }
+
+    /// A program can hang without stopping, for example when the graphics
+    /// driver hangs. A question that is too slow is not proof: a long one on a
+    /// slow computer looks the same. So wait until nobody uses the program and
+    /// ask it for one word. No reply at all means that it hangs.
+    async fn watch_silent(self: Arc<Self>, name: String, serial: u64) {
+        let start = Instant::now();
+        let mut before = None;
+        loop {
+            tokio::time::sleep(PROOF / 20).await;
+            let look = {
+                let mut inner = lock(&self.inner);
+                let Some(loaded) = inner.loaded.get_mut(&name) else {
+                    return;
+                };
+                if loaded.serial != serial || (before.is_none() && loaded.doubted) {
+                    return;
+                }
+                loaded.doubted = true;
+                let signs = loaded.signs.load(Ordering::Relaxed);
+                if *before.get_or_insert(signs) != signs {
+                    loaded.doubted = false;
+                    return;
+                }
+                (loaded.active, loaded.port, loaded.key.clone())
+            };
+            let (active, port, key) = look;
+            let alive = active == 0 && self.says_a_word(port, &key).await;
+            let mut inner = lock(&self.inner);
+            let Some(loaded) = inner.loaded.get_mut(&name) else {
+                return;
+            };
+            if loaded.serial != serial {
+                return;
+            }
+            if alive {
+                loaded.doubted = false;
+                return;
+            }
+            // A question that came in meanwhile may have held the program up.
+            let quiet = Some(loaded.signs.load(Ordering::Relaxed)) == before;
+            let proof = active == 0 && loaded.active == 0 && quiet;
+            if proof || (quiet && start.elapsed() > SILENT) {
+                tracing::error!(model = %name, "the model program hangs; it is started again");
+                if let Some(loaded) = inner.loaded.remove(&name) {
+                    loaded.stop.notify_one();
+                    inner.leaving.push(loaded.stage);
+                }
+                return;
+            }
+        }
+    }
+
+    async fn says_a_word(&self, port: u16, key: &str) -> bool {
+        let word = serde_json::json!({
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": 1,
+            "cache_prompt": false,
+        });
+        let ask = self
+            .http
+            .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
+            .bearer_auth(key)
+            .json(&word)
+            .timeout(PROOF);
+        // Also a refusal is a reply.
+        ask.send().await.is_ok()
     }
 
     /// Owns one llama-server from start to end.

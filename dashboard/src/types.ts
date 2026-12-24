@@ -451,6 +451,8 @@ export interface LucidModel extends AiModel {
    * yet (a model in an Ollama or LM Studio folder, or a folder you added). */
   on_this_computer: boolean
   provided: boolean
+  /** The model that always stays loaded and leaves no room for this one. */
+  blocked_by?: string | null
   local_path: string | null
   quantization: string | null
   cid: string | null
@@ -545,6 +547,10 @@ export interface LucidRuntime {
 
 export interface LucidOverviewOk {
   reachable: true
+  /** `own` is TownCompute's own engine. Absent on an older service: LUCID. */
+  engine?: string
+  /** Something staff must know and repair, in plain words. */
+  notice?: string | null
   this_machine: ThisMachine
   settings: LucidSettings
   peers: LucidPeer[]

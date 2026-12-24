@@ -161,7 +161,7 @@ pub(crate) async fn start(options: Options) -> Result<Arc<Engine>> {
     }
     let hardware = models::Hardware::probe(&options.llama_server).await;
     tracing::info!(gpu = ?hardware.gpu_name, backend = %hardware.backend, "hardware");
-    Ok(Arc::new(Engine {
+    let engine = Arc::new(Engine {
         _only_one: only_one,
         token: state::control_token(&options.control_token_file, &options.dir)?,
         identity: link::Identity::load_or_make(&options.dir)?,
@@ -172,7 +172,24 @@ pub(crate) async fn start(options: Options) -> Result<Arc<Engine>> {
         join: link::Join::default(),
         hardware,
         options,
-    }))
+    });
+    if let Some(notice) = engine.notice() {
+        tracing::error!("{notice}");
+    }
+    Ok(engine)
+}
+
+impl Engine {
+    /// Something that staff must know and repair, in plain words.
+    pub fn notice(&self) -> Option<&'static str> {
+        let saved = self.saved.get();
+        let lost = saved.own_id.is_some_and(|id| id != self.identity.id);
+        let hub = "The key of this computer was lost, and it has a new one. \
+                   Every helper must join again with a new code.";
+        let helper = "The key of this computer was lost, and it has a new one. \
+                      Join the hub again with a new code.";
+        lost.then_some(if self.options.hub { hub } else { helper })
+    }
 }
 
 async fn serve(options: Options) -> Result<()> {

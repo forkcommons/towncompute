@@ -7,7 +7,7 @@
 //! HTTP/2 on the same connection. A helper needs no open port.
 
 use std::collections::{BTreeMap, HashMap};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,6 +17,7 @@ use anyhow::{bail, ensure, Context, Result};
 use axum::body::Body;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
+use futures_util::StreamExt;
 use http_body_util::BodyExt;
 use hyper::client::conn::http2::SendRequest;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
@@ -36,7 +37,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
-use super::state::{hash, lock, now, random_secret, write_private, HelperRef, HubRef, Invite};
+use super::state::{
+    hash, lock, now, random_secret, write_private, HelperRef, HubRef, Invite, Seldom,
+};
 use super::Engine;
 
 const ALPN: &[u8] = b"towncompute-link/1";
@@ -50,6 +53,10 @@ const STRANGERS_PER_ADDRESS: usize = 8;
 /// How long a new invitation is tried before the old hub gets its turn again.
 const GIVE_UP_JOIN: Duration = Duration::from_secs(10 * 60);
 const SHOW_REFUSED: Duration = Duration::from_secs(5 * 60);
+/// So long without a link, a helper looks for its hub at other addresses, and
+/// again after each longer time.
+const SEARCH_AFTER: Duration = Duration::from_secs(5 * 60);
+const SEARCH_AGAIN: Duration = Duration::from_secs(20 * 60);
 const STREAM_WINDOW: u32 = 1024 * 1024;
 const LINK_WINDOW: u32 = 8 * 1024 * 1024;
 
@@ -92,6 +99,11 @@ fn base58(bytes: &[u8]) -> String {
 
 pub fn key_id(cert: &[u8]) -> String {
     base58(&Sha256::digest(cert))
+}
+
+/// Enough of an id to tell the computers of one group apart.
+pub fn short(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
 }
 
 impl Identity {
@@ -362,6 +374,7 @@ fn welcome(engine: &Engine, id: &str, hello: &Hello) -> Result<bool> {
             joined_at: now(),
         };
         saved.helpers.insert(id.to_string(), helper);
+        saved.own_id = Some(engine.identity.id.clone());
         true
     })
 }
@@ -403,6 +416,7 @@ pub struct Helpers {
     /// The newest connection of each helper: a new one closes the old one.
     newest: Mutex<HashMap<String, (usize, Arc<Notify>)>>,
     serial: AtomicUsize,
+    refused: Seldom,
 }
 
 /// A place at a helper. Dropping it frees the place.
@@ -427,6 +441,20 @@ pub enum Pick {
 }
 
 impl Helpers {
+    /// Staff removed a computer: its link ends now, and it needs a new
+    /// invitation to come back. False when it is not known here.
+    pub fn remove(&self, engine: &Engine, id: &str) -> Result<bool> {
+        let known = engine
+            .saved
+            .change(|saved| saved.helpers.remove(id).is_some())?;
+        // First the list, then the link: `serve_helper` does it the other way
+        // round, so a computer that links at this moment is seen by one of us.
+        if let Some((_, close)) = lock(&self.newest).get(id) {
+            close.notify_one();
+        }
+        Ok(known)
+    }
+
     pub fn reports(&self) -> BTreeMap<String, Report> {
         lock(&self.linked)
             .iter()
@@ -540,12 +568,15 @@ pub async fn accept_helpers(engine: Arc<Engine>, listener: TcpListener) {
     };
     let list = WaitingList::default();
     let mut serial = 0;
+    let failed = Seldom::default();
     loop {
         let (tcp, from) = match listener.accept().await {
             Ok(accepted) => accepted,
             Err(error) => {
                 // Too many open files, or the caller left. Never stop for it.
-                tracing::warn!("could not accept a connection: {error}");
+                if let Some(skipped) = failed.now() {
+                    tracing::warn!(skipped, "could not accept a connection: {error}");
+                }
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
             }
@@ -607,7 +638,9 @@ async fn serve_helper(
             tls.shutdown().await
         })
         .await;
-        tracing::info!(helper = %id, "refused: not a helper of this hub, and no good invitation");
+        if let Some(skipped) = engine.helpers.refused.now() {
+            tracing::info!(helper = %id, skipped, "refused: not a helper of this hub, and no good invitation");
+        }
         bail!("refused");
     }
     tls.write_all(b"ok\n").await?;
@@ -626,9 +659,13 @@ async fn serve_helper(
     if let Some((_, before)) = before {
         before.notify_one();
     }
-    let end = tokio::select! {
-        end = run_link(&engine, &id, serial, tls) => end,
-        () = replaced.notified() => Ok("the helper dialed again".into()),
+    let end = if engine.saved.get().helpers.contains_key(&id) {
+        tokio::select! {
+            end = run_link(&engine, &id, serial, tls) => end,
+            () = replaced.notified() => Ok("it dialed again, or staff removed it".into()),
+        }
+    } else {
+        Ok("staff removed it".into())
     };
     lock(&engine.helpers.newest).retain(|known, (at, _)| *known != id || *at != serial);
     let mut linked = lock(&engine.helpers.linked);
@@ -746,6 +783,8 @@ struct JoinState {
     linked_to: Option<String>,
     /// When a hub said no, or never answered.
     refused: Option<Instant>,
+    /// The hub that let this computer in before does not know it any more.
+    removed: bool,
 }
 
 #[derive(Default)]
@@ -765,6 +804,9 @@ impl Join {
             // Say it, also when an older link to another hub works: the join
             // script must not take that link for the new one.
             ("idle", "The hub did not accept the invitation.".into())
+        } else if state.removed {
+            let message = "The hub removed this computer. Join again with a new code.";
+            ("idle", message.into())
         } else if state.linked_to.is_some() {
             ("connected", "This computer is linked to its hub.".into())
         } else if saved.hub.is_some() {
@@ -777,6 +819,12 @@ impl Join {
         }
     }
 
+    /// The answer to the newest invitation was no. The join scripts stop then.
+    pub fn refused(&self) -> bool {
+        let state = lock(&self.state);
+        state.pending.is_none() && state.refused.is_some_and(|at| at.elapsed() < SHOW_REFUSED)
+    }
+
     pub fn hub(&self) -> Option<String> {
         lock(&self.state).linked_to.clone()
     }
@@ -784,6 +832,7 @@ impl Join {
     pub fn ask(&self, hub: HubRef, secret: String) {
         let mut state = lock(&self.state);
         state.refused = None;
+        state.removed = false;
         state.pending = Some(Pending {
             hub,
             secret,
@@ -795,6 +844,10 @@ impl Join {
 }
 
 pub async fn dial_hub(engine: Arc<Engine>) {
+    let no_link = Seldom::default();
+    // When this computer last had a link, and when it last searched.
+    let mut away = Instant::now();
+    let mut searched: Option<Instant> = None;
     loop {
         let pending = {
             let mut state = lock(&engine.join.state);
@@ -823,6 +876,7 @@ pub async fn dial_hub(engine: Arc<Engine>) {
                     (mut state, Ok(true)) => {
                         tracing::info!("the link to the hub ended");
                         state.linked_to = None;
+                        away = Instant::now();
                         break;
                     }
                     (mut state, Ok(false)) => {
@@ -831,13 +885,19 @@ pub async fn dial_hub(engine: Arc<Engine>) {
                             state.pending = None;
                             state.refused = Some(Instant::now());
                         } else {
+                            state.removed = true;
                             wait = Duration::from_secs(30);
                         }
+                        away = Instant::now();
                         break;
                     }
                     (mut state, Err(error)) => {
-                        tracing::info!(%address, "no link to the hub: {error:#}");
-                        state.linked_to = None;
+                        if let Some(skipped) = no_link.now() {
+                            tracing::info!(%address, skipped, "no link to the hub: {error:#}");
+                        }
+                        if state.linked_to.take().is_some() {
+                            away = Instant::now();
+                        }
                     }
                 },
                 // A new invitation arrived: use it at once.
@@ -848,11 +908,84 @@ pub async fn dial_hub(engine: Arc<Engine>) {
             }
         }
         lock(&engine.join.state).linked_to = None;
+        let search = secret.is_none()
+            && away.elapsed() > SEARCH_AFTER
+            && searched.is_none_or(|at| at.elapsed() > SEARCH_AGAIN);
+        if search && !wait.is_zero() {
+            searched = Some(Instant::now());
+            let own = crate::join_code::lan_ipv4s();
+            tokio::select! {
+                found = find_hub(&engine, &hub, neighbours(&own, &hub)) => {
+                    if let Some(address) = found {
+                        tracing::info!(%address, "the hub has a new address");
+                        if let Err(error) = remember(&engine, &hub, &address) {
+                            tracing::error!("could not save it: {error:#}");
+                        }
+                        continue;
+                    }
+                }
+                () = engine.join.changed.notified() => continue,
+            }
+        }
         tokio::select! {
             () = tokio::time::sleep(wait) => {}
             () = engine.join.changed.notified() => {}
         }
     }
+}
+
+/// Every address on the small networks of this computer, with the hub's port.
+/// Only home and office networks, never the internet.
+pub fn neighbours(own: &[String], hub: &HubRef) -> Vec<String> {
+    let port = hub.addresses.first().and_then(|a| a.rsplit_once(':'));
+    let Some((_, port)) = port else {
+        return Vec::new();
+    };
+    let own: Vec<Ipv4Addr> = own.iter().filter_map(|a| a.parse().ok()).collect();
+    let mut networks: Vec<[u8; 3]> = Vec::new();
+    for address in own.iter().filter(|address| address.is_private()) {
+        let [a, b, c, _] = address.octets();
+        if !networks.contains(&[a, b, c]) && networks.len() < 4 {
+            networks.push([a, b, c]);
+        }
+    }
+    let all = networks
+        .into_iter()
+        .flat_map(|[a, b, c]| (1..=254).map(move |d| Ipv4Addr::new(a, b, c, d)));
+    all.filter(|address| !own.contains(address))
+        .map(|address| format!("{address}:{port}"))
+        .collect()
+}
+
+/// Look for the computer that HAS the hub's key. The others learn nothing: TLS
+/// ends before this computer says anything.
+pub async fn find_hub(engine: &Engine, hub: &HubRef, places: Vec<String>) -> Option<String> {
+    let connector = TlsConnector::from(engine.identity.helper_config(&hub.id).ok()?);
+    let name = ServerName::try_from("towncompute-link").ok()?;
+    let look = move |address: String| {
+        let (connector, name) = (connector.clone(), name.clone());
+        async move {
+            let dial = TcpStream::connect(&address);
+            let tcp = tokio::time::timeout(Duration::from_secs(2), dial).await;
+            let shake = connector.connect(name, tcp.ok()?.ok()?);
+            let tls = tokio::time::timeout(HANDSHAKE, shake).await.ok()?.ok()?;
+            (tls.get_ref().1.alpn_protocol() == Some(ALPN)).then_some(address)
+        }
+    };
+    let found = futures_util::stream::iter(places)
+        .map(look)
+        .buffer_unordered(32)
+        .filter_map(std::future::ready);
+    std::pin::pin!(found).next().await
+}
+
+/// Save the hub with the address that works now as the first one to try.
+fn remember(engine: &Engine, hub: &HubRef, address: &str) -> Result<()> {
+    let mut hub = hub.clone();
+    hub.addresses.retain(|known| known != address);
+    hub.addresses.insert(0, address.to_string());
+    hub.addresses.truncate(16);
+    engine.saved.change(|saved| saved.hub = Some(hub))
 }
 
 /// `Ok(true)`: the link worked and ended. `Ok(false)`: the hub said no.
@@ -884,9 +1017,13 @@ async fn dial(
     if tokio::time::timeout(HANDSHAKE, read_line(&mut tls)).await?? != b"ok" {
         return Ok(false);
     }
-    engine.saved.change(|saved| saved.hub = Some(hub.clone()))?;
+    remember(engine, hub, address)?;
+    engine
+        .saved
+        .change(|saved| saved.own_id = Some(engine.identity.id.clone()))?;
     {
         let mut state = lock(&engine.join.state);
+        state.removed = false;
         // Keep an invitation that arrived in the meantime.
         if state
             .pending

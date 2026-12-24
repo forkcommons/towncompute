@@ -684,10 +684,23 @@ To switch, on the hub and on every helper:
 To go back, remove the line and run configure again. LUCID keeps its old links.
 A model that was downloaded while the own engine ran may need a new download.
 
+Models from Ollama or LM Studio: add their folder on "Your computers"
+(`.ollama/models`, `.lmstudio/models`). The engine reads the files there and
+copies nothing.
+
+To remove a helper, press Remove on "Your computers". Its link closes at once,
+and it needs a new code to come back.
+
+A helper that has had no link for 5 minutes looks for its hub, and again after
+each 20 minutes. It tries the hub's port on its own private `/24` networks and
+accepts only the computer that has the hub's key. So a hub that gets a new
+address in the same network needs no new code.
+
+A model with `keep_loaded` is never stopped for another one. A model that has
+no room beside it is not offered. A model program that hangs is started again.
+
 Not built in the own engine: a model split over several computers, signed
-receipts, models from Ollama or LM Studio, joining a second group, a relay for
-computers on other networks, and removing one helper. The hub needs an address
-that does not change; if it changes, join the helpers again.
+receipts, joining a second group, and a relay for computers on other networks.
 
 Limits: a picture must be inside the question (a web link to a picture is
 refused), one answer can take at most 15 minutes, and a helper takes at most 4

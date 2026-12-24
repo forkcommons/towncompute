@@ -574,6 +574,9 @@ function Wait-Joined([string]$Invitation) {
             }
             if ($enrollmentState -in @('connected', 'authorized', 'enrolled')) { return $true }
             if ($status.state -eq 'connected') { return $true }
+            # TownCompute's own engine says at once that the hub refused the code.
+            if ($status.enrollment -and $status.enrollment.PSObject.Properties['refused'] -and
+                $status.enrollment.refused) { return $false }
             if ($enrollmentState -eq 'pending') { $wasPending = $true }
             if ($wasPending -and $enrollmentState -eq 'idle' -and -not $resent) {
                 try { Invoke-LucidControl '/enroll' @{ invitation = $Invitation } | Out-Null } catch { }
