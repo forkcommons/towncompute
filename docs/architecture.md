@@ -675,8 +675,9 @@ To switch, on the hub and on every helper:
    `sudo /opt/towncompute/bin/towncompute-configure`. macOS:
    `sudo /usr/local/towncompute/bin/towncompute-configure`.
    Windows, as administrator, in `C:\Program Files\TownCompute\scripts`:
+   `.\hubctl.ps1 stop`, then
    `.\configure.ps1 -InstallDir "C:\Program Files\TownCompute"`, then
-   `.\hubctl.ps1 start`.
+   `.\hubctl.ps1 start`. Without the stop, the old engine keeps running.
 3. Join each helper again with a new code. The two engines cannot talk to each
    other.
 
