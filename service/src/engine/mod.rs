@@ -183,9 +183,15 @@ impl Engine {
     /// Something that staff must know and repair, in plain words.
     pub fn notice(&self) -> Option<&'static str> {
         let saved = self.saved.get();
-        let lost = saved.own_id.is_some_and(|id| id != self.identity.id);
+        let other = |id: &Option<String>| id.as_ref().is_some_and(|id| *id != self.identity.id);
+        let lost = if self.options.hub {
+            saved.helpers.values().any(|helper| other(&helper.hub_key))
+        } else {
+            other(&saved.own_id)
+        };
         let hub = "The key of this computer was lost, and it has a new one. \
-                   Every helper must join again with a new code.";
+                   Every helper must join again with a new code. This message \
+                   ends when each one has joined again or is removed.";
         let helper = "The key of this computer was lost, and it has a new one. \
                       Join the hub again with a new code.";
         lost.then_some(if self.options.hub { hub } else { helper })

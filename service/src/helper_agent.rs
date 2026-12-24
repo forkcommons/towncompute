@@ -729,10 +729,19 @@ async fn run_inner(os: Os, paths: &Paths, env: &HashMap<String, String>) -> Resu
     let Some(hub) = hub_url(env) else {
         return Ok("no hub address saved (join a hub first)".into());
     };
-    // Only the own engine says this. With LUCID the saved address stays.
-    let status = ask_engine(env, "status").await.unwrap_or_default();
-    let hub = with_host(&hub, status["hub_host"].as_str());
     let hub_client = http_client(true, true)?;
+    let (mut hub, mut target) = (hub.clone(), hub_target_version(&hub_client, &hub).await);
+    if target.is_err() {
+        // Only the own engine says this. With LUCID the saved address stays.
+        let status = ask_engine(env, "status").await.unwrap_or_default();
+        let other = with_host(&hub, status["hub_host"].as_str());
+        if other != hub {
+            let answer = hub_target_version(&hub_client, &other).await;
+            if answer.is_ok() {
+                (hub, target) = (other, answer);
+            }
+        }
+    }
 
     // Tell the hub which version this helper runs. Never fatal.
     let mut note = String::new();
@@ -754,7 +763,7 @@ async fn run_inner(os: Os, paths: &Paths, env: &HashMap<String, String>) -> Resu
 
     // A hub that is off or unreachable is not a failure of this job: log it
     // and try again at the next run.
-    let target = match hub_target_version(&hub_client, &hub).await {
+    let target = match target {
         Ok(target) => target,
         Err(error) => return Ok(format!("hub not usable: {error}{note}")),
     };

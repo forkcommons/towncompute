@@ -240,3 +240,40 @@ test('machines_page_accessibility', async ({ page }) => {
 
   expect(errors).toEqual([])
 })
+
+test('the_own_engine_has_its_name_and_only_its_controls', async ({ page }) => {
+  const errors = watchConsole(page)
+  // The stub is LUCID. Change only what the own engine says differently.
+  let removed = ''
+  await page.route('**/admin/lucid/overview', async (route) => {
+    const response = await route.fetch()
+    const body = await response.json()
+    await route.fulfill({
+      response,
+      json: { ...body, engine: 'own', notice: 'The key of this computer was lost.' },
+    })
+  })
+  await page.route('**/admin/lucid/peers/*', async (route) => {
+    removed = `${route.request().method()} ${new URL(route.request().url()).pathname}`
+    await route.fulfill({ json: { removed: true } })
+  })
+  await page.goto('/machines')
+
+  await expect(page.getByTestId('engine-lucid')).toContainText('TownCompute engine')
+  await expect(page.getByTestId('engine-notice')).toContainText('was lost')
+  for (const hidden of ['big-models', 'join-code', 'serve-content', 'install-engine']) {
+    await expect(page.getByTestId(hidden)).toHaveCount(0)
+  }
+  await expect(page.getByTestId('check-hardware')).toHaveCount(1)
+
+  await expect(page.getByTestId('peer-list')).toContainText('helper 12D3KooW')
+  await page.getByTestId('remove-computer').first().click()
+  await expect(page.getByRole('dialog', { name: /Remove/ })).toBeVisible()
+  await page.getByTestId('confirm-action').click()
+  await expect(page.getByTestId('lucid-message')).toContainText('no longer in your group')
+  expect(removed).toMatch(/^DELETE .*\/admin\/lucid\/peers\/12D3KooWTESTPEER$/)
+
+  await noSeriousAxe(page, 'your computers with the own engine')
+  await page.screenshot({ path: `${SCREENS}/own_engine.png`, fullPage: true })
+  expect(errors).toEqual([])
+})

@@ -26,9 +26,9 @@ const TURN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
 const PROOF: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 120 });
 /// A question that ends after so long a silence is a reason to look.
 const QUIET: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 55 });
-/// Silent for so long, a model program is stopped without that proof. No
-/// answer may take longer (`WHOLE` in `chat.rs`).
-const SILENT: Duration = Duration::from_secs(16 * 60);
+/// After so long a doubt, new questions wait. Else people who ask all the time
+/// would keep a program busy that hangs, and the proof would never come.
+const HOLD: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 3 * 60 });
 
 #[derive(Clone, Debug, PartialEq)]
 enum Stage {
@@ -51,8 +51,8 @@ struct Loaded {
     stop: Arc<Notify>,
     /// Counts every piece of an answer: a sign of life.
     signs: Arc<AtomicU64>,
-    /// `watch_silent` looks at it now.
-    doubted: bool,
+    /// `watch_silent` looks at it, since this time.
+    doubted: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -232,7 +232,8 @@ impl Runner {
             .as_ref()
             .is_some_and(|(name, since)| *name != model.name && since.elapsed() < TURN);
         if let Some(loaded) = inner.loaded.get_mut(&model.name) {
-            if loaded.active >= loaded.slots || (other_waits && loaded.active > 0) {
+            let held = loaded.doubted.is_some_and(|since| since.elapsed() > HOLD);
+            if held || loaded.active >= loaded.slots || (other_waits && loaded.active > 0) {
                 return Admit::Busy;
             }
             loaded.active += 1;
@@ -340,7 +341,7 @@ impl Runner {
                 stage: stage.clone(),
                 stop: stop.clone(),
                 signs: signs.clone(),
-                doubted: false,
+                doubted: None,
             },
         );
         tokio::spawn(self.clone().own_process(
@@ -369,7 +370,6 @@ impl Runner {
     /// slow computer looks the same. So wait until nobody uses the program and
     /// ask it for one word. No reply at all means that it hangs.
     async fn watch_silent(self: Arc<Self>, name: String, serial: u64) {
-        let start = Instant::now();
         let mut before = None;
         loop {
             tokio::time::sleep(PROOF / 20).await;
@@ -378,13 +378,13 @@ impl Runner {
                 let Some(loaded) = inner.loaded.get_mut(&name) else {
                     return;
                 };
-                if loaded.serial != serial || (before.is_none() && loaded.doubted) {
+                if loaded.serial != serial || (before.is_none() && loaded.doubted.is_some()) {
                     return;
                 }
-                loaded.doubted = true;
+                loaded.doubted.get_or_insert_with(Instant::now);
                 let signs = loaded.signs.load(Ordering::Relaxed);
                 if *before.get_or_insert(signs) != signs {
-                    loaded.doubted = false;
+                    loaded.doubted = None;
                     return;
                 }
                 (loaded.active, loaded.port, loaded.key.clone())
@@ -399,13 +399,12 @@ impl Runner {
                 return;
             }
             if alive {
-                loaded.doubted = false;
+                loaded.doubted = None;
                 return;
             }
             // A question that came in meanwhile may have held the program up.
             let quiet = Some(loaded.signs.load(Ordering::Relaxed)) == before;
-            let proof = active == 0 && loaded.active == 0 && quiet;
-            if proof || (quiet && start.elapsed() > SILENT) {
+            if active == 0 && loaded.active == 0 && quiet {
                 tracing::error!(model = %name, "the model program hangs; it is started again");
                 if let Some(loaded) = inner.loaded.remove(&name) {
                     loaded.stop.notify_one();

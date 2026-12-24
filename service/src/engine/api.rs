@@ -507,8 +507,10 @@ struct Folder {
 
 async fn folders(State(engine): Shared, Json(ask): Json<Folder>) -> Response {
     let changed = if ask.action == "add" {
-        if !ask.path.is_absolute() || !ask.path.is_dir() {
-            let message = "That folder does not exist on this computer.";
+        if !ask.path.is_absolute() || std::fs::read_dir(&ask.path).is_err() {
+            let message = "The AI engine cannot open that folder. Check the path, and \
+                           that every user of this computer may read it. On Linux \
+                           the engine cannot read folders in /home.";
             return refuse(StatusCode::BAD_REQUEST, message);
         }
         engine.saved.change(|saved| {

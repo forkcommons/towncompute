@@ -598,7 +598,10 @@ server.serve_forever()
         assert_eq!(label, format!("helper {}", &id[..8]));
 
         let remove = || hub.post("/api/lucid/peers/remove", json!({ "peer_id": id }));
+        // A second code that its owner did not use yet.
+        let spare = hub.invitation().await;
         assert_eq!(remove().await.0, 200);
+        let ask = json!({ "invitation": spare });
         until("link closed", || async {
             hub.engine.helpers.links().0 == 0 && hub.engine.helpers.reports().is_empty()
         })
@@ -610,6 +613,9 @@ server.serve_forever()
         assert!(message.contains("removed"), "{message}");
         assert_eq!(remove().await.0, 400, "not known any more");
         assert_eq!(hub.get("/cluster").await["enrolled_peers"], json!([]));
+
+        helper.post("/api/lucid/enroll", ask).await;
+        until("refused", || async { helper.engine.join.refused() }).await;
 
         helper.join(&hub).await;
         until("back", || async { hub.ask("m", "hi").await.0 == 200 }).await;
@@ -642,10 +648,26 @@ server.serve_forever()
         helper.join(&hub).await;
         for pc in [&hub, &helper] {
             assert_eq!(pc.get("/status").await["notice"], Value::Null);
-            let old = |saved: &mut state::Saved| saved.own_id = Some("the old key".into());
+            let old = |saved: &mut state::Saved| {
+                let old = Some("the old key".to_string());
+                saved.own_id.clone_from(&old);
+                for helper in saved.helpers.values_mut() {
+                    helper.hub_key.clone_from(&old);
+                }
+            };
             pc.engine.saved.change(old).unwrap();
             let notice = pc.get("/status").await["notice"].to_string();
             assert!(notice.contains("lost"), "{notice}");
+        }
+        // Another computer joins: the first one must still join again.
+        pc(false, &[]).await.join(&hub).await;
+        assert_ne!(hub.get("/status").await["notice"], Value::Null);
+        helper.join(&hub).await;
+        for pc in [&hub, &helper] {
+            until("the notice ends", || async {
+                pc.get("/status").await["notice"] == Value::Null
+            })
+            .await;
         }
     }
 
@@ -728,7 +750,26 @@ server.serve_forever()
         let gone = ask.timeout(Duration::from_secs(3)).send().await;
         assert!(gone.is_err());
         until("stopped again", stopped).await;
-        assert_ne!(pid().await, second);
+        let third = pid().await;
+        assert_ne!(third, second);
+        // People who ask all the time do not keep it alive.
+        assert_eq!(hub.ask("m", "hang all").await.0, 502);
+        let crowd = async {
+            loop {
+                let ask = hub
+                    .question("m", "hi", true)
+                    .timeout(Duration::from_secs(2));
+                let _ = ask.send().await;
+            }
+        };
+        tokio::select! {
+            () = crowd => {}
+            () = until("started again", || async {
+                let started = hub.engine.runner.status();
+                hub.ask("m", "hi").await.0 == 200 && !started.is_empty()
+            }) => {}
+        }
+        assert_ne!(pid().await, third);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -763,6 +804,10 @@ server.serve_forever()
             &bad.to_string(),
         );
         write("ol/manifests/registry.ollama.ai/library/half/1", "{");
+        let link = hub
+            .root
+            .join("ol/manifests/registry.ollama.ai/library/link");
+        std::os::unix::fs::symlink(hub.root.join("ol/manifests/hf.co/maker/other"), link).unwrap();
         for folder in ["lm", "ol"] {
             let add = json!({"action": "add", "path": hub.root.join(folder)});
             assert_eq!(hub.post("/api/lucid/folders", add).await.0, 200);

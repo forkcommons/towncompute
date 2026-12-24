@@ -354,7 +354,6 @@ fn plain(text: &str, limit: usize) -> String {
 /// The ONLY place that lets a computer in or adds one to the trusted list.
 fn welcome(engine: &Engine, id: &str, hello: &Hello) -> Result<bool> {
     engine.saved.change(|saved| {
-        let known = saved.helpers.contains_key(id);
         // Also a known computer uses its invitation up, so nobody else can.
         let place = hello.secret.as_deref().map(hash).and_then(|wanted| {
             let invites = saved.invites.iter();
@@ -365,16 +364,21 @@ fn welcome(engine: &Engine, id: &str, hello: &Hello) -> Result<bool> {
         if let Some(place) = place {
             saved.invites.remove(place);
         }
-        if known || place.is_none() {
-            return known;
+        let hub_key = Some(engine.identity.id.clone());
+        if let Some(helper) = saved.helpers.get_mut(id) {
+            helper.hub_key = hub_key;
+            return true;
+        }
+        if place.is_none() {
+            return false;
         }
         let helper = HelperRef {
             name: plain(&hello.name, 80),
             os: plain(&hello.os, 20),
             joined_at: now(),
+            hub_key,
         };
         saved.helpers.insert(id.to_string(), helper);
-        saved.own_id = Some(engine.identity.id.clone());
         true
     })
 }
@@ -444,9 +448,14 @@ impl Helpers {
     /// Staff removed a computer: its link ends now, and it needs a new
     /// invitation to come back. False when it is not known here.
     pub fn remove(&self, engine: &Engine, id: &str) -> Result<bool> {
-        let known = engine
-            .saved
-            .change(|saved| saved.helpers.remove(id).is_some())?;
+        let known = engine.saved.change(|saved| {
+            let known = saved.helpers.remove(id).is_some();
+            if known {
+                // Its owner may still have a code that nobody used.
+                saved.invites.clear();
+            }
+            known
+        })?;
         // First the list, then the link: `serve_helper` does it the other way
         // round, so a computer that links at this moment is seen by one of us.
         if let Some((_, close)) = lock(&self.newest).get(id) {
@@ -463,7 +472,7 @@ impl Helpers {
     }
 
     /// (open links, links ever made)
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn links(&self) -> (usize, usize) {
         let open = lock(&self.newest).len();
         (open, self.serial.load(Ordering::SeqCst))

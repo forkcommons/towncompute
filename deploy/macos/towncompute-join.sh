@@ -230,6 +230,9 @@ joined=0
 i=0
 while [ $i -lt 60 ]; do
     STATE=$(enrollment_state)
+    if refused; then
+        break
+    fi
     case "$STATE" in
     connected | authorized | enrolled)
         joined=1
@@ -245,9 +248,6 @@ while [ $i -lt 60 ]; do
     esac
     if printf '%s' "$(lucid_get /status 2>/dev/null || true)" | grep -q '"state":"connected"'; then
         joined=1
-        break
-    fi
-    if refused; then
         break
     fi
     i=$((i + 1))

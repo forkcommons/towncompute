@@ -686,10 +686,11 @@ A model that was downloaded while the own engine ran may need a new download.
 
 Models from Ollama or LM Studio: add their folder on "Your computers"
 (`.ollama/models`, `.lmstudio/models`). The engine reads the files there and
-copies nothing.
+copies nothing. On Linux the service cannot read folders in `/home` (as with
+LUCID), so the folder must be somewhere else.
 
 To remove a helper, press Remove on "Your computers". Its link closes at once,
-and it needs a new code to come back.
+and it needs a new code to come back. All unused codes stop working.
 
 A helper that has had no link for 5 minutes looks for its hub, and again after
 each 20 minutes. It tries the hub's port on its own private `/24` networks and

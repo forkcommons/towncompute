@@ -324,7 +324,7 @@ export function Machines() {
   const removePeer = (peer: LucidPeer) =>
     setConfirm({
       title: `Remove ${peerLabel(peer)}?`,
-      body: 'It leaves your group now. It needs a new join code to come back.',
+      body: 'It leaves your group now. It needs a new join code to come back. Join codes that nobody used yet stop working.',
       label: 'Remove this computer',
       run: async () => {
         await act('remove computer', async () => {

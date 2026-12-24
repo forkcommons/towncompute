@@ -2,6 +2,7 @@
 //! it fits in memory.
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -371,6 +372,7 @@ struct Found {
 /// who adds a whole disk: these folders are read for every question.
 const DEEP: usize = 3;
 const MOST_FOLDERS: usize = 300;
+const MOST_ENTRIES: usize = 5000;
 
 /// The models in a folder and in the folders inside it.
 fn scan_deep(folder: &Path) -> Vec<Found> {
@@ -383,7 +385,8 @@ fn scan_deep(folder: &Path) -> Vec<Found> {
     for _ in 0..DEEP {
         let mut next = Vec::new();
         for folder in level {
-            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+            for entry in entries.take(MOST_ENTRIES) {
                 if seen < MOST_FOLDERS && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     seen += 1;
                     next.push(entry.path());
@@ -417,23 +420,34 @@ fn ollama(folder: &Path) -> Option<Vec<Found>> {
     if !manifests.is_dir() || !blobs.is_dir() {
         return None;
     }
-    let inside = |folder: &Path| {
-        let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
-        let mut paths: Vec<PathBuf> = entries.map(|entry| entry.path()).collect();
-        paths.sort();
-        paths
-    };
-    let mut models = Vec::new();
-    for server in inside(&manifests) {
-        for owner in inside(&server) {
-            for tag in inside(&owner).iter().flat_map(|model| inside(model)) {
-                if models.len() < MOST_FOLDERS {
-                    models.extend(ollama_model(&manifests, &blobs, &tag));
+    // Real folders and files only. A link could lead anywhere on the disk.
+    let mut left = MOST_ENTRIES;
+    let mut level = vec![manifests.clone()];
+    for depth in 1..=4 {
+        let mut next = Vec::new();
+        for folder in level {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                if left == 0 {
+                    break;
+                }
+                left -= 1;
+                let right = |kind: std::fs::FileType| match depth {
+                    4 => kind.is_file(),
+                    _ => kind.is_dir(),
+                };
+                if entry.file_type().is_ok_and(right) {
+                    next.push(entry.path());
                 }
             }
         }
+        next.sort();
+        level = next;
     }
-    Some(models)
+    let models = level
+        .iter()
+        .take(MOST_FOLDERS)
+        .filter_map(|tag| ollama_model(&manifests, &blobs, tag));
+    Some(models.collect())
 }
 
 fn ollama_model(manifests: &Path, blobs: &Path, manifest: &Path) -> Option<Found> {
@@ -447,8 +461,9 @@ fn ollama_model(manifests: &Path, blobs: &Path, manifest: &Path) -> Option<Found
         media_type: String,
         digest: String,
     }
-    let small = std::fs::metadata(manifest).is_ok_and(|m| m.is_file() && m.len() < 1 << 20);
-    let text = small.then(|| std::fs::read(manifest).ok()).flatten()?;
+    let mut text = Vec::new();
+    let file = std::fs::File::open(manifest).ok()?;
+    file.take(1 << 20).read_to_end(&mut text).ok()?;
     let layers = serde_json::from_slice::<Manifest>(&text).ok()?.layers;
     let blob = |kind: &str| {
         let kind = format!("application/vnd.ollama.image.{kind}");

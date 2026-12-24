@@ -23,6 +23,9 @@ pub struct HelperRef {
     pub name: String,
     pub os: String,
     pub joined_at: i64,
+    /// This hub's own key id when that computer was last let in.
+    #[serde(default)]
+    pub hub_key: Option<String>,
 }
 
 /// Says the same thing at most once a minute, so that nobody outside can fill
@@ -58,8 +61,8 @@ pub struct Invite {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
-    /// This computer's own key id when it last joined or let somebody join.
-    /// Another id now means that the key file was lost.
+    /// This computer's own key id when it last linked to its hub. Another id
+    /// now means that the key file was lost.
     pub own_id: Option<String>,
     /// Helper: the hub that accepted this computer.
     pub hub: Option<HubRef>,
