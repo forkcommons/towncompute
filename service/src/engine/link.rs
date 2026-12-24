@@ -368,8 +368,10 @@ fn welcome(engine: &Engine, id: &str, hello: &Hello) -> Result<bool> {
 
 // --- Hub side ----------------------------------------------------------------
 
-/// Questions at one helper at the same time. Each can take 32 MB of memory.
-const STREAMS: usize = 48;
+/// Questions at one helper at the same time, for all its models together. A
+/// helper is often a slower computer that somebody works on, and a full one
+/// makes every answer late. LUCID uses the same number on installed computers.
+pub const JOBS: usize = 4;
 
 /// What a helper says about itself every few seconds.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -464,8 +466,7 @@ impl Helpers {
             let all: usize = helper.busy.values().map(|b| b.load(Ordering::SeqCst)).sum();
             let busy = helper.busy.entry(offer.name.clone()).or_default();
             let count = busy.load(Ordering::SeqCst);
-            // One stream stays free for the report.
-            let free = count < offer.slots && all < STREAMS && helper.rest_until <= Instant::now();
+            let free = count < offer.slots && all < JOBS && helper.rest_until <= Instant::now();
             if free && best.as_ref().is_none_or(|(least, ..)| count < *least) {
                 best = Some((count, busy.clone(), id.clone(), helper.sender.clone()));
             }
@@ -899,7 +900,8 @@ async fn dial(
         .keep_alive_timeout(PING)
         .initial_stream_window_size(STREAM_WINDOW)
         .initial_connection_window_size(LINK_WINDOW)
-        .max_concurrent_streams(STREAMS as u32 + 1)
+        // One more, for the report.
+        .max_concurrent_streams(JOBS as u32 + 1)
         .serve_connection(TokioIo::new(tls), service)
         .await?;
     Ok(true)

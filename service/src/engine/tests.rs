@@ -506,6 +506,37 @@ server.serve_forever()
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_helper_gets_four_questions_at_most() {
+        let hub = pc(true, &[]).await;
+        let helper = pc(false, &[("a", 1), ("b", 1)]).await;
+        let profile = |name| {
+            format!(
+                "[[model_profiles]]\nmodel = \"{name}\"\nparallel_slots = 8\nctx_per_slot = 4096\n"
+            )
+        };
+        std::fs::write(helper.root.join("node.toml"), profile("a") + &profile("b")).unwrap();
+        helper.join(&hub).await;
+        helper.offer("a").await;
+        helper.offer("b").await;
+        let pick = |name: &str| match hub.engine.helpers.pick(&hub.engine, name, &[]) {
+            link::Pick::Go(place) => Some(place),
+            _ => None,
+        };
+        until("offers seen", || async {
+            pick("a").is_some() && pick("b").is_some()
+        })
+        .await;
+        let mut taken = vec![pick("a"), pick("a"), pick("a"), pick("b")];
+        assert!(taken.iter().all(Option::is_some));
+        assert!(
+            pick("a").is_none() && pick("b").is_none(),
+            "4 for all models"
+        );
+        taken.pop();
+        assert!(pick("a").is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_helper_has_one_link_only() {
         let hub = pc(true, &[]).await;
         let helper = pc(false, &[]).await;

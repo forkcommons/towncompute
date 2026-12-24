@@ -687,8 +687,8 @@ computers on other networks, and removing one helper. The hub needs an address
 that does not change; if it changes, join the helpers again.
 
 Limits: a picture must be inside the question (a web link to a picture is
-refused), one answer can take at most 15 minutes, and a helper takes at most 48
-questions at once.
+refused), one answer can take at most 15 minutes, and a helper takes at most 4
+questions from the hub at once.
 
 ## 8. Security model
 

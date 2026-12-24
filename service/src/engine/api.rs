@@ -118,7 +118,7 @@ async fn status(State(engine): Shared) -> Json<Value> {
         "policy": {
             "auto_pause_on_battery": saved.auto_pause_on_battery,
             "manual_pause": saved.manual_pause,
-            "max_concurrent_remote_jobs": null,
+            "max_concurrent_remote_jobs": super::link::JOBS,
             "thermal_limit_c": saved.thermal_limit_c,
         },
         "providing_enabled": !saved.offered.is_empty(),
