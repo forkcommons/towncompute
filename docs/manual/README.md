@@ -70,7 +70,7 @@ accounts and keys, allowances, chat and providers, guests, and operations.
 
 ## Status of this manual
 
-It describes the code in this repository on Dec 11 2026 (release 0.1.12). Some parts of the plan
+It describes the code in this repository on Dec 25 2026 (release 0.1.12). Some parts of the plan
 are not built yet. Where that matters, the manual says "coming" or "not built"
 instead of describing a feature as if it works. The [README](../../README.md)
 lists what works today and what is not built.

@@ -84,7 +84,7 @@ the **Take the tour** link at the bottom of the staff menu.
 ## Installing on Windows
 
 Download `TownCompute-Setup-0.1.12.exe` from the release page (see
-[Where to download](#where-to-download-towncompute-019)). It is signed by Scott
+[Where to download](#where-to-download-towncompute-0112)). It is signed by Scott
 Converse, so Windows shows the publisher's name. On the computer that will run
 the hub, double-click it. Windows asks for permission; allow it. The installer asks whether this computer is the **Main hub** or a
 **Helper** (see [Adding another computer](#adding-another-computer)). A main

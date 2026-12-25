@@ -4,7 +4,7 @@ This guide is for the person who installs, configures, backs up and repairs
 TownCompute. It assumes you are comfortable with a terminal, environment
 variables, Postgres and HTTP.
 
-It describes the code in this repository on Dec 11 2026 (release 0.1.12).
+It describes the code in this repository on Dec 25 2026 (release 0.1.12).
 Where a part is not built, it says so.
 
 ## Download TownCompute 0.1.12
