@@ -10,6 +10,9 @@ still pulls them in, while a helper installs with
 `--no-install-recommends` and `TOWNCOMPUTE_INSTALL_MODE=helper` and needs no
 database server.
 
+apt may configure this package before PostgreSQL. The hub setup then waits: dpkg
+calls `postinst triggered` at the end of the same install (`debian/triggers`).
+
 `build-deb.sh` makes the package from parts that are already built.
 `.github/workflows/linux-package.yml` builds those parts on an Ubuntu runner,
 makes the package, and tests install, setup, stop/start, remove, reinstall and

@@ -175,7 +175,8 @@ try {
     $serviceProcess = Get-Process -Name 'towncompute-service' -ErrorAction SilentlyContinue
     $dashboardListening = Test-Port 8090
     Record "towncompute_service=$(if ($serviceProcess -or $dashboardListening) { 'present' } else { 'absent' })"
-    Record "lucid_running=$(Test-Port 11435)"
+    $lucidListening = Test-Port 11435
+    Record "lucid_running=$lucidListening"
     $task = Get-ScheduledTask -TaskName TownComputeHub -ErrorAction SilentlyContinue
     Record "boot_task=$(if ($task) { $task.State } else { 'missing' })"
 
@@ -274,7 +275,7 @@ try {
         mode_helper                = ($mode -eq 'helper')
         postgres_absent            = (-not $pgService -and -not $pgListening)
         service_absent             = (-not $serviceProcess -and -not $dashboardListening)
-        lucid_listening            = (Test-Port 11435)
+        lucid_listening            = $lucidListening
         engine_ready               = ($runtimeStatus -eq 'ready')
         status_helper              = [bool]($statusText -match '(?m)^mode:\s+helper')
         join_invalid_rejected      = ($joinExit -ne 0 -and $joinExit -ne 'none')

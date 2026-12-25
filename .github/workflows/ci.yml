@@ -134,6 +134,7 @@ jobs:
           sh deploy/tests/macos-version-order.test.sh
           sh deploy/tests/apply-role.test.sh
           sh deploy/tests/role-wiring.test.sh
+          sh deploy/tests/linux-postinst-wait.test.sh
       - name: Role switch (Windows script)
         if: runner.os == 'Windows'
         run: powershell -NoProfile -ExecutionPolicy Bypass -File deploy/tests/role-switch-windows.ps1

@@ -7,6 +7,15 @@ All notable changes to TownCompute are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Linux: the first install on a clean computer works.** apt could set up
+  TownCompute before PostgreSQL, and the install then stopped with "PostgreSQL
+  is not answering". The hub setup now waits for PostgreSQL and finishes in the
+  same install.
+- **Windows: the uninstall of a helper removes everything.** It stopped halfway,
+  because it tried to remove a database service that a helper does not have.
+
 ## [0.1.11] - 2026-12-22
 
 ### Security

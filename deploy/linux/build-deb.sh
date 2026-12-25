@@ -154,6 +154,7 @@ done
 install -D -m 0755 "$here/debian/postinst" "$pkgroot/DEBIAN/postinst"
 install -D -m 0755 "$here/debian/prerm" "$pkgroot/DEBIAN/prerm"
 install -D -m 0755 "$here/debian/postrm" "$pkgroot/DEBIAN/postrm"
+install -D -m 0644 "$here/debian/triggers" "$pkgroot/DEBIAN/triggers"
 
 license_dir=$pkgroot/opt/towncompute/licenses
 mkdir -p "$license_dir"
