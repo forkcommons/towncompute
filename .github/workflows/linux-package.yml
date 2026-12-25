@@ -42,12 +42,6 @@ jobs:
       - name: Build the TownCompute service
         run: cargo build --release --manifest-path service/Cargo.toml --target-dir target/service
 
-      - name: The service must start on Debian 12 (glibc 2.36)
-        run: |
-          need=$(objdump -T target/service/release/towncompute-service | grep -o 'GLIBC_2\.[0-9]*' | sort -Vu | tail -n 1)
-          echo "needs $need"
-          [ "$(printf '%s\nGLIBC_2.36\n' "$need" | sort -V | tail -n 1)" = GLIBC_2.36 ]
-
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -72,6 +66,19 @@ jobs:
           test -x /tmp/deps/unpacked/runtime-vulkan/llama-server
           /tmp/deps/unpacked/runtime-cpu/llama-server --version 2>&1 | head -n 3 || true
           cat /tmp/deps/unpacked/SOURCE.txt
+
+      - name: Our service, LUCID and llama.cpp must start on Debian 12
+        run: |
+          set -euo pipefail
+          symbols=$(find target/service/release/towncompute-service /tmp/deps/unpacked -type f -exec sh -c \
+            'head -c 4 "$1" | grep -q ELF && objdump -T "$1"' _ {} \; )
+          # The newest versions Debian 12 has: glibc 2.36 and gcc 12's libstdc++.
+          for limit in GLIBC_2.36 GLIBCXX_3.4.30 CXXABI_1.3.13; do
+            need=$(grep -oE "${limit%%_*}_[0-9.]+" <<<"$symbols" | sort -Vu | tail -n 1)
+            echo "needs $need, Debian 12 has $limit"
+            [ -n "$need" ]
+            [ "$(printf '%s\n%s\n' "$need" "$limit" | sort -V | tail -n 1)" = "$limit" ]
+          done
 
       - name: Cache the pinned SearXNG inputs
         uses: actions/cache@v4

@@ -15,6 +15,10 @@ All notable changes to TownCompute are recorded here. The format follows
   same install.
 - **Windows: the uninstall of a helper removes everything.** It stopped halfway,
   because it tried to remove a database service that a helper does not have.
+- **Linux: TownCompute works on Debian 12.** The install said OK, but TownCompute
+  and LUCID did not start, because they needed newer system libraries than
+  Debian 12 has. Both are now built for them (`deps-76a2d48-llama-b12994-2`,
+  same LUCID and llama.cpp versions).
 
 ## [0.1.11] - 2026-12-22
 
