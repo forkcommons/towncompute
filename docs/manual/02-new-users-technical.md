@@ -509,8 +509,8 @@ deploy/linux/build-deb.sh \
 
 The output is `build/linux/towncompute_<version>_amd64.deb` and `SHA256SUMS`.
 The version comes from `service/Cargo.toml`. The full build and test run happens
-in GitHub Actions, `.github/workflows/linux-package.yml`, on an Ubuntu 24.04
-runner; the pinned LUCID commit and llama.cpp build are in
+in GitHub Actions, `.github/workflows/linux-package.yml`: built on Ubuntu 22.04,
+so that it also starts on Debian 12, and tested on Ubuntu 24.04; the pinned LUCID commit and llama.cpp build are in
 `deploy/third-party.lock` and `deploy/linux/README.md`.
 
 ### Install
