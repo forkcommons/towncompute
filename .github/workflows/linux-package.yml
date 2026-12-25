@@ -1,6 +1,6 @@
 name: Linux package
 
-# Builds the TownCompute .deb on Ubuntu 24.04 and tests install -> setup ->
+# Builds the TownCompute .deb on Ubuntu 22.04 and tests on 24.04: install -> setup ->
 # stop/start -> remove -> reinstall -> purge on a throwaway runner.
 # Runs by hand, on pushes to a feat/linux-* branch that touch the package, and
 # on pull requests that touch deploy/, so a package regression is caught before
