@@ -32,13 +32,21 @@ env:
 jobs:
   build:
     name: Build the .deb
-    runs-on: ubuntu-24.04
+    # The oldest system library (glibc) wins: a program built on 24.04 does not
+    # start on Debian 12.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Build the TownCompute service
         run: cargo build --release --manifest-path service/Cargo.toml --target-dir target/service
+
+      - name: The service must start on Debian 12 (glibc 2.36)
+        run: |
+          need=$(objdump -T target/service/release/towncompute-service | grep -o 'GLIBC_2\.[0-9]*' | sort -Vu | tail -n 1)
+          echo "needs $need"
+          [ "$(printf '%s\nGLIBC_2.36\n' "$need" | sort -V | tail -n 1)" = GLIBC_2.36 ]
 
       - uses: pnpm/action-setup@v4
         with:
