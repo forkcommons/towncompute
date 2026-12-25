@@ -39,8 +39,17 @@ install_mode() {
 }
 # --- end install mode ---
 
+# --- wait for PostgreSQL (deploy/tests/linux-postinst-wait.test.sh runs this) ---
+# True when a PostgreSQL package is unpacked but not configured yet. apt may
+# configure this package first, because PostgreSQL is only recommended.
+postgres_pending() {
+    dpkg-query -W -f '${db:Status-Status}\n' postgresql postgresql-common 'postgresql-[0-9]*' 2>/dev/null |
+        grep -qxE 'unpacked|half-configured'
+}
+# --- end wait for PostgreSQL ---
+
 case "$1" in
-configure)
+configure | triggered)
     if ! getent group towncompute >/dev/null 2>&1; then
         addgroup --system towncompute
     fi
@@ -61,6 +70,13 @@ configure)
     # The configure script writes hub.env and enables/starts the units for its
     # mode. A helper skips PostgreSQL and the TownCompute service entirely.
     mode=$(install_mode)
+    # The database is not set up yet: let dpkg call this script again
+    # ("triggered") at the end of this install, when it is.
+    if [ "$1" = configure ] && [ "$mode" = hub ] && postgres_pending; then
+        echo "towncompute: PostgreSQL is not set up yet; TownCompute finishes its setup after it"
+        dpkg-trigger --no-await towncompute-setup
+        exit 0
+    fi
     case "$mode" in
     helper)
         /opt/towncompute/bin/towncompute-configure --mode helper

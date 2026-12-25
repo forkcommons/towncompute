@@ -93,15 +93,21 @@ if kill -0 "$BUSY_LUCID_PID" 2>/dev/null; then pass busy_lucid_listener_started;
 if kill -0 "$BUSY_DASH_PID" 2>/dev/null; then pass busy_dashboard_listener_started; else fail busy_dashboard_listener_started "python3 http.server on 8090 did not start"; fi
 
 # --- Install ----------------------------------------------------------------
-apt-get install -y postgresql >/tmp/tc-apt-postgres.log 2>&1
-record postgresql_package "$(dpkg-query -W -f='${Version}' postgresql 2>/dev/null)"
-record postgresql_cluster "$(pg_lsclusters -h 2>/dev/null | awk '{print $1 "/" $2 " " $4}' | head -n 1)"
-
+# PostgreSQL is not installed first: apt must bring it in with this package, as
+# on a clean computer.
+if dpkg-query -W -f '${db:Status-Status}\n' 'postgresql*' 2>/dev/null | grep -qx installed; then
+    fail install_starts_without_postgresql "a PostgreSQL package is already installed"
+else
+    pass install_starts_without_postgresql
+fi
 if apt-get install -y "$DEB" >/tmp/tc-apt-install.log 2>&1; then
     pass install
 else
     fail install "see /tmp/tc-apt-install.log"
 fi
+record install_waited_for_postgresql "$(grep -c 'PostgreSQL is not set up yet' /tmp/tc-apt-install.log)"
+record postgresql_package "$(dpkg-query -W -f='${Version}' postgresql 2>/dev/null)"
+record postgresql_cluster "$(pg_lsclusters -h 2>/dev/null | awk '{print $1 "/" $2 " " $4}' | head -n 1)"
 record installed_files "$(dpkg -L towncompute 2>/dev/null | wc -l)"
 
 # --- Chosen ports -----------------------------------------------------------

@@ -86,7 +86,8 @@ Unregister-ScheduledTask -TaskName 'TownComputeHelperAgent' -Confirm:$false -Err
 Unregister-ScheduledTask -TaskName 'TownComputeHelperUpdate' -Confirm:$false -ErrorAction SilentlyContinue
 
 $pgCtl = Join-Path $InstallDir 'postgres\bin\pg_ctl.exe'
-if (Test-Path $pgCtl) {
+# A helper has no database service, so there is nothing to unregister there.
+if ((Test-Path $pgCtl) -and (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {
     & $pgCtl unregister -N $ServiceName 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) {
         Write-Warning "pg_ctl unregister exited with code $LASTEXITCODE"

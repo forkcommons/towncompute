@@ -1,0 +1,2 @@
+# postinst activates this for itself when PostgreSQL is not configured yet.
+interest-noawait towncompute-setup

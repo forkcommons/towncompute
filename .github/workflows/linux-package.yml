@@ -111,11 +111,11 @@ jobs:
           cat dist/SHA256SUMS
           (cd dist && sha256sum -c SHA256SUMS)
 
-      - name: Install PostgreSQL from the distribution
+      - name: Remove the runner's PostgreSQL, so the install starts clean
         run: |
           sudo apt-get update
-          sudo apt-get install -y postgresql
-          pg_lsclusters
+          sudo apt-get purge -y 'postgresql*'
+          sudo rm -rf /etc/postgresql /var/lib/postgresql
 
       - name: Install, configure, test and remove
         run: sudo bash deploy/linux/ci-test.sh dist/towncompute_*.deb
