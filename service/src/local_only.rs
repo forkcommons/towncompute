@@ -28,12 +28,22 @@ pub async fn enabled(state: &AppState) -> bool {
     if forced(state) {
         return true;
     }
-    sqlx::query_scalar::<_, bool>("SELECT local_only FROM org_settings WHERE id")
+    let saved = sqlx::query_scalar::<_, bool>("SELECT local_only FROM org_settings WHERE id")
         .fetch_optional(&state.pool)
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or(false)
+        .await;
+    saved_or_on(saved)
+}
+
+/// No saved setting means off. A database error means on: when in doubt, the
+/// question stays on this computer.
+fn saved_or_on(saved: Result<Option<bool>, sqlx::Error>) -> bool {
+    match saved {
+        Ok(saved) => saved.unwrap_or(false),
+        Err(error) => {
+            tracing::warn!(%error, "could not read the local-only setting; it counts as on");
+            true
+        }
+    }
 }
 
 /// True when `model` may be served locally in local-only mode: the service's
@@ -53,4 +63,17 @@ pub async fn is_lucid_model(state: &AppState, model: &str) -> bool {
     !rows
         .iter()
         .any(|row| row.model == model || row.model_name == model)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::saved_or_on;
+
+    #[test]
+    fn a_database_error_counts_as_local_only() {
+        assert!(saved_or_on(Err(sqlx::Error::PoolTimedOut)));
+        assert!(saved_or_on(Ok(Some(true))));
+        assert!(!saved_or_on(Ok(Some(false))));
+        assert!(!saved_or_on(Ok(None)));
+    }
 }

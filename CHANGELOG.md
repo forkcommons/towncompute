@@ -9,6 +9,12 @@ All notable changes to TownCompute are recorded here. The format follows
 
 ## [0.1.12] - 2026-12-25
 
+### Security
+
+- **"Local only" stays on when the database does not answer.** A database error
+  counted as "off", so a question could go to a backup provider outside the
+  organization's computers. An error now counts as "on".
+
 ### Fixed
 
 - **Linux: the first install on a clean computer works.** apt could set up
