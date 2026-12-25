@@ -113,7 +113,7 @@ jobs:
       - name: Remove the runner's PostgreSQL, so the install starts clean
         run: |
           sudo apt-get update
-          sudo apt-get purge -y 'postgresql*'
+          sudo DEBIAN_FRONTEND=noninteractive apt-get purge -y 'postgresql*'
           sudo rm -rf /etc/postgresql /var/lib/postgresql
 
       - name: Install, configure, test and remove
