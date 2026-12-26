@@ -1354,9 +1354,9 @@ Admins update from the dashboard: **Settings > Updates**.
   records the backup (marked "Before update to X") plus the older verified
   installer in `org_settings` (`previous_version`, `previous_installer`,
   `previous_installer_sha256`, `pre_update_backup_id`). The updates folder
-  keeps exactly two installers: the new one and the previous one. After the
-  first update made from this page the button is not offered, because the hub
-  has no verified copy of the installer that a person ran by hand. Going back
+  keeps exactly two installers: the new one and the previous one. The
+  button is normally not offered after the first update from the page, because
+  it needs an older verified download in the updates folder. Going back
   asks for confirmation because chats and other changes made since the backup
   are lost. A scheduled task runs `scripts\update-rollback.ps1`, which stops
   the hub, starts Postgres, restores the backup with `pg_restore` and then
