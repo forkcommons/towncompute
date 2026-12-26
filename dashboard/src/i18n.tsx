@@ -283,6 +283,10 @@ export const en = {
     'Sign out and lose your chats forever?',
   'lock.guestSignOut':
     'Your chats live only in this browser. If you sign out, they are GONE FOREVER. You have no backup code.',
+  'lock.staffSignOut':
+    'Your guest chats live only in this browser. If you sign out now, they are GONE FOREVER.',
+  'lock.staffSaveCode':
+    'To keep them, stay signed in, open the chat page and save your backup code.',
   'lock.guestReturn':
     'You need a new invite to come back.',
   'lock.staySignedIn': 'Stay signed in',
@@ -668,6 +672,10 @@ export const es: Record<MessageKey, string> = {
     '¿Cerrar la sesión y perder tus chats para siempre?',
   'lock.guestSignOut':
     'Tus chats existen solo en este navegador. Si cierras la sesión, se PIERDEN PARA SIEMPRE. No tienes código de respaldo.',
+  'lock.staffSignOut':
+    'Tus chats de invitado existen solo en este navegador. Si cierras la sesión ahora, se PIERDEN PARA SIEMPRE.',
+  'lock.staffSaveCode':
+    'Para conservarlos, deja la sesión abierta, abre la página del chat y guarda tu código de respaldo.',
   'lock.guestReturn':
     'Necesitas una invitación nueva para volver.',
   'lock.staySignedIn': 'Seguir con la sesión abierta',

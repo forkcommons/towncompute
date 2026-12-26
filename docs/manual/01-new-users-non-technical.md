@@ -472,6 +472,8 @@ deleted and how many were kept.
 
 A guest who accepts such a link keeps the guest chats, when they open the link in
 the browser they used as a guest. They then have a password and get a backup code.
+They are still a guest: the sign-in and the password end with the 60-day guest
+window, and after that a new invite plus the backup code opens the chats again.
 
 **Waiting to join** appears above the table while any invite is sent but not
 accepted yet. It lists the name, email, when the invite was sent, when it
@@ -1081,10 +1083,15 @@ answers, the organization's computer reads your question.
   chats stay, and you need your backup code to open them.
 - **Guests have no password and no code.** Their chats open only in the browser
   they joined with. When a guest signs out, clears the browser or the 8-hour
-  sign-in ends, those chats are gone forever. If another person signs in on that
-  browser while the guest is signed in, the page warns first.
+  sign-in ends, those chats are gone forever, unless the guest gets a member
+  invite and still has the key in that browser. The key leaves the browser when
+  the guest signs out, clears the browser, or saves a backup code and the sign-in
+  ends. If another person signs in on that browser while the guest is signed in,
+  the page warns first and then deletes the key. If the guest's sign-in has
+  already ended, the key stays: it opens nothing without the guest's own sign-in.
 - **A guest who gets a member invite** opens it in the same browser, chooses a
-  password and gets a backup code. The guest chats stay.
+  password and gets a backup code. The guest chats stay. The sign-in still ends
+  with the 60-day guest window; then a new invite and the backup code are needed.
 - **Staff chats are not locked.** They are work records, and the organization can
   read and export them.
 - **Chats from before this feature** are locked the first time you open the chat

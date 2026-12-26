@@ -74,6 +74,10 @@ impl Sealer {
         self.seal(&value.to_string()).map(Value::String)
     }
 
+    pub fn public_key_bytes(&self) -> Vec<u8> {
+        self.0.as_bytes().to_vec()
+    }
+
     pub fn public_key_base64(&self) -> String {
         BASE64.encode(self.0.as_bytes())
     }

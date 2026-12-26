@@ -412,13 +412,9 @@ export function hasOnlyHereKey(personId: string): boolean {
   )
 }
 
-/** Whose only key this browser holds, if anyone's. */
-export function onlyHereKeyOwner(): string | null {
-  for (const name of storedNames()) {
-    const prefix = keyPrefix(name)
-    if (prefix && read(name)?.onlyHere) return name.slice(prefix.length)
-  }
-  return null
+/** True when this browser holds any guest's only key. */
+export function anyOnlyHereKey(): boolean {
+  return storedNames().some((name) => keyPrefix(name) && read(name)?.onlyHere)
 }
 
 export function codeWasShown(personId: string): boolean {
@@ -460,23 +456,17 @@ function keyPrefix(name: string): string | undefined {
   return [KEY_PREFIX, NEW_KEY_PREFIX].find((prefix) => name.startsWith(prefix))
 }
 
-/** Delete every chat key in this browser, except one person's when named. */
-export function forgetChatKeys(exceptPersonId?: string) {
+/**
+ * Delete the keys that have a locked copy on the hub, except one person's when
+ * named. Another guest's only key stays, because nothing else opens those
+ * chats, and it opens nothing without that guest's own sign-in. It goes when
+ * the guest signs out, or when somebody confirms the warning about it.
+ */
+export function forgetCopiedChatKeys(exceptPersonId?: string) {
   for (const name of storedNames()) {
     const prefix = keyPrefix(name)
-    if (prefix && name.slice(prefix.length) !== exceptPersonId) drop(name)
-  }
-}
-
-/**
- * The session ended without a sign-out. Keys with a copy on the hub go. A
- * guest's only key stays: the guest may have just accepted a member invite on
- * another device, and nothing else opens those chats. It goes when somebody
- * else signs in here.
- */
-export function forgetCopiedChatKeys() {
-  for (const name of storedNames()) {
-    if (keyPrefix(name) && !read(name)?.onlyHere) drop(name)
+    if (!prefix || name.slice(prefix.length) === exceptPersonId) continue
+    if (!read(name)?.onlyHere) drop(name)
   }
 }
 

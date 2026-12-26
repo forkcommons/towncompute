@@ -918,6 +918,73 @@ async fn slow_provider(release: Arc<tokio::sync::Notify>) -> String {
     format!("http://{addr}/v1")
 }
 
+/// A provider that does not answer until it is released.
+async fn silent_provider(
+    asked: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+) -> String {
+    let app = Router::new().fallback(move |method: Method| {
+        let (asked, release) = (asked.clone(), release.clone());
+        async move {
+            if method == Method::GET {
+                return axum::Json(json!({ "object": "list", "data": [
+                    { "id": "phi4-mini:latest", "object": "model", "owned_by": "fake" }] }))
+                .into_response();
+            }
+            asked.notify_one();
+            release.notified().await;
+            let chunk = json!({ "id": "chatcmpl-late", "model": "phi4-mini:latest",
+                "choices": [{ "index": 0, "delta": { "content": "LATEANSWER" } }] });
+            (
+                [(header::CONTENT_TYPE, "text/event-stream")],
+                format!("data: {chunk}\n\ndata: [DONE]\n\n"),
+            )
+                .into_response()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    format!("http://{addr}/v1")
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn a_start_over_while_the_ai_is_silent_leaves_nothing_under_the_old_key() {
+    let env = test_env().await;
+    let member = env.locked_person("member").await;
+    let asked = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    sqlx::query("UPDATE org_settings SET lucid_base_url = $1 WHERE id")
+        .bind(silent_provider(asked.clone(), release.clone()).await)
+        .execute(&env.pool)
+        .await
+        .expect("silent provider");
+    let chat = env.new_chat(&member.cookie).await;
+    let body = json!({ "content": "Where is the old key?" });
+    let body = common::page_body(env.addr, &member.cookie, chat, body).await;
+    let key = body["public_key"].clone();
+    let sending = env.send_raw(&member.cookie, chat, body);
+    // Another device starts over and makes a new key while the AI is silent.
+    let starting_over = async {
+        asked.notified().await;
+        let body = json!({ "confirm": true, "public_key": key, "password": PASSWORD });
+        let done = env.post(&member.cookie, START_OVER, body).await;
+        assert_eq!(done.status(), 204);
+        common::lock_chats(env.addr, &member.cookie, Some(PASSWORD)).await;
+        release.notify_one();
+    };
+    let (sent, ()) = tokio::join!(sending, starting_over);
+    assert_eq!(code_of(sent).await, (409, "chat_key_changed".into()));
+    let messages = "SELECT count(*) FROM chat_messages m JOIN chats c ON c.id = m.chat_id \
+                    WHERE c.person_id = $1";
+    assert_eq!(env.count(messages, member.id).await, 0);
+    let sealed = "SELECT count(*) FROM chats WHERE person_id = $1 AND sealed";
+    assert_eq!(env.count(sealed, member.id).await, 0);
+}
+
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn an_answer_is_saved_locked_when_the_page_closes_mid_answer() {

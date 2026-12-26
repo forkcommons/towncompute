@@ -106,8 +106,10 @@ function InviteMemberDrawer({
         </p>
         {existingMember ? (
           <p className="notice notice-warn" role="alert">
-            This resets the person&apos;s password. Their locked chats stay, and
-            they need their backup code to open them. Saved chats that are not
+            This resets the person&apos;s password. Their locked chats stay. A
+            member needs their backup code to open them. A guest without a
+            backup code must open this link in the same browser they chat in:
+            only that browser can open their chats. Saved chats that are not
             locked yet will be deleted.
           </p>
         ) : null}
