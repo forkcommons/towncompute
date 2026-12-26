@@ -471,11 +471,7 @@ pub async fn forgot_password(
             .bind(person_id)
             .fetch_one(&state.pool)
             .await?;
-    let warning = if has_lock {
-        BACKUP_CODE_WARNING
-    } else {
-        ""
-    };
+    let warning = if has_lock { BACKUP_CODE_WARNING } else { "" };
     let text = format!(
         "Someone asked to reset your password for this organization's AI chat.\n\n\
          {warning}\
