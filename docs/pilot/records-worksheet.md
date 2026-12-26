@@ -144,8 +144,8 @@ What `chats.json` has:
 
 - **Staff:** the chats in full, with messages and times.
 - **Members and guests:** the number of chats and messages, their dates, and a
-  line that says the text is locked with a key only that person holds. The
-  organization cannot produce the text. The person can open it on the chat page.
+  line that says why the text is not there. Staff cannot export the text of
+  locked chats. The person can open it on the chat page.
 
 Decide:
 
@@ -232,8 +232,8 @@ These gaps matter for records. Check that your plan works without them:
   who opened which screen.
 - Deleted chats still exist in backups until those backups age out, and backups
   made before chats were locked hold the old text (Decision 7).
-- The organization cannot open a member's locked chats, for a records request or
-  for the member.
+- Staff cannot read or export a member's locked chats, for a records request or
+  to help the member.
 - The settings and log are in the dashboard; they do not replace your own
   written records policy.
 - The privacy notice shown at first sign-in is a template: staff edit it under Settings. Have your records officer or lawyer review it.

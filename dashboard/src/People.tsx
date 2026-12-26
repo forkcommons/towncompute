@@ -277,8 +277,8 @@ function ExportRecordsModal({
         <p className="muted small">
           Makes a ZIP with this person&apos;s usage receipts, profile and chats,
           for a public-records or other legal request. Staff chats are included
-          in full. The chats of members and guests are locked, so the export has
-          only how many there are and their dates. The export is written in the
+          in full. For members and guests the export has only how many chats
+          there are and their dates, not the text. The export is written in the
           records log with the reason you type.
         </p>
         <div className="field">

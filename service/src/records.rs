@@ -585,7 +585,7 @@ struct ExportChat {
 }
 
 const LOCKED_NOTE: &str =
-    "The text of this chat is locked. Only the person can open it, so it is not in this export.";
+    "The text of this chat is locked with a key only the person holds, so it is not in this export.";
 const NOT_LOCKED_YET_NOTE: &str =
     "The text of this chat is private to the person, so it is not in this export. It is still \
      stored without a lock, because the person has not signed in since the update.";
@@ -730,10 +730,8 @@ fn readme(
          \x20 with its messages and timestamps. Chats the person deleted are left out.\n"
     } else {
         "- chats.json: the number of messages and the dates of every chat this\n\
-         \x20 organization still stores for this person. The saved chats of members and\n\
-         \x20 guests are private: they are locked with a key only the person holds, so\n\
-         \x20 their text is not in this export. A note on each chat says why its text\n\
-         \x20 is missing. Chats the person deleted are left out.\n"
+         \x20 organization still stores for this person. The text of member and guest\n\
+         \x20 chats is not in this export. A note on each chat says why. Chats the person deleted are left out.\n"
     };
     format!(
         "Records export\n\

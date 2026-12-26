@@ -921,8 +921,7 @@ password data) and `README.txt` (what it is, when, by whom and why). What
 - **Staff:** every chat and message in full. The staff chat page says "Your
   organization can read and export these chats."
 - **Members and guests:** how many chats and messages there are, their dates, and
-  a plain line that says the text is locked with a key only that person holds.
-  Nobody on the staff can produce the text.
+  a plain line that says why the text is not there.
 - **A member who joined the staff:** the older chats stay locked and are listed
   without text; new chats are exported in full.
 
@@ -1074,7 +1073,7 @@ answers, the organization's computer reads your question.
 
 - The organization's computer reads each question while the AI answers it, and a
   backup provider or helper computer that answers reads it too.
-- It does not hide how many chats you have, their dates or their size.
+- It does not hide how many chats you have or their dates.
 - Database backups made before your chats were locked still hold the old text
   until those backups are deleted under the backup setting.
 - The database can hold old text on its disk for a while after the chats are

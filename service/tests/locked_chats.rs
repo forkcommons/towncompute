@@ -401,9 +401,10 @@ async fn wrong_passwords_for_the_key_count_toward_the_sign_in_lock() {
             .expect("check");
         assert_eq!(checked.status(), status);
     }
+    // A guest has no password, so no password is ever right.
     let guest = env.person("guest").await;
     let body = json!({ "password": "" });
-    assert_eq!(env.post(&guest.cookie, path, body).await.status(), 429);
+    assert_eq!(env.post(&guest.cookie, path, body).await.status(), 403);
 }
 
 /// Reset the password with an emailed link and sign in with the new one.

@@ -1504,16 +1504,12 @@ The code default is `127.0.0.1:8080`; the dashboard dev proxy expects 8090. Set
   `chat_messages.content` and `chat_messages.sources`, marked `sealed`. The
   browser makes the key pair. The service stores the public key and the private
   key in two locked copies (`chat_keys`): one under a key made from the password
-  (Argon2id, 64 MiB, 3 passes) and one under a 140-bit recovery code. Counts,
-  dates and sizes are not hidden. Staff chats are plain and exportable.
+  (Argon2id, 64 MiB, 3 passes) and one under a 140-bit recovery code. Counts
+  and dates are not hidden. Staff chats are plain and exportable.
 - **The page sends the earlier messages** of a locked chat with each question
   (`history`, up to 256 KB), because the service cannot read them. The service
   reads the question and that history while the AI answers and writes neither to
   its log.
-- **The open private key** stays in the browser's `localStorage` until sign-out,
-  the end of the session or another person's sign-in. It works on a hub without
-  HTTPS, but then anyone on the network path can read or change the traffic; use
-  HTTPS.
 - **When old chats are locked** (a member's or guest's first chat page after the
   update), the change is one transaction, followed by a `VACUUM` of both tables.
   PostgreSQL can keep old rows on disk until it reuses the space, and backups

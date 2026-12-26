@@ -23,9 +23,9 @@ Each keeps its own license; the license of TownCompute does not replace them.
 | CPython | 3.12.16 (python-build-standalone release 20261208) | PSF-2.0 | Bundled beside SearXNG in the Windows installer, the Linux `.deb` and the macOS `.pkg`; only that server uses it. Full text in the package's `PYTHON.txt`. |
 
 Rust crate dependencies (TownCompute service, `service/Cargo.toml`): 380
-packages in `service/Cargo.lock`, all under permissive licenses. Summary of the `license` fields from
+packages, all under permissive licenses. Summary of the `license` fields from
 `cargo metadata`: MIT, Apache-2.0, MIT OR Apache-2.0, Unicode-3.0, ISC, Zlib,
-BSD-2-Clause, BSD-3-Clause, CDLA-Permissive-2.0, Apache-2.0 WITH LLVM-exception,
+BSD-1-Clause, BSD-2-Clause, BSD-3-Clause, CDLA-Permissive-2.0, Apache-2.0 WITH LLVM-exception,
 Unlicense, and combinations of these. BSL-1.0 where listed is the Boost Software
 License (permissive), not the Business Source License.
 

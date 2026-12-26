@@ -128,7 +128,7 @@ test('admin_exports_a_person', async ({ page, browser }) => {
   await openPersonAction(page, name, 'Export records')
   const dialog = page.getByRole('dialog', { name: /Export records for/ })
   await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText('The chats of members and guests are locked')
+  await expect(dialog).toContainText('not the text')
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.screenshot({ path: `${SCREENS}/records-export-dialog-1440.png` })
   expect(await seriousViolations(page), 'accessibility on the export dialog').toEqual(

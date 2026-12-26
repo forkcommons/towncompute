@@ -183,7 +183,7 @@ export const en = {
   'lock.codeSaved': 'I saved it',
   'lock.passwordTitle': 'Enter your password',
   'lock.passwordMake':
-    'Your saved chats are now locked so that only you can read them. Enter your password once to make the lock.',
+    'Your saved chats will be locked with a key only you hold. Enter your password once to make the lock.',
   'lock.passwordOpen': 'Enter your password to open your saved chats.',
   'lock.enterTitle': 'Enter your recovery code',
   'lock.enterIntro':
@@ -210,7 +210,7 @@ export const en = {
 
   'chat.staffNote': 'Your organization can read and export these chats.',
   'chat.staffOld':
-    'Chats from before you joined the staff stay locked: only you can read them, and you cannot add to them.',
+    'Chats from before you joined the staff stay locked with a key only you hold. You can read them but not add to them.',
   'chat.staffUnlock': 'Open my locked chats',
   'chat.lockedTitle': 'Locked chat',
 
@@ -490,7 +490,7 @@ export const es: Record<MessageKey, string> = {
   'lock.codeSaved': 'Ya lo guardé',
   'lock.passwordTitle': 'Escribe tu contraseña',
   'lock.passwordMake':
-    'Ahora tus chats guardados se bloquean para que solo tú puedas leerlos. Escribe tu contraseña una vez para crear el bloqueo.',
+    'Tus chats guardados se van a bloquear con una clave que solo tienes tú. Escribe tu contraseña una vez para crear el bloqueo.',
   'lock.passwordOpen': 'Escribe tu contraseña para abrir tus chats guardados.',
   'lock.enterTitle': 'Escribe tu código de recuperación',
   'lock.enterIntro':
@@ -517,7 +517,7 @@ export const es: Record<MessageKey, string> = {
 
   'chat.staffNote': 'Tu organización puede leer y exportar estos chats.',
   'chat.staffOld':
-    'Los chats de antes de que entraras al personal siguen bloqueados: solo tú puedes leerlos y no puedes añadirles nada.',
+    'Los chats de antes de que entraras al personal siguen bloqueados con una clave que solo tienes tú. Puedes leerlos, pero no añadirles nada.',
   'chat.staffUnlock': 'Abrir mis chats bloqueados',
   'chat.lockedTitle': 'Chat bloqueado',
 
