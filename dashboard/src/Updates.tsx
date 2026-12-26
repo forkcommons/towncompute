@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from './api'
 import { useAuth } from './auth'
@@ -10,6 +10,11 @@ import {
   updateNotice,
   updateStateText,
 } from './updateHelpers'
+import {
+  onSharedUpdateStatus,
+  sharedUpdateStatus,
+  shareUpdateStatus,
+} from './updateStatusStore'
 import { Modal } from './ui'
 import { useApiData } from './useApiData'
 import type { UpdateStatus } from './types'
@@ -42,6 +47,9 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
   // True after an install was started on Linux or macOS: the page then asks
   // for the progress every few seconds until it is done or has failed.
   const [watching, setWatching] = useState(false)
+
+  // Keep the "Update available" menu link in step with this page.
+  useEffect(() => shareUpdateStatus(status), [status])
 
   useEffect(() => {
     if (!watching) return
@@ -322,17 +330,17 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
 export function UpdateNotice() {
   const { me } = useAuth()
   const admin = me?.staff_role === 'admin'
-  const load = useCallback(
-    () => (admin ? api.updateStatus() : Promise.resolve(null)),
-    [admin],
-  )
-  const { data, reload } = useApiData(load)
+  const load = useCallback(async () => {
+    if (admin) shareUpdateStatus(await api.updateStatus())
+  }, [admin])
+  const { reload } = useApiData(load)
+  const status = useSyncExternalStore(onSharedUpdateStatus, sharedUpdateStatus)
   useEffect(() => {
     if (!admin) return
     const timer = setInterval(() => reload(), 60 * 60 * 1000)
     return () => clearInterval(timer)
   }, [admin, reload])
-  const notice = data ? updateNotice(data) : null
+  const notice = admin && status ? updateNotice(status) : null
   if (!notice) return null
   return (
     <Link className="update-notice" to="/settings" data-testid="update-notice">

@@ -217,6 +217,18 @@ test('updates: up to date, a newer release with notes, a checked download, and t
   await expect(card.getByTestId('update-state')).toContainText(
     'Version 9.9.9 is available',
   )
+
+  // The menu link follows each check at once, without a page reload.
+  const menuLink = page.getByTestId('update-notice')
+  await expect(menuLink).toHaveText('Update available: version 9.9.9')
+  mode = 'up_to_date'
+  await card.getByTestId('update-check').click()
+  await expect(card.getByTestId('update-state')).toContainText('Up to date')
+  await expect(menuLink).toHaveCount(0)
+  mode = 'available'
+  await card.getByTestId('update-check').click()
+  await expect(menuLink).toHaveText('Update available: version 9.9.9')
+
   const notes = card.getByRole('link', { name: 'Release notes' })
   await expect(notes).toHaveAttribute('href', `${baseUrl}/notes`)
   await page.screenshot({

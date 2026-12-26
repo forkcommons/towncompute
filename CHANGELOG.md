@@ -13,6 +13,10 @@ All notable changes to TownCompute are recorded here. The format follows
   said "this organization's computers", also when a backup provider answered. It
   now names the backup provider, or says that a computer in your group answered,
   like the chat page does.
+- **The Updates page is right directly after an update.** It said that the
+  version it had just installed was still available, until the next check. The
+  "Update available" menu link now also goes away as soon as a check says "Up to
+  date", without a page reload.
 
 ## [0.1.12] - 2026-12-25
 
