@@ -874,6 +874,7 @@ export function SetupWizard() {
                       servedBy: testResult.served_by,
                       providerKind: testResult.provider_kind,
                       routedVia: testResult.routed_via,
+                      receiptVerified: testResult.receipt_verified,
                     })}
                   </p>
                 </div>

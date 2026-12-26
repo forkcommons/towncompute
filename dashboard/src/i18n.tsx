@@ -161,7 +161,9 @@ export const en = {
   'chat.model': 'AI model',
   'chat.notRecorded': 'not recorded',
   'chat.answeredLocal': "Answered on: this organization's computers",
-  'chat.answeredPeer': 'Answered by: a computer in your group (receipt verified)',
+  'chat.answeredPeer': 'Answered by: a computer in your group',
+  'chat.answeredPeerVerified':
+    'Answered by: a computer in your group (receipt verified)',
   'chat.answeredBackup': 'Answered by: backup provider {name}',
   'chat.stoppedEarly': 'The answer stopped early. Please try again.',
   'chat.waitingForSlot': 'Waiting for the AI to be ready…',
@@ -412,7 +414,8 @@ export const es: Record<MessageKey, string> = {
   'chat.model': 'Modelo de IA',
   'chat.notRecorded': 'no registrado',
   'chat.answeredLocal': 'Respondido en: las computadoras de esta organización',
-  'chat.answeredPeer':
+  'chat.answeredPeer': 'Respondido por: una computadora de tu grupo',
+  'chat.answeredPeerVerified':
     'Respondido por: una computadora de tu grupo (recibo verificado)',
   'chat.answeredBackup': 'Respondido por: proveedor de respaldo {name}',
   'chat.stoppedEarly': 'La respuesta se cortó. Inténtalo de nuevo.',
