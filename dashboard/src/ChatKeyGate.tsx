@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ComponentType, FormEvent, ReactNode } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { api, ApiError, UnauthorizedError } from './api'
 import { useAuth } from './auth'
 import {
   checkLocalKey,
+  codeWasShown,
   forgetChatKey,
   lockWithCode,
   lockWithPassword,
@@ -12,23 +12,37 @@ import {
   newRecoveryCode,
   openWithCode,
   openWithPassword,
+  pendingChatKey,
   saveChatKey,
   saveNewChatKey,
+  setCodeShown,
   validCode,
   type ChatKey,
 } from './chatLock'
 import { LanguageSwitch, serviceErrorText, useT } from './i18n'
-import type { ChatKeyView } from './types'
+import type { ChatKeyView, RecoveryLocked } from './types'
+import { LockWarning, useLeave } from './lockWarnings'
 import { Modal } from './ui'
 
 type Step =
   | { kind: 'loading' }
   | { kind: 'failed' }
   /** The hub's lock is not the one this browser's key opens. Nothing is sent. */
-  | { kind: 'mismatch' }
+  | { kind: 'mismatch'; view: ChatKeyView }
   | { kind: 'guest' }
-  | { kind: 'password'; view: ChatKeyView }
-  | { kind: 'show-code'; key: ChatKey; code: string; password: string }
+  /** `local`: a guest's key that needs its first copies on the hub. */
+  | { kind: 'password'; view: ChatKeyView; local?: ChatKey }
+  | {
+      kind: 'show-code'
+      key: ChatKey
+      code: string
+      recovery: RecoveryLocked
+      password: string
+      /** The hub has this key already and only its copies are missing. */
+      stored: boolean
+      /** An earlier code was shown here and never confirmed. */
+      earlier: boolean
+    }
   /** Another tab or device made the lock first: the code just shown is void. */
   | { kind: 'void-code' }
   | { kind: 'code'; view: ChatKeyView; password: string }
@@ -41,16 +55,51 @@ export interface ChatKeyState {
   unlock: () => void
 }
 
+/** Plain words for one failure that is not an error from the hub. */
+class StepError extends Error {
+  readonly text: Parameters<ReturnType<typeof useT>['t']>[0]
+  constructor(text: StepError['text']) {
+    super(text)
+    this.text = text
+  }
+}
+
+function stepErrorText(t: ReturnType<typeof useT>['t'], cause: unknown): string {
+  return cause instanceof StepError
+    ? t(cause.text)
+    : serviceErrorText(t, cause, 'lock.failed')
+}
+
+async function showCode(
+  personId: string,
+  key: ChatKey,
+  password: string,
+  stored: boolean,
+): Promise<Step> {
+  const code = await newRecoveryCode()
+  return {
+    kind: 'show-code',
+    key,
+    code,
+    // Made once: a retry sends the same copy, so the hub can tell it apart
+    // from another tab's code.
+    recovery: await lockWithCode(key, code),
+    password,
+    stored,
+    earlier: codeWasShown(personId),
+  }
+}
+
 /** The step that follows once the right password is known. */
 async function withPassword(
   personId: string,
   view: ChatKeyView,
   password: string,
+  local?: ChatKey,
 ): Promise<Step> {
-  if (!view.public_key) {
-    const key = await newChatKey()
-    return { kind: 'show-code', key, code: await newRecoveryCode(), password }
-  }
+  if (local) return showCode(personId, local, password, true)
+  if (!view.public_key)
+    return showCode(personId, await newChatKey(), password, false)
   const key = view.password_locked
     ? await openWithPassword(view.password_locked, password)
     : null
@@ -60,7 +109,7 @@ async function withPassword(
 }
 
 function opened(personId: string, view: ChatKeyView, key: ChatKey): Step {
-  if (key.publicKey !== view.public_key) return { kind: 'mismatch' }
+  if (key.publicKey !== view.public_key) return { kind: 'mismatch', view }
   saveChatKey(personId, key)
   return { kind: 'ready', key, canUnlock: false }
 }
@@ -75,9 +124,8 @@ export function ChatKeyGate({
 }: {
   page: ComponentType<{ lock: ChatKeyState }>
 }) {
-  const { me, peekPassword, forgetPassword, expire, signOut } = useAuth()
+  const { me, peekPassword, forgetPassword, expire } = useAuth()
   const { t } = useT()
-  const navigate = useNavigate()
   const [step, setStep] = useState<Step>({ kind: 'loading' })
   const personId = me?.id ?? ''
   // Only the newest run may change the page.
@@ -105,14 +153,18 @@ export function ChatKeyGate({
           return
         }
         if (local.state === 'mismatch') {
-          show({ kind: 'mismatch' })
+          show({ kind: 'mismatch', view })
           return
         }
-        if (local.state === 'ok') {
+        // A guest who has set a password since the key was made: the hub has
+        // no copy yet, so this browser holds the only key.
+        const uncopied =
+          local.state === 'ok' && view.has_password && !view.recovery_locked
+        if (local.state === 'ok' && !uncopied) {
           show({ kind: 'ready', key: local.key, canUnlock: false })
           return
         }
-        if (!view.needed && !unlockStaff) {
+        if (!view.needed && !unlockStaff && !uncopied) {
           show({ kind: 'ready', key: null, canUnlock: true })
           return
         }
@@ -120,12 +172,13 @@ export function ChatKeyGate({
           show({ kind: 'code', view, password: '' })
           return
         }
-        const password = peekPassword()
+        const onlyKey = local.state === 'ok' ? local.key : undefined
+        const password = peekPassword(personId)
         if (password === null) {
-          show({ kind: 'password', view })
+          show({ kind: 'password', view, local: onlyKey })
           return
         }
-        show(await withPassword(personId, view, password))
+        show(await withPassword(personId, view, password, onlyKey))
       } catch (cause) {
         if (cause instanceof UnauthorizedError) expire()
         else show({ kind: 'failed' })
@@ -147,6 +200,39 @@ export function ChatKeyGate({
       run.current += 1
     }
   }, [start])
+
+  async function startOver(view: ChatKeyView, password: string) {
+    const shown = view.public_key ?? ''
+    try {
+      await api.startOverChatKey({
+        public_key: shown,
+        ...(view.has_password ? { password } : {}),
+      })
+    } catch (cause) {
+      if (cause instanceof UnauthorizedError) throw cause
+      if (cause instanceof ApiError && cause.status < 500) {
+        throw cause.code === 'chat_key_changed'
+          ? new StepError('lock.startOverChanged')
+          : cause
+      }
+      // The answer was lost. Ask the hub what is true before saying anything.
+      const now = await api.chatKey().catch((again: unknown) => {
+        throw again instanceof UnauthorizedError
+          ? again
+          : new StepError('lock.startOverUnknown')
+      })
+      if (now.public_key === shown) throw new StepError('lock.startOverNot')
+    }
+    forgetChatKey(personId)
+    if (view.needed && view.has_password) {
+      // The code of the deleted lock is dead, so the next screen says so.
+      setCodeShown(personId, true)
+      const empty = { ...view, public_key: null, password_locked: null, recovery_locked: null }
+      setStep(await withPassword(personId, empty, password))
+    } else {
+      await start(false)
+    }
+  }
 
   if (step.kind === 'ready') {
     return (
@@ -172,7 +258,7 @@ export function ChatKeyGate({
 
   if (step.kind === 'failed') {
     return (
-      <Card title={t('lock.failedTitle')}>
+      <Card key="failed" title={t('lock.failedTitle')}>
         <p className="form-error" role="alert">
           {t('lock.failed')}
         </p>
@@ -189,20 +275,15 @@ export function ChatKeyGate({
 
   if (step.kind === 'mismatch') {
     return (
-      <Card title={t('lock.mismatchTitle')}>
+      <Card key="mismatch" title={t('lock.mismatchTitle')} keyIsUseless>
         <p className="form-error" role="alert">
-          {t('lock.mismatch')}
+          {step.view.has_password ? t('lock.mismatch') : t('lock.guestMismatch')}
         </p>
-        {me?.role === 'guest' ? null : (
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() =>
-              void signOut().then(() => navigate('/signin', { replace: true }))
-            }
-          >
-            {t('chat.signOut')}
-          </button>
+        {step.view.has_password ? null : (
+          <StartOver
+            label={t('lock.startOver')}
+            onStartOver={() => startOver(step.view, '')}
+          />
         )}
       </Card>
     )
@@ -212,14 +293,18 @@ export function ChatKeyGate({
     return (
       <GuestStart
         onUnderstood={async () => {
-          // No password and no code: the key stays in this browser.
-          const key = await newChatKey()
-          saveNewChatKey(personId, key)
+          // No password and no code: the key stays in this browser. A key
+          // from a try whose answer was lost is used again, never replaced:
+          // the hub may have it already.
+          const made = await newChatKey()
+          const key = pendingChatKey(personId) ?? made
+          saveNewChatKey(personId, key, true)
           try {
             await api.createChatKey({ public_key: key.publicKey })
-            saveChatKey(personId, key)
+            saveChatKey(personId, key, true)
           } catch (cause) {
-            // Another tab was faster; its key is the right one.
+            // The hub has a key: this one, or the one of a faster tab. The
+            // start below compares it with the keys in this browser.
             if (!(cause instanceof ApiError && cause.code === 'chat_key_exists'))
               throw cause
           }
@@ -232,8 +317,21 @@ export function ChatKeyGate({
   if (step.kind === 'password') {
     return (
       <AskPassword
-        making={!step.view.public_key}
+        intro={
+          step.local
+            ? t('lock.passwordBackup')
+            : step.view.public_key
+              ? t('lock.passwordOpen')
+              : me?.role === 'staff'
+                ? t('lock.passwordMakeStaff')
+                : t('lock.passwordMake')
+        }
         onPassword={async (password) => {
+          if (step.local) {
+            await api.checkOwnPassword(password)
+            setStep(await withPassword(personId, step.view, password, step.local))
+            return
+          }
           // A copy locked with this password opens whatever the hub says; it
           // is only asked when that fails, to tell a typing mistake from a
           // password that was changed.
@@ -256,7 +354,7 @@ export function ChatKeyGate({
 
   if (step.kind === 'void-code') {
     return (
-      <Card title={t('lock.voidTitle')}>
+      <Card key="void" title={t('lock.voidTitle')}>
         <LockWarning lines={[t('lock.void')]} />
         <button
           type="button"
@@ -273,19 +371,27 @@ export function ChatKeyGate({
     return (
       <ShowCode
         code={step.code}
+        personId={personId}
+        earlier={step.earlier}
         onSaved={async () => {
-          const { key, code, password } = step
-          saveNewChatKey(personId, key)
+          const { key, password, stored } = step
+          if (!stored) saveNewChatKey(personId, key)
+          const copies = {
+            public_key: key.publicKey,
+            password,
+            password_locked: await lockWithPassword(key, password),
+            recovery_locked: step.recovery,
+          }
           try {
-            await api.createChatKey({
-              public_key: key.publicKey,
-              password,
-              password_locked: await lockWithPassword(key, password),
-              recovery_locked: await lockWithCode(key, code),
-            })
+            await (stored ? api.relockChatKey(copies) : api.createChatKey(copies))
           } catch (cause) {
-            if (!(cause instanceof ApiError && cause.code === 'chat_key_exists'))
-              throw cause
+            const code = cause instanceof ApiError ? cause.code : null
+            if (code === 'chat_key_changed') {
+              // Another tab saved its own code for this key first.
+              setStep({ kind: 'void-code' })
+              return
+            }
+            if (code !== 'chat_key_exists') throw cause
             // Either the hub stored this key and its answer was lost, or
             // another tab or device made a key first.
             const local = await checkLocalKey(personId, await api.chatKey())
@@ -295,6 +401,7 @@ export function ChatKeyGate({
             }
           }
           saveChatKey(personId, key)
+          setCodeShown(personId, false)
           setStep({ kind: 'ready', key, canUnlock: false })
         }}
       />
@@ -303,13 +410,19 @@ export function ChatKeyGate({
 
   return (
     <AskCode
-      guest={!step.view.has_password}
+      lost={
+        step.view.recovery_locked
+          ? null
+          : step.view.has_password
+            ? t('lock.guestLostSignIn')
+            : t('lock.guestLost')
+      }
       onCode={async (code) => {
         const copy = step.view.recovery_locked
         const key = copy ? await openWithCode(copy, code) : null
         if (!key) return false
         if (key.publicKey !== step.view.public_key) {
-          setStep({ kind: 'mismatch' })
+          setStep({ kind: 'mismatch', view: step.view })
           return true
         }
         await api.relockChatKey({
@@ -320,32 +433,53 @@ export function ChatKeyGate({
         setStep(opened(personId, step.view, key))
         return true
       }}
-      onStartOver={async () => {
-        await api.startOverChatKey()
-        forgetChatKey(personId)
-        if (step.view.needed && step.view.has_password) {
-          setStep(
-            await withPassword(
-              personId,
-              { ...step.view, public_key: null },
-              step.password,
-            ),
-          )
-        } else {
-          await start(false)
-        }
-      }}
+      onStartOver={() => startOver(step.view, step.password)}
     />
   )
 }
 
-function Card({ title, children }: { title?: string; children: ReactNode }) {
+/** One screen of the lock: whose chats it is about, and a way out. */
+function Card({
+  title,
+  children,
+  keyIsUseless = false,
+}: {
+  title?: string
+  children: ReactNode
+  /** The key here opens nothing, so signing out loses nothing. */
+  keyIsUseless?: boolean
+}) {
+  const { t } = useT()
+  const { me } = useAuth()
+  const leaving = useLeave(keyIsUseless)
+  const heading = useRef<HTMLHeadingElement>(null)
+  // Each step is a new Card, so a screen reader says where the person is now.
+  useEffect(() => heading.current?.focus(), [])
   return (
     <main className="auth-screen">
       <div className="auth-card auth-card-lang stack">
         <LanguageSwitch />
-        {title ? <h1>{title}</h1> : null}
+        {title ? (
+          <h1 ref={heading} tabIndex={-1}>
+            {title}
+          </h1>
+        ) : null}
         {children}
+        <div className="lock-account">
+          <p className="small muted">
+            {me?.email
+              ? t('lock.signedInAs', { name: `${me.display_name} (${me.email})` })
+              : t('lock.signedInAs', { name: me?.display_name ?? '' })}
+          </p>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => leaving.leave()}
+          >
+            {t('chat.signOut')}
+          </button>
+        </div>
+        {leaving.view}
       </div>
     </main>
   )
@@ -357,14 +491,15 @@ function nextPaint(): Promise<void> {
 }
 
 function AskPassword({
-  making,
+  intro,
   onPassword,
 }: {
-  making: boolean
+  intro: string
   onPassword: (password: string) => Promise<void>
 }) {
   const { t } = useT()
-  const { expire } = useAuth()
+  const { me, expire } = useAuth()
+  const leaving = useLeave()
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -379,7 +514,7 @@ function AskPassword({
       await onPassword(password)
     } catch (cause) {
       if (cause instanceof UnauthorizedError) expire()
-      else setError(serviceErrorText(t, cause, 'lock.failed'))
+      else setError(stepErrorText(t, cause))
     } finally {
       setBusy(false)
     }
@@ -387,9 +522,7 @@ function AskPassword({
 
   return (
     <Card title={t('lock.passwordTitle')}>
-      <p className="intro">
-        {making ? t('lock.passwordMake') : t('lock.passwordOpen')}
-      </p>
+      <p className="intro">{intro}</p>
       <form className="stack" onSubmit={(event) => void submit(event)}>
         <div className="field">
           <label htmlFor="lock-password">{t('signin.password')}</label>
@@ -397,7 +530,6 @@ function AskPassword({
             id="lock-password"
             type="password"
             autoComplete="current-password"
-            autoFocus
             value={password}
             onChange={(event) => setPassword(event.target.value)}
           />
@@ -411,30 +543,20 @@ function AskPassword({
           {busy ? t('lock.working') : t('signin.continue')}
         </button>
       </form>
+      {me?.role === 'guest' ? (
+        // Reset emails go to members and staff only.
+        <p className="small muted">{t('lock.guestForgot')}</p>
+      ) : (
+        <button
+          type="button"
+          className="btn-link"
+          onClick={() => leaving.leave(true)}
+        >
+          {t('signin.forgotSummary')}
+        </button>
+      )}
+      {leaving.view}
     </Card>
-  )
-}
-
-/** A warning that does not depend on colour: a heavy border and the word. */
-export function LockWarning({
-  lines,
-  alert = true,
-}: {
-  lines: string[]
-  alert?: boolean
-}) {
-  const { t } = useT()
-  return (
-    <div
-      className="lock-warning"
-      role={alert ? 'alert' : undefined}
-      data-testid="lock-warning"
-    >
-      <p className="lock-warning-word">{t('lock.warning')}</p>
-      {lines.map((line) => (
-        <p key={line}>{line}</p>
-      ))}
-    </div>
   )
 }
 
@@ -454,7 +576,7 @@ function useStep() {
       await work()
     } catch (cause) {
       if (cause instanceof UnauthorizedError) expire()
-      else setError(serviceErrorText(t, cause, 'lock.failed'))
+      else setError(stepErrorText(t, cause))
     } finally {
       setBusy(false)
     }
@@ -489,9 +611,13 @@ function GuestStart({ onUnderstood }: { onUnderstood: () => Promise<void> }) {
  */
 function ShowCode({
   code,
+  personId,
+  earlier,
   onSaved,
 }: {
   code: string
+  personId: string
+  earlier: boolean
   onSaved: () => Promise<void>
 }) {
   const { t } = useT()
@@ -499,6 +625,7 @@ function ShowCode({
   const [copied, setCopied] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
   const shown = useRef<HTMLParagraphElement>(null)
+  useEffect(() => setCodeShown(personId, true), [personId])
 
   async function copy() {
     try {
@@ -521,6 +648,7 @@ function ShowCode({
           t('lock.codeWarn2'),
           t('lock.codeWarn3'),
           t('lock.codeOnce'),
+          ...(earlier ? [t('lock.codeEarlier')] : []),
         ]}
       />
       <p className="recovery-code mono" data-testid="chat-backup-code" ref={shown}>
@@ -564,11 +692,12 @@ function ShowCode({
 }
 
 function AskCode({
-  guest,
+  lost,
   onCode,
   onStartOver,
 }: {
-  guest: boolean
+  /** Why no code can help, when the hub holds no code copy. */
+  lost: string | null
   /** Resolves to false when the code does not open the chats. */
   onCode: (code: string) => Promise<boolean>
   onStartOver: () => Promise<void>
@@ -576,54 +705,89 @@ function AskCode({
   const { t } = useT()
   const { busy, error, setError, act } = useStep()
   const [code, setCode] = useState('')
-  // Starting over asks twice: first whether, then the delete itself.
+
+  if (lost !== null) {
+    return (
+      <Card title={t('lock.guestLostTitle')}>
+        <p className="intro">{lost}</p>
+        <StartOver label={t('lock.startOver')} onStartOver={onStartOver} />
+      </Card>
+    )
+  }
+  return (
+    <Card title={t('lock.enterTitle')}>
+      <p className="intro">{t('lock.enterIntro')}</p>
+      <LockWarning alert={false} lines={[t('lock.needCode')]} />
+      <form
+        className="stack"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void act(async () => {
+            if (!(await onCode(code))) setError(t('lock.codeWrong'))
+          })
+        }}
+      >
+        <div className="field">
+          <label htmlFor="lock-code">{t('lock.code')}</label>
+          <input
+            id="lock-code"
+            type="text"
+            className="mono"
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+          />
+        </div>
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={busy || !validCode(code)}
+        >
+          {busy ? t('lock.working') : t('lock.openChats')}
+        </button>
+      </form>
+      <StartOver link label={t('lock.noCode')} onStartOver={onStartOver} />
+    </Card>
+  )
+}
+
+/** Delete the old chats for good. It asks twice: first whether, then the
+ * delete itself. */
+function StartOver({
+  label,
+  link = false,
+  onStartOver,
+}: {
+  label: string
+  link?: boolean
+  onStartOver: () => Promise<void>
+}) {
+  const { t } = useT()
+  const { busy, error, act } = useStep()
   const [confirming, setConfirming] = useState<'no' | 'ask' | 'delete'>('no')
+  const cancel = (
+    <button
+      type="button"
+      className="btn btn-secondary"
+      onClick={() => setConfirming('no')}
+    >
+      {t('report.cancel')}
+    </button>
+  )
 
   return (
-    <Card title={guest ? t('lock.guestLostTitle') : t('lock.enterTitle')}>
-      <p className="intro">
-        {guest ? t('lock.guestLost') : t('lock.enterIntro')}
-      </p>
-      {guest ? null : <LockWarning alert={false} lines={[t('lock.needCode')]} />}
-      {guest ? null : (
-        <form
-          className="stack"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void act(async () => {
-              if (!(await onCode(code))) setError(t('lock.codeWrong'))
-            })
-          }}
-        >
-          <div className="field">
-            <label htmlFor="lock-code">{t('lock.code')}</label>
-            <input
-              id="lock-code"
-              type="text"
-              className="mono"
-              autoComplete="off"
-              autoCapitalize="characters"
-              spellCheck={false}
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-            />
-          </div>
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={busy || !validCode(code)}
-          >
-            {busy ? t('lock.working') : t('lock.openChats')}
-          </button>
-        </form>
-      )}
+    <>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       <button
         type="button"
-        className={guest ? 'btn btn-secondary' : 'btn-link'}
+        className={link ? 'btn-link' : 'btn btn-secondary'}
+        disabled={busy}
         onClick={() => setConfirming('ask')}
       >
-        {guest ? t('lock.startOver') : t('lock.noCode')}
+        {busy ? t('lock.working') : label}
       </button>
       {confirming === 'ask' ? (
         <Modal
@@ -631,13 +795,7 @@ function AskCode({
           onClose={() => setConfirming('no')}
           footer={
             <>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setConfirming('no')}
-              >
-                {t('report.cancel')}
-              </button>
+              {cancel}
               <button
                 type="button"
                 className="btn btn-primary"
@@ -657,17 +815,10 @@ function AskCode({
           onClose={() => setConfirming('no')}
           footer={
             <>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setConfirming('no')}
-              >
-                {t('report.cancel')}
-              </button>
+              {cancel}
               <button
                 type="button"
                 className="btn btn-danger"
-                disabled={busy}
                 onClick={() => {
                   setConfirming('no')
                   void act(onStartOver)
@@ -681,36 +832,6 @@ function AskCode({
           <LockWarning lines={[t('lock.startOverBody')]} />
         </Modal>
       ) : null}
-    </Card>
-  )
-}
-
-/** A guest's only key is in this browser, so signing out ends their chats. */
-export function GuestSignOutWarning({
-  onCancel,
-  onSignOut,
-}: {
-  onCancel: () => void
-  onSignOut: () => void
-}) {
-  const { t } = useT()
-  return (
-    <Modal
-      title={t('lock.guestSignOutTitle')}
-      onClose={onCancel}
-      footer={
-        <>
-          <button type="button" className="btn btn-secondary" onClick={onCancel}>
-            {t('lock.staySignedIn')}
-          </button>
-          <button type="button" className="btn btn-danger" onClick={onSignOut}>
-            {t('chat.signOut')}
-          </button>
-        </>
-      }
-    >
-      <LockWarning lines={[t('lock.guestSignOut'), t('lock.codeWarn3')]} />
-      <p>{t('lock.guestReturn')}</p>
-    </Modal>
+    </>
   )
 }

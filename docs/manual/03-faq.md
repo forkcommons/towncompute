@@ -60,7 +60,7 @@ See [Your chats are locked](01-new-users-non-technical.md#your-chats-are-locked)
 A reset link sets a new password. The next sign-in then asks for the backup code
 the member saved. With the code, the old chats open. Without the password and
 without the code, the old chats are gone forever. No exceptions: staff cannot get
-them back, and nobody can.
+them back, and nobody can. A new invite for the same email works the same way.
 
 **Can I see a member's password?**
 No. Passwords are stored as one-way hashes. You can send a reset link instead;

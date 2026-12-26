@@ -837,8 +837,10 @@ Staff use the first-run setup page, then invite staff from **Staff**. Staff can
 invite a member from **People**; the invite link is valid for 7 days and the
 member sets a password on it. An invite (member or staff) or a staff reset
 accepted for an email that already belongs to a person resets that person's
-password, hard-deletes their chats, messages and chat key, ends their old
-sessions, and writes an `invite_reset` line to `records_log`. Guests redeem a guest invite
+password, hard-deletes their chats that are not locked, ends their old
+sessions, and writes an `invite_reset` line to `records_log` with the number of
+chats deleted and kept. Locked chats and the chat key stay: the new password does
+not open them, the person's backup code does. Guests redeem a guest invite
 and are signed in with a 200-credit, 60-day window.
 
 ### Two-step sign-in, lockout and the staff activity log
@@ -1507,7 +1509,13 @@ The code default is `127.0.0.1:8080`; the dashboard dev proxy expects 8090. Set
   browser makes the key pair. The service stores the public key and the private
   key in two locked copies (`chat_keys`): one under a key made from the password
   (Argon2id, 64 MiB, 3 passes) and one under a 140-bit backup code. Counts
-  and dates are not hidden. Staff chats are plain and exportable.
+  and dates are not hidden. Staff chats are plain and exportable. Chats a person
+  wrote before joining the staff (`chats.before_staff`) stay private: they are
+  never exported and never continued.
+- **Chats that no sign-in will lock** belong to removed members and to guests whose
+  access ended. `GET /admin/records/settings` counts them apart, and
+  `POST /admin/records/unlocked-chats/delete` deletes them after a confirmation
+  and logs `delete_unlocked`. A person who starts over is logged as `start_over`.
 - **The page sends the earlier messages** of a locked chat with each question
   (`history`, up to 256 KB), because the service cannot read them. The service
   reads the question and that history while the AI answers and writes neither to

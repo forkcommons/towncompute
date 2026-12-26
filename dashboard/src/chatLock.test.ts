@@ -5,7 +5,8 @@ import {
   checkLocalKey,
   ChatLockError,
   forgetChatKeys,
-  hasChatKey,
+  forgetCopiedChatKeys,
+  hasOnlyHereKey,
   historyFor,
   HISTORY_MAX_BYTES,
   HISTORY_MAX_MESSAGES,
@@ -15,10 +16,12 @@ import {
   newChatKey,
   newRecoveryCode,
   normalizeCode,
+  onlyHereKeyOwner,
   openMessages,
   openTitles,
   openWithCode,
   openWithPassword,
+  pendingChatKey,
   saveChatKey,
   saveNewChatKey,
   validCode,
@@ -83,6 +86,12 @@ describe('saved chats', () => {
   it('opens a box the Rust service sealed', async () => {
     const [row] = await openTitles([title(FROM_HUB, true)], KEY)
     expect(row.title).toBe('Sealed on the hub: ¿agua?')
+  })
+
+  it('marks a title that does not open and still opens the others', async () => {
+    const rows = await openTitles([title('AAAA', true), title(FROM_HUB, true)], KEY)
+    expect(rows.map((row) => row.unreadable ?? false)).toEqual([true, false])
+    expect(rows[1].title).toBe('Sealed on the hub: ¿agua?')
   })
 
   it('opens messages and their sources, and leaves plain rows alone', async () => {
@@ -205,7 +214,7 @@ describe('the key in this browser', () => {
     const other = await newChatKey()
     expect((await checkLocalKey('p', view(key.publicKey))).state).toBe('none')
     saveChatKey('p', key)
-    expect(await checkLocalKey('p', view(key.publicKey))).toEqual({ state: 'ok', key })
+    expect(await checkLocalKey('p', view(key.publicKey))).toMatchObject({ state: 'ok', key })
     expect((await checkLocalKey('p', view(other.publicKey))).state).toBe('mismatch')
     expect((await checkLocalKey('p', view(null))).state).toBe('none')
     // The stored public half is not trusted either.
@@ -214,10 +223,12 @@ describe('the key in this browser', () => {
 
   it('survives a lost answer while the key was being stored', async () => {
     const key = await newChatKey()
-    saveNewChatKey('p', key)
-    expect(hasChatKey('p')).toBe(false)
+    saveNewChatKey('p', key, true)
+    // The next try finds the same key, so the hub never sees a second one.
+    expect(pendingChatKey('p')).toMatchObject(key)
     expect((await checkLocalKey('p', view(key.publicKey))).state).toBe('ok')
-    expect(hasChatKey('p')).toBe(true)
+    expect(pendingChatKey('p')).toBeNull()
+    expect(anyChatKey()).toBe(true)
   })
 
   it('is deleted at sign-out and when another person signs in', async () => {
@@ -225,11 +236,25 @@ describe('the key in this browser', () => {
     saveChatKey('ana', key)
     saveChatKey('ben', key)
     forgetChatKeys('ben')
-    expect([hasChatKey('ana'), hasChatKey('ben')]).toEqual([false, true])
-    expect(anyChatKey()).toBe(true)
+    expect(await state('ana', key)).toBe('none')
+    expect(await state('ben', key)).toBe('ok')
     forgetChatKeys()
-    expect(hasChatKey('ben')).toBe(false)
     expect(anyChatKey()).toBe(false)
+  })
+
+  it('outlives an ended session only when the hub has no copy of it', async () => {
+    const key = await newChatKey()
+    saveChatKey('member', key)
+    saveChatKey('guest', key, true)
+    expect([hasOnlyHereKey('member'), hasOnlyHereKey('guest')]).toEqual([false, true])
+    expect(onlyHereKeyOwner()).toBe('guest')
+    forgetCopiedChatKeys()
+    expect(await state('member', key)).toBe('none')
+    expect(await state('guest', key)).toBe('ok')
+    // The hub has a copy now, so this is no longer the only one.
+    const copied = { ...view(key.publicKey), recovery_locked: await lockWithCode(key, 'A') }
+    await checkLocalKey('guest', copied)
+    expect(onlyHereKeyOwner()).toBeNull()
   })
 
   it('stays in memory when the browser refuses storage', async () => {
@@ -239,9 +264,14 @@ describe('the key in this browser', () => {
     vi.stubGlobal('window', {
       localStorage: { getItem: refuse, setItem: refuse, removeItem: refuse },
     })
-    saveChatKey('p', await newChatKey())
-    expect(hasChatKey('p')).toBe(true)
+    const key = await newChatKey()
+    saveChatKey('p', key)
+    expect(await state('p', key)).toBe('ok')
     forgetChatKeys()
-    expect(hasChatKey('p')).toBe(false)
+    expect(await state('p', key)).toBe('none')
   })
 })
+
+async function state(person: string, key: ChatKey): Promise<string> {
+  return (await checkLocalKey(person, view(key.publicKey))).state
+}

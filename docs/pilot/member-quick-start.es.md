@@ -15,7 +15,8 @@ Su organización le envía un enlace o un código de invitado.
   **I have a guest code** (Tengo un código de invitado), escriba el código y haga
   clic en **Continue** (Continuar). Escriba su nombre y correo electrónico. Sus
   chats existen solo en ese navegador. Cuando cierre la sesión o borre sus datos,
-  se pierden para siempre. Un invitado no tiene código de respaldo.
+  o cuando su sesión termine después de 8 horas, se pierden para siempre. Un
+  invitado no tiene código de respaldo.
 
 Si los chats se guardan, los miembros ven después un **código de respaldo**. Se
 muestra una sola vez. Anótelo aquí o imprímalo, y guárdelo en un lugar seguro.

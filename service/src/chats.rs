@@ -40,6 +40,8 @@ pub struct ChatRow {
     pub updated_at: DateTime<Utc>,
     /// True when `title` is locked and only the person's own key opens it.
     pub sealed: bool,
+    /// True for a chat from before the person joined the staff: private and read-only.
+    pub before_staff: bool,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -119,7 +121,7 @@ pub async fn list(
     crate::notice::require_accepted(&state.pool, session.id, &session.role).await?;
     apply_retention(&state, session.id).await?;
     let rows = sqlx::query_as::<_, ChatRow>(
-        "SELECT id, title, created_at, updated_at, sealed FROM chats \
+        "SELECT id, title, created_at, updated_at, sealed, before_staff FROM chats \
          WHERE person_id = $1 AND deleted_at IS NULL \
          ORDER BY updated_at DESC, created_at DESC, id DESC",
     )
@@ -144,7 +146,7 @@ pub async fn create(
     }
     let row = sqlx::query_as::<_, ChatRow>(
         "INSERT INTO chats (person_id) VALUES ($1) \
-         RETURNING id, title, created_at, updated_at, sealed",
+         RETURNING id, title, created_at, updated_at, sealed, before_staff",
     )
     .bind(session.id)
     .fetch_one(&state.pool)
@@ -154,7 +156,7 @@ pub async fn create(
 
 async fn load_chat(state: &AppState, person_id: Uuid, chat_id: Uuid) -> Result<ChatRow, AppError> {
     sqlx::query_as::<_, ChatRow>(
-        "SELECT id, title, created_at, updated_at, sealed FROM chats \
+        "SELECT id, title, created_at, updated_at, sealed, before_staff FROM chats \
          WHERE id = $1 AND person_id = $2 AND deleted_at IS NULL",
     )
     .bind(chat_id)
@@ -314,6 +316,18 @@ pub async fn post_message(
     if !keep_history(&state).await? {
         return Err(AppError::Forbidden);
     }
+    // Only a member's or guest's page sends a key. When it arrives with a staff
+    // session, somebody signed in as staff in another tab: the question would be
+    // saved without a lock, so it is refused.
+    if !chat_lock::applies_to(&session.role) && body.public_key.is_some() {
+        return Err(AppError::Coded {
+            status: StatusCode::CONFLICT,
+            code: "signed_in_changed",
+            message:
+                "Another person signed in on this browser. Nothing was sent. Reload this page."
+                    .into(),
+        });
+    }
     let chat = load_chat(&state, session.id, chat_id).await?;
     // Members and guests: everything saved from here on is sealed to their own
     // stored key. Staff: plain, and a chat locked before the person joined the
@@ -326,7 +340,7 @@ pub async fn post_message(
         check_history(&body.history)?;
         Some(sealer)
     } else {
-        if chat.sealed {
+        if chat.sealed || chat.before_staff {
             return Err(AppError::Coded {
                 status: StatusCode::CONFLICT,
                 code: "chat_read_only",

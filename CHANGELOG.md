@@ -22,8 +22,10 @@ All notable changes to TownCompute are recorded here. The format follows
   Without the password and without the code, the old chats are gone forever.
   Staff cannot get them back. The forgot-password page, the reset email and the
   reset page say so too.
-- **Settings > Records** shows how many people still have chats that are not
-  locked.
+- **Settings > Records** shows how many people still have chats that the next
+  sign-in will lock, and how many can no longer sign in. For the second group an
+  admin can delete those chats. The records log has two new actions for it:
+  **Unlocked chats deleted** and **Person started over**.
 
 ### Changed
 
@@ -33,8 +35,15 @@ All notable changes to TownCompute are recorded here. The format follows
 - **Export records** has the full text of staff chats only. For members and
   guests it has the number of chats and messages, their dates and a line that
   says why there is no text.
-- **Guests lose their chats when they sign out**, and the page warns them before
-  the first chat and at sign-out.
+- **A new invite or a staff reset no longer deletes locked chats.** The person
+  signs in with the new password and opens the old chats with the backup code.
+  Whoever made the invite cannot read them. Chats without a lock are still
+  deleted, and the records log has both numbers.
+- **Guests lose their chats when they sign out**, clear the browser or when the
+  sign-in ends after 8 hours. The page warns them before the first chat, at
+  sign-out, and when another person signs in on that browser. A guest who gets a
+  member invite and opens it in the same browser keeps the chats and gets a
+  backup code.
 - **The standard privacy notice** describes the lock and the backup code. A
   notice that staff have edited is not changed: check yours.
 

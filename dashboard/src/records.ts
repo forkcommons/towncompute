@@ -11,6 +11,10 @@ export function actionLabel(action: RecordsAction | string): string {
       return 'Deleted on request'
     case 'invite_reset':
       return 'Invite password reset'
+    case 'start_over':
+      return 'Person started over'
+    case 'delete_unlocked':
+      return 'Unlocked chats deleted'
     default:
       return action
   }
@@ -30,14 +34,36 @@ export function retentionSummary(
   return `Chats are deleted automatically after ${days} ${days === 1 ? 'day' : 'days'}.`
 }
 
-/** Who can read saved chats, and how many people are still without a lock. */
+/** Who can read saved chats, and whose chats the next sign-in will lock. */
 export function lockSummary(peopleNotLocked: number): string {
   const base =
     'The saved chats of members and guests are locked: staff cannot read or export them. Staff chats are not locked.'
   if (peopleNotLocked === 0) return base
   const people =
     peopleNotLocked === 1 ? '1 person still has' : `${peopleNotLocked} people still have`
-  return `${base} ${people} chats that are not locked, because they have not signed in since the update.`
+  return `${base} ${people} chats that are not locked yet. They are locked the next time that person signs in and opens the chat page.`
+}
+
+function count(number: number, one: string, many: string): string {
+  return `${number} ${number === 1 ? one : many}`
+}
+
+/** Unlocked chats that no sign-in will ever lock, or null when there are none. */
+export function goneSummary(people: number, chats: number): string | null {
+  if (people === 0) return null
+  const who = `${count(people, 'person', 'people')} who can no longer sign in`
+  return `${who} (removed members and guests whose access ended) still ${
+    people === 1 ? 'has' : 'have'
+  } ${count(chats, 'chat', 'chats')} without a lock. Nothing will lock them. Anyone who can read the database or an old backup can read them.`
+}
+
+/** The confirm for deleting those chats. */
+export function goneWarning(people: number, chats: number): string {
+  return `This deletes ${count(chats, 'chat', 'chats')} of ${count(
+    people,
+    'person',
+    'people',
+  )} for good. This cannot be undone. Check first that none of them is under a legal hold or part of an open records request. Older backups still hold these chats.`
 }
 
 /** The confirmation sentence shown when saving a rule would delete chats. */

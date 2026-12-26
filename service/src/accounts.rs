@@ -600,12 +600,13 @@ pub async fn accept_invite(
 
     // Find out whether this email already belongs to a person before the
     // upsert rewrites the row. Accepting a staff invite or staff reset for an
-    // existing person resets their password, so their saved chats must go too.
+    // existing person resets their password, so their unlocked chats must go.
     let existing: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM people WHERE lower(email) = lower($1) FOR UPDATE")
             .bind(&email)
             .fetch_optional(&mut *tx)
             .await?;
+    crate::chat_lock::mark_before_staff(&mut tx, &email).await?;
 
     let person_id: Uuid = sqlx::query_scalar(
         "INSERT INTO people (display_name, email, role, staff_role) \
@@ -630,8 +631,7 @@ pub async fn accept_invite(
     .execute(&mut *tx)
     .await?;
     if existing.is_some() {
-        crate::records::wipe_person_chats_for_invite_reset(&mut tx, person_id, name, created_by)
-            .await?;
+        crate::records::reset_person_chats_for_invite(&mut tx, person_id, name, created_by).await?;
     }
     // Staff can chat too, so every staff member gets an account.
     sqlx::query(

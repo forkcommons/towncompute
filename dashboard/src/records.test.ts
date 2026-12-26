@@ -3,6 +3,8 @@ import {
   actionLabel,
   deleteWarning,
   parseDays,
+  goneSummary,
+  goneWarning,
   lockSummary,
   retentionSummary,
 } from './records'
@@ -65,5 +67,19 @@ describe('actionLabel', () => {
     expect(actionLabel('export')).toBe('Export')
     expect(actionLabel('delete_on_request')).toBe('Deleted on request')
     expect(actionLabel('invite_reset')).toBe('Invite password reset')
+    expect(actionLabel('start_over')).toBe('Person started over')
+    expect(actionLabel('delete_unlocked')).toBe('Unlocked chats deleted')
+  })
+})
+
+describe('goneSummary and goneWarning', () => {
+  it('names the people and chats, and says it cannot be undone', () => {
+    expect(goneSummary(0, 0)).toBeNull()
+    expect(goneSummary(1, 2)).toContain('1 person who can no longer sign in')
+    expect(goneSummary(2, 1)).toContain('still have 1 chat without a lock')
+    const warning = goneWarning(2, 3)
+    expect(warning).toContain('3 chats of 2 people')
+    expect(warning).toContain('cannot be undone')
+    expect(warning).toContain('legal hold')
   })
 })

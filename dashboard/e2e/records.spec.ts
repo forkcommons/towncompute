@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Page } from '@playwright/test'
 import { acceptNotice } from './helpers'
 import { screens } from './screens'
+import { runSql } from './ux_fixtures'
 
 const SCREENS = screens('records/screens')
 const PASSWORD = 'records-e2e-password-123'
@@ -214,4 +215,39 @@ test('admin_deletes_on_request', async ({ page, browser }) => {
   await expect(table.locator('tbody tr')).toHaveCount(1)
   await expect(table).toContainText('Deleted on request')
   await expect(table).not.toContainText('request PR-2026-77')
+})
+
+test('admin_deletes_unlocked_chats_of_people_who_cannot_sign_in', async ({ page }) => {
+  runSql(
+    `WITH p AS (INSERT INTO people (display_name, email, role, status)
+       VALUES ('Gone Person', 'gone-${Date.now()}@example.test', 'member', 'removed')
+       RETURNING id),
+     c AS (INSERT INTO chats (person_id, title) SELECT id, 'Old gone chat' FROM p
+       RETURNING id)
+     INSERT INTO chat_messages (chat_id, role, content)
+       SELECT id, 'user', 'Old gone question' FROM c`,
+    process.env.TC_TEST_DATABASE_URL ?? '',
+  )
+  await page.goto('/settings')
+  await expect(page.getByTestId('records-gone')).toContainText(
+    'who can no longer sign in',
+  )
+  await page.getByRole('button', { name: 'Delete these chats' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('This cannot be undone.')
+  await expect(dialog).toContainText('legal hold')
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.screenshot({ path: `${SCREENS}/delete-unlocked-${width}.png` })
+    expect(await seriousViolations(page)).toEqual([])
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page.getByTestId('records-gone')).toBeVisible()
+  await page.getByRole('button', { name: 'Delete these chats' }).click()
+  await dialog.getByRole('button', { name: /^Delete \d+ chats? forever$/ }).click()
+  await expect(page.getByText('It is in the records log.')).toBeVisible()
+  await expect(page.getByTestId('records-gone')).toHaveCount(0)
+  await page.goto('/records')
+  await expect(page.getByRole('cell', { name: 'Unlocked chats deleted' }).first()).toBeVisible()
 })

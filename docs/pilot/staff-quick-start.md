@@ -49,7 +49,9 @@ technical contact.
 
 The link works once and lasts 7 days. The member chooses a name and password,
 saves a backup code, then lands on the chat page. Tell members to keep that
-code: after a password reset, only the code opens their old chats.
+code: after a password reset or a new invite, only the code opens their old chats.
+Guests have no code: their chats are gone forever when they sign out, clear the
+browser, or when their sign-in ends after 8 hours.
 
 To stop someone at once, open **Actions → Pause**. To let them back in, use
 **Restore**. **Remove** takes away their sign-in but keeps their chats and usage

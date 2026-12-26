@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from './api'
 import { useAuth } from './auth'
+import { LockWarning, useGuestKeyWarning } from './lockWarnings'
 import { LanguageSwitch, serviceErrorText, useT } from './i18n'
 import { PasswordStrength } from './ui'
 
@@ -22,6 +23,10 @@ export function AcceptInvite() {
     token ? 'checking' : 'invalid',
   )
 
+  // Who the link is for, and whether their old chats need a backup code.
+  const [invited, setInvited] = useState<{ email?: string; has_lock?: boolean }>({})
+  const { guard, dialog } = useGuestKeyWarning()
+
   const org = setup?.org_name?.trim() || t('org.this')
 
   useEffect(() => {
@@ -30,7 +35,9 @@ export function AcceptInvite() {
     api
       .checkToken(token, 'staff')
       .then((result) => {
-        if (live) setLink(result.valid ? 'valid' : 'invalid')
+        if (!live) return
+        setLink(result.valid ? 'valid' : 'invalid')
+        setInvited(result)
       })
       .catch(() => {
         if (live) setLink('invalid')
@@ -47,11 +54,15 @@ export function AcceptInvite() {
   }
   const valid = Object.values(errors).every((value) => value === '')
 
-  async function submit(event: FormEvent) {
+  function submit(event: FormEvent) {
     event.preventDefault()
     setTouched(true)
     setError(null)
-    if (!valid || !token) return
+    if (valid && !busy) void guard(invited.email ?? '', accept)
+  }
+
+  async function accept() {
+    if (!token) return
     setBusy(true)
     try {
       await acceptInvite(token, name.trim(), password)
@@ -92,13 +103,16 @@ export function AcceptInvite() {
     <main className="auth-screen">
       <form
         className="auth-card auth-card-lang"
-        onSubmit={(event) => void submit(event)}
+        onSubmit={submit}
       >
         <LanguageSwitch />
         <div>
           <h1>{t('invite.staffTitle', { org })}</h1>
           <p className="intro">{t('invite.staffIntro')}</p>
         </div>
+        {invited.has_lock ? (
+          <LockWarning alert={false} lines={[t('invite.hasLock')]} />
+        ) : null}
 
         <div className="field">
           <label htmlFor="invite-name">
@@ -174,6 +188,7 @@ export function AcceptInvite() {
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? t('invite.joining') : t('invite.create')}
         </button>
+        {dialog}
       </form>
     </main>
   )

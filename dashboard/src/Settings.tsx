@@ -5,7 +5,14 @@ import { api } from './api'
 import { AutomaticHttpsForm } from './AutomaticHttps'
 import { ChatMarkdown } from './ChatMarkdown'
 import { bytes, when } from './format'
-import { deleteWarning, parseDays, lockSummary, retentionSummary } from './records'
+import {
+  deleteWarning,
+  goneSummary,
+  goneWarning,
+  lockSummary,
+  parseDays,
+  retentionSummary,
+} from './records'
 import { strataFormValid } from './strata'
 import { Modal, PageHead, Pill } from './ui'
 import { SupportSection } from './Support'
@@ -438,6 +445,91 @@ function RecordsSection() {
   return <RecordsBody initial={data} reload={reload} />
 }
 
+/** Unlocked chats of people who can no longer sign in, and their delete. */
+function GoneChats({
+  people,
+  chats,
+  reload,
+}: {
+  people: number
+  chats: number
+  reload: () => void
+}) {
+  const [confirming, setConfirming] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  const summary = goneSummary(people, chats)
+
+  async function remove() {
+    setConfirming(false)
+    setBusy(true)
+    setError(null)
+    try {
+      const { deleted_chats } = await api.deleteUnlockedChats(chats)
+      setNote(
+        `Deleted ${deleted_chats} ${deleted_chats === 1 ? 'chat' : 'chats'}. It is in the records log.`,
+      )
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : 'The chats could not be deleted',
+      )
+    } finally {
+      setBusy(false)
+      // The number may have changed, so show the true one.
+      reload()
+    }
+  }
+
+  return (
+    <>
+      {summary ? (
+        <>
+          <p className="small" data-testid="records-gone">
+            {summary}
+          </p>
+          <button
+            type="button"
+            className="btn btn-danger btn-sm"
+            disabled={busy}
+            onClick={() => setConfirming(true)}
+          >
+            {busy ? 'Deleting…' : 'Delete these chats'}
+          </button>
+        </>
+      ) : null}
+      {note ? <p className="notice" role="status">{note}</p> : null}
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
+      {confirming ? (
+        <Modal
+          title="Delete these chats?"
+          onClose={() => setConfirming(false)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setConfirming(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => void remove()}
+              >
+                Delete {chats} {chats === 1 ? 'chat' : 'chats'} forever
+              </button>
+            </>
+          }
+        >
+          <p>{goneWarning(people, chats)}</p>
+        </Modal>
+      ) : null}
+    </>
+  )
+}
+
 function RecordsBody({
   initial,
   reload,
@@ -517,6 +609,11 @@ function RecordsBody({
         <p className="small" data-testid="records-locked">
           {lockSummary(initial.people_not_locked ?? 0)}
         </p>
+        <GoneChats
+          people={initial.people_gone_not_locked ?? 0}
+          chats={initial.chats_gone_not_locked ?? 0}
+          reload={reload}
+        />
       </div>
 
       <form

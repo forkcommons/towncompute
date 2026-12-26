@@ -10,6 +10,8 @@
 //! The hub can therefore save an answer after the page is closed, but it cannot
 //! read a saved chat back. Staff chats are not locked.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -162,9 +164,9 @@ impl RecoveryLocked {
 
 #[derive(Debug, Serialize)]
 pub struct KeyView {
-    /// True when this person's chats are saved locked, so a key is needed.
+    /// True when this person has, or will have, chats that must be locked.
     pub needed: bool,
-    /// False for a guest, who has no password and no backup code.
+    /// False for a guest who never set a password: no locked copies are kept.
     pub has_password: bool,
     pub public_key: Option<String>,
     pub password_locked: Option<Value>,
@@ -200,14 +202,73 @@ pub async fn get(
         None => (None, None, None),
     };
     Ok(Json(KeyView {
-        needed: applies_to(&session.role) && keep,
-        has_password: session.role != "guest",
+        needed: keep
+            && (applies_to(&session.role) || has_private_plain(&state.pool, session.id).await?),
+        has_password: has_password(&state.pool, &session).await?,
         public_key,
         password_locked,
         recovery_locked,
         locked_chats,
     }))
 }
+
+/// True when this person signs in with a password. A guest does not, unless the
+/// guest accepted a member invite.
+async fn has_password(pool: &PgPool, session: &Session) -> Result<bool, sqlx::Error> {
+    if session.role != "guest" {
+        return Ok(true);
+    }
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM member_credentials WHERE person_id = $1)")
+        .bind(session.id)
+        .fetch_one(pool)
+        .await
+}
+
+/// Mark the chats a person wrote before joining the staff. They stay private:
+/// never exported as staff chats and never continued. Call it before the role
+/// changes; it does nothing for a person who is staff already.
+pub async fn mark_before_staff(
+    tx: &mut sqlx::PgConnection,
+    email: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE chats c SET before_staff = true FROM people p \
+         WHERE p.id = c.person_id AND lower(p.email) = lower($1) AND p.role <> 'staff' \
+           AND (c.sealed OR c.title <> $2 \
+                OR EXISTS (SELECT 1 FROM chat_messages m WHERE m.chat_id = c.id))",
+    )
+    .bind(email)
+    .bind(UNTITLED)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// True when a staff person still has private chats without a lock.
+async fn has_private_plain(pool: &PgPool, person_id: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM chats c \
+         WHERE c.person_id = $1 AND c.before_staff AND {HOLDS_PLAIN_TEXT})"
+    ))
+    .bind(person_id)
+    .fetch_one(pool)
+    .await
+}
+
+/// SQL: chat `c` still holds text without a lock.
+const HOLDS_PLAIN_TEXT: &str = "((NOT c.sealed AND c.title <> 'New chat') OR EXISTS ( \
+     SELECT 1 FROM chat_messages m WHERE m.chat_id = c.id AND NOT m.sealed))";
+
+/// SQL: chat `c` of person `p` should be locked but is not.
+const NOT_LOCKED: &str = "(p.role <> 'staff' OR c.before_staff)";
+
+/// SQL: person `p` can sign in now or after a pause ends. A removed person
+/// cannot, and neither can a guest without a password whose session is over.
+const CAN_SIGN_IN: &str = "(p.status <> 'removed' AND ( \
+     EXISTS (SELECT 1 FROM staff_credentials k WHERE k.person_id = p.id) \
+     OR EXISTS (SELECT 1 FROM member_credentials k WHERE k.person_id = p.id) \
+     OR EXISTS (SELECT 1 FROM sessions s WHERE s.person_id = p.id \
+                AND s.revoked_at IS NULL AND s.expires_at > now())))";
 
 /// Check this person's own password. `Ok(Some(response))` is a refusal to send
 /// back. Wrong tries count toward the same lock as wrong tries at sign-in.
@@ -271,13 +332,15 @@ pub async fn create(
     headers: HeaderMap,
     Json(body): Json<CreateKeyRequest>,
 ) -> Result<Response, AppError> {
-    // Staff chats are the organization's records and are never locked.
-    if !applies_to(&session.role) {
+    // Staff chats are the organization's records and are never locked. Only the
+    // private chats from before the person joined the staff are.
+    let is_staff = !applies_to(&session.role);
+    if is_staff && !has_private_plain(&state.pool, session.id).await? {
         return Err(AppError::Forbidden);
     }
     let public_key = BASE64.decode(&body.public_key).map_err(|_| bad_key())?;
     let sealer = Sealer::from_bytes(&public_key).ok_or_else(bad_key)?;
-    let (password_locked, recovery_locked) = if session.role == "guest" {
+    let (password_locked, recovery_locked) = if !has_password(&state.pool, &session).await? {
         if body.password_locked.is_some() || body.recovery_locked.is_some() {
             return Err(bad_key());
         }
@@ -314,7 +377,7 @@ pub async fn create(
             message: "Your chats already have a lock. Reload this page.".into(),
         });
     }
-    let converted = seal_old_chats(&mut tx, session.id, &sealer).await?;
+    let converted = seal_old_chats(&mut tx, session.id, &sealer, is_staff).await?;
     tx.commit().await?;
     if converted > 0 {
         vacuum_later(state.pool.clone());
@@ -322,21 +385,25 @@ pub async fn create(
     Ok((StatusCode::CREATED, Json(json!({ "ok": true }))).into_response())
 }
 
-/// Seal every plain title and message of one person. Returns the row count.
+/// Seal every plain title and message of one person, or for staff only those
+/// from before they joined the staff. Returns the row count.
 async fn seal_old_chats(
     tx: &mut sqlx::PgConnection,
     person_id: Uuid,
     sealer: &Sealer,
+    before_staff_only: bool,
 ) -> Result<u64, AppError> {
     let mut converted = 0;
     loop {
         let rows: Vec<(Uuid, String)> = sqlx::query_as(
             "SELECT id, title FROM chats \
-             WHERE person_id = $1 AND NOT sealed AND title <> $2 LIMIT $3",
+             WHERE person_id = $1 AND NOT sealed AND title <> $2 \
+               AND (before_staff OR NOT $4) LIMIT $3",
         )
         .bind(person_id)
         .bind(UNTITLED)
         .bind(CONVERT_BATCH)
+        .bind(before_staff_only)
         .fetch_all(&mut *tx)
         .await?;
         if rows.is_empty() {
@@ -355,10 +422,12 @@ async fn seal_old_chats(
         let rows: Vec<(Uuid, String, Option<Value>)> = sqlx::query_as(
             "SELECT m.id, m.content, m.sources FROM chat_messages m \
              JOIN chats c ON c.id = m.chat_id \
-             WHERE c.person_id = $1 AND NOT m.sealed LIMIT $2",
+             WHERE c.person_id = $1 AND NOT m.sealed \
+               AND (c.before_staff OR NOT $3) LIMIT $2",
         )
         .bind(person_id)
         .bind(CONVERT_BATCH)
+        .bind(before_staff_only)
         .fetch_all(&mut *tx)
         .await?;
         if rows.is_empty() {
@@ -383,16 +452,44 @@ async fn seal_old_chats(
     Ok(converted)
 }
 
-/// Let PostgreSQL clear out the old plain rows a conversion leaves behind.
-/// VACUUM cannot run inside a transaction, so it runs after the commit.
-fn vacuum_later(pool: PgPool) {
-    tokio::spawn(async move {
+/// Runs one job at a time. A call while a job runs waits for one more run; more
+/// calls join that one, because it starts after all of them.
+struct OneAtATime {
+    waiting: AtomicBool,
+    running: tokio::sync::Mutex<()>,
+}
+
+impl OneAtATime {
+    const fn new() -> Self {
+        Self {
+            waiting: AtomicBool::new(false),
+            running: tokio::sync::Mutex::const_new(()),
+        }
+    }
+
+    async fn run(&self, job: impl std::future::Future<Output = ()>) {
+        if self.waiting.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let _running = self.running.lock().await;
+        self.waiting.store(false, Ordering::SeqCst);
+        job.await;
+    }
+}
+
+static CLEANUP: OneAtATime = OneAtATime::new();
+
+/// Let PostgreSQL clear out the old plain rows a conversion or a delete leaves
+/// behind. VACUUM cannot run inside a transaction, so it runs after the commit.
+/// After an update many people lock their chats at once, so only one runs.
+pub fn vacuum_later(pool: PgPool) {
+    tokio::spawn(CLEANUP.run(async move {
         for statement in ["VACUUM chats", "VACUUM chat_messages"] {
             if let Err(error) = sqlx::query(statement).execute(&pool).await {
-                tracing::warn!(%error, "could not clean up after locking old chats");
+                tracing::warn!(%error, "could not clean up old unlocked chat rows");
             }
         }
-    });
+    }));
 }
 
 #[derive(Debug, Deserialize)]
@@ -419,10 +516,15 @@ pub struct RelockRequest {
     pub password: String,
     pub public_key: String,
     pub password_locked: PasswordLocked,
+    /// Only for a guest who now has a password and whose key has no copies yet.
+    #[serde(default)]
+    pub recovery_locked: Option<RecoveryLocked>,
 }
 
 /// `PUT /me/chat-key/password`: after a password reset, replace the copy that
-/// the old password locked. The key itself does not change.
+/// the old password locked. The key itself does not change. A guest who set a
+/// password stores the first backup code copy here too; a stored code copy is
+/// never replaced, because the person wrote that code down.
 pub async fn relock(
     State(state): State<AppState>,
     session: Session,
@@ -430,21 +532,26 @@ pub async fn relock(
     headers: HeaderMap,
     Json(body): Json<RelockRequest>,
 ) -> Result<Response, AppError> {
-    if session.role == "guest" {
-        return Err(AppError::Forbidden);
-    }
     let locked = body.password_locked.to_checked_json()?;
+    let recovery = body
+        .recovery_locked
+        .as_ref()
+        .map(RecoveryLocked::to_checked_json)
+        .transpose()?;
     let public_key = BASE64.decode(&body.public_key).map_err(|_| bad_key())?;
     if let Some(refusal) = check_password(&state, &session, &headers, peer, &body.password).await? {
         return Ok(refusal);
     }
     let updated = sqlx::query(
-        "UPDATE chat_keys SET password_locked = $3, updated_at = now() \
-         WHERE person_id = $1 AND public_key = $2",
+        "UPDATE chat_keys SET password_locked = $3, \
+                recovery_locked = COALESCE(recovery_locked, $4), updated_at = now() \
+         WHERE person_id = $1 AND public_key = $2 \
+           AND COALESCE(recovery_locked, $4) = COALESCE($4, recovery_locked)",
     )
     .bind(session.id)
     .bind(&public_key)
     .bind(&locked)
+    .bind(&recovery)
     .execute(&state.pool)
     .await?
     .rows_affected();
@@ -467,16 +574,24 @@ pub fn key_changed() -> AppError {
 pub struct StartOverRequest {
     #[serde(default)]
     pub confirm: bool,
+    /// The key the page showed. A newer key is never deleted by an old page.
+    #[serde(default)]
+    pub public_key: String,
+    #[serde(default)]
+    pub password: Option<String>,
 }
 
 /// `POST /me/chat-key/start-over`: the person lost their password copy and
 /// their backup code. Delete the locked chats and the key for good, in one
-/// transaction, so a new key can be made. Staff keep their plain chats.
+/// transaction, so a new key can be made. Chats without a lock are never
+/// touched. Everyone with a password must give it.
 pub async fn start_over(
     State(state): State<AppState>,
     session: Session,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
     Json(body): Json<StartOverRequest>,
-) -> Result<StatusCode, AppError> {
+) -> Result<Response, AppError> {
     if !body.confirm {
         return Err(AppError::Coded {
             status: StatusCode::CONFLICT,
@@ -484,32 +599,93 @@ pub async fn start_over(
             message: "This deletes your locked chats. Confirm first.".into(),
         });
     }
+    let shown = BASE64.decode(&body.public_key).unwrap_or_default();
+    let stored: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT public_key FROM chat_keys WHERE person_id = $1")
+            .bind(session.id)
+            .fetch_optional(&state.pool)
+            .await?;
+    if stored.as_ref() != Some(&shown) {
+        return Err(key_changed());
+    }
+    if has_password(&state.pool, &session).await? {
+        let password = body.password.as_deref().unwrap_or("");
+        if let Some(refusal) = check_password(&state, &session, &headers, peer, password).await? {
+            return Ok(refusal);
+        }
+    }
     let mut tx = state.pool.begin().await?;
-    sqlx::query("DELETE FROM chats WHERE person_id = $1 AND (sealed OR $2)")
+    // The key goes first: if another tab changed it meanwhile, nothing is lost.
+    let removed = sqlx::query("DELETE FROM chat_keys WHERE person_id = $1 AND public_key = $2")
         .bind(session.id)
-        .bind(applies_to(&session.role))
+        .bind(&shown)
         .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM chat_keys WHERE person_id = $1")
-        .bind(session.id)
-        .execute(&mut *tx)
-        .await?;
+        .await?
+        .rows_affected();
+    if removed == 0 {
+        return Err(key_changed());
+    }
+    let chats = delete_locked_chats(&mut tx, session.id).await?;
+    sqlx::query(
+        "INSERT INTO records_log (action, person_id, person_name, reason, chat_count) \
+         VALUES ('start_over', $1, $2, 'the person deleted their own locked chats', $3)",
+    )
+    .bind(session.id)
+    .bind(&session.display_name)
+    .bind(chats as i32)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// Members and guests who still have chat text saved without a lock: they have
-/// not signed in since the hub was updated.
-pub async fn people_not_locked(pool: &PgPool) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT count(*) FROM people p WHERE p.role <> 'staff' AND EXISTS ( \
-             SELECT 1 FROM chats c WHERE c.person_id = p.id AND ( \
-                 (NOT c.sealed AND c.title <> $1) \
-                 OR EXISTS (SELECT 1 FROM chat_messages m \
-                            WHERE m.chat_id = c.id AND NOT m.sealed)))",
+async fn delete_locked_chats(
+    tx: &mut sqlx::PgConnection,
+    person_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query(
+        "DELETE FROM chats c WHERE c.person_id = $1 AND (c.sealed OR EXISTS ( \
+             SELECT 1 FROM chat_messages m WHERE m.chat_id = c.id AND m.sealed))",
     )
-    .bind(UNTITLED)
+    .bind(person_id)
+    .execute(tx)
+    .await?
+    .rows_affected())
+}
+
+/// Chat text that is still saved without a lock.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct NotLockedCounts {
+    /// People whose chats are locked the next time they sign in.
+    pub people_not_locked: i64,
+    /// People who can no longer sign in, so nothing will lock their chats.
+    pub people_gone_not_locked: i64,
+    /// How many chats those people have.
+    pub chats_gone_not_locked: i64,
+}
+
+pub async fn not_locked_counts(pool: &PgPool) -> Result<NotLockedCounts, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "SELECT count(DISTINCT id) FILTER (WHERE can) AS people_not_locked, \
+                count(DISTINCT id) FILTER (WHERE NOT can) AS people_gone_not_locked, \
+                count(*) FILTER (WHERE NOT can) AS chats_gone_not_locked \
+         FROM (SELECT p.id, {CAN_SIGN_IN} AS can FROM people p \
+               JOIN chats c ON c.person_id = p.id \
+               WHERE {NOT_LOCKED} AND {HOLDS_PLAIN_TEXT}) t"
+    ))
     .fetch_one(pool)
+    .await
+}
+
+/// Delete the unlocked chats of people who can no longer sign in. Returns the
+/// person of each deleted chat.
+pub async fn delete_gone_unlocked(tx: &mut sqlx::PgConnection) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "DELETE FROM chats c USING people p \
+         WHERE p.id = c.person_id AND {NOT_LOCKED} AND NOT {CAN_SIGN_IN} AND {HOLDS_PLAIN_TEXT} \
+         RETURNING p.id"
+    ))
+    .fetch_all(tx)
     .await
 }
 
@@ -575,5 +751,28 @@ mod tests {
         }
         .to_checked_json()
         .is_err());
+    }
+
+    #[tokio::test]
+    async fn many_cleanups_at_once_run_one_at_a_time_and_join() {
+        use std::sync::atomic::AtomicUsize;
+        static GATE: OneAtATime = OneAtATime::new();
+        static NOW: AtomicUsize = AtomicUsize::new(0);
+        static RUNS: AtomicUsize = AtomicUsize::new(0);
+        let calls: Vec<_> = (0..20)
+            .map(|_| {
+                tokio::spawn(GATE.run(async {
+                    assert_eq!(NOW.fetch_add(1, Ordering::SeqCst), 0, "one at a time");
+                    RUNS.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    NOW.fetch_sub(1, Ordering::SeqCst);
+                }))
+            })
+            .collect();
+        for call in calls {
+            call.await.unwrap();
+        }
+        let runs = RUNS.load(Ordering::SeqCst);
+        assert!((1..=2).contains(&runs), "{runs} runs");
     }
 }

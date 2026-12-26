@@ -51,6 +51,7 @@ describe('i18n dictionary', () => {
       'chat_key_exists',
       'chat_key_changed',
       'chat_read_only',
+      'signed_in_changed',
       'chat_too_long',
       'chat_lock_failed',
     ]

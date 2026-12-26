@@ -10,7 +10,13 @@ import {
 } from 'react'
 import type { ReactNode } from 'react'
 import { api, UnauthorizedError } from './api'
-import { anyChatKey, forgetChatKeys } from './chatLock'
+import {
+  anyChatKey,
+  forgetChatKeys,
+  forgetCopiedChatKeys,
+  hasOnlyHereKey,
+  onlyHereKeyOwner,
+} from './chatLock'
 import { isTwoStepChallenge } from './types'
 import type { LoginResult, Me, SetupStatus } from './types'
 
@@ -24,7 +30,16 @@ interface AuthValue {
   signIn: (email: string, password: string) => Promise<LoginResult>
   /** Second step: the six-digit code or a recovery code. */
   finishTwoStep: (challenge: string, code: string) => Promise<Me>
-  signOut: () => Promise<void>
+  /** Rejects, and stays signed in, when the hub did not end the session and
+   * leaving would delete a guest's only key. With `forgot`, the sign-in page
+   * opens at "Forgot your password?". */
+  signOut: (forgot?: boolean) => Promise<void>
+  forgotPassword: boolean
+  /** Someone else is signed in here as a guest and this browser holds the only
+   * key to their chats. `email` is who wants to sign in now. */
+  guestAtRisk: (email: string) => Promise<{ name: string } | null>
+  /** Another person signed in on this browser while this page was open. */
+  personChanged: boolean
   /** Re-read the session after a sign-in performed outside this context. */
   refresh: () => Promise<void>
   completeSetup: (input: {
@@ -37,9 +52,9 @@ interface AuthValue {
   acceptMemberInvite: (token: string, name: string, password: string) => Promise<void>
   /** Drop the local session after a 401 from any screen. */
   expire: () => void
-  /** The password a member just typed, kept in memory only until the chat
+  /** The password this person just typed, kept in memory only until the chat
    * page has opened the lock on their chats. `null` when it is not known. */
-  peekPassword: () => string | null
+  peekPassword: (personId: string) => string | null
   forgetPassword: () => void
 }
 
@@ -49,22 +64,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
   const [setup, setSetup] = useState<SetupStatus | null>(null)
   const [ready, setReady] = useState(false)
-  const passwordRef = useRef<string | null>(null)
+  const [personChanged, setPersonChanged] = useState(false)
+  const [forgotPassword, setForgotPassword] = useState(false)
+  const passwordRef = useRef<{ personId: string; password: string } | null>(null)
 
-  /** Someone is signed in. Another person's chat key must not stay here. */
+  /** Someone is signed in. Another person's chat key must not stay here, and
+   * another person's password must not be tried on this person's lock. */
   const enter = useCallback((user: Me, password: string | null = null) => {
     forgetChatKeys(user.id)
-    // Only a member's sign-in opens a chat lock.
-    passwordRef.current = user.role === 'member' ? password : null
+    if (password !== null && user.role !== 'staff') {
+      passwordRef.current = { personId: user.id, password }
+    } else if (passwordRef.current?.personId !== user.id) {
+      passwordRef.current = null
+    }
+    setPersonChanged(false)
+    setForgotPassword(false)
     setMe(user)
   }, [])
 
   /** The session has ended: the chat key leaves this browser with it. */
   const leave = useCallback(() => {
-    forgetChatKeys()
+    forgetCopiedChatKeys()
     passwordRef.current = null
+    setPersonChanged(false)
     setMe(null)
   }, [])
+
+  const meRef = useRef(me)
+  useEffect(() => {
+    meRef.current = me
+  }, [me])
 
   useEffect(() => {
     let live = true
@@ -86,7 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // example after a password reset.
           if (anyChatKey()) {
             await api.me().catch((cause: unknown) => {
-              if (cause instanceof UnauthorizedError) forgetChatKeys()
+              if (cause instanceof UnauthorizedError) forgetCopiedChatKeys()
             })
             if (!live) return
           }
@@ -136,20 +165,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const user = await api.me()
       // The password stays known: accepting the notice also comes here.
-      enter(user, passwordRef.current)
+      enter(user)
+      setPersonChanged(meRef.current != null && meRef.current.id !== user.id)
     } catch (cause) {
       if (cause instanceof UnauthorizedError) leave()
       else setMe(null)
     }
   }, [enter, leave])
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async (forgot = false) => {
+    const id = meRef.current?.id
     try {
       await api.logout()
-    } finally {
-      leave()
+    } catch (cause) {
+      const ended = cause instanceof UnauthorizedError
+      if (!ended && id && hasOnlyHereKey(id)) throw cause
     }
+    forgetChatKeys()
+    setForgotPassword(forgot)
+    leave()
   }, [leave])
+
+  const guestAtRisk = useCallback(async (email: string) => {
+    const owner = onlyHereKeyOwner()
+    if (!owner) return null
+    try {
+      const user = await api.me()
+      const same = user.email?.toLowerCase() === email.trim().toLowerCase()
+      return user.id !== owner || same ? null : { name: user.display_name }
+    } catch (cause) {
+      // An ended guest session cannot open those chats again.
+      return cause instanceof UnauthorizedError ? null : { name: '' }
+    }
+  }, [])
 
   const completeSetup = useCallback(
     async (input: {
@@ -179,9 +227,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const acceptMemberInvite = useCallback(
     async (token: string, name: string, password: string) => {
-      await api.acceptMemberInvite({ token, name, password })
+      const { id } = await api.acceptMemberInvite({ token, name, password })
       // The chat page makes the lock for this member's chats with it.
-      passwordRef.current = password
+      passwordRef.current = { personId: id, password }
       // The accept route signs the member in; read the session back.
       await refresh()
     },
@@ -190,7 +238,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const expire = leave
 
-  const peekPassword = useCallback(() => passwordRef.current, [])
+  const peekPassword = useCallback(
+    (personId: string) =>
+      passwordRef.current?.personId === personId
+        ? passwordRef.current.password
+        : null,
+    [],
+  )
   const forgetPassword = useCallback(() => {
     passwordRef.current = null
   }, [])
@@ -203,6 +257,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signIn,
       finishTwoStep,
       signOut,
+      guestAtRisk,
+      personChanged,
+      forgotPassword,
       refresh,
       completeSetup,
       acceptInvite,
@@ -218,6 +275,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signIn,
       finishTwoStep,
       signOut,
+      guestAtRisk,
+      personChanged,
+      forgotPassword,
       refresh,
       completeSetup,
       acceptInvite,

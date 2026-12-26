@@ -619,7 +619,32 @@ pub async fn check_token(
         .fetch_one(&state.pool)
         .await
         .unwrap_or(false);
-    Ok(Json(serde_json::json!({ "valid": valid })))
+    if !valid || kind == "reset" {
+        return Ok(Json(serde_json::json!({ "valid": valid })));
+    }
+    // Whoever holds an invite link can use it, so the page may know whose it is
+    // and whether that person's old chats will need a backup code.
+    let table = if kind == "staff" {
+        "staff_invites"
+    } else {
+        "member_invites"
+    };
+    let invited: Option<(String, bool)> = sqlx::query_as(&format!(
+        "SELECT i.email, EXISTS (SELECT 1 FROM chat_keys k JOIN people p ON p.id = k.person_id \
+                                 WHERE lower(p.email) = lower(i.email) \
+                                   AND k.recovery_locked IS NOT NULL) \
+         FROM {table} i WHERE i.token_hash = $1"
+    ))
+    .bind(&hash)
+    .fetch_optional(&state.pool)
+    .await
+    .unwrap_or(None);
+    Ok(Json(match invited {
+        Some((email, has_lock)) => {
+            serde_json::json!({ "valid": true, "email": email, "has_lock": has_lock })
+        }
+        None => serde_json::json!({ "valid": true }),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -694,9 +719,10 @@ pub async fn accept_invite(
                 .execute(&mut *tx)
                 .await?;
             // Accepting an invite for an existing person resets their
-            // password. Delete their saved chats and messages for good and end
-            // their old sessions, so whoever made the invite cannot read them.
-            crate::records::wipe_person_chats_for_invite_reset(
+            // password. Delete their unlocked chats and end their old
+            // sessions, so whoever made the invite cannot read them. Locked
+            // chats stay: only the person's backup code opens them now.
+            crate::records::reset_person_chats_for_invite(
                 &mut tx,
                 person_id,
                 &display_name,

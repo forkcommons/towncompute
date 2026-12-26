@@ -2332,3 +2332,25 @@ td.actions .btn + .btn {
   font-size: var(--text-xs);
   font-weight: 500;
 }
+
+/* Whose chats a lock screen is about, and the way out. */
+.lock-account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.lock-account p {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The heading gets focus so a screen reader reads it; it is not a control. */
+.auth-card h1:focus {
+  outline: none;
+}

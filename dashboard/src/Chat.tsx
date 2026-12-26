@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { answeredByText } from './answeredBy'
-import { api, streamError, UnauthorizedError } from './api'
+import { api, ApiError, streamError, UnauthorizedError } from './api'
 import { useAuth } from './auth'
-import { GuestSignOutWarning, type ChatKeyState } from './ChatKeyGate'
+import type { ChatKeyState } from './ChatKeyGate'
 import { historyFor, openMessages, openTitles } from './chatLock'
 import { ChatMarkdown } from './ChatMarkdown'
+import { useLeave } from './lockWarnings'
 import { money, showsBalance } from './format'
 import { ReportProblem } from './ReportProblem'
 import {
@@ -159,10 +159,10 @@ function Receipt({ receipt }: { receipt: ChatReceipt }) {
 }
 
 export function Chat({ lock }: { lock: ChatKeyState }) {
-  const { me, setup, signOut, expire } = useAuth()
+  const { me, setup, expire, refresh, personChanged } = useAuth()
+  const leaving = useLeave()
   const { lang, t } = useT()
   const touch = useTouchKeyboard()
-  const navigate = useNavigate()
   const [summary, setSummary] = useState<MeSummary | null>(null)
   const showHttpsWarning = insecureConnection()
   const [chats, setChats] = useState<ChatSummary[]>([])
@@ -179,11 +179,11 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
   const [error, setError] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [loadingChat, setLoadingChat] = useState(false)
+  // The active chat did not open. Its place must not look like a new chat.
+  const [openFailed, setOpenFailed] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
   const draftRef = useRef<HTMLTextAreaElement>(null)
   const logRef = useRef<HTMLDivElement>(null)
-
-  const [warnGuest, setWarnGuest] = useState(false)
 
   const keepHistory = summary?.keep_chat_history ?? true
   const isStaff = me?.role === 'staff'
@@ -191,11 +191,10 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
   // A staff member can read a chat locked before they joined the staff, but
   // not add to it: staff chats stay readable to the organization.
   const readOnly =
-    isStaff && chats.some((chat) => chat.id === activeId && chat.sealed)
-
-  function leave() {
-    void signOut().then(() => navigate('/signin', { replace: true }))
-  }
+    isStaff &&
+    chats.some(
+      (chat) => chat.id === activeId && (chat.sealed || chat.before_staff),
+    )
 
   useEffect(() => {
     let live = true
@@ -250,6 +249,7 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
       setActiveId(id)
       setMenuOpen(false)
       setLoadingChat(true)
+      setOpenFailed(false)
       setError(null)
       try {
         const detail = await api.chat(id)
@@ -257,15 +257,23 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
       } catch (cause) {
         setMessages([])
         if (cause instanceof UnauthorizedError) expire()
-        else setError(t('chat.openError'))
+        else setOpenFailed(true)
       } finally {
         setLoadingChat(false)
       }
     },
-    [keepHistory, t, chatKey, expire],
+    [keepHistory, chatKey, expire],
   )
 
+  /** Someone else may have signed in on this browser in another tab. Ask the
+   * hub who it is; another person gets their own page. */
+  function checkPerson(status: number, code: string | null) {
+    if (status === 404 || code === 'signed_in_changed' || code === 'chat_key_changed')
+      void refresh()
+  }
+
   function newChat() {
+    setOpenFailed(false)
     setMessages([])
     setDraft('')
     setError(null)
@@ -293,7 +301,7 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
   }
 
   async function send(content: string, regenerate = false) {
-    if (busy || readOnly) return
+    if (busy || readOnly || openFailed) return
     setError(null)
     let chatId = activeId
     if (keepHistory && (!chatId || chatId.startsWith('new-'))) {
@@ -381,6 +389,7 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
         {
           const refused = await streamError(response)
           setError(chatErrorText(t, lang, refused, setup?.org_name ?? ''))
+          checkPerson(response.status, refused.code)
         }
         return
       }
@@ -445,6 +454,7 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
         )
         if (cause instanceof UnauthorizedError) expire()
         else setError(serviceErrorText(t, cause, 'chat.genericError'))
+        if (cause instanceof ApiError) checkPerson(cause.status, cause.code)
       }
     } finally {
       clearTimeout(waitTimer)
@@ -531,7 +541,9 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
                 aria-current={chat.id === activeId ? 'page' : undefined}
                 onClick={() => void openChat(chat.id)}
               >
-                {chat.sealed && !chatKey
+                {chat.unreadable
+                  ? t('chat.unreadable')
+                  : chat.sealed && !chatKey
                   ? t('chat.lockedTitle')
                   : chat.title === 'New chat'
                     ? t('chat.newChat')
@@ -579,15 +591,18 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => {
-                if (me?.role === 'guest' && chatKey) setWarnGuest(true)
-                else leave()
-              }}
+              onClick={() => leaving.leave()}
             >
               {t('chat.signOut')}
             </button>
           </span>
         </header>
+
+        {personChanged ? (
+          <p className="notice notice-warn" role="alert">
+            {t('error.signed_in_changed')}
+          </p>
+        ) : null}
 
         {showHttpsWarning ? (
           <p
@@ -622,7 +637,24 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
           ref={logRef}
         >
           {loadingChat ? <p className="loading">{t('chat.opening')}</p> : null}
-          {!loadingChat && messages.length === 0 ? (
+          {openFailed ? (
+            <div className="chat-empty" role="alert">
+              <h1>{t('chat.openError')}</h1>
+              <p className="muted">
+                {lock.canUnlock ? t('chat.openErrorLocked') : t('chat.openErrorBody')}
+              </p>
+              {activeId && !lock.canUnlock ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void openChat(activeId)}
+                >
+                  {t('common.tryAgain')}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {!loadingChat && !openFailed && messages.length === 0 ? (
             <div className="chat-empty">
               <h1>{t('chat.emptyTitle')}</h1>
               <p className="muted">{t('chat.emptyBody')}</p>
@@ -736,7 +768,7 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
-            disabled={readOnly}
+            disabled={readOnly || openFailed}
             aria-describedby="chat-input-help"
           />
           <span id="chat-input-help" className="sr-only">
@@ -751,7 +783,7 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={!draft.trim() || readOnly}
+                disabled={!draft.trim() || readOnly || openFailed}
               >
                 {t('chat.send')}
               </button>
@@ -761,6 +793,7 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
         {readOnly ? (
           <p className="muted small chat-error">{t('error.chat_read_only')}</p>
         ) : null}
+        {leaving.view}
         {error ? (
           <p className="form-error chat-error" role="alert">
             {error}
@@ -787,12 +820,6 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
           <ReportProblem />
         </footer>
       </div>
-      {warnGuest ? (
-        <GuestSignOutWarning
-          onCancel={() => setWarnGuest(false)}
-          onSignOut={leave}
-        />
-      ) : null}
     </div>
   )
 }

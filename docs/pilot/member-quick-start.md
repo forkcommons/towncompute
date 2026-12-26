@@ -11,8 +11,8 @@ Your organization sends you a link or a guest code.
   lasts 7 days.
 - **Guest code:** open your organization's web address, click **I have a guest
   code**, type the code and click **Continue**. Enter your name and email. Your
-  chats live only in that browser. When you sign out or clear it, they are gone
-  forever. A guest has no backup code.
+  chats live only in that browser. When you sign out or clear it, or when your
+  sign-in ends after 8 hours, they are gone forever. A guest has no backup code.
 
 Members then see a **backup code**, if chats are saved. It is shown only once.
 Write it here or print it, and keep it in a safe place. Then tick the box and

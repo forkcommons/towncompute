@@ -106,8 +106,9 @@ function InviteMemberDrawer({
         </p>
         {existingMember ? (
           <p className="notice notice-warn" role="alert">
-            This resets the person&apos;s password. Their saved chats will be
-            deleted.
+            This resets the person&apos;s password. Their locked chats stay, and
+            they need their backup code to open them. Saved chats that are not
+            locked yet will be deleted.
           </p>
         ) : null}
         <div className="field">
@@ -493,7 +494,7 @@ export function People() {
   const load = useCallback(() => api.people(showRemoved), [showRemoved])
   const { data, error, loading, reload } = useApiData(load)
   // The invite warning must also cover removed people: accepting an invite for
-  // their email still resets the password and deletes their chats.
+  // their email still resets the password and deletes their unlocked chats.
   const allPeople = useApiData(useCallback(() => api.people(true), []))
   const emailStatus = useApiData(useCallback(() => api.emailStatus(), []))
   const emailConfigured = emailStatus.data?.configured ?? false

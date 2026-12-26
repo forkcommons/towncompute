@@ -251,16 +251,24 @@ function openText(sodium: Sodium, key: ChatKey, sealed: string): string {
   }
 }
 
-/** Open the locked titles of a chat list. Rows without a lock pass through. */
+/**
+ * Open the locked titles of a chat list. Rows without a lock pass through. A
+ * title that does not open is marked, so it cannot hide the other chats.
+ */
 export async function openTitles(
   rows: ChatSummary[],
   key: ChatKey | null,
 ): Promise<ChatSummary[]> {
   if (!key || !rows.some((row) => row.sealed)) return rows
   const sodium = await sodiumReady()
-  return rows.map((row) =>
-    row.sealed ? { ...row, title: openText(sodium, key, row.title) } : row,
-  )
+  return rows.map((row) => {
+    if (!row.sealed) return row
+    try {
+      return { ...row, title: openText(sodium, key, row.title) }
+    } catch {
+      return { ...row, title: '', unreadable: true }
+    }
+  })
 }
 
 /** Open every locked message of one chat. */
@@ -326,11 +334,17 @@ export function historyFor(
 const KEY_PREFIX = 'tc_chat_key:'
 /** A key the hub has not confirmed yet, so a dropped answer cannot lose it. */
 const NEW_KEY_PREFIX = 'tc_chat_key_new:'
+/** This browser showed a backup code that was not confirmed yet. */
+const CODE_SHOWN_PREFIX = 'tc_chat_code_shown:'
 
 /** Used when the browser refuses storage: the key lasts as long as the page. */
 const memory = new Map<string, string>()
 
-function read(name: string): ChatKey | null {
+/** A stored key. `onlyHere` means the hub holds no locked copy of it, so
+ * deleting it here ends the chats: a guest without a password. */
+type StoredKey = ChatKey & { onlyHere: boolean }
+
+function read(name: string): StoredKey | null {
   let raw: string | null = memory.get(name) ?? null
   try {
     raw = window.localStorage.getItem(name) ?? raw
@@ -339,18 +353,26 @@ function read(name: string): ChatKey | null {
   }
   if (!raw) return null
   try {
-    const value = JSON.parse(raw) as Partial<ChatKey>
+    const value = JSON.parse(raw) as Partial<StoredKey>
     return typeof value.publicKey === 'string' &&
       typeof value.privateKey === 'string'
-      ? { publicKey: value.publicKey, privateKey: value.privateKey }
+      ? {
+          publicKey: value.publicKey,
+          privateKey: value.privateKey,
+          onlyHere: value.onlyHere === true,
+        }
       : null
   } catch {
     return null
   }
 }
 
-function write(name: string, key: ChatKey) {
-  const raw = JSON.stringify(key)
+function write(name: string, key: ChatKey, onlyHere: boolean) {
+  const { publicKey, privateKey } = key
+  store(name, JSON.stringify({ publicKey, privateKey, onlyHere }))
+}
+
+function store(name: string, raw: string) {
   try {
     window.localStorage.setItem(name, raw)
   } catch {
@@ -367,18 +389,50 @@ function drop(name: string) {
   }
 }
 
-export function saveChatKey(personId: string, key: ChatKey) {
-  write(KEY_PREFIX + personId, key)
+export function saveChatKey(personId: string, key: ChatKey, onlyHere = false) {
+  write(KEY_PREFIX + personId, key, onlyHere)
   drop(NEW_KEY_PREFIX + personId)
 }
 
 /** Keep a new key until the hub answers. */
-export function saveNewChatKey(personId: string, key: ChatKey) {
-  write(NEW_KEY_PREFIX + personId, key)
+export function saveNewChatKey(personId: string, key: ChatKey, onlyHere = false) {
+  write(NEW_KEY_PREFIX + personId, key, onlyHere)
 }
 
-export function hasChatKey(personId: string): boolean {
-  return read(KEY_PREFIX + personId) !== null
+/** A guest's key whose answer from the hub never came. The hub may already
+ * lock chats with it, so it is used again and never replaced. */
+export function pendingChatKey(personId: string): ChatKey | null {
+  return read(NEW_KEY_PREFIX + personId)
+}
+
+/** True when this browser holds this person's only key. */
+export function hasOnlyHereKey(personId: string): boolean {
+  return [KEY_PREFIX, NEW_KEY_PREFIX].some(
+    (prefix) => read(prefix + personId)?.onlyHere === true,
+  )
+}
+
+/** Whose only key this browser holds, if anyone's. */
+export function onlyHereKeyOwner(): string | null {
+  for (const name of storedNames()) {
+    const prefix = keyPrefix(name)
+    if (prefix && read(name)?.onlyHere) return name.slice(prefix.length)
+  }
+  return null
+}
+
+export function codeWasShown(personId: string): boolean {
+  const name = CODE_SHOWN_PREFIX + personId
+  try {
+    return (window.localStorage.getItem(name) ?? memory.get(name)) != null
+  } catch {
+    return memory.has(name)
+  }
+}
+
+export function setCodeShown(personId: string, shown: boolean) {
+  if (shown) store(CODE_SHOWN_PREFIX + personId, '1')
+  else drop(CODE_SHOWN_PREFIX + personId)
 }
 
 /** Delete one person's key from this browser. */
@@ -402,11 +456,27 @@ export function anyChatKey(): boolean {
   return storedNames().some((name) => name.startsWith(KEY_PREFIX))
 }
 
+function keyPrefix(name: string): string | undefined {
+  return [KEY_PREFIX, NEW_KEY_PREFIX].find((prefix) => name.startsWith(prefix))
+}
+
 /** Delete every chat key in this browser, except one person's when named. */
 export function forgetChatKeys(exceptPersonId?: string) {
   for (const name of storedNames()) {
-    const prefix = [KEY_PREFIX, NEW_KEY_PREFIX].find((p) => name.startsWith(p))
+    const prefix = keyPrefix(name)
     if (prefix && name.slice(prefix.length) !== exceptPersonId) drop(name)
+  }
+}
+
+/**
+ * The session ended without a sign-out. Keys with a copy on the hub go. A
+ * guest's only key stays: the guest may have just accepted a member invite on
+ * another device, and nothing else opens those chats. It goes when somebody
+ * else signs in here.
+ */
+export function forgetCopiedChatKeys() {
+  for (const name of storedNames()) {
+    if (keyPrefix(name) && !read(name)?.onlyHere) drop(name)
   }
 }
 
@@ -423,13 +493,12 @@ export async function checkLocalKey(
 ): Promise<LocalKey> {
   if (!view.public_key) return { state: 'none' }
   const fresh = read(NEW_KEY_PREFIX + personId)
-  if (fresh && (await keyMatches(fresh, view.public_key))) {
-    saveChatKey(personId, fresh)
-    return { state: 'ok', key: fresh }
-  }
   const saved = read(KEY_PREFIX + personId)
-  if (!saved) return { state: 'none' }
-  return (await keyMatches(saved, view.public_key))
-    ? { state: 'ok', key: saved }
-    : { state: 'mismatch' }
+  for (const key of [fresh, saved]) {
+    if (key && (await keyMatches(key, view.public_key))) {
+      saveChatKey(personId, key, !view.recovery_locked)
+      return { state: 'ok', key }
+    }
+  }
+  return { state: saved ? 'mismatch' : 'none' }
 }

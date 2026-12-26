@@ -336,7 +336,7 @@ export interface RecoveryLocked {
 export interface ChatKeyView {
   /** This person's chats are saved locked, so a key is needed. */
   needed: boolean
-  /** False for a guest, who has no password and no backup code. */
+  /** False for a guest who never set a password: there is no backup code. */
   has_password: boolean
   public_key: string | null
   password_locked: PasswordLocked | null
@@ -350,6 +350,10 @@ export interface ChatSummary {
   /** A sealed box when `sealed` is true. */
   title: string
   sealed?: boolean
+  /** From before the person joined the staff: private and read-only. */
+  before_staff?: boolean
+  /** Set by the page when the title does not open with this key. */
+  unreadable?: boolean
   created_at: string
   updated_at: string
 }
@@ -776,8 +780,11 @@ export interface RecordsSettings {
   keep_chat_history: boolean
   /** Empty means chats are kept until someone deletes them. */
   retention_days: number | null
-  /** Members and guests whose saved chats are not locked yet. */
+  /** People whose saved chats are locked the next time they sign in. */
   people_not_locked?: number
+  /** People with unlocked chats who can no longer sign in, and their chats. */
+  people_gone_not_locked?: number
+  chats_gone_not_locked?: number
 }
 
 /** `GET /admin/records/preview` */
@@ -791,6 +798,8 @@ export type RecordsAction =
   | 'export'
   | 'delete_on_request'
   | 'invite_reset'
+  | 'start_over'
+  | 'delete_unlocked'
 
 /** One line in the read-only records log. */
 export interface RecordsLogRow {

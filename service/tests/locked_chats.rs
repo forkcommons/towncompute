@@ -185,6 +185,32 @@ impl TestEnv {
             .expect("count")
     }
 
+    /// Accept an invite and return the new session's cookie.
+    async fn accept(&self, path: &str, invite: Value, password: &str) -> String {
+        let body = json!({ "token": invite["token"], "name": "Test Person", "password": password });
+        let accepted = self.post("", path, body).await;
+        assert_eq!(accepted.status(), 200);
+        accepted.headers()[reqwest::header::SET_COOKIE]
+            .to_str()
+            .expect("cookie")
+            .split(';')
+            .next()
+            .expect("cookie")
+            .to_string()
+    }
+
+    /// The newest records log line about this person: its action and count.
+    async fn last_record(&self, person: Uuid) -> (String, i32) {
+        sqlx::query_as(
+            "SELECT action, chat_count FROM records_log WHERE person_id = $1 \
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(person)
+        .fetch_one(&self.pool)
+        .await
+        .expect("records log line")
+    }
+
     /// An old chat from before the update: plain title, question, answer and
     /// sources.
     async fn old_plain_chat(&self, person: Uuid, title: &str, deleted: bool) -> Uuid {
@@ -219,6 +245,7 @@ async fn code_of(response: reqwest::Response) -> (u16, String) {
 }
 
 const CHATS: &str = "SELECT count(*) FROM chats WHERE person_id = $1";
+const START_OVER: &str = "/me/chat-key/start-over";
 const KEYS: &str = "SELECT count(*) FROM chat_keys WHERE person_id = $1";
 const PLAIN_MESSAGES: &str =
     "SELECT count(*) FROM chat_messages m JOIN chats c ON c.id = m.chat_id \
@@ -481,7 +508,7 @@ async fn after_an_email_reset_the_code_keeps_the_chats() {
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
-async fn starting_over_deletes_the_locked_chats_after_a_confirm() {
+async fn starting_over_needs_the_password_and_the_key_the_page_showed() {
     let env = test_env().await;
     let member = env.locked_person("member").await;
     let bystander = env.locked_person("member").await;
@@ -490,44 +517,366 @@ async fn starting_over_deletes_the_locked_chats_after_a_confirm() {
         env.ask(&person.cookie, chat, json!({ "content": "Hello" }))
             .await;
     }
-    let path = "/me/chat-key/start-over";
-    let asked = env.post(&member.cookie, path, json!({})).await;
-    assert_eq!(code_of(asked).await, (409, "confirm_required".into()));
-    assert_eq!(env.count(CHATS, member.id).await, 1);
+    let key = env.get(&member.cookie, "/me/chat-key").await["public_key"].clone();
+    let other = env.get(&bystander.cookie, "/me/chat-key").await["public_key"].clone();
+    for (body, status, code) in [
+        (
+            json!({ "public_key": key, "password": PASSWORD }),
+            409,
+            "confirm_required",
+        ),
+        (
+            json!({ "confirm": true, "public_key": other, "password": PASSWORD }),
+            409,
+            "chat_key_changed",
+        ),
+        (
+            json!({ "confirm": true, "public_key": key }),
+            403,
+            "wrong_password",
+        ),
+        (
+            json!({ "confirm": true, "public_key": key, "password": "not my password" }),
+            403,
+            "wrong_password",
+        ),
+    ] {
+        let refused = env.post(&member.cookie, START_OVER, body).await;
+        assert_eq!(code_of(refused).await, (status, code.to_string()));
+        assert_eq!(env.count(CHATS, member.id).await, 1);
+        assert_eq!(env.count(KEYS, member.id).await, 1);
+    }
 
-    let done = env
-        .post(&member.cookie, path, json!({ "confirm": true }))
-        .await;
+    let body = json!({ "confirm": true, "public_key": key, "password": PASSWORD });
+    let done = env.post(&member.cookie, START_OVER, body.clone()).await;
     assert_eq!(done.status(), 204);
     assert_eq!(env.count(CHATS, member.id).await, 0);
     assert_eq!(env.count(KEYS, member.id).await, 0);
     assert_eq!(env.count(CHATS, bystander.id).await, 1);
     assert_eq!(env.count(KEYS, bystander.id).await, 1);
-    // A new key works at once.
+    let (action, count) = env.last_record(member.id).await;
+    assert_eq!((action.as_str(), count), ("start_over", 1));
+
+    // A second tab that sends the same request does not touch the new key.
     common::lock_chats(env.addr, &member.cookie, Some(PASSWORD)).await;
     env.new_chat(&member.cookie).await;
+    let late = env.post(&member.cookie, START_OVER, body).await;
+    assert_eq!(code_of(late).await, (409, "chat_key_changed".into()));
+    assert_eq!(env.count(KEYS, member.id).await, 1);
+
+    // A guest has no password, so the key alone is checked.
+    let guest = env.locked_person("guest").await;
+    let key = env.get(&guest.cookie, "/me/chat-key").await["public_key"].clone();
+    let body = json!({ "confirm": true, "public_key": key });
+    let done = env.post(&guest.cookie, START_OVER, body).await;
+    assert_eq!(done.status(), 204);
 }
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
-async fn an_invite_reset_deletes_the_chats_and_the_key() {
+async fn starting_over_never_deletes_chats_that_are_not_locked() {
+    let env = test_env().await;
+    let member = env.person("member").await;
+    env.old_plain_chat(member.id, "OLDTITLE", false).await;
+    let key = common::base64_of(&[7; 32]);
+    let body = json!({ "confirm": true, "public_key": key, "password": PASSWORD });
+    let refused = env.post(&member.cookie, START_OVER, body).await;
+    assert_eq!(code_of(refused).await, (409, "chat_key_changed".into()));
+    assert_eq!(env.count(CHATS, member.id).await, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn an_invite_reset_keeps_locked_chats_and_nobody_else_can_read_them() {
     let env = test_env().await;
     let staff = env.staff().await;
     let member = env.locked_person("member").await;
     let chat = env.new_chat(&member.cookie).await;
-    env.ask(&member.cookie, chat, json!({ "content": "Hello" }))
+    env.ask(&member.cookie, chat, json!({ "content": "KEPTCHAT" }))
         .await;
+    env.old_plain_chat(member.id, "OLDTITLE", false).await;
+    let before = env.get(&member.cookie, "/me/chat-key").await;
 
     let body = json!({ "email": member.email, "display_name": "Test Person" });
     let invite = env.post(&staff.cookie, "/admin/members/invite", body).await;
     assert_eq!(invite.status(), 201);
     let invite: Value = invite.json().await.expect("invite");
-    let body =
-        json!({ "token": invite["token"], "name": "Test Person", "password": "another password" });
-    let accepted = env.post("", "/auth/accept-member-invite", body).await;
-    assert_eq!(accepted.status(), 200);
-    assert_eq!(env.count(CHATS, member.id).await, 0);
-    assert_eq!(env.count(KEYS, member.id).await, 0);
+    let check = json!({ "token": invite["token"], "kind": "member" });
+    let check = env.post("", "/auth/check-token", check).await;
+    let check: Value = check.json().await.expect("check");
+    let lock = json!({ "valid": true, "email": member.email, "has_lock": true });
+    assert_eq!(check, lock, "the invite page can say a code is needed");
+    let cookie = env
+        .accept("/auth/accept-member-invite", invite, "another password")
+        .await;
+    let old_session = client()
+        .get(env.url("/me"))
+        .header(COOKIE, &member.cookie)
+        .send()
+        .await
+        .expect("old session");
+    assert_eq!(old_session.status(), 401);
+
+    // The key and both copies stay, so the backup code still opens the chat.
+    assert_eq!(env.get(&cookie, "/me/chat-key").await, before);
+    assert_eq!(
+        env.count(CHATS, member.id).await,
+        1,
+        "only the plain one went"
+    );
+    assert_eq!(env.count(PLAIN_MESSAGES, member.id).await, 0);
+    // Whoever holds the new password gets only locked text.
+    let raw = env.get(&cookie, &format!("/me/chats/{chat}")).await;
+    assert!(!raw.to_string().contains("KEPTCHAT"), "{raw}");
+    common::copy_page_key(&member.cookie, &cookie);
+    let read = common::read_chat(env.addr, &cookie, chat)
+        .await
+        .expect("chat");
+    assert_eq!(read["messages"][0]["content"], "KEPTCHAT");
+
+    let (action, count) = env.last_record(member.id).await;
+    assert_eq!((action.as_str(), count), ("invite_reset", 1));
+    let reason: String = sqlx::query_scalar("SELECT reason FROM records_log WHERE person_id = $1")
+        .bind(member.id)
+        .fetch_one(&env.pool)
+        .await
+        .expect("reason");
+    assert!(
+        reason.contains("deleted 1 chats and 2 messages") && reason.contains("kept 1 locked chats"),
+        "{reason}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn a_member_who_accepts_a_staff_invite_keeps_the_old_locked_chats() {
+    let env = test_env().await;
+    let staff = env.staff().await;
+    let member = env.locked_person("member").await;
+    let chat = env.new_chat(&member.cookie).await;
+    env.ask(&member.cookie, chat, json!({ "content": "KEPTCHAT" }))
+        .await;
+    let body = json!({ "email": member.email, "role": "staff" });
+    let invite = env.post(&staff.cookie, "/admin/staff", body).await;
+    assert_eq!(invite.status(), 201);
+    let cookie = env
+        .accept(
+            "/auth/accept-invite",
+            invite.json().await.expect("invite"),
+            "another password",
+        )
+        .await;
+    common::copy_page_key(&member.cookie, &cookie);
+    let read = common::read_chat(env.addr, &cookie, chat)
+        .await
+        .expect("chat");
+    assert_eq!(read["messages"][0]["content"], "KEPTCHAT");
+    let body = json!({ "content": "Staff work" });
+    let refused = env.send_raw(&cookie, chat, body).await;
+    assert_eq!(code_of(refused).await, (409, "chat_read_only".into()));
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn a_guest_with_a_password_adds_copies_to_the_key_and_loses_nothing() {
+    let env = test_env().await;
+    let staff = env.staff().await;
+    let guest = env.locked_person("guest").await;
+    let chat = env.new_chat(&guest.cookie).await;
+    env.ask(&guest.cookie, chat, json!({ "content": "GUESTCHAT" }))
+        .await;
+    let body = json!({ "email": guest.email, "display_name": "Test Person" });
+    let invite = env.post(&staff.cookie, "/admin/members/invite", body).await;
+    let cookie = env
+        .accept(
+            "/auth/accept-member-invite",
+            invite.json().await.expect("invite"),
+            PASSWORD,
+        )
+        .await;
+    let view = env.get(&cookie, "/me/chat-key").await;
+    assert_eq!(view["has_password"], true);
+    assert_eq!(view["locked_chats"], 1);
+    assert_eq!(view["recovery_locked"], Value::Null);
+
+    let put = |body: Value| {
+        client()
+            .put(env.url("/me/chat-key/password"))
+            .header(COOKIE, &cookie)
+            .json(&body)
+            .send()
+    };
+    let mut body = json!({ "password": PASSWORD, "public_key": view["public_key"],
+        "password_locked": common::password_copy() });
+    // Without a code copy the password would be the only way in.
+    let half = put(body.clone()).await.expect("half");
+    assert_eq!(code_of(half).await, (409, "chat_key_changed".into()));
+    body["recovery_locked"] = common::recovery_copy();
+    // The same request again, after a lost answer, is fine.
+    for _ in 0..2 {
+        assert_eq!(put(body.clone()).await.expect("both").status(), 200);
+    }
+    // A stored code copy is never replaced: the person wrote that code down.
+    body["recovery_locked"]["nonce"] = json!(common::base64_of(&[9; 24]));
+    let other = put(body).await.expect("other code");
+    assert_eq!(code_of(other).await, (409, "chat_key_changed".into()));
+    let view = env.get(&cookie, "/me/chat-key").await;
+    assert_eq!(view["recovery_locked"], common::recovery_copy());
+    assert_eq!(view["password_locked"], common::password_copy());
+
+    // The same guest path without an old key: both copies are asked at once.
+    let fresh = env.person("guest").await;
+    let body = json!({ "email": fresh.email, "display_name": "Test Person" });
+    let invite = env.post(&staff.cookie, "/admin/members/invite", body).await;
+    let cookie = env
+        .accept(
+            "/auth/accept-member-invite",
+            invite.json().await.expect("invite"),
+            PASSWORD,
+        )
+        .await;
+    let bare = common::try_lock_chats(env.addr, &cookie, None).await;
+    assert_eq!(bare.status(), 400);
+    common::lock_chats(env.addr, &cookie, Some(PASSWORD)).await;
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn a_page_with_a_key_cannot_write_into_a_staff_session() {
+    let env = test_env().await;
+    let staff = env.staff().await;
+    // The tab still shows the member, but the browser now holds a staff cookie.
+    let chat = env.new_chat(&staff.cookie).await;
+    let body = json!({ "content": "WRONGTAB", "public_key": common::base64_of(&[7; 32]) });
+    let refused = env.send_raw(&staff.cookie, chat, body).await;
+    assert_eq!(code_of(refused).await, (409, "signed_in_changed".into()));
+    assert_eq!(env.lucid.chat_count(), 0, "the AI was not asked");
+    assert_eq!(env.found(&["WRONGTAB"]), Vec::<String>::new());
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn unlocked_chats_of_a_member_made_staff_by_command_stay_private() {
+    let env = test_env().await;
+    let person = env.person("member").await;
+    let old = env.old_plain_chat(person.id, "OLDTITLE", false).await;
+    create_staff(&env.pool, &person.email, "Test Person", "staff password 1")
+        .await
+        .expect("join the staff");
+    let words = ["OLDTITLE", "OLDQUESTION", "OLDANSWER"];
+    let zip = exported_chats(&env, &person, person.id).await;
+    for word in words {
+        assert!(!zip.contains(word), "no {word}: {zip}");
+    }
+    assert!(zip.contains("stored without a lock"), "{zip}");
+    let settings = env.get(&person.cookie, "/admin/records/settings").await;
+    assert_eq!(settings["people_not_locked"], 1);
+    let refused = env
+        .send_raw(&person.cookie, old, json!({ "content": "Staff work" }))
+        .await;
+    assert_eq!(code_of(refused).await, (409, "chat_read_only".into()));
+
+    // The next sign-in locks them, and only them.
+    let new = env.new_chat(&person.cookie).await;
+    let sent = env
+        .send_raw(&person.cookie, new, json!({ "content": "STAFFWORK" }))
+        .await;
+    assert_eq!(sent.status(), 200);
+    let _ = sent.text().await;
+    assert_eq!(
+        env.get(&person.cookie, "/me/chat-key").await["needed"],
+        true
+    );
+    common::lock_chats(env.addr, &person.cookie, Some("staff password 1")).await;
+    assert_eq!(env.found(&words), Vec::<String>::new());
+    let read = common::read_chat(env.addr, &person.cookie, old)
+        .await
+        .expect("old chat");
+    assert_eq!(read["messages"][0]["content"], "OLDQUESTION about rent");
+    let zip = exported_chats(&env, &person, person.id).await;
+    assert!(zip.contains("STAFFWORK"), "{zip}");
+    let settings = env.get(&person.cookie, "/admin/records/settings").await;
+    assert_eq!(settings["people_not_locked"], 0);
+    assert_eq!(
+        env.get(&person.cookie, "/me/chat-key").await["needed"],
+        false
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn unlocked_chats_of_people_who_cannot_sign_in_are_counted_and_deleted_apart() {
+    let env = test_env().await;
+    let staff = env.staff().await;
+    let member = env.person("member").await;
+    let paused = env.person("member").await;
+    let removed = env.person("member").await;
+    let expired = env.person("guest").await;
+    let live = env.person("guest").await;
+    for person in [&member, &paused, &removed, &expired, &live] {
+        env.old_plain_chat(person.id, "OLDTITLE", false).await;
+    }
+    env.old_plain_chat(removed.id, "OLDHIDDEN", true).await;
+    for (sql, person) in [
+        (
+            "UPDATE people SET status = 'suspended' WHERE id = $1",
+            &paused,
+        ),
+        (
+            "UPDATE people SET status = 'removed' WHERE id = $1",
+            &removed,
+        ),
+        ("DELETE FROM sessions WHERE person_id = $1", &expired),
+    ] {
+        sqlx::query(sql)
+            .bind(person.id)
+            .execute(&env.pool)
+            .await
+            .expect("change person");
+    }
+    let settings = env.get(&staff.cookie, "/admin/records/settings").await;
+    assert_eq!(settings["people_not_locked"], 3);
+    assert_eq!(settings["people_gone_not_locked"], 2);
+    assert_eq!(settings["chats_gone_not_locked"], 3);
+
+    let path = "/admin/records/unlocked-chats/delete";
+    let asked = env.post(&staff.cookie, path, json!({ "chats": 3 })).await;
+    assert_eq!(code_of(asked).await, (409, "confirm_required".into()));
+    let stale = env
+        .post(&staff.cookie, path, json!({ "chats": 2, "confirm": true }))
+        .await;
+    assert_eq!(code_of(stale).await, (409, "count_changed".into()));
+    let refused = env
+        .post(&member.cookie, path, json!({ "chats": 3, "confirm": true }))
+        .await;
+    assert_eq!(refused.status(), 401, "members cannot");
+    assert_eq!(env.count(CHATS, removed.id).await, 2, "nothing yet");
+
+    let done = env
+        .post(&staff.cookie, path, json!({ "chats": 3, "confirm": true }))
+        .await;
+    assert_eq!(done.status(), 200);
+    for (person, left) in [
+        (&removed, 0),
+        (&expired, 0),
+        (&member, 1),
+        (&paused, 1),
+        (&live, 1),
+    ] {
+        assert_eq!(env.count(CHATS, person.id).await, left);
+    }
+    let log = env
+        .get(&staff.cookie, "/admin/records/log?action=delete_unlocked")
+        .await;
+    assert_eq!(log[0]["chat_count"], 3, "{log}");
+    assert_eq!(log[0]["staff_name"], "Test Admin");
+    assert!(
+        log[0]["reason"].as_str().unwrap().contains("2 people"),
+        "{log}"
+    );
+    let settings = env.get(&staff.cookie, "/admin/records/settings").await;
+    assert_eq!(settings["people_gone_not_locked"], 0);
+    assert_eq!(settings["people_not_locked"], 3);
 }
 
 /// A provider that sends one chunk, waits, then sends more and finishes.
@@ -798,10 +1147,9 @@ async fn a_member_who_joins_the_staff_keeps_old_chats_locked_and_writes_new_ones
     assert!(zip.contains("AFTERSTAFF") && !zip.contains("BEFORESTAFF"));
 
     // Starting over removes only the locked chats, never staff records.
-    let body = json!({ "confirm": true });
-    let done = env
-        .post(&person.cookie, "/me/chat-key/start-over", body)
-        .await;
+    let key = view["public_key"].clone();
+    let body = json!({ "confirm": true, "public_key": key, "password": "staff password 1" });
+    let done = env.post(&person.cookie, START_OVER, body).await;
     assert_eq!(done.status(), 204);
     assert_eq!(env.count(CHATS, person.id).await, 1);
     assert_eq!(env.count(PLAIN_MESSAGES, person.id).await, 2);

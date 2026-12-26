@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, ApiError } from './api'
 import { useAuth } from './auth'
-import { LockWarning } from './ChatKeyGate'
+import { LockWarning, useGuestKeyWarning } from './lockWarnings'
 import { LanguageSwitch, serviceError, useT } from './i18n'
 import { validTwoStepCode } from './securityHelpers'
 import { isTwoStepChallenge } from './types'
@@ -13,10 +13,11 @@ import type { Me } from './types'
  * guests land on the chat page (or the welcome page until they accept the
  * notice). */
 export function SignIn() {
-  const { signIn, finishTwoStep, setup } = useAuth()
+  const { signIn, finishTwoStep, setup, forgotPassword } = useAuth()
   const { t } = useT()
   const orgTitle = setup?.org_name?.trim() || t('signin.title')
   const navigate = useNavigate()
+  const { guard, dialog } = useGuestKeyWarning()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [guestOpen, setGuestOpen] = useState(false)
@@ -50,8 +51,12 @@ export function SignIn() {
     navigate(user.role === 'staff' ? '/activity' : '/chat', { replace: true })
   }
 
-  async function submit(event: FormEvent) {
+  function submit(event: FormEvent) {
     event.preventDefault()
+    if (!busy) void guard(email, passwordStep)
+  }
+
+  async function passwordStep() {
     setBusy(true)
     setError(null)
     try {
@@ -194,7 +199,7 @@ export function SignIn() {
         <div className="auth-lang">
           <LanguageSwitch />
         </div>
-        <form className="stack" onSubmit={(event) => void submit(event)}>
+        <form className="stack" onSubmit={submit}>
           <div>
             <h1>{orgTitle}</h1>
             <p className="intro">{t('signin.intro')}</p>
@@ -271,7 +276,7 @@ export function SignIn() {
           </details>
         </div>
 
-        <details className="details">
+        <details className="details" open={forgotPassword}>
           <summary>{t('signin.forgotSummary')}</summary>
           <form
             className="stack invite-code"
@@ -301,6 +306,7 @@ export function SignIn() {
         </details>
 
         <p className="auth-foot">{t('signin.foot')}</p>
+        {dialog}
       </div>
     </main>
   )

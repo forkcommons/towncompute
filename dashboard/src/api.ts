@@ -373,17 +373,20 @@ export const api = {
     password: string
     public_key: string
     password_locked: PasswordLocked
+    /** Only when the hub has no code copy yet. */
+    recovery_locked?: RecoveryLocked
   }) =>
     request<{ ok: boolean }>('/me/chat-key/password', {
       method: 'PUT',
       body: JSON.stringify(input),
     }),
 
-  /** Delete the locked chats and the lock for good. */
-  startOverChatKey: () =>
+  /** Delete the locked chats and the lock for good. The hub refuses when its
+   * lock is no longer the one this page showed. */
+  startOverChatKey: (input: { public_key: string; password?: string }) =>
     request<void>('/me/chat-key/start-over', {
       method: 'POST',
-      body: JSON.stringify({ confirm: true }),
+      body: JSON.stringify({ confirm: true, ...input }),
     }),
 
   chats: () => request<ChatSummary[]>('/me/chats'),
@@ -634,7 +637,7 @@ export const api = {
 
   /** Is this one-time invite or reset link still usable? */
   checkToken: (token: string, kind: 'staff' | 'member' | 'reset') =>
-    request<{ valid: boolean }>('/auth/check-token', {
+    request<{ valid: boolean; email?: string; has_lock?: boolean }>('/auth/check-token', {
       method: 'POST',
       body: JSON.stringify({ token, kind }),
     }),
@@ -671,6 +674,14 @@ export const api = {
         }),
       },
     ),
+
+  /** Delete the unlocked chats of people who can no longer sign in. `chats` is
+   * the number the page showed; the hub refuses when it changed. */
+  deleteUnlockedChats: (chats: number) =>
+    request<{ deleted_chats: number }>('/admin/records/unlocked-chats/delete', {
+      method: 'POST',
+      body: JSON.stringify({ chats, confirm: true }),
+    }),
 
   recordsLog: (action?: RecordsAction) =>
     request<RecordsLogRow[]>(

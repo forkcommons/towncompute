@@ -267,7 +267,7 @@ once. Write it down or print it, and keep it in a safe place. **If you forget yo
 password and do not have this code, your old chats are gone forever. No
 exceptions. Staff cannot get them back. Nobody can.** Tick the box to confirm,
 then click **Continue**. Guests have no backup code; the page tells them that
-their chats live only in that browser. See
+their chats live only in that browser and end with the 8-hour sign-in. See
 [Your chats are locked](#your-chats-are-locked).
 
 Every member page works in **English and Spanish**. Use the **English / Español**
@@ -276,8 +276,8 @@ remembered in that browser. If you have not chosen, a Spanish-language browser
 starts in Spanish.
 
 Your session lasts 8 hours. Use **Sign out** in the top-right corner when you
-finish, especially on a shared computer. If you are a guest, signing out means
-your chats are lost; the page warns you first.
+finish, especially on a shared computer. If you are a guest, your chats are lost
+when you sign out or when the 8 hours end; the page warns you first.
 
 If you forget your password, use **Forgot your password?** on the sign-in page.
 When email is set up, a one-time reset link arrives by email and works for one
@@ -285,7 +285,9 @@ hour. After a reset, the next sign-in asks for your backup code, because the
 new password does not open your old chats. When email is not set up, the
 dashboard has no direct reset button for a
 member. An admin can make a member invite for the member's email instead; when
-the member accepts it, it resets their password and deletes their saved chats.
+the member accepts it, it resets their password. Their locked chats stay: the next
+sign-in asks for the backup code and opens them. Chats that are not locked yet
+are deleted.
 Set up email before the pilot, or decide with staff what to do if someone forgets
 a password.
 
@@ -462,8 +464,14 @@ kept, then lands on the chat page. There is only one way to add someone; the old
 
 If you enter the email of a member who already exists, the screen warns you
 before you make the link. When that member accepts the link, their password is
-reset, their saved chats and messages are deleted, and their old sessions end.
-The action is written in the records log as **Invite password reset**.
+reset and their old sessions end. Locked chats stay, and the member needs the
+backup code to open them; whoever made the link cannot read them. Chats that are
+not locked yet are deleted, so that a new password never opens them. The action is
+written in the records log as **Invite password reset**, with how many chats were
+deleted and how many were kept.
+
+A guest who accepts such a link keeps the guest chats, when they open the link in
+the browser they used as a guest. They then have a password and get a backup code.
 
 **Waiting to join** appears above the table while any invite is sent but not
 accepted yet. It lists the name, email, when the invite was sent, when it
@@ -724,13 +732,15 @@ This screen lists the people who can sign in to the dashboard.
 No email is sent. The link works once and expires in 7 days. The person opens
 it, chooses a name and password, and joins. If you enter the email of someone
 who already has an account, the screen warns you before you make the link:
-accepting it resets their password and deletes their saved chats.
+accepting it resets their password. Staff chats, and any chat that is not locked,
+are deleted. A member's locked chats stay; the person can still read them on the
+chat page with the backup code, but not add to them.
 
 **To reset a staff password:**
 
 1. Find the person and click **Reset password**.
 2. Read the warning: this resets the person's password and deletes their saved
-   chats. Click **Make reset link**.
+   staff chats and any chat that is not locked. Click **Make reset link**.
 3. Copy the one-time link and send it to them.
 4. They open the link and choose a new password.
 
@@ -903,7 +913,8 @@ organization's billing records.
 | Setting | Meaning |
 | --- | --- |
 | Keep chat history | On by default. When off, new chats are not stored at all. Turning it off deletes existing chats when you save, after a confirmation. |
-| Chat locks | A line under the settings says how many members and guests still have chats that are not locked, because they have not signed in since the update. |
+| Chat locks | One line says how many people still have chats that are not locked yet. They are locked the next time that person signs in and opens the chat page. |
+| Chats nobody will lock | Shown only when there are any: how many people can no longer sign in (removed members, and guests whose access ended) but still have chats without a lock, and how many chats. **Delete these chats** deletes them for good after a confirmation and writes a line in the records log. Check legal holds and open records requests first. TownCompute never deletes them by itself. |
 | Delete chats older than (days) | Empty keeps chats until a person deletes them. A number means the service deletes chats older than that many days. Minimum 1 day. |
 
 The service checks the rule once an hour and deletes old chats in small batches.
@@ -1026,9 +1037,11 @@ The member does not choose a model or see a key. The service uses that member's
 account and allowance.
 
 - **Invite link:** a one-time link, valid for 7 days. The member chooses a name
-  and password and goes straight to the chat.
-- **Guest code:** a one-time code for a visitor, who enters a name and email and
-  goes straight to the chat.
+  and password, agrees to the privacy notice, saves a backup code when chat
+  history is kept, and lands on the chat.
+- **Guest code:** a one-time code for a visitor, who enters a name and email,
+  agrees to the privacy notice, reads that guest chats live only in that browser,
+  and lands on the chat.
 - **Your chat page:** the page is part of the same TownCompute app as the
   dashboard. The member does not see the dashboard screens.
 - **Where answers run:** under each answer is a line such as "Answered on: this
@@ -1036,8 +1049,8 @@ account and allowance.
 - **Web search:** the hub may search the web for a question that needs current
   facts and show a **Sources** list under the answer. See [Web search](#web-search).
 - **History:** if the organization keeps chat history, earlier chats are listed
-  when the member returns. History is on by default today; there is no dashboard
-  switch for it yet.
+  when the member returns. History is on by default. An admin can turn it off or
+  set how long chats are kept in **Settings > Records** (see [Records](#records)).
 - **Help:** members use **Forgot your password?** on the sign-in page, ask a
   staff member, or click **Report a problem** at the bottom of the chat page.
 - **Language:** every member page works in English and Spanish. The choice is
@@ -1063,12 +1076,15 @@ answers, the organization's computer reads your question.
 - **No password and no code means the old chats are gone forever.** No
   exceptions. Staff cannot get them back. Nobody can. Click **I do not have the
   code**, then **Start over**, then **Delete all my old chats forever**. You then
-  get a new code.
-- **A new invite for the same email address** deletes the saved chats and the
-  lock.
+  get a new code, and the old one does not work any more.
+- **A new invite for the same email address** sets a new password. Your locked
+  chats stay, and you need your backup code to open them.
 - **Guests have no password and no code.** Their chats open only in the browser
   they joined with. When a guest signs out, clears the browser or the 8-hour
-  sign-in ends, those chats are gone forever.
+  sign-in ends, those chats are gone forever. If another person signs in on that
+  browser while the guest is signed in, the page warns first.
+- **A guest who gets a member invite** opens it in the same browser, chooses a
+  password and gets a backup code. The guest chats stay.
 - **Staff chats are not locked.** They are work records, and the organization can
   read and export them.
 - **Chats from before this feature** are locked the first time you open the chat

@@ -780,10 +780,19 @@ async fn forgot_password_answers_the_same_for_known_and_unknown_email() {
     assert!(first.contains("se pierden para siempre"), "{first}");
 
     // Without a lock there is no code to ask for, so there is no warning.
+    let key: Value = client()
+        .get(format!("http://{}/me/chat-key", env.addr))
+        .header(reqwest::header::COOKIE, &member_cookie)
+        .send()
+        .await
+        .expect("chat key")
+        .json()
+        .await
+        .expect("chat key json");
     let start_over = client()
         .post(format!("http://{}/me/chat-key/start-over", env.addr))
         .header(reqwest::header::COOKIE, &member_cookie)
-        .json(&json!({ "confirm": true }))
+        .json(&json!({ "confirm": true, "public_key": key["public_key"], "password": "member password" }))
         .send()
         .await
         .expect("start over");
@@ -1187,7 +1196,7 @@ async fn forgot_password_fallback_prefers_a_non_loopback_origin() {
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
-async fn accepting_an_invite_for_an_existing_member_deletes_chats_and_logs_it() {
+async fn accepting_an_invite_for_an_existing_member_keeps_locked_chats_and_logs_it() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;
     let pool = pool(env).await;
@@ -1245,24 +1254,21 @@ async fn accepting_an_invite_for_an_existing_member_deletes_chats_and_logs_it() 
         .expect("accept invite");
     assert_eq!(accept.status(), 200, "invite accepted");
 
-    let chats: i64 = sqlx::query_scalar("SELECT count(*) FROM chats WHERE person_id = $1")
-        .bind(person_id)
-        .fetch_one(&pool)
-        .await
-        .expect("count chats");
-    assert_eq!(
-        chats, 0,
-        "every chat is gone, including the soft-deleted one"
-    );
-    for chat_id in [active_chat, old_chat] {
-        let messages: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM chat_messages WHERE chat_id = $1")
-                .bind(chat_id)
-                .fetch_one(&pool)
-                .await
-                .expect("count messages");
-        assert_eq!(messages, 0, "messages are hard-deleted with the chat");
+    // The locked chat stays; the empty one, which has no lock, is deleted.
+    for (chat_id, messages) in [(active_chat, 2), (old_chat, 0)] {
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_messages WHERE chat_id = $1")
+            .bind(chat_id)
+            .fetch_one(&pool)
+            .await
+            .expect("count messages");
+        assert_eq!(left, messages);
     }
+    let kept: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM chats WHERE person_id = $1")
+        .bind(person_id)
+        .fetch_all(&pool)
+        .await
+        .expect("chats");
+    assert_eq!(kept, [active_chat]);
 
     let old_session = client()
         .get(format!("http://{}/me", env.addr))
@@ -1291,10 +1297,10 @@ async fn accepting_an_invite_for_an_existing_member_deletes_chats_and_logs_it() 
     assert_eq!(person_name.as_deref(), Some("Reset Member"));
     assert_eq!(log_staff_id, Some(staff_id), "logs who made the invite");
     assert_eq!(log_staff_name.as_deref(), Some("Test Staff"));
-    assert_eq!(chat_count, 2, "logs the chats deleted");
+    assert_eq!(chat_count, 1, "logs the chats deleted");
     let reason = reason.unwrap_or_default();
     assert!(
-        reason.contains("2 chats") && reason.contains("2 messages"),
+        reason.contains("deleted 1 chats and 0 messages") && reason.contains("kept 1 locked chats"),
         "logs both counts: {reason}"
     );
 }

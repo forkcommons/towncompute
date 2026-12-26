@@ -280,6 +280,10 @@ pub fn build_app(state: AppState) -> Router {
         .route("/admin/records/preview", get(records::preview))
         .route("/admin/records/log", get(records::list_log))
         .route(
+            "/admin/records/unlocked-chats/delete",
+            post(records::delete_unlocked),
+        )
+        .route(
             "/admin/people/{id}/records/export",
             get(records::export_person),
         )

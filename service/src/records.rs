@@ -38,8 +38,8 @@ pub struct RecordsSettings {
 pub struct SettingsView {
     #[serde(flatten)]
     pub settings: RecordsSettings,
-    /// Members and guests with saved chats that are not locked yet.
-    pub people_not_locked: i64,
+    #[serde(flatten)]
+    pub not_locked: crate::chat_lock::NotLockedCounts,
 }
 
 /// `GET /admin/records/settings` (admin session).
@@ -50,7 +50,7 @@ pub async fn get_settings(
     require_admin(&state.pool, &staff).await?;
     Ok(Json(SettingsView {
         settings: load_settings(&state).await?,
-        people_not_locked: crate::chat_lock::people_not_locked(&state.pool).await?,
+        not_locked: crate::chat_lock::not_locked_counts(&state.pool).await?,
     }))
 }
 
@@ -100,6 +100,64 @@ pub struct PreviewQuery {
 
 fn default_keep() -> bool {
     true
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DeleteUnlockedRequest {
+    /// The number of chats the page showed. More is never deleted.
+    pub chats: i64,
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+/// `POST /admin/records/unlocked-chats/delete` (admin session): delete the
+/// unlocked chats of people who can no longer sign in, so nothing will ever
+/// lock them. Never runs by itself.
+pub async fn delete_unlocked(
+    State(state): State<AppState>,
+    staff: StaffSession,
+    Json(body): Json<DeleteUnlockedRequest>,
+) -> Result<Json<DeletedChats>, AppError> {
+    require_admin(&state.pool, &staff).await?;
+    if !body.confirm {
+        return Err(AppError::Coded {
+            status: axum::http::StatusCode::CONFLICT,
+            code: "confirm_required",
+            message: "This deletes chats for good. Confirm first.".into(),
+        });
+    }
+    let staff_display = staff_name(&state, staff.id).await?;
+    let mut tx = state.pool.begin().await?;
+    let mut people = crate::chat_lock::delete_gone_unlocked(&mut tx).await?;
+    let deleted = people.len() as i64;
+    if deleted != body.chats {
+        return Err(AppError::Coded {
+            status: axum::http::StatusCode::CONFLICT,
+            code: "count_changed",
+            message: "The number of chats changed, so nothing was deleted. Check it again.".into(),
+        });
+    }
+    people.sort_unstable();
+    people.dedup();
+    let reason = format!(
+        "unlocked chats of {} people who can no longer sign in",
+        people.len()
+    );
+    sqlx::query(
+        "INSERT INTO records_log (action, staff_id, staff_name, reason, chat_count) \
+         VALUES ('delete_unlocked', $1, $2, $3, $4)",
+    )
+    .bind(staff.id)
+    .bind(staff_display)
+    .bind(reason)
+    .bind(deleted as i32)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    crate::chat_lock::vacuum_later(state.pool.clone());
+    Ok(Json(DeletedChats {
+        deleted_chats: deleted,
+    }))
 }
 
 /// `GET /admin/records/preview?keep_chat_history=true&retention_days=30`
@@ -370,7 +428,7 @@ async fn log(
 }
 
 /// Write the records log line for an invite accepted by an existing person:
-/// the invite reset their password and deleted their saved chats. Runs on the
+/// the invite reset their password and deleted their unlocked chats. Runs on the
 /// caller's transaction so the delete and its log line commit together.
 pub async fn log_invite_reset(
     tx: &mut sqlx::PgConnection,
@@ -378,6 +436,7 @@ pub async fn log_invite_reset(
     person: (Uuid, &str),
     chats_deleted: i64,
     messages_deleted: i64,
+    chats_kept: i64,
 ) -> Result<(), AppError> {
     let staff_name: Option<String> = match created_by {
         Some(id) => {
@@ -389,7 +448,8 @@ pub async fn log_invite_reset(
         None => None,
     };
     let reason = format!(
-        "password reset by invite; deleted {chats_deleted} chats and {messages_deleted} messages"
+        "password reset by invite; deleted {chats_deleted} chats and {messages_deleted} messages; \
+         kept {chats_kept} locked chats"
     );
     sqlx::query(
         "INSERT INTO records_log \
@@ -408,41 +468,35 @@ pub async fn log_invite_reset(
 }
 
 /// An invite or staff reset accepted for an existing person resets their
-/// password. Delete all their saved chats and messages and their chat key for good, end their old
-/// sessions, and write the `invite_reset` records log line, all on the caller's
+/// password. Whoever made the invite may know the new password, so delete the
+/// saved chats that have no lock and end the old sessions. Locked chats and the
+/// key stay: the new password does not open them, only the person's backup code
+/// does. Writes the `invite_reset` records log line, all on the caller's
 /// transaction. A brand-new person is not passed here.
-pub async fn wipe_person_chats_for_invite_reset(
+pub async fn reset_person_chats_for_invite(
     tx: &mut sqlx::PgConnection,
     person_id: Uuid,
     person_name: &str,
     created_by: Option<Uuid>,
 ) -> Result<(), AppError> {
-    let chat_count: i64 = sqlx::query_scalar("SELECT count(*) FROM chats WHERE person_id = $1")
-        .bind(person_id)
-        .fetch_one(&mut *tx)
-        .await?;
-    let message_count: i64 = sqlx::query_scalar(
+    let messages: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM chat_messages m JOIN chats c ON c.id = m.chat_id \
-         WHERE c.person_id = $1",
+         WHERE c.person_id = $1 AND NOT m.sealed",
     )
     .bind(person_id)
     .fetch_one(&mut *tx)
     .await?;
-    sqlx::query(
-        "DELETE FROM chat_messages WHERE chat_id IN \
-         (SELECT id FROM chats WHERE person_id = $1)",
+    let deleted = sqlx::query(
+        "DELETE FROM chats c WHERE c.person_id = $1 AND NOT c.sealed AND NOT EXISTS ( \
+             SELECT 1 FROM chat_messages m WHERE m.chat_id = c.id AND m.sealed)",
     )
     .bind(person_id)
     .execute(&mut *tx)
-    .await?;
-    sqlx::query("DELETE FROM chats WHERE person_id = $1")
+    .await?
+    .rows_affected();
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM chats WHERE person_id = $1")
         .bind(person_id)
-        .execute(&mut *tx)
-        .await?;
-    // The key goes with the chats it locked. The next sign-in makes a new one.
-    sqlx::query("DELETE FROM chat_keys WHERE person_id = $1")
-        .bind(person_id)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM sessions WHERE person_id = $1")
         .bind(person_id)
@@ -452,8 +506,9 @@ pub async fn wipe_person_chats_for_invite_reset(
         tx,
         created_by,
         (person_id, person_name),
-        chat_count,
-        message_count,
+        deleted as i64,
+        messages,
+        kept,
     )
     .await
 }
@@ -477,11 +532,13 @@ pub struct LogQuery {
     pub action: Option<String>,
 }
 
-const ACTIONS: [&str; 4] = [
+const ACTIONS: [&str; 6] = [
     "retention_delete",
     "export",
     "delete_on_request",
     "invite_reset",
+    "start_over",
+    "delete_unlocked",
 ];
 
 /// `GET /admin/records/log` (admin session): newest first, optionally filtered
@@ -590,7 +647,8 @@ const NOT_LOCKED_YET_NOTE: &str =
     "The text of this chat is private to the person, so it is not in this export. It is still \
      stored without a lock, because the person has not signed in since the update.";
 
-/// `(id, title, created_at, updated_at, deleted_at, message_count, locked)`.
+/// `(id, title, created_at, updated_at, deleted_at, message_count, locked,
+/// before_staff)`.
 type ChatExportRow = (
     Uuid,
     String,
@@ -598,6 +656,7 @@ type ChatExportRow = (
     DateTime<Utc>,
     Option<DateTime<Utc>>,
     i64,
+    bool,
     bool,
 );
 
@@ -612,7 +671,8 @@ async fn chats_for(
         "SELECT c.id, c.title, c.created_at, c.updated_at, c.deleted_at, \
                 (SELECT count(*) FROM chat_messages m WHERE m.chat_id = c.id), \
                 (c.sealed OR c.title = $2) AND NOT EXISTS ( \
-                    SELECT 1 FROM chat_messages m WHERE m.chat_id = c.id AND NOT m.sealed) \
+                    SELECT 1 FROM chat_messages m WHERE m.chat_id = c.id AND NOT m.sealed), \
+                c.before_staff \
          FROM chats c \
          WHERE c.person_id = $1 AND c.deleted_at IS NULL ORDER BY c.created_at, c.id",
     )
@@ -621,9 +681,12 @@ async fn chats_for(
     .fetch_all(&state.pool)
     .await?;
     let mut out = Vec::with_capacity(chats.len());
-    for (id, title, created_at, updated_at, deleted_at, message_count, locked) in chats {
+    for (id, title, created_at, updated_at, deleted_at, message_count, locked, before_staff) in
+        chats
+    {
         let empty = message_count == 0 && title == crate::chat_lock::UNTITLED;
-        let with_text = is_staff && (empty || !locked);
+        // A chat from before the person joined the staff is private, not staff work.
+        let with_text = is_staff && !before_staff && (empty || !locked);
         let messages = if with_text {
             Some(
                 sqlx::query_as::<_, ExportMessage>(

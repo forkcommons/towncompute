@@ -48,7 +48,7 @@ we found names residents' AI chats, so the last column is our reading.
 | How long must a city keep them? | CORA sets no time ([state summary](https://content.leg.colorado.gov/sites/default/files/colorado-open-records-act-cora.pdf), 2016). The Colorado Municipal Records Retention Schedule goes by what a record says, not its format. Item 40.100: lasting value, permanent; routine, including routine requests for information, 2 years; extremely short-term value, until read. | There is no entry for AI chats. A quick question may be short-term (until read) or routine (2 years). Ask your clerk which. A staff chat that shaped a city decision is kept as long as the record of that decision. |
 | How long must a city library keep them? | Schedule item 70.010.E: records of a patron's use of specific library materials, 3 years. | Ask your clerk whether a chat is such a record. If it is, do not set a shorter time in Decision 2. |
 | May a library show a patron's chats to others? | A publicly supported library may not disclose who used it or for what. Exceptions: running the library, the user's written consent, a subpoena, court order or other law, and a custodial parent or legal guardian with access to a minor's card (C.R.S. 24-90-119). | Treat patron chats as private. |
-| When must you stop deleting? | The schedule bars destroying a record that matters to a current, pending or expected investigation, audit or legal case. | At once: turn off automatic deletion (Decision 2) and leave **Keep chat history** on. For that person: do not delete their chats, do not send a new invite to their address (accepting it deletes their chats), and do not remove their account. TownCompute has no hold for one person, and a member can still delete their own chats. |
+| When must you stop deleting? | The schedule bars destroying a record that matters to a current, pending or expected investigation, audit or legal case. | At once: turn off automatic deletion (Decision 2) and leave **Keep chat history** on. For that person: do not delete their chats, do not use **Delete these chats** under **Settings > Records** if they may be among those people, and do not remove their account. Do not make a staff reset or a new invite for their address: accepting it deletes staff chats and every chat that is not locked. Locked chats stay. TownCompute has no hold for one person, and a member can still delete their own chats. |
 
 A city may use the state schedule to destroy records only after the Colorado
 State Archives approves it for that city. Ask your clerk whether yours is
@@ -135,8 +135,10 @@ Two limits to know:
 - Someone who changes the hub's software, or its database on purpose while a
   member uses it, can capture new chats. Decide who may look after the computer.
 - If the hub ran an earlier version, a person's old chats are locked when that
-  person next opens the chat page. **Settings > Records** shows how many people
-  still have chats that are not locked.
+  person next opens the chat page. **Settings > Records** shows two counts: people
+  whose chats will be locked that way, and people who can no longer sign in, so
+  nothing will lock their chats. An admin can delete the chats of the second group
+  there. Check legal holds first.
 
 | Choice | What it means |
 | --- | --- |
@@ -188,8 +190,10 @@ in the records log. Backups are not changed. Deleting needs no key: an admin can
 delete locked chats without being able to read them.
 
 A member who has lost both the password and the backup code can only start
-over, which deletes the old locked chats. A guest's chats cannot be opened again
-after the guest signs out; they stay stored, locked, until they are deleted.
+over, which deletes the old locked chats and is written in the records log. A new
+invite or a password reset does not delete locked chats. A guest's chats cannot be
+opened again after the guest signs out or the 8-hour sign-in ends; they stay
+stored, locked, until they are deleted.
 
 Decide:
 

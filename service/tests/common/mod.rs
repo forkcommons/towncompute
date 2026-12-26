@@ -524,7 +524,7 @@ fn page_key(cookie: &str) -> Option<crypto_box::SecretKey> {
         .map(|(_, key)| key.clone())
 }
 
-fn base64_of(bytes: &[u8]) -> String {
+pub fn base64_of(bytes: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }

@@ -90,14 +90,14 @@ async function joinMember(
   return { page, email }
 }
 
-async function fillInvite(page: Page): Promise<void> {
+async function fillInvite(page: Page, next = /\/welcome$/): Promise<void> {
   await page.locator('#member-invite-name').fill('Lock Member')
   await page.locator('#member-invite-password').fill(PASSWORD)
   await page.locator('#member-invite-confirm').fill(PASSWORD)
   await page
     .getByRole('button', { name: /Create my account|Crear mi cuenta/ })
     .click()
-  await expect(page).toHaveURL(/\/welcome$/)
+  await expect(page).toHaveURL(next)
 }
 
 async function signIn(page: Page, email: string, password: string): Promise<void> {
@@ -170,6 +170,65 @@ function localKeys(page: Page): Promise<string[]> {
   )
 }
 
+/** A new guest who has read the notice and the warning, at the chat page. */
+async function joinGuest(
+  browser: Browser,
+  adminPage: Page,
+  label: string,
+): Promise<{ page: Page; email: string }> {
+  // One staff person may invite only two guests.
+  const inviter = await freshStaff(browser, adminPage, label)
+  const made = await inviter.page.request.post('/admin/guests', {
+    data: {},
+    headers: browserRequestHeaders(),
+  })
+  const { code } = (await made.json()) as { code: string }
+  await inviter.page.context().close()
+  const email = `lock-${label}-${Date.now()}@example.test`
+  const page = await (await browser.newContext()).newPage()
+  await page.goto(`/guest/${code}`)
+  await page.locator('#guest-name').fill('Lock Guest')
+  await page.locator('#guest-email').fill(email)
+  await page.getByRole('button', { name: 'Start chatting' }).click()
+  await page.getByRole('button', { name: 'I agree' }).click()
+  await expect(page.getByRole('button', { name: 'I understand' })).toBeVisible()
+  return { page, email }
+}
+
+/** Make the stored password copy useless, as after a password reset. */
+function breakPasswordCopy(email: string) {
+  runSql(
+    `UPDATE chat_keys SET password_locked = jsonb_set(password_locked, '{data}',
+       to_jsonb(encode(decode(repeat('00', 48), 'hex'), 'base64')))
+     WHERE person_id = (SELECT id FROM people WHERE lower(email) = '${email}')`,
+    DB_URL,
+  )
+}
+
+/** Reach the backup code screen with the right password. */
+async function openCodeScreen(page: Page, email: string): Promise<void> {
+  breakPasswordCopy(email)
+  await page.evaluate(() => localStorage.clear())
+  await page.reload()
+  await page.locator('#lock-password').fill(PASSWORD)
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.locator('#lock-code')).toBeVisible()
+}
+
+/** Do what the hub was asked, but lose its answer once. */
+async function loseAnswer(page: Page, url: string, method: string): Promise<void> {
+  let lost = false
+  await page.route(url, async (route) => {
+    if (lost || route.request().method() !== method) return route.fallback()
+    lost = true
+    await route.fetch()
+    await route.abort()
+  })
+}
+
+const focusedHeading = (page: Page, name: string) =>
+  expect(page.getByRole('heading', { name })).toBeFocused()
+
 const chatItem = (page: Page, text: string) =>
   page.locator('.chat-list-item').filter({ hasText: text })
 
@@ -189,6 +248,8 @@ test('member_code_second_device_and_sign_out', async ({ page, browser }) => {
   await expect(
     member.getByRole('heading', { name: 'Save this backup code now' }),
   ).toBeVisible()
+  await expect(warning).not.toContainText('Any earlier code')
+  await focusedHeading(member, 'Save this backup code now')
   await expectWarningInView(member)
   await checkScreen(member, 'backup-code')
   // Only the tick lets the person go on. Escape does nothing.
@@ -198,7 +259,7 @@ test('member_code_second_device_and_sign_out', async ({ page, browser }) => {
   await expect(next).toBeDisabled()
   await member
     .getByLabel(
-      'I saved my backup code. I understand that without my password and this code, my old chats are gone forever.',
+      'I saved my backup code. I understand that if I lose both my password and this code, my old chats are gone forever.',
     )
     .check()
   await expect(next).toBeEnabled()
@@ -312,6 +373,9 @@ test('reset_opens_with_the_code_or_starts_over', async ({ page, browser }) => {
   await member.getByRole('button', { name: 'Continuar' }).click()
   await expect(shown).toBeVisible()
   await expect(shown).not.toHaveText(unconfirmed)
+  await expect(member.getByRole('alert')).toContainText(
+    'Cualquier código anterior no sirve. Guarda este.',
+  )
   const code = await passChatLock(member)
   await ask(member, '¿Dónde está la garzablanca?')
 
@@ -553,4 +617,245 @@ test('works_on_a_hub_without_https', async ({ page }) => {
   } finally {
     await browser.close()
   }
+})
+
+test('guest_retry_after_a_lost_answer_keeps_the_key', async ({ page, browser }) => {
+  const { page: guest } = await joinGuest(browser, page, 'retry')
+  await loseAnswer(guest, '**/me/chat-key', 'POST')
+  await guest.getByRole('button', { name: 'I understand' }).click()
+  await expect(guest.locator('.form-error')).toBeVisible()
+  await guest.getByRole('button', { name: 'I understand' }).click()
+  await expect(guest.locator('#chat-input')).toBeVisible()
+  await ask(guest, 'Where is the retryheron?')
+  await guest.reload()
+  await chatItem(guest, 'retryheron').click()
+  await expect(guest.locator('.message-user')).toContainText('retryheron')
+  await guest.context().close()
+})
+
+test('start_over_tells_the_truth_when_the_answer_is_lost', async ({ page, browser }) => {
+  const { page: member, email } = await joinMember(browser, page, 'lost')
+  await acceptNotice(member)
+  await ask(member, 'Where is the lostheron?')
+  await openCodeScreen(member, email)
+  await focusedHeading(member, 'Enter your backup code')
+  const startOver = async () => {
+    await member.getByRole('button', { name: 'I do not have the code' }).click()
+    await member.getByRole('dialog').getByRole('button', { name: 'Start over' }).click()
+    await member.getByRole('button', { name: 'Delete all my old chats forever' }).click()
+  }
+  // The request never arrives.
+  await member.route('**/start-over', (route) => route.abort(), { times: 1 })
+  await startOver()
+  await expect(member.locator('.form-error')).toHaveText(
+    'Your old chats were NOT deleted. Please try again.',
+  )
+  // The hub does it, but its answer is lost.
+  await loseAnswer(member, '**/start-over', 'POST')
+  await startOver()
+  await expect(member.getByTestId('chat-backup-code')).toBeVisible()
+  await expect(member.getByRole('alert')).toContainText(
+    'Any earlier code does not work. Save this one.',
+  )
+  await checkScreen(member, 'backup-code-again')
+  await passChatLock(member)
+  await expect(member.locator('.chat-list-item')).toHaveCount(0)
+  await member.context().close()
+})
+
+test('a_guest_who_gets_a_password_gets_a_code_and_keeps_the_chats', async ({
+  page,
+  browser,
+}) => {
+  const { page: guest, email } = await joinGuest(browser, page, 'joins')
+  await passChatLock(guest)
+  await ask(guest, 'Where is the joinheron?')
+  await guest.goto(`/accept-member-invite/${await memberInvite(page, email)}`)
+  await expect(guest.getByTestId('lock-warning')).toHaveCount(0)
+  await fillInvite(guest, /\/chat$/)
+  // The code comes at once, and a reload before it is saved loses nothing.
+  await expect(guest.getByTestId('chat-backup-code')).toBeVisible()
+  await guest.reload()
+  await expect(guest.locator('.intro')).toContainText('You now have a password.')
+  await checkScreen(guest, 'guest-password')
+  await guest.locator('#lock-password').fill(PASSWORD)
+  await guest.getByRole('button', { name: 'Continue' }).click()
+  await loseAnswer(guest, '**/me/chat-key/password', 'PUT')
+  await guest.getByRole('checkbox').check()
+  await guest.getByRole('button', { name: 'Continue' }).click()
+  await expect(guest.locator('.form-error')).toBeVisible()
+  await guest.getByRole('button', { name: 'Continue' }).click()
+  await expect(chatItem(guest, 'joinheron')).toBeVisible()
+  // The key has a copy now, so signing out loses nothing and warns of nothing.
+  await guest.getByRole('button', { name: 'Sign out' }).click()
+  await expect(guest).toHaveURL(/\/signin$/)
+  expect(await localKeys(guest)).toEqual([])
+  await signIn(guest, email, PASSWORD)
+  await chatItem(guest, 'joinheron').click()
+  await expect(guest.locator('.message-user')).toContainText('joinheron')
+  await guest.context().close()
+})
+
+test('a_guest_key_survives_a_failed_sign_out_and_another_sign_in', async ({
+  page,
+  browser,
+}) => {
+  const { page: member, email } = await joinMember(browser, page, 'other')
+  await acceptNotice(member)
+  await member.context().close()
+  const { page: guest } = await joinGuest(browser, page, 'keeps')
+  await passChatLock(guest)
+  await ask(guest, 'Where is the keepheron?')
+
+  await guest.route('**/auth/logout', (route) => route.abort(), { times: 1 })
+  await guest.getByRole('button', { name: 'Sign out' }).click()
+  await guest.getByRole('dialog').getByRole('button', { name: 'Sign out' }).click()
+  await expect(guest.getByText('You are still signed in.')).toBeVisible()
+  expect(await localKeys(guest)).toHaveLength(1)
+  await guest.reload()
+  await expect(chatItem(guest, 'keepheron')).toBeVisible()
+
+  // Another person signs in on this browser: the same strong warning first.
+  await guest.goto('/signin')
+  await guest.locator('#signin-email').fill(email)
+  await guest.locator('#signin-password').fill(PASSWORD)
+  await guest.getByRole('button', { name: 'Sign in' }).click()
+  const dialog = guest.getByRole('dialog')
+  await expect(dialog).toContainText('Lock Guest')
+  await expect(dialog).toContainText('GONE FOREVER')
+  await checkScreen(guest, 'other-person')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await guest.goto('/chat')
+  await expect(chatItem(guest, 'keepheron')).toBeVisible()
+  await guest.goto('/signin')
+  await guest.locator('#signin-email').fill(email)
+  await guest.locator('#signin-password').fill(PASSWORD)
+  await guest.getByRole('button', { name: 'Sign in' }).click()
+  await dialog.getByRole('button', { name: 'Sign in and lose those chats' }).click()
+  await expect(guest).toHaveURL(/\/chat$/)
+  await expect(guest.locator('#chat-input')).toBeVisible()
+  expect(await localKeys(guest)).toHaveLength(1)
+  await guest.context().close()
+})
+
+test('a_tab_whose_person_changed_sends_nothing', async ({ page, browser }) => {
+  const { page: member } = await joinMember(browser, page, 'switched')
+  await acceptNotice(member)
+  await expect(member.locator('#chat-input')).toBeVisible()
+  // Somebody signs in as staff in another tab of this browser.
+  await member.context().addCookies(await page.context().cookies())
+  await member.locator('#chat-input').fill('The switchedheron secret')
+  await member.getByRole('button', { name: 'Send' }).click()
+  await expect(member.getByTestId('staff-chat-note')).toBeVisible()
+  await expect(member.getByText('Another person signed in on this browser')).toBeVisible()
+  expect(await storedChats(page)).not.toContain('switchedheron')
+  await member.context().close()
+})
+
+test('a_remembered_password_is_used_only_for_the_same_person', async ({
+  page,
+  browser,
+}) => {
+  const { page: second } = await joinMember(browser, page, 'second')
+  await acceptNotice(second)
+  const { page: first } = await joinMember(browser, page, 'first-tab')
+  await first.context().addCookies(await second.context().cookies())
+  await first.getByRole('button', { name: 'I agree' }).click()
+  await expect(first.locator('#lock-password')).toBeVisible()
+  await first.context().close()
+  await second.context().close()
+})
+
+test('lock_screens_name_the_account_and_have_a_way_out', async ({ page, browser }) => {
+  const { page: member, email } = await joinMember(browser, page, 'way-out')
+  await acceptNotice(member)
+  await member.evaluate(() => localStorage.clear())
+  await member.reload()
+  await focusedHeading(member, 'Enter your password')
+  await expect(member.getByText(`Signed in as Lock Member (${email})`)).toBeVisible()
+  await expect(member.getByRole('button', { name: 'Sign out' })).toBeVisible()
+  await member.getByRole('button', { name: 'Forgot your password?' }).click()
+  await expect(member).toHaveURL(/\/signin$/)
+  await expect(member.locator('#signin-forgot-email')).toBeVisible()
+  await member.context().close()
+
+  // A guest whose key is not the hub's key can start over.
+  const { page: guest, email: guestEmail } = await joinGuest(browser, page, 'mismatch')
+  await passChatLock(guest)
+  await ask(guest, 'Where is the mismatchheron?')
+  await guest.evaluate(() => {
+    const name = Object.keys(localStorage).find((key) => key.startsWith('tc_chat_key:'))!
+    localStorage.setItem(
+      name,
+      JSON.stringify({
+        privateKey: 'L605/v1/o+IAqcYm7vWZ5hotBVxIqCiKTn5MS8o5KPg=',
+        publicKey: 'dh2I7IMEE5Gd/p1NHVbxfmU8jJlAgt9bE3uQoK5u33Q=',
+      }),
+    )
+  })
+  await guest.reload()
+  await focusedHeading(guest, 'Something does not match')
+  await expect(guest.getByText(`Signed in as Lock Guest (${guestEmail})`)).toBeVisible()
+  await expect(guest.getByRole('button', { name: 'Sign out' })).toBeVisible()
+  await checkScreen(guest, 'guest-mismatch')
+  await guest.getByRole('button', { name: 'Start over' }).click()
+  await guest.getByRole('dialog').getByRole('button', { name: 'Start over' }).click()
+  await guest.getByRole('button', { name: 'Delete all my old chats forever' }).click()
+  await passChatLock(guest)
+  await expect(guest.locator('.chat-list-item')).toHaveCount(0)
+  await guest.context().close()
+})
+
+test('a_chat_that_does_not_open_says_so_and_hides_nothing', async ({ page, browser }) => {
+  const { page: member, email } = await joinMember(browser, page, 'broken')
+  await acceptNotice(member)
+  await ask(member, 'Where is the brokenheron?')
+  await member.getByRole('button', { name: 'New chat' }).first().click()
+  await ask(member, 'Where is the goodheron?')
+  const mine = `(SELECT id FROM people WHERE lower(email) = '${email}')`
+  runSql(
+    `UPDATE chat_messages SET content = 'AAAA' WHERE chat_id =
+       (SELECT id FROM chats WHERE person_id = ${mine} ORDER BY created_at LIMIT 1);
+     UPDATE chats SET title = 'AAAA' WHERE id =
+       (SELECT id FROM chats WHERE person_id = ${mine} ORDER BY created_at LIMIT 1)`,
+    DB_URL,
+  )
+  await member.reload()
+  await expect(chatItem(member, 'goodheron')).toBeVisible()
+  await chatItem(member, 'Chat that cannot be opened').click()
+  await expect(
+    member.getByRole('heading', { name: 'That chat could not be opened.' }),
+  ).toBeVisible()
+  await expect(member.getByText('Ask anything')).toHaveCount(0)
+  await expect(member.locator('#chat-input')).toBeDisabled()
+  await checkScreen(member, 'chat-not-opened')
+  await chatItem(member, 'goodheron').click()
+  await expect(member.locator('.message-user')).toContainText('goodheron')
+  await member.context().close()
+})
+
+test('a_new_invite_keeps_the_locked_chats', async ({ page, browser }) => {
+  const { page: member, email } = await joinMember(browser, page, 'invited-again')
+  const code = await acceptNotice(member)
+  await ask(member, 'Where is the inviteheron?')
+  await member.goto(`/accept-member-invite/${await memberInvite(page, email)}`)
+  await expect(member.getByTestId('lock-warning')).toContainText(
+    'You will need your backup code to open your old chats.',
+  )
+  await checkScreen(member, 'invite-again')
+  await member.evaluate(() => localStorage.clear())
+  await fillInvite(member, /\/chat$/)
+  await member.evaluate(() => localStorage.clear())
+  await member.reload()
+  // The test uses the same password again, so the password still opens them.
+  await member.locator('#lock-password').fill(PASSWORD)
+  await member.getByRole('button', { name: 'Continue' }).click()
+  await chatItem(member, 'inviteheron').click()
+  await expect(member.locator('.message-user')).toContainText('inviteheron')
+  // With another password the code opens them.
+  await openCodeScreen(member, email)
+  await member.locator('#lock-code').fill(code!)
+  await member.getByRole('button', { name: 'Open my chats' }).click()
+  await expect(chatItem(member, 'inviteheron')).toBeVisible()
+  await member.context().close()
 })

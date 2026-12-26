@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from './api'
 import { useAuth } from './auth'
-import { LockWarning } from './ChatKeyGate'
+import { LockWarning } from './lockWarnings'
 import { LanguageSwitch, serviceErrorText, useT } from './i18n'
 import { PasswordStrength } from './ui'
 
