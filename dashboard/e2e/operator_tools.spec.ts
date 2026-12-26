@@ -286,6 +286,68 @@ test('updates: an open page follows the hourly refresh of the menu link', async 
   )
 })
 
+for (const [state, command] of [
+  ['starting', null],
+  ['manual', 'sudo dpkg -i "towncompute.deb"'],
+] as const) {
+  test(`updates: an open page follows the restart after "${state}"`, async ({
+    page,
+  }) => {
+    await page.clock.install()
+    mode = 'available'
+    await page.goto('/settings')
+    const card = updatesSection(page)
+    await card.getByTestId('update-check').click()
+    await card.getByTestId('update-download').click()
+    await expect(card.getByTestId('update-note')).toContainText('downloaded')
+
+    // Nothing is installed: the answers of the hub are made up from here on.
+    await page.route('**/admin/updates/install', (route) =>
+      route.fulfill({
+        json: { state, message: 'TownCompute will stop.', command },
+      }),
+    )
+    let hub: 'old' | 'down' | 'new' = 'old'
+    await page.route('**/admin/updates', async (route) => {
+      if (hub === 'down') return route.abort()
+      const response = await route.fetch()
+      const saved = await response.json()
+      await route.fulfill({
+        json:
+          hub === 'old'
+            ? saved
+            : { ...saved, current_version: '9.9.9', state: 'up_to_date' },
+      })
+    })
+    await card.getByTestId('update-install').click()
+    await page.getByTestId('update-install-confirm').click()
+    await expect(card.getByTestId('update-note')).toHaveText(
+      'TownCompute will stop.',
+    )
+    await expect(card.getByTestId('update-command')).toHaveCount(command ? 1 : 0)
+
+    // The old version still answers, then nothing does: the page keeps asking.
+    await page.clock.fastForward(6_000)
+    await expect(card.getByTestId('update-note')).toHaveText(
+      'TownCompute will stop.',
+    )
+    hub = 'down'
+    await page.clock.fastForward(6_000)
+    hub = 'new'
+    await page.clock.fastForward(6_000)
+    await expect(card.getByTestId('update-state')).toContainText('Up to date')
+    await expect(card.getByTestId('update-state')).toContainText(
+      'TownCompute 9.9.9',
+    )
+    await expect(card.getByTestId('update-note')).toHaveText(
+      'TownCompute now runs version 9.9.9.',
+    )
+    await expect(card.getByTestId('update-command')).toHaveCount(0)
+    await expect(card.getByTestId('update-install')).toBeDisabled()
+    await expect(page.getByTestId('update-notice')).toHaveCount(0)
+  })
+}
+
 test('updates: no published releases is a plain sentence', async ({ page }) => {
   mode = 'no_releases'
   await page.goto('/settings')

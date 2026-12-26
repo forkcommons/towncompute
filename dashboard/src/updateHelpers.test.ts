@@ -4,6 +4,7 @@ import {
   installProgressText,
   installWarning,
   lastCheckedText,
+  updateEnded,
   updateNotice,
   updateStateText,
 } from './updateHelpers'
@@ -80,6 +81,27 @@ describe('install progress', () => {
     })
     expect(installProgressText(failed)).toBe('Nothing was installed.')
     expect(installInProgress(failed)).toBe(false)
+  })
+
+  it('ends on a new version, or on a progress report where there is one', () => {
+    const old = status({ current_version: '0.1.12' })
+    const next = status({ current_version: '0.1.13' })
+    const progress = (state: 'running' | 'failed') => ({
+      state,
+      message: 'words',
+      version: '0.1.13',
+    })
+    // Windows and by hand: no report, only the version counts.
+    expect(updateEnded(old, '0.1.12', false)).toBe(false)
+    expect(updateEnded(next, '0.1.12', false)).toBe(true)
+    // A report left from an earlier install does not end an update by hand.
+    const failed = { ...old, install_progress: progress('failed') }
+    expect(updateEnded(failed, '0.1.12', false)).toBe(false)
+    // Linux and macOS: the report counts, also after the new version runs.
+    expect(updateEnded(old, '0.1.12', true)).toBe(false)
+    expect(updateEnded(failed, '0.1.12', true)).toBe(true)
+    const running = { ...next, install_progress: progress('running') }
+    expect(updateEnded(running, '0.1.12', true)).toBe(false)
   })
 
   it('shows a finished install only when the running version matches', () => {

@@ -3,10 +3,10 @@ import { Link } from 'react-router-dom'
 import { api } from './api'
 import { useAuth } from './auth'
 import {
-  installInProgress,
   installProgressText,
   installWarning,
   lastCheckedText,
+  updateEnded,
   updateNotice,
   updateStateText,
 } from './updateHelpers'
@@ -49,9 +49,12 @@ function UpdatesBody({ status }: { status: UpdateStatus }) {
   const [confirming, setConfirming] = useState(false)
   const [confirmingRollback, setConfirmingRollback] = useState(false)
   const [command, setCommand] = useState<string | null>(null)
-  // True after an install was started on Linux or macOS: the page then asks
-  // for the progress every few seconds until it is done or has failed.
-  const [watching, setWatching] = useState(false)
+  // Set after an update or "Go back" was started: the version that ran then.
+  // The page asks every few seconds until the update ends or 30 minutes pass.
+  const [watching, setWatching] = useState<{
+    from: string
+    byProgress: boolean
+  } | null>(null)
 
   useEffect(() => {
     if (!watching) return
@@ -63,11 +66,27 @@ function UpdatesBody({ status }: { status: UpdateStatus }) {
           const fresh = await api.updateStatus()
           if (stopped) return
           shareUpdateStatus(fresh)
-          if (!installInProgress(fresh) && fresh.install_progress) setWatching(false)
+          if (updateEnded(fresh, watching.from, watching.byProgress)) {
+            // "TownCompute will stop" and the command to run are over now.
+            const reported = installProgressText(fresh) !== null
+            setNote(
+              reported || fresh.current_version === watching.from
+                ? null
+                : `TownCompute now runs version ${fresh.current_version}.`,
+            )
+            setChecked(false)
+            setCommand(null)
+            setDownloaded(false)
+            setWatching(null)
+            return
+          }
         } catch {
           // The hub restarts during an update; keep asking.
         }
-        if (Date.now() - started > 30 * 60 * 1000) setWatching(false)
+        if (!stopped && Date.now() - started > 30 * 60 * 1000) {
+          setNote('This page did not see the update finish in 30 minutes. Reload the page to look again.')
+          setWatching(null)
+        }
       })()
     }, 5000)
     return () => {
@@ -133,7 +152,10 @@ function UpdatesBody({ status }: { status: UpdateStatus }) {
       const result = await api.installUpdate()
       setNote(result.message)
       setCommand(result.command)
-      if (result.state === 'started') setWatching(true)
+      setWatching({
+        from: status.current_version,
+        byProgress: result.state === 'started',
+      })
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : 'The update could not be started')
     } finally {
@@ -150,6 +172,7 @@ function UpdatesBody({ status }: { status: UpdateStatus }) {
       const result = await api.revertUpdate()
       setNote(result.message)
       setCommand(result.command)
+      setWatching({ from: status.current_version, byProgress: false })
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : 'Going back could not be started')
     } finally {
