@@ -35,6 +35,25 @@ its sources. It does not happen in local-only mode, and it does not happen when
 chat history is turned off. Decide with your records officer whether that is
 acceptable; an operator can turn web search off.
 
+## What the law says (Colorado)
+
+Checked on December 25, 2026. This is a summary to help you start, not legal
+advice. Other states have their own rules; your clerk can name yours. No rule
+we found names residents' AI chats, so the last column is our reading.
+
+| Question | What the source says | What it means for chats |
+| --- | --- | --- |
+| Are chats public records? | The Colorado Open Records Act (CORA) covers writings that a government body makes, maintains or keeps for its public work, in any form (C.R.S. 24-72-202). It has exceptions, for example for some personal messages. | City: treat staff chats about city work as public records. The act does not say how a resident's own chats count. Private co-op: the act is written for government bodies, so it generally does not reach one. |
+| How long must a city keep them? | CORA sets no time ([state summary](https://content.leg.colorado.gov/sites/default/files/colorado-open-records-act-cora.pdf)). The Colorado Municipal Records Retention Schedule goes by what a record says, not its format. Item 40.100: lasting value, permanent; routine, 2 years; very short-term value, until read. | There is no entry for AI chats. A quick question fits "very short-term". A staff chat that shaped a city decision is kept as long as the record of that decision. |
+| How long must a city library keep them? | Schedule item 70.010.E: records of a patron's use of specific library materials, 3 years. | Ask your clerk whether a chat is such a record. If it is, do not set a shorter time in Decision 2. |
+| May a library show a patron's chats to others? | A publicly supported library may not disclose who used it or for what. Exceptions: running the library, the user's written consent, a subpoena, court order or other law, and a parent or guardian with access to a minor's card (C.R.S. 24-90-119). | Treat patron chats as private. |
+| When must you stop deleting? | The schedule bars destroying a record that matters to a current, pending or expected investigation, audit or legal case. | Turn off automatic deletion (Decision 2) before the next hourly run, and do not delete that person's chats. TownCompute has no hold for one person. A member can still delete their own chats. |
+
+A city may use the state schedule to destroy records only after the Colorado
+State Archives approves it for that city. Ask your clerk whether yours is
+approved. We read a copy of the schedule revised through October 2022, with some
+later pages; the clerk has the current one.
+
 ## Decision 1: do we keep chat history?
 
 | Choice | What it means for members |

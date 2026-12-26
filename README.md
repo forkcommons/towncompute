@@ -51,8 +51,6 @@ only small models; 20 GB of free disk is advised.
 - A big model split across Windows, Linux and Mac computers together is not
   supported yet. Linux uses its graphics card only through Vulkan, when the
   runtime sees it; split planning runs only on helpers.
-- The chat page was tested in a phone-size browser, not yet on a real phone.
-- There has been no outside security review yet.
 - The Mac package is for Apple silicon only; the Linux package is an x86-64
   `.deb` only.
 - Web search sends short search phrases to public search engines from the hub's

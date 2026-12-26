@@ -52,7 +52,6 @@ Do not promise these during a pilot (see also the
   Hostinger DNS.
 - Library-card sign-in.
 - A big model split across Windows, Linux and Mac computers together.
-- Use on a real phone: the chat page was tested only in a phone-size browser.
 
 ## Related documents
 
