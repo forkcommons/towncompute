@@ -730,7 +730,10 @@ async fn an_export_holds_staff_chats_in_full_and_no_member_or_guest_text() {
             .await;
         let zip = exported_chats(&env, &staff, person.id).await;
         assert!(zip.contains("\"message_count\": 2"), "count: {zip}");
-        assert!(zip.contains("The text of this chat is locked."), "{zip}");
+        assert!(
+            zip.contains("The text of this chat is locked with a key only the person holds"),
+            "{zip}"
+        );
         assert!(!zip.contains("EXPORTQUESTION"), "no question: {zip}");
         assert!(!zip.contains("EXPORTANSWER"), "no answer: {zip}");
         assert!(!zip.contains("\"content\""), "no locked text either: {zip}");
@@ -740,7 +743,10 @@ async fn an_export_holds_staff_chats_in_full_and_no_member_or_guest_text() {
     env.old_plain_chat(member.id, "OLDTITLE", false).await;
     let zip = exported_chats(&env, &staff, member.id).await;
     assert!(zip.contains("stored without a lock"), "{zip}");
-    assert!(!zip.contains("The text of this chat is locked."), "{zip}");
+    assert!(
+        !zip.contains("The text of this chat is locked with a key only the person holds"),
+        "{zip}"
+    );
     for word in ["OLDTITLE", "OLDQUESTION", "OLDANSWER"] {
         assert!(!zip.contains(word), "no {word}: {zip}");
     }
