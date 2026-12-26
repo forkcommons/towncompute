@@ -4,8 +4,8 @@ Print this page. Keep it near the computer that runs the hub.
 
 ## 1. Install (Windows)
 
-1. Get `TownCompute-Setup-0.1.2.exe` from the
-   [v0.1.2 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.2),
+1. Get `TownCompute-Setup-0.1.13.exe` from the
+   [v0.1.13 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.13),
    or from your technical contact. It is signed by Scott Converse. Check its
    SHA256 checksum against `SHA256SUMS.txt` before you run it.
 2. Double-click the file. Allow Windows to make changes.

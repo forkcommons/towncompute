@@ -4,28 +4,28 @@ This guide is for the person who installs, configures, backs up and repairs
 TownCompute. It assumes you are comfortable with a terminal, environment
 variables, Postgres and HTTP.
 
-It describes the code in this repository on Dec 25 2026 (release 0.1.12).
+It describes the code in this repository on Dec 26 2026 (release 0.1.13).
 Where a part is not built, it says so.
 
-## Download TownCompute 0.1.12
+## Download TownCompute 0.1.13
 
-Version 0.1.12 is the latest release. (0.1.2 was the first public release.)
+Version 0.1.13 is the latest release. (0.1.2 was the first public release.)
 Everything is on the
-[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.12).
+[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.13).
 Pick the file for the computer that will run the hub (or help it):
 
 | Computer | File | Notes |
 | --- | --- | --- |
-| Windows 10 or 11, 64-bit | [TownCompute-Setup-0.1.12.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.12/TownCompute-Setup-0.1.12.exe) | Signed by Scott Converse (Authenticode). See [Windows installer](#windows-installer). |
-| Ubuntu 24.04 or Debian 12, x86-64 | [towncompute_0.1.12_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.12/towncompute_0.1.12_amd64.deb) | See [Linux package](#linux-package-deb). |
-| macOS, Apple silicon | [TownCompute-0.1.12-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.12/TownCompute-0.1.12-arm64.pkg) | Developer ID signed and notarized by Apple. See [macOS package](#macos-package-pkg). |
-| any | [SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.12/SHA256SUMS.txt) | Check your download before you install it. |
+| Windows 10 or 11, 64-bit | [TownCompute-Setup-0.1.13.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.13/TownCompute-Setup-0.1.13.exe) | Signed by Scott Converse (Authenticode). See [Windows installer](#windows-installer). |
+| Ubuntu 24.04 or Debian 12, x86-64 | [towncompute_0.1.13_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.13/towncompute_0.1.13_amd64.deb) | See [Linux package](#linux-package-deb). |
+| macOS, Apple silicon | [TownCompute-0.1.13-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.13/TownCompute-0.1.13-arm64.pkg) | Developer ID signed and notarized by Apple. See [macOS package](#macos-package-pkg). |
+| any | [SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.13/SHA256SUMS.txt) | Check your download before you install it. |
 
 Check the checksum with `sha256sum -c SHA256SUMS.txt --ignore-missing` (Linux),
 `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` (macOS), or compare the
-output of `Get-FileHash .\TownCompute-Setup-0.1.12.exe` with the matching line
-(Windows). The [release notes](../releases/v0.1.12.md) and the
-[CHANGELOG](../../CHANGELOG.md) list what is in 0.1.12 and its known limits.
+output of `Get-FileHash .\TownCompute-Setup-0.1.13.exe` with the matching line
+(Windows). The [release notes](../releases/v0.1.13.md) and the
+[CHANGELOG](../../CHANGELOG.md) list what is in 0.1.13 and its known limits.
 
 The installers are built by `deploy\windows\build.ps1`,
 `deploy/linux/build-deb.sh` and `deploy/macos/build-pkg.sh`. Everything below
@@ -351,9 +351,9 @@ computer has not joined a hub.
 ## Windows installer
 
 `deploy\windows\build.ps1` builds one `.exe` that installs the whole hub on a
-Windows computer. The release file, `TownCompute-Setup-0.1.12.exe`, is signed by
+Windows computer. The release file, `TownCompute-Setup-0.1.13.exe`, is signed by
 Scott Converse (Authenticode); download it from the
-[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.12).
+[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.13).
 It installs PostgreSQL, the TownCompute service with the built dashboard,
 and LUCID with its llama.cpp runtime. No Python, Node or Prisma is
 installed for you to manage; the web search server brings its own private
@@ -371,7 +371,7 @@ nothing. For a silent install pass the mode and, for a
 helper, the join code:
 
 ```
-TownCompute-Setup-0.1.12.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MODE=helper /JOIN="tcjoin1...."
+TownCompute-Setup-0.1.13.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MODE=helper /JOIN="tcjoin1...."
 ```
 
 A fresh install defaults to hub; a repair install without `/MODE` keeps the
@@ -488,8 +488,8 @@ group, the Add/Remove Programs entry and the program folder.
 
 `deploy/linux/build-deb.sh` builds one `.deb` for Ubuntu 24.04 and Debian 12
 from parts that are already built. The release file is
-`towncompute_0.1.12_amd64.deb` on the
-[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.12);
+`towncompute_0.1.13_amd64.deb` on the
+[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.13);
 it is built and tested in CI. It
 packages the TownCompute service, the dashboard, and the pinned `lucidd` and
 llama.cpp `llama-server` runtime from
@@ -516,7 +516,7 @@ so that it also starts on Debian 12, and tested on Ubuntu 24.04; the pinned LUCI
 ### Install
 
 ```sh
-sudo apt-get install -y ./towncompute_0.1.12_amd64.deb
+sudo apt-get install -y ./towncompute_0.1.13_amd64.deb
 ```
 
 `Recommends:` installs `postgresql` and `postgresql-client`, and a default
@@ -526,7 +526,7 @@ packages:
 
 ```sh
 sudo TOWNCOMPUTE_INSTALL_MODE=helper apt-get install -y --no-install-recommends \
-  ./towncompute_0.1.12_amd64.deb
+  ./towncompute_0.1.13_amd64.deb
 ```
 
 You can also choose the role after a plain install, in the browser. A fresh
@@ -671,7 +671,7 @@ run by launchd instead of systemd, and bundles PostgreSQL 17.6 as the Windows
 installer does (a private cluster on 127.0.0.1, started by the launchd job
 `org.towncompute.postgres`).
 
-The release package, `TownCompute-0.1.12-arm64.pkg`, is Developer ID signed and
+The release package, `TownCompute-0.1.13-arm64.pkg`, is Developer ID signed and
 notarized by Apple, so Gatekeeper accepts it. The `.pkg` that
 `build-pkg.sh` builds from this repository is unsigned and not notarized; it is
 the input to a separate public workflow,
@@ -700,7 +700,7 @@ for web search (SearXNG under `/usr/local/towncompute/searxng`).
 Nothing else needs to be installed first; the package carries PostgreSQL:
 
 ```sh
-sudo installer -pkg TownCompute-0.1.12-arm64.pkg -target /
+sudo installer -pkg TownCompute-0.1.13-arm64.pkg -target /
 ```
 
 The post-install script creates the hidden user `_towncompute`, writes
@@ -720,7 +720,7 @@ installer does not forward the caller's environment):
 
 ```sh
 printf '%s\n' helper | sudo tee /var/tmp/towncompute-install-mode
-sudo installer -pkg TownCompute-0.1.12-arm64.pkg -target /
+sudo installer -pkg TownCompute-0.1.13-arm64.pkg -target /
 ```
 
 The post-install script then runs `towncompute-configure --mode helper`, loads

@@ -18,35 +18,35 @@ paid backup providers answer only when they cannot.
 >   what TownCompute adds on top of LUCID: a chat page, sign-ins, a staff
 >   dashboard and a monthly allowance for each person.
 
-**Version 0.1.12 is the latest release** (0.1.2 was the first public one). The project is early. The
+**Version 0.1.13 is the latest release** (0.1.2 was the first public one). The project is early. The
 service, its own chat router, the staff dashboard, the member chat page and the
 seven-step setup wizard work today, and signed installers for Windows, Linux and
-macOS are on the [v0.1.12 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.12).
+macOS are on the [v0.1.13 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.13).
 This README says plainly what works today and what does not.
 
-## Download and install (v0.1.12)
+## Download and install (v0.1.13)
 
 | System | File | Install in one line |
 | --- | --- | --- |
-| Windows 10 or 11, 64-bit | [TownCompute-Setup-0.1.12.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.12/TownCompute-Setup-0.1.12.exe) (signed by Scott Converse, Authenticode) | Double-click it, allow the permission prompt, choose **Main hub** or **Helper**. |
-| Linux, Ubuntu 24.04 or Debian 12, x86-64 | [towncompute_0.1.12_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.12/towncompute_0.1.12_amd64.deb) | `sudo apt-get install -y ./towncompute_0.1.12_amd64.deb` |
-| macOS, Apple silicon | [TownCompute-0.1.12-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.12/TownCompute-0.1.12-arm64.pkg) (Developer ID signed, notarized by Apple) | `sudo installer -pkg TownCompute-0.1.12-arm64.pkg -target /` (PostgreSQL is included) |
+| Windows 10 or 11, 64-bit | [TownCompute-Setup-0.1.13.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.13/TownCompute-Setup-0.1.13.exe) (signed by Scott Converse, Authenticode) | Double-click it, allow the permission prompt, choose **Main hub** or **Helper**. |
+| Linux, Ubuntu 24.04 or Debian 12, x86-64 | [towncompute_0.1.13_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.13/towncompute_0.1.13_amd64.deb) | `sudo apt-get install -y ./towncompute_0.1.13_amd64.deb` |
+| macOS, Apple silicon | [TownCompute-0.1.13-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.13/TownCompute-0.1.13-arm64.pkg) (Developer ID signed, notarized by Apple) | `sudo installer -pkg TownCompute-0.1.13-arm64.pkg -target /` (PostgreSQL is included) |
 
 After the install, open `http://localhost:8090/setup` (Windows) or
 `http://<this computer>:8090/setup` (Linux, macOS) and follow the seven-step
 setup wizard. Check your download against
-[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.12/SHA256SUMS.txt) with `sha256sum -c SHA256SUMS.txt
+[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.13/SHA256SUMS.txt) with `sha256sum -c SHA256SUMS.txt
 --ignore-missing` (Linux), `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`
 (macOS) or `Get-FileHash` (Windows). A computer with 8 GB of memory or less runs
 only small models; 20 GB of free disk is advised.
 
-- [Release notes for 0.1.12](docs/releases/v0.1.12.md) and the [CHANGELOG](CHANGELOG.md)
+- [Release notes for 0.1.13](docs/releases/v0.1.13.md) and the [CHANGELOG](CHANGELOG.md)
 - Guides: [staff, no terminal](docs/manual/01-new-users-non-technical.md) ·
   [operators](docs/manual/02-new-users-technical.md) ·
   [questions and answers](docs/manual/03-faq.md) ·
   [architecture](docs/architecture.md)
 
-## Known limits in 0.1.12
+## Known limits in 0.1.13
 
 - A big model split across Windows, Linux and Mac computers together is not
   supported yet. Linux uses its graphics card only through Vulkan, when the
@@ -82,6 +82,7 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | --- | --- |
 | One sign-in for staff, members and guests; staff land on the dashboard, everyone else on the chat page | Works |
 | Member chat page: streamed answers, Markdown, receipt line, chat history, English/Spanish | Works |
+| Locked saved chats: only the member or guest can open them, not staff; a backup code for members. Staff chats are not locked | Works |
 | Member sign-in: one-time invite link, password, guest code | Works |
 | Privacy notice at first sign-in, edited by staff in English and Spanish | Works |
 | People: add a member, pending invites, pause, restore, remove; tool keys for apps | Works |
@@ -107,9 +108,9 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Staff two-factor sign-in, lockout and audit log | Works: Security screen and the staff activity log |
 | Updates from the dashboard | Works |
 | Support bundle | Works |
-| Windows installer | Works; signed, on the [v0.1.12 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.12) |
-| Linux package (.deb, Ubuntu/Debian, x86-64) | Works; on the v0.1.12 release page |
-| macOS package (.pkg, Apple Silicon) | Works; Developer ID signed and notarized by Apple; on the v0.1.12 release page |
+| Windows installer | Works; signed, on the [v0.1.13 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.13) |
+| Linux package (.deb, Ubuntu/Debian, x86-64) | Works; on the v0.1.13 release page |
+| macOS package (.pkg, Apple Silicon) | Works; Developer ID signed and notarized by Apple; on the v0.1.13 release page |
 | Developer setup in `deploy/dev` | Works |
 
 ## Not built yet
@@ -192,7 +193,7 @@ Checks: `cd service && cargo test`; `cd dashboard && pnpm typecheck && pnpm lint
 
 ## Quick links
 
-- **Release:** [v0.1.12 notes](docs/releases/v0.1.12.md) · [CHANGELOG](CHANGELOG.md)
+- **Release:** [v0.1.13 notes](docs/releases/v0.1.13.md) · [CHANGELOG](CHANGELOG.md)
 - **Manual:** [index](docs/manual/README.md) ·
   [for staff, no terminal](docs/manual/01-new-users-non-technical.md) ·
   [for operators](docs/manual/02-new-users-technical.md) ·
@@ -254,7 +255,7 @@ dashboard/          React/TypeScript staff dashboard (Vite)
   e2e/              Playwright tests
 docs/               user manual, architecture, pilot kit, release notes and screenshots
   manual/           non-technical, technical and FAQ
-  releases/         release notes (v0.1.2 to v0.1.12)
+  releases/         release notes (v0.1.2 to v0.1.13)
   pilot/            pilot plan, quick-starts, records worksheet, usability test
   architecture.md   diagrams, data model, request flows
 deploy/             developer setup scripts and installers

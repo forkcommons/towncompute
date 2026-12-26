@@ -3,9 +3,11 @@
 All notable changes to TownCompute are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/). Release notes with download links:
-[docs/releases/v0.1.12.md](docs/releases/v0.1.12.md).
+[docs/releases/v0.1.13.md](docs/releases/v0.1.13.md).
 
 ## [Unreleased]
+
+## [0.1.13] - 2026-12-26
 
 ### Security
 
