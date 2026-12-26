@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { answeredByText } from './answeredBy'
 import { api } from './api'
 import { bytes } from './format'
 import { useAuth } from './auth'
@@ -843,8 +844,8 @@ export function SetupWizard() {
           {step === 5 ? (
             <div className="stack">
               <p>
-                Send one question through TownCompute and see the answer. This
-                uses the real AI service on this computer.
+                Send one question through TownCompute and see the answer. The line
+                under the answer says who answered.
               </p>
               <div className="field">
                 <label htmlFor="wizard-question">Test question</label>
@@ -868,7 +869,14 @@ export function SetupWizard() {
               {testResult ? (
                 <div className="card stack" role="status">
                   <p>{testResult.answer}</p>
-                  <p className="muted small">{testResult.receipt_line}</p>
+                  <p className="muted small" data-testid="wizard-answered-by">
+                    {answeredByText(t, {
+                      servedBy: testResult.served_by,
+                      providerKind: testResult.provider_kind,
+                      routedVia: testResult.routed_via,
+                      receiptVerified: testResult.receipt_verified,
+                    })}
+                  </p>
                 </div>
               ) : null}
               {testError ? (

@@ -1,24 +1,33 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from './api'
 import { useAuth } from './auth'
 import {
-  installInProgress,
   installProgressText,
   installWarning,
   lastCheckedText,
+  updateEnded,
   updateNotice,
   updateStateText,
 } from './updateHelpers'
+import {
+  onSharedUpdateStatus,
+  sharedUpdateStatus,
+  shareUpdateStatus,
+} from './updateStatusStore'
 import { Modal } from './ui'
 import { useApiData } from './useApiData'
 import type { UpdateStatus } from './types'
 
 /** Settings > Updates. Admin-only screen (Settings is admin-only). */
 export function UpdatesSection() {
-  const load = useCallback(() => api.updateStatus(), [])
-  const { data, error, loading } = useApiData(load)
-  if (!data) {
+  const load = useCallback(async () => {
+    shareUpdateStatus(await api.updateStatus())
+    return true
+  }, [])
+  const { data: loaded, error, loading } = useApiData(load)
+  const status = useSyncExternalStore(onSharedUpdateStatus, sharedUpdateStatus)
+  if (!loaded || !status) {
     return (
       <section className="card stack" aria-labelledby="updates-heading">
         <h2 id="updates-heading">Updates</h2>
@@ -27,21 +36,25 @@ export function UpdatesSection() {
       </section>
     )
   }
-  return <UpdatesBody initial={data} />
+  return <UpdatesBody status={status} />
 }
 
-function UpdatesBody({ initial }: { initial: UpdateStatus }) {
-  const [status, setStatus] = useState(initial)
+function UpdatesBody({ status }: { status: UpdateStatus }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
+  // After "Check for updates" the note repeats the state, always the latest one.
+  const [checked, setChecked] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [downloaded, setDownloaded] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [confirmingRollback, setConfirmingRollback] = useState(false)
   const [command, setCommand] = useState<string | null>(null)
-  // True after an install was started on Linux or macOS: the page then asks
-  // for the progress every few seconds until it is done or has failed.
-  const [watching, setWatching] = useState(false)
+  // Set after an update or "Go back" was started: the version that ran then.
+  // The page asks every few seconds until the update ends or 30 minutes pass.
+  const [watching, setWatching] = useState<{
+    from: string
+    byProgress: boolean
+  } | null>(null)
 
   useEffect(() => {
     if (!watching) return
@@ -52,12 +65,28 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
         try {
           const fresh = await api.updateStatus()
           if (stopped) return
-          setStatus(fresh)
-          if (!installInProgress(fresh) && fresh.install_progress) setWatching(false)
+          shareUpdateStatus(fresh)
+          if (updateEnded(fresh, watching.from, watching.byProgress)) {
+            // "TownCompute will stop" and the command to run are over now.
+            const reported = installProgressText(fresh) !== null
+            setNote(
+              reported || fresh.current_version === watching.from
+                ? null
+                : `TownCompute now runs version ${fresh.current_version}.`,
+            )
+            setChecked(false)
+            setCommand(null)
+            setDownloaded(false)
+            setWatching(null)
+            return
+          }
         } catch {
           // The hub restarts during an update; keep asking.
         }
-        if (Date.now() - started > 30 * 60 * 1000) setWatching(false)
+        if (!stopped && Date.now() - started > 30 * 60 * 1000) {
+          setNote('This page did not see the update finish in 30 minutes. Reload the page to look again.')
+          setWatching(null)
+        }
       })()
     }, 5000)
     return () => {
@@ -71,7 +100,7 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
     setBusy('toggle')
     setFormError(null)
     try {
-      setStatus(await api.saveUpdateSettings(enabled))
+      shareUpdateStatus(await api.saveUpdateSettings(enabled))
       setNote(enabled ? 'TownCompute will check for updates once a day.' : 'The daily update check is off.')
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : 'The setting could not be saved')
@@ -85,11 +114,11 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
     setBusy('check')
     setFormError(null)
     setNote(null)
+    setChecked(false)
     try {
-      const outcome = await api.checkUpdates()
-      const fresh = await api.updateStatus()
-      setStatus(fresh)
-      setNote(updateStateText({ ...fresh, state: outcome.state as UpdateStatus['state'] }))
+      await api.checkUpdates()
+      shareUpdateStatus(await api.updateStatus())
+      setChecked(true)
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : 'The update check did not finish')
     } finally {
@@ -123,7 +152,10 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
       const result = await api.installUpdate()
       setNote(result.message)
       setCommand(result.command)
-      if (result.state === 'started') setWatching(true)
+      setWatching({
+        from: status.current_version,
+        byProgress: result.state === 'started',
+      })
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : 'The update could not be started')
     } finally {
@@ -140,12 +172,15 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
       const result = await api.revertUpdate()
       setNote(result.message)
       setCommand(result.command)
+      setWatching({ from: status.current_version, byProgress: false })
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : 'Going back could not be started')
     } finally {
       setBusy(null)
     }
   }
+
+  const shownNote = note ?? (checked ? updateStateText(status) : null)
 
   return (
     <section className="card stack" aria-labelledby="updates-heading" data-testid="updates-settings">
@@ -188,9 +223,9 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
       </label>
 
       {formError ? <p className="form-error" role="alert">{formError}</p> : null}
-      {note ? (
+      {shownNote ? (
         <p className="small" role="status" data-testid="update-note">
-          {note}
+          {shownNote}
         </p>
       ) : null}
       {installProgressText(status) ? (
@@ -322,17 +357,17 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
 export function UpdateNotice() {
   const { me } = useAuth()
   const admin = me?.staff_role === 'admin'
-  const load = useCallback(
-    () => (admin ? api.updateStatus() : Promise.resolve(null)),
-    [admin],
-  )
-  const { data, reload } = useApiData(load)
+  const load = useCallback(async () => {
+    if (admin) shareUpdateStatus(await api.updateStatus())
+  }, [admin])
+  const { reload } = useApiData(load)
+  const status = useSyncExternalStore(onSharedUpdateStatus, sharedUpdateStatus)
   useEffect(() => {
     if (!admin) return
     const timer = setInterval(() => reload(), 60 * 60 * 1000)
     return () => clearInterval(timer)
   }, [admin, reload])
-  const notice = data ? updateNotice(data) : null
+  const notice = admin && status ? updateNotice(status) : null
   if (!notice) return null
   return (
     <Link className="update-notice" to="/settings" data-testid="update-notice">

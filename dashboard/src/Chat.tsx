@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { answeredByText } from './answeredBy'
 import { api, streamError, UnauthorizedError } from './api'
 import { useAuth } from './auth'
 import { GuestSignOutWarning, type ChatKeyState } from './ChatKeyGate'
@@ -138,18 +139,9 @@ function storedToUi(message: StoredMessage): UIMessage {
 /** The small receipt line under an answer, with details on click. */
 function Receipt({ receipt }: { receipt: ChatReceipt }) {
   const { t } = useT()
-  let line: string
-  if (receipt.providerKind === 'lucid' || receipt.providerKind === 'strata') {
-    line =
-      receipt.routedVia === 'peer' || receipt.routedVia === 'coop'
-        ? t('chat.answeredPeer')
-        : t('chat.answeredLocal')
-  } else {
-    line = t('chat.answeredBackup', { name: receipt.servedBy })
-  }
   return (
     <details className="receipt">
-      <summary>{line}</summary>
+      <summary>{answeredByText(t, receipt)}</summary>
       <dl className="receipt-details">
         <div>
           <dt>{t('chat.receipt')}</dt>

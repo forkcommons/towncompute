@@ -1001,10 +1001,12 @@ that it follows the hub by itself.
 from this screen. Before the update installs, TownCompute keeps the previous
 installer and takes a database backup. Going back asks you to confirm first,
 because the database goes back to that backup: chats and other changes made
-since the update are lost. The older version cannot read a database that the
-newer version changed, so the backup is restored before the older version
-starts. On Linux and macOS the screen says going back is only available on
-Windows for now.
+since the update are lost. The button is normally not offered after the first
+update from this screen, because it needs an older installer that TownCompute
+downloaded itself. The older version cannot read a database that the newer
+version changed, so the backup is restored before the older version starts. On
+Linux and macOS the screen says going back is only available on Windows for
+now.
 
 **Support** is also at the bottom of Settings. **Download support bundle** makes
 one file for whoever helps you run TownCompute. It has the version, the AI

@@ -60,6 +60,23 @@ export function installProgressText(status: UpdateStatus): string | null {
   }
 }
 
+/**
+ * True when an update that was started from version `from` has ended. Linux and
+ * macOS report how the install goes (`byProgress`). Windows and an update by
+ * hand report nothing, so there only a new running version says it.
+ */
+export function updateEnded(
+  status: UpdateStatus,
+  from: string,
+  byProgress: boolean,
+): boolean {
+  if (installInProgress(status)) return false
+  return (
+    status.current_version !== from ||
+    (byProgress && Boolean(status.install_progress))
+  )
+}
+
 /** True while an install started from the dashboard has not finished. */
 export function installInProgress(status: UpdateStatus): boolean {
   const state = status.install_progress?.state

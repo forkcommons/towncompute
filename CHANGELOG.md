@@ -38,6 +38,20 @@ All notable changes to TownCompute are recorded here. The format follows
 - **The standard privacy notice** describes the lock and the backup code. A
   notice that staff have edited is not changed: check yours.
 
+### Fixed
+
+- **The setup wizard says who really answered the test question.** It always
+  said "this organization's computers", also when a backup provider answered. It
+  now names the backup provider, or says that a computer in your group answered,
+  like the chat page does.
+- **"Receipt verified" is said only when it is true.** An answer from a computer
+  in your group always said it, also when the receipt was not verified.
+- **The Updates page is right directly after an update.** It said that the
+  version it had just installed was still available, until the next check. The
+  "Update available" menu link now also goes away as soon as a check says "Up to
+  date", without a page reload. A page left open during an update on Windows, or
+  an update by hand, now shows the new version when TownCompute is back.
+
 ## [0.1.12] - 2026-12-25
 
 ### Security
