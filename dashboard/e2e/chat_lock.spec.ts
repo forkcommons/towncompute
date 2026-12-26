@@ -749,6 +749,17 @@ test('a_tab_whose_person_changed_sends_nothing', async ({ page, browser }) => {
   await expect(member.getByTestId('staff-chat-note')).toBeVisible()
   await expect(member.getByText('Another person signed in on this browser')).toBeVisible()
   expect(await storedChats(page)).not.toContain('switchedheron')
+  // The refused question left an empty chat in the staff list; tidy it up.
+  const rows = (await (await page.request.get('/me/chats')).json()) as {
+    id: string
+    title: string
+  }[]
+  for (const { id } of rows.filter((row) => row.title === 'New chat')) {
+    const gone = await page.request.delete(`/me/chats/${id}`, {
+      headers: browserRequestHeaders(),
+    })
+    expect(gone.ok()).toBeTruthy()
+  }
   await member.context().close()
 })
 
