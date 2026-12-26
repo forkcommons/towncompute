@@ -844,8 +844,8 @@ export function SetupWizard() {
           {step === 5 ? (
             <div className="stack">
               <p>
-                Send one question through TownCompute and see the answer. This
-                uses the real AI service on this computer.
+                Send one question through TownCompute and see the answer. The line
+                under the answer says who answered.
               </p>
               <div className="field">
                 <label htmlFor="wizard-question">Test question</label>

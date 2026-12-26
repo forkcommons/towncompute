@@ -111,6 +111,9 @@ test('wizard_finish: model, test chat, quick-start sheet and done', async ({
 
   // Step 5: one real question through the router.
   await expectStep(page, 'Test chat')
+  await expect(
+    page.getByText('The line under the answer says who answered.'),
+  ).toBeVisible()
 
   // An answer from a backup provider is named, never called local.
   await page.route('**/admin/setup/test-chat', (route) =>
