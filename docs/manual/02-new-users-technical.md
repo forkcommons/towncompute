@@ -1512,6 +1512,13 @@ The code default is `127.0.0.1:8080`; the dashboard dev proxy expects 8090. Set
   and dates are not hidden. Staff chats are plain and exportable. Chats a person
   wrote before joining the staff (`chats.before_staff`) stay private: they are
   never exported and never continued.
+- **The open private key** is in the browser's local storage while a person is
+  signed in. It is deleted at sign-out, when the session has ended, and when
+  another person signs in. A guest's only key, of which the service has no locked
+  copy, is deleted at the guest's own sign-out, or when another person signs in
+  over the guest's live session and confirms the warning. It stays when the
+  session has already ended, because the guest may have a password by then. The
+  service returns the locked chats only to that guest's own session.
 - **Chats that no sign-in will lock** belong to removed members and to guests whose
   access ended. `GET /admin/records/settings` counts them apart, and
   `POST /admin/records/unlocked-chats/delete` deletes them after a confirmation

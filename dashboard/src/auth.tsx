@@ -12,10 +12,10 @@ import type { ReactNode } from 'react'
 import { api, UnauthorizedError } from './api'
 import {
   anyChatKey,
-  forgetChatKeys,
+  anyOnlyHereKey,
+  forgetChatKey,
   forgetCopiedChatKeys,
   hasOnlyHereKey,
-  onlyHereKeyOwner,
 } from './chatLock'
 import { isTwoStepChallenge } from './types'
 import type { LoginResult, Me, SetupStatus } from './types'
@@ -37,7 +37,9 @@ interface AuthValue {
   forgotPassword: boolean
   /** Someone else is signed in here as a guest and this browser holds the only
    * key to their chats. `email` is who wants to sign in now. */
-  guestAtRisk: (email: string) => Promise<{ name: string } | null>
+  guestAtRisk: (email: string) => Promise<GuestAtRisk | null>
+  /** The warning was confirmed: that guest's key goes at the next sign-in. */
+  giveUpKey: (guest: GuestAtRisk) => void
   /** Another person signed in on this browser while this page was open. */
   personChanged: boolean
   /** Re-read the session after a sign-in performed outside this context. */
@@ -58,6 +60,12 @@ interface AuthValue {
   forgetPassword: () => void
 }
 
+interface GuestAtRisk {
+  name: string
+  /** `null` when the hub did not say who is signed in. */
+  id: string | null
+}
+
 const AuthContext = createContext<AuthValue | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -68,10 +76,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [forgotPassword, setForgotPassword] = useState(false)
   const passwordRef = useRef<{ personId: string; password: string } | null>(null)
 
-  /** Someone is signed in. Another person's chat key must not stay here, and
-   * another person's password must not be tried on this person's lock. */
+  const givenUpRef = useRef<string | null>(null)
+
+  /** Someone is signed in. Another person's key goes when the hub has a copy of
+   * it, or when its loss was confirmed. Another person's password must not be
+   * tried on this person's lock. */
   const enter = useCallback((user: Me, password: string | null = null) => {
-    forgetChatKeys(user.id)
+    forgetCopiedChatKeys(user.id)
+    const givenUp = givenUpRef.current
+    givenUpRef.current = null
+    if (givenUp && givenUp !== user.id) forgetChatKey(givenUp)
     if (password !== null && user.role !== 'staff') {
       passwordRef.current = { personId: user.id, password }
     } else if (passwordRef.current?.personId !== user.id) {
@@ -82,7 +96,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMe(user)
   }, [])
 
-  /** The session has ended: the chat key leaves this browser with it. */
+  /** The session has ended. Keys with a copy on the hub leave this browser; a
+   * guest's only key stays until the guest signs out. */
   const leave = useCallback(() => {
     forgetCopiedChatKeys()
     passwordRef.current = null
@@ -181,22 +196,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const ended = cause instanceof UnauthorizedError
       if (!ended && id && hasOnlyHereKey(id)) throw cause
     }
-    forgetChatKeys()
+    if (id) forgetChatKey(id)
     setForgotPassword(forgot)
     leave()
   }, [leave])
 
   const guestAtRisk = useCallback(async (email: string) => {
-    const owner = onlyHereKeyOwner()
-    if (!owner) return null
+    givenUpRef.current = null
+    if (!anyOnlyHereKey()) return null
     try {
       const user = await api.me()
       const same = user.email?.toLowerCase() === email.trim().toLowerCase()
-      return user.id !== owner || same ? null : { name: user.display_name }
+      return !hasOnlyHereKey(user.id) || same
+        ? null
+        : { name: user.display_name, id: user.id }
     } catch (cause) {
-      // An ended guest session cannot open those chats again.
-      return cause instanceof UnauthorizedError ? null : { name: '' }
+      // Nobody is signed in here, so a new sign-in ends nothing. A guest's key
+      // stays for the case that the guest has a password by now.
+      return cause instanceof UnauthorizedError ? null : { name: '', id: null }
     }
+  }, [])
+
+  const giveUpKey = useCallback((guest: GuestAtRisk) => {
+    givenUpRef.current = guest.id
   }, [])
 
   const completeSetup = useCallback(
@@ -258,6 +280,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       finishTwoStep,
       signOut,
       guestAtRisk,
+      giveUpKey,
       personChanged,
       forgotPassword,
       refresh,
@@ -276,6 +299,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       finishTwoStep,
       signOut,
       guestAtRisk,
+      giveUpKey,
       personChanged,
       forgotPassword,
       refresh,

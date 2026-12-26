@@ -526,19 +526,32 @@ pub async fn post_message(
     let question_id: Option<Uuid> = if let Some(content) = &new_content {
         let saved_content = stored_text(sealer.as_ref(), content)?;
         let saved_title = stored_text(sealer.as_ref(), &title_for(content))?;
-        let id: Option<Uuid> = sqlx::query_scalar(
+        let id: Result<Option<Uuid>, sqlx::Error> = sqlx::query_scalar(
             "INSERT INTO chat_messages (chat_id, role, content, sealed) \
-             VALUES ($1, 'user', $2, $3) RETURNING id",
+             SELECT $1, 'user', $2, $3 WHERE NOT $3 OR EXISTS ( \
+                 SELECT 1 FROM chat_keys WHERE person_id = $4 AND public_key = $5 FOR SHARE) \
+             RETURNING id",
         )
         .bind(chat_id)
         .bind(&saved_content)
         .bind(sealer.is_some())
+        .bind(session.id)
+        .bind(sealer.as_ref().map(Sealer::public_key_bytes))
         .fetch_optional(&state.pool)
-        .await
-        .unwrap_or_else(|error| {
-            tracing::error!(%error, "failed to save the question");
-            None
-        });
+        .await;
+        let id = match id {
+            // The person started over on another device while the AI was silent.
+            // Nothing may be saved under the old key.
+            Ok(None) => {
+                reservation.release().await;
+                return Err(chat_lock::key_changed());
+            }
+            Ok(id) => id,
+            Err(error) => {
+                tracing::error!(%error, "failed to save the question");
+                None
+            }
+        };
         if let Err(error) = sqlx::query(
             "UPDATE chats SET title = CASE WHEN title = $4 THEN $2 ELSE title END, \
                  sealed = CASE WHEN title = $4 THEN $3 ELSE sealed END, \

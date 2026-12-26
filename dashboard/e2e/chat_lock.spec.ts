@@ -870,3 +870,89 @@ test('a_new_invite_keeps_the_locked_chats', async ({ page, browser }) => {
   await expect(chatItem(member, 'inviteheron')).toBeVisible()
   await member.context().close()
 })
+
+test('a_guest_who_joins_the_staff_is_warned_before_sign_out', async ({
+  page,
+  browser,
+}) => {
+  const { page: guest, email } = await joinGuest(browser, page, 'to-staff')
+  await passChatLock(guest)
+  await ask(guest, 'Where is the staffheron?')
+  const made = await page.request.post('/admin/staff', {
+    headers: browserRequestHeaders(),
+    data: { email, role: 'staff' },
+  })
+  const { token } = (await made.json()) as { token: string }
+  await guest.goto(`/accept-invite/${token}`)
+  await guest.locator('#invite-name').fill('Lock Guest')
+  await guest.locator('#invite-password').fill(PASSWORD)
+  await guest.locator('#invite-confirm').fill(PASSWORD)
+  await guest.getByRole('button', { name: 'Create my account' }).click()
+  await expect(guest).toHaveURL(/\/activity$/)
+
+  // The staff pages hold the only key too, so their Sign out warns as well.
+  const signOut = guest.getByRole('banner').getByRole('button', { name: 'Sign out' })
+  const dialog = guest.getByRole('dialog', { name: 'Sign out and lose your chats' })
+  // It works while the first-visit tour is still open.
+  await signOut.click()
+  await expect(dialog).toContainText('GONE FOREVER')
+  await expect(dialog).toContainText('open the chat page')
+  await dialog.getByRole('button', { name: 'Stay signed in' }).click()
+  await guest.locator('.tour-card').getByRole('button', { name: 'Skip' }).click()
+  await signOut.click()
+  await checkScreen(guest, 'staff-sign-out')
+  // A sign-out that does not reach the hub keeps the key and says so.
+  await guest.route('**/auth/logout', (route) => route.abort(), { times: 1 })
+  await dialog.getByRole('button', { name: 'Sign out' }).click()
+  await expect(guest.getByText('You are still signed in.')).toBeVisible()
+  expect(await localKeys(guest)).toHaveLength(1)
+
+  // With a backup code there is nothing to lose and no warning.
+  await guest.goto('/chat')
+  await guest.locator('#lock-password').fill(PASSWORD)
+  await guest.getByRole('button', { name: 'Continue' }).click()
+  await passChatLock(guest)
+  await chatItem(guest, 'staffheron').click()
+  await expect(guest.locator('.message-user')).toContainText('staffheron')
+  await guest.goto('/activity')
+  await signOut.click()
+  await expect(guest).toHaveURL(/\/signin$/)
+  expect(await localKeys(guest)).toEqual([])
+  await guest.context().close()
+})
+
+test('a_guest_key_outlives_another_sign_in_after_the_session_ended', async ({
+  page,
+  browser,
+}) => {
+  const { page: member, email: memberEmail } = await joinMember(browser, page, 'between')
+  await acceptNotice(member)
+  await member.context().close()
+  const { page: guest, email } = await joinGuest(browser, page, 'elsewhere')
+  await passChatLock(guest)
+  await ask(guest, 'Where is the elsewhereheron?')
+  // The guest accepts a member invite on another device, which ends the
+  // session here.
+  const other = await (await browser.newContext()).newPage()
+  await other.goto(`/accept-member-invite/${await memberInvite(page, email)}`)
+  await fillInvite(other, /\/chat$/)
+  await expect(
+    other.getByRole('heading', { name: 'Your old chats cannot be opened' }),
+  ).toBeVisible()
+  await other.context().close()
+
+  // Someone else uses this browser and leaves. Nobody was signed in, so there
+  // is nothing to warn about, and the guest's only key stays.
+  await signIn(guest, memberEmail, PASSWORD)
+  await expect(guest.locator('#chat-input')).toBeVisible()
+  await guest.getByRole('button', { name: 'Sign out' }).click()
+  await expect(guest).toHaveURL(/\/signin$/)
+  expect(await localKeys(guest)).toHaveLength(1)
+
+  await signIn(guest, email, PASSWORD)
+  await expect(guest.getByTestId('chat-backup-code')).toBeVisible()
+  await passChatLock(guest)
+  await chatItem(guest, 'elsewhereheron').click()
+  await expect(guest.locator('.message-user')).toContainText('elsewhereheron')
+  await guest.context().close()
+})

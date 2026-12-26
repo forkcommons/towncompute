@@ -86,6 +86,9 @@ function GuestSignOutWarning({
   onSignOut: () => void
 }) {
   const { t } = useT()
+  const { me } = useAuth()
+  // A guest who joined the staff can still save a backup code first.
+  const staff = me?.role === 'staff'
   return (
     <Modal
       title={t('lock.guestSignOutTitle')}
@@ -101,8 +104,13 @@ function GuestSignOutWarning({
         </>
       }
     >
-      <LockWarning lines={[t('lock.guestSignOut'), t('lock.codeWarn3')]} />
-      <p>{t('lock.guestReturn')}</p>
+      <LockWarning
+        lines={[
+          staff ? t('lock.staffSignOut') : t('lock.guestSignOut'),
+          t('lock.codeWarn3'),
+        ]}
+      />
+      <p>{staff ? t('lock.staffSaveCode') : t('lock.guestReturn')}</p>
     </Modal>
   )
 }
@@ -112,7 +120,7 @@ function GuestSignOutWarning({
  * signed in here, because their only key goes away with the new sign-in.
  */
 export function useGuestKeyWarning() {
-  const { guestAtRisk } = useAuth()
+  const { guestAtRisk, giveUpKey } = useAuth()
   const { t } = useT()
   const [asking, setAsking] = useState<{ name: string; go: () => void } | null>(
     null,
@@ -120,8 +128,17 @@ export function useGuestKeyWarning() {
 
   async function guard(email: string, go: () => Promise<void>) {
     const guest = await guestAtRisk(email)
-    if (guest) setAsking({ name: guest.name, go: () => void go() })
-    else await go()
+    if (guest) {
+      setAsking({
+        name: guest.name,
+        go: () => {
+          giveUpKey(guest)
+          void go()
+        },
+      })
+    } else {
+      await go()
+    }
   }
 
   const dialog = asking ? (

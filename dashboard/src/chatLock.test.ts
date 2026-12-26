@@ -2,9 +2,9 @@ import sodium from 'libsodium-wrappers-sumo'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   anyChatKey,
+  anyOnlyHereKey,
   checkLocalKey,
   ChatLockError,
-  forgetChatKeys,
   forgetCopiedChatKeys,
   hasOnlyHereKey,
   historyFor,
@@ -16,7 +16,6 @@ import {
   newChatKey,
   newRecoveryCode,
   normalizeCode,
-  onlyHereKeyOwner,
   openMessages,
   openTitles,
   openWithCode,
@@ -231,15 +230,15 @@ describe('the key in this browser', () => {
     expect(anyChatKey()).toBe(true)
   })
 
-  it('is deleted at sign-out and when another person signs in', async () => {
+  it('is deleted when another person signs in, unless it is the only one', async () => {
     const key = await newChatKey()
     saveChatKey('ana', key)
     saveChatKey('ben', key)
-    forgetChatKeys('ben')
+    saveChatKey('guest', key, true)
+    forgetCopiedChatKeys('ben')
     expect(await state('ana', key)).toBe('none')
     expect(await state('ben', key)).toBe('ok')
-    forgetChatKeys()
-    expect(anyChatKey()).toBe(false)
+    expect(await state('guest', key)).toBe('ok')
   })
 
   it('outlives an ended session only when the hub has no copy of it', async () => {
@@ -247,14 +246,14 @@ describe('the key in this browser', () => {
     saveChatKey('member', key)
     saveChatKey('guest', key, true)
     expect([hasOnlyHereKey('member'), hasOnlyHereKey('guest')]).toEqual([false, true])
-    expect(onlyHereKeyOwner()).toBe('guest')
+    expect(anyOnlyHereKey()).toBe(true)
     forgetCopiedChatKeys()
     expect(await state('member', key)).toBe('none')
     expect(await state('guest', key)).toBe('ok')
     // The hub has a copy now, so this is no longer the only one.
     const copied = { ...view(key.publicKey), recovery_locked: await lockWithCode(key, 'A') }
     await checkLocalKey('guest', copied)
-    expect(onlyHereKeyOwner()).toBeNull()
+    expect(anyOnlyHereKey()).toBe(false)
   })
 
   it('stays in memory when the browser refuses storage', async () => {
@@ -267,7 +266,8 @@ describe('the key in this browser', () => {
     const key = await newChatKey()
     saveChatKey('p', key)
     expect(await state('p', key)).toBe('ok')
-    forgetChatKeys()
+    saveChatKey('p', key)
+    forgetCopiedChatKeys()
     expect(await state('p', key)).toBe('none')
   })
 })

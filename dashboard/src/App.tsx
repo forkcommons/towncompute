@@ -13,6 +13,7 @@ import { Allowance } from './Allowance'
 import { api } from './api'
 import { useAuth } from './auth'
 import { Chat } from './Chat'
+import { useLeave } from './lockWarnings'
 import { ChatKeyGate } from './ChatKeyGate'
 import { LanguageSwitch, useT, type MessageKey } from './i18n'
 import { GuestRedeem } from './GuestRedeem'
@@ -134,7 +135,8 @@ function ReportsNavLink() {
 }
 
 function Layout() {
-  const { me, setup, signOut } = useAuth()
+  const { me, setup } = useAuth()
+  const leaving = useLeave()
   const { t } = useT()
   const admin = me?.staff_role === 'admin'
   const [menuOpen, setMenuOpen] = useState(false)
@@ -224,13 +226,14 @@ function Layout() {
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => void signOut()}
+              onClick={() => leaving.leave()}
             >
               {t('staff.signOut')}
             </button>
           </span>
         </header>
         <main className="page">
+          {leaving.view}
           <UpdateNotice />
           <SetupBanner />
           <Outlet />
