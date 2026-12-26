@@ -262,9 +262,12 @@ terms**. Read it and click **I agree**. It is shown once, and again whenever
 staff save a new version. Until you agree, the chat is closed. You can sign out
 instead if you do not agree.
 
-If your organization keeps chat history, members then see a **recovery code**,
-once. Write it down or save it somewhere safe, then click **I saved it**. If you
-forget your password, only this code opens your old chats. See
+If your organization keeps chat history, members then see a **backup code**,
+once. Write it down or print it, and keep it in a safe place. **If you forget your
+password and do not have this code, your old chats are gone forever. No
+exceptions. Staff cannot get them back. Nobody can.** Tick the box to confirm,
+then click **Continue**. Guests have no backup code; the page tells them that
+their chats live only in that browser. See
 [Your chats are locked](#your-chats-are-locked).
 
 Every member page works in **English and Spanish**. Use the **English / Español**
@@ -278,7 +281,7 @@ your chats are lost; the page warns you first.
 
 If you forget your password, use **Forgot your password?** on the sign-in page.
 When email is set up, a one-time reset link arrives by email and works for one
-hour. After a reset, the next sign-in asks for your recovery code, because the
+hour. After a reset, the next sign-in asks for your backup code, because the
 new password does not open your old chats. When email is not set up, the
 dashboard has no direct reset button for a
 member. An admin can make a member invite for the member's email instead; when
@@ -454,7 +457,7 @@ and remove them.
    set up.
 
 The link works once and lasts 7 days. The member chooses a name and a password,
-reads the privacy notice and agrees, saves a recovery code when chat history is
+reads the privacy notice and agrees, saves a backup code when chat history is
 kept, then lands on the chat page. There is only one way to add someone; the old "Add person" and "Make key" buttons are gone.
 
 If you enter the email of a member who already exists, the screen warns you
@@ -1051,17 +1054,18 @@ answers, the organization's computer reads your question.
 - **Your password opens your chats.** Signing in on another computer or phone is
   enough. If a page asks for your password once more, it needs it to open the
   lock.
-- **Your recovery code is the spare key.** It is shown once. You need it after a
+- **Your backup code is the spare key.** It is shown once. You need it after a
   password reset. Enter it, and your chats open with the new password from then
-  on.
-- **No password and no code means the old chats are gone.** Nobody can bring them
-  back. Click **I do not have the code**, then **Delete my chats and start
-  over**. You then get a new code.
+  on. If you close or reload the page before you confirm the code, the page
+  shows a new code next time. Use the new one.
+- **No password and no code means the old chats are gone forever.** No
+  exceptions. Staff cannot get them back. Nobody can. Click **I do not have the
+  code**, then **Delete all my old chats forever**. You then get a new code.
 - **A new invite for the same email address** deletes the saved chats and the
   lock.
 - **Guests have no password and no code.** Their chats open only in the browser
-  they joined with. When a guest signs out or the session ends, those chats
-  cannot be opened again.
+  they joined with. When a guest signs out, clears the browser or the 8-hour
+  sign-in ends, those chats are gone forever.
 - **Staff chats are not locked.** They are work records, and the organization can
   read and export them.
 - **Chats from before this feature** are locked the first time you open the chat

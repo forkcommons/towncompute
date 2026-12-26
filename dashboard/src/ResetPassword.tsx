@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from './api'
 import { useAuth } from './auth'
+import { LockWarning } from './ChatKeyGate'
 import { LanguageSwitch, serviceErrorText, useT } from './i18n'
 import { PasswordStrength } from './ui'
 
@@ -95,6 +96,7 @@ export function ResetPassword() {
           <h1>{t('reset.title')}</h1>
           <p className="intro">{t('reset.intro')}</p>
         </div>
+        <LockWarning alert={false} lines={[t('lock.needCodeMembers')]} />
 
         <div className="field">
           <label htmlFor="reset-password">

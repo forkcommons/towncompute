@@ -168,7 +168,7 @@ deletion cannot be undone. Usage receipts are kept, and the deletion is written
 in the records log. Backups are not changed. Deleting needs no key: an admin can
 delete locked chats without being able to read them.
 
-A member who has lost both the password and the recovery code can only start
+A member who has lost both the password and the backup code can only start
 over, which deletes the old locked chats. A guest's chats cannot be opened again
 after the guest signs out; they stay stored, locked, until they are deleted.
 

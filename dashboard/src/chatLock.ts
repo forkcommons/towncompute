@@ -4,7 +4,7 @@
  * The browser makes a key pair. The hub gets the public key and seals every
  * saved title, message and source list to it (libsodium's sealed box); only the
  * private key opens them. The private key leaves this browser only in locked
- * form: once under a key made from the password, once under the recovery code.
+ * form: once under a key made from the password, once under the backup code.
  *
  * libsodium is loaded on first use. `crypto.subtle` is not an option here: the
  * browser hides it on a hub that has no HTTPS.
@@ -69,7 +69,7 @@ export async function newChatKey(): Promise<ChatKey> {
   }
 }
 
-// ------------------------------------------------------------ recovery code
+// ------------------------------------------------------------ backup code
 
 /** No I, L, O or U, so a written code is hard to misread. */
 const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
@@ -110,7 +110,7 @@ export function validCode(typed: string): boolean {
 function keyFromCode(sodium: Sodium, code: string): Uint8Array {
   return sodium.crypto_generichash(
     sodium.crypto_secretbox_KEYBYTES,
-    `TownCompute chat recovery code:${normalizeCode(code)}`,
+    `TownCompute chat backup code:${normalizeCode(code)}`,
     null,
   )
 }

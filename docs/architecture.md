@@ -686,7 +686,7 @@ switch the engine. Linux has no CUDA build.
 | Staff and member passwords | Argon2id PHC hashes |
 | Session tokens | 32 random bytes; only SHA-256 hash stored; `HttpOnly`, `SameSite=Strict`, 8-hour cookie |
 | Per-person chat keys | `tc_` + 32 random bytes; only the SHA-256 hash stored in `tool_api_keys` |
-| Saved chats of members and guests | Titles, messages and web sources sealed to the person's own X25519 public key (libsodium sealed box) before they are written; the private key is stored only locked, under a key made from the password (Argon2id) and under a recovery code. Staff chats are plain. Counts and dates stay visible |
+| Saved chats of members and guests | Titles, messages and web sources sealed to the person's own X25519 public key (libsodium sealed box) before they are written; the private key is stored only locked, under a key made from the password (Argon2id) and under a backup code. Staff chats are plain. Counts and dates stay visible |
 | Provider keys | AES-256-GCM with a 32-byte key and 12-byte nonce; provider rows keep only the last four characters in clear text |
 | Staff and member invites, guest codes | 32 random bytes; only SHA-256 hash stored; single use; 7-day default |
 | Chat authentication | Signed-in session cookie (staff, member or guest) or a `tc_` bearer key; the old shared app token and `X-TownCompute-User` header are gone |

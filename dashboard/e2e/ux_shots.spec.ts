@@ -830,8 +830,8 @@ test('4: member pages, Spanish, and the error states', async ({ browser }) => {
   )
   await welcomePage.getByRole('button', { name: 'I agree' }).click()
   await expect(welcomePage).toHaveURL(/\/chat$/)
-  await expect(welcomePage.getByTestId('chat-recovery-code')).toBeVisible()
-  await capture(welcomePage, 'member', 'recovery-code', 'The recovery code of the chat lock, shown once',
+  await expect(welcomePage.getByTestId('chat-backup-code')).toBeVisible()
+  await capture(welcomePage, 'member', 'backup-code', 'The backup code of the chat lock, shown once',
     'A new member agrees to the notice',
   )
   await welcomeContext.close()

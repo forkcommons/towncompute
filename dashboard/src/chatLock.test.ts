@@ -137,7 +137,7 @@ describe('the two locked copies', () => {
   })
 })
 
-describe('recovery code', () => {
+describe('backup code', () => {
   it('has 28 clear letters in groups of four and is never repeated', async () => {
     const codes = await Promise.all(Array.from({ length: 50 }, newRecoveryCode))
     expect(new Set(codes).size).toBe(50)

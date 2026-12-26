@@ -722,7 +722,7 @@ async fn forgot_password_answers_the_same_for_known_and_unknown_email() {
     reset_globals(&pool).await;
     let smtp = fake_smtp().await;
     let staff_cookie = seed_staff(env, &pool).await;
-    let (_, _, member_email, _) = seed_member(env, &staff_cookie).await;
+    let (member_cookie, _, member_email, _) = seed_member(env, &staff_cookie).await;
     // The reset link may use only an origin the dashboard has used with a
     // staff session. Make one known first.
     let seed_invite = client()
@@ -771,6 +771,26 @@ async fn forgot_password_answers_the_same_for_known_and_unknown_email() {
     assert_eq!(messages.len(), 1, "only the known address gets mail");
     assert!(messages[0].contains(&format!("To: {member_email}")));
     assert!(messages[0].contains("/reset-password/"));
+    let warning = "You will need your backup code to open your old chats. \
+                   Without it they are gone forever.";
+    let joined = |message: &str| message.replace("=\r\n", "").replace("=\n", "");
+    // The member's chats are locked, so the email warns in both languages.
+    let first = joined(&messages[0]);
+    assert!(first.contains(warning), "{first}");
+    assert!(first.contains("se pierden para siempre"), "{first}");
+
+    // Without a lock there is no code to ask for, so there is no warning.
+    let start_over = client()
+        .post(format!("http://{}/me/chat-key/start-over", env.addr))
+        .header(reqwest::header::COOKIE, &member_cookie)
+        .json(&json!({ "confirm": true }))
+        .send()
+        .await
+        .expect("start over");
+    assert_eq!(start_over.status(), 204);
+    assert_eq!(ask(member_email.clone()).await.status(), 200);
+    let without = joined(&smtp.messages()[1]);
+    assert!(!without.contains("backup code"), "{without}");
 
     // The link really resets the password and signs old sessions out.
     let token = body_link_token(&messages[0]);

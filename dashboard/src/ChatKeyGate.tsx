@@ -26,6 +26,7 @@ type Step =
   | { kind: 'failed' }
   /** The hub's lock is not the one this browser's key opens. Nothing is sent. */
   | { kind: 'mismatch' }
+  | { kind: 'guest' }
   | { kind: 'password'; view: ChatKeyView }
   | { kind: 'show-code'; key: ChatKey; code: string; password: string }
   | { kind: 'code'; view: ChatKeyView; password: string }
@@ -65,7 +66,7 @@ function opened(personId: string, view: ChatKeyView, key: ChatKey): Step {
 /**
  * Opens the lock on a member's or guest's saved chats before the chat page
  * shows. It makes the key the first time, opens it with the sign-in password
- * after that, and asks for the recovery code after a password reset.
+ * after that, and asks for the backup code after a password reset.
  */
 export function ChatKeyGate({
   page: Page,
@@ -89,27 +90,17 @@ export function ChatKeyGate({
       }
       show({ kind: 'loading' })
       try {
-        let view = await api.chatKey()
+        const view = await api.chatKey()
         if (!view.needed && view.locked_chats === 0) {
           // Staff, or an organization that keeps no history: nothing to lock.
           show({ kind: 'ready', key: null, canUnlock: false })
           return
         }
-        let local = await checkLocalKey(personId, view)
+        const local = await checkLocalKey(personId, view)
         if (local.state === 'none' && !view.public_key && !view.has_password) {
-          // A guest: no password and no code. The key stays in this browser.
-          const key = await newChatKey()
-          saveNewChatKey(personId, key)
-          try {
-            await api.createChatKey({ public_key: key.publicKey })
-            saveChatKey(personId, key)
-          } catch (cause) {
-            // Another tab was faster; its key is the right one.
-            if (!(cause instanceof ApiError && cause.code === 'chat_key_exists'))
-              throw cause
-          }
-          view = await api.chatKey()
-          local = await checkLocalKey(personId, view)
+          // A guest reads what happens to their chats before the key is made.
+          show({ kind: 'guest' })
+          return
         }
         if (local.state === 'mismatch') {
           show({ kind: 'mismatch' })
@@ -212,6 +203,27 @@ export function ChatKeyGate({
           </button>
         )}
       </Card>
+    )
+  }
+
+  if (step.kind === 'guest') {
+    return (
+      <GuestStart
+        onUnderstood={async () => {
+          // No password and no code: the key stays in this browser.
+          const key = await newChatKey()
+          saveNewChatKey(personId, key)
+          try {
+            await api.createChatKey({ public_key: key.publicKey })
+            saveChatKey(personId, key)
+          } catch (cause) {
+            // Another tab was faster; its key is the right one.
+            if (!(cause instanceof ApiError && cause.code === 'chat_key_exists'))
+              throw cause
+          }
+          await start(false)
+        }}
+      />
     )
   }
 
@@ -383,93 +395,35 @@ function AskPassword({
   )
 }
 
-function ShowCode({
-  code,
-  onSaved,
+/** A warning that does not depend on colour: a heavy border and the word. */
+export function LockWarning({
+  lines,
+  alert = true,
 }: {
-  code: string
-  onSaved: () => Promise<void>
+  lines: string[]
+  alert?: boolean
 }) {
   const { t } = useT()
-  const { expire } = useAuth()
-  const [busy, setBusy] = useState(false)
-  const [copied, setCopied] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  // Browsers offer the clipboard only over HTTPS. Without it the person writes
-  // the code down or selects it.
-  const canCopy = typeof navigator.clipboard?.writeText === 'function'
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(code)
-      setCopied(true)
-    } catch {
-      // The code stays selectable when the clipboard is refused.
-    }
-  }
-
-  async function save() {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      await nextPaint()
-      await onSaved()
-    } catch (cause) {
-      if (cause instanceof UnauthorizedError) expire()
-      else setError(serviceErrorText(t, cause, 'lock.failed'))
-      setBusy(false)
-    }
-  }
-
   return (
-    <Card title={t('lock.codeTitle')}>
-      <p>{t('lock.promise')}</p>
-      <p>{t('lock.codeIntro')}</p>
-      <p className="recovery-code mono" data-testid="chat-recovery-code">
-        {code}
-      </p>
-      <p className="notice notice-warn">{t('lock.codeOnce')}</p>
-      {error ? <p className="form-error" role="alert">{error}</p> : null}
-      <div className="btn-row">
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={busy}
-          onClick={() => void save()}
-        >
-          {busy ? t('lock.working') : t('lock.codeSaved')}
-        </button>
-        {canCopy ? (
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => void copy()}
-          >
-            {copied ? t('code.copied') : t('code.copy')}
-          </button>
-        ) : null}
-      </div>
-    </Card>
+    <div
+      className="lock-warning"
+      role={alert ? 'alert' : undefined}
+      data-testid="lock-warning"
+    >
+      <p className="lock-warning-word">{t('lock.warning')}</p>
+      {lines.map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+    </div>
   )
 }
 
-function AskCode({
-  guest,
-  onCode,
-  onStartOver,
-}: {
-  guest: boolean
-  /** Resolves to false when the code does not open the chats. */
-  onCode: (code: string) => Promise<boolean>
-  onStartOver: () => Promise<void>
-}) {
+/** Run one slow step, with its busy state and a plain error. */
+function useStep() {
   const { t } = useT()
   const { expire } = useAuth()
-  const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [confirming, setConfirming] = useState(false)
 
   async function act(work: () => Promise<void>) {
     if (busy) return
@@ -485,12 +439,131 @@ function AskCode({
       setBusy(false)
     }
   }
+  return { busy, error, setError, act }
+}
+
+function GuestStart({ onUnderstood }: { onUnderstood: () => Promise<void> }) {
+  const { t } = useT()
+  const { busy, error, act } = useStep()
+  return (
+    <Card title={t('lock.guestTitle')}>
+      <LockWarning
+        lines={[t('lock.guestWarn1'), t('lock.guestWarn2'), t('lock.codeWarn3')]}
+      />
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
+      <button
+        type="button"
+        className="btn btn-primary"
+        disabled={busy}
+        onClick={() => void act(onUnderstood)}
+      >
+        {busy ? t('lock.working') : t('lock.guestUnderstand')}
+      </button>
+    </Card>
+  )
+}
+
+/**
+ * The backup code, shown once. Nothing is stored until the person confirms, so
+ * leaving the page here means a new key and a new code on the next visit.
+ */
+function ShowCode({
+  code,
+  onSaved,
+}: {
+  code: string
+  onSaved: () => Promise<void>
+}) {
+  const { t } = useT()
+  const { busy, error, act } = useStep()
+  const [copied, setCopied] = useState(false)
+  const [confirmed, setConfirmed] = useState(false)
+  const shown = useRef<HTMLParagraphElement>(null)
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(code)
+      setCopied(true)
+    } catch {
+      // No clipboard on a hub without HTTPS: select the code and copy it the
+      // old way. It stays selected if the browser refuses that too.
+      if (!shown.current) return
+      window.getSelection()?.selectAllChildren(shown.current)
+      setCopied(document.execCommand('copy'))
+    }
+  }
+
+  return (
+    <Card title={t('lock.codeTitle')}>
+      <LockWarning
+        lines={[
+          t('lock.codeWarn1'),
+          t('lock.codeWarn2'),
+          t('lock.codeWarn3'),
+          t('lock.codeOnce'),
+        ]}
+      />
+      <p className="recovery-code mono" data-testid="chat-backup-code" ref={shown}>
+        {code}
+      </p>
+      <div className="btn-row lock-code-tools">
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => void copy()}
+        >
+          {copied ? t('code.copied') : t('code.copy')}
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => window.print()}
+        >
+          {t('lock.print')}
+        </button>
+      </div>
+      <label className="lock-confirm">
+        <input
+          type="checkbox"
+          checked={confirmed}
+          onChange={(event) => setConfirmed(event.target.checked)}
+        />
+        <span>{t('lock.codeSaved')}</span>
+      </label>
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
+      <button
+        type="button"
+        className="btn btn-primary"
+        disabled={busy || !confirmed}
+        onClick={() => void act(onSaved)}
+      >
+        {busy ? t('lock.working') : t('lock.continue')}
+      </button>
+    </Card>
+  )
+}
+
+function AskCode({
+  guest,
+  onCode,
+  onStartOver,
+}: {
+  guest: boolean
+  /** Resolves to false when the code does not open the chats. */
+  onCode: (code: string) => Promise<boolean>
+  onStartOver: () => Promise<void>
+}) {
+  const { t } = useT()
+  const { busy, error, setError, act } = useStep()
+  const [code, setCode] = useState('')
+  const [confirming, setConfirming] = useState(false)
 
   return (
     <Card title={guest ? t('lock.guestLostTitle') : t('lock.enterTitle')}>
       <p className="intro">
         {guest ? t('lock.guestLost') : t('lock.enterIntro')}
       </p>
+      {guest ? null : <LockWarning alert={false} lines={[t('lock.needCode')]} />}
       {guest ? null : (
         <form
           className="stack"
@@ -558,7 +631,7 @@ function AskCode({
             </>
           }
         >
-          <p>{t('lock.startOverBody')}</p>
+          <LockWarning lines={[t('lock.startOverBody')]} />
         </Modal>
       ) : null}
     </Card>
@@ -589,7 +662,8 @@ export function GuestSignOutWarning({
         </>
       }
     >
-      <p>{t('lock.guestSignOut')}</p>
+      <LockWarning lines={[t('lock.guestSignOut'), t('lock.codeWarn3')]} />
+      <p>{t('lock.guestReturn')}</p>
     </Modal>
   )
 }

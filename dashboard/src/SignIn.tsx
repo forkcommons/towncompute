@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, ApiError } from './api'
 import { useAuth } from './auth'
+import { LockWarning } from './ChatKeyGate'
 import { LanguageSwitch, serviceError, useT } from './i18n'
 import { validTwoStepCode } from './securityHelpers'
 import { isTwoStepChallenge } from './types'
@@ -277,6 +278,7 @@ export function SignIn() {
             onSubmit={(event) => void requestReset(event)}
           >
             <p className="small muted">{t('signin.forgotBody')}</p>
+            <LockWarning alert={false} lines={[t('lock.needCodeMembers')]} />
             <div className="field">
               <label htmlFor="signin-forgot-email">{t('signin.email')}</label>
               <input

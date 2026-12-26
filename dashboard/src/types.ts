@@ -325,7 +325,7 @@ export interface PasswordLocked {
   data: string
 }
 
-/** The private key locked with the recovery code. */
+/** The private key locked with the backup code. */
 export interface RecoveryLocked {
   alg: string
   nonce: string
@@ -336,7 +336,7 @@ export interface RecoveryLocked {
 export interface ChatKeyView {
   /** This person's chats are saved locked, so a key is needed. */
   needed: boolean
-  /** False for a guest, who has no password and no recovery code. */
+  /** False for a guest, who has no password and no backup code. */
   has_password: boolean
   public_key: string | null
   password_locked: PasswordLocked | null

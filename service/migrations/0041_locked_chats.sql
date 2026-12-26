@@ -3,7 +3,7 @@
 -- The saved chats of members and guests are locked with a key only that person
 -- holds. The hub keeps the public key and can only add to a locked chat; the
 -- private key is stored here only in locked form, once under the person's
--- password and once under their recovery code. A guest has neither copy: the
+-- password and once under their backup code. A guest has neither copy: the
 -- guest's private key never leaves the guest's browser.
 --
 -- Staff chats stay as they were, so an organization can answer a records
@@ -26,7 +26,7 @@ CREATE TABLE chat_keys (
     -- The private key locked with a key made from the password, with the salt
     -- and the settings needed to make that key again. NULL for a guest.
     password_locked jsonb,
-    -- The private key locked with the recovery code. NULL for a guest.
+    -- The private key locked with the backup code. NULL for a guest.
     recovery_locked jsonb,
     created_at      timestamptz NOT NULL DEFAULT now(),
     updated_at      timestamptz NOT NULL DEFAULT now()
@@ -44,7 +44,7 @@ This organization runs an AI chat for its members. Here is what you should know 
 
 - **What we store:** the questions you type and the answers (when this organization keeps chat history), and counts of how much each person uses, so we can share the cost fairly and keep the organization's records.
 - **Who can see it:** you can see your own chats. Other members cannot. Your saved chats are locked with a key only you hold. Staff cannot read them, export them or get them from a backup made after they were locked. While the AI answers, the organization's computer reads your question. Staff can see usage counts, and how many chats you have and when. They may delete a person's chats to answer a legal request. Every export and deletion is written in a records log.
-- **Your recovery code:** if you forget your password, your recovery code opens your old chats. Without your password and without the code, your old chats are gone and nobody can bring them back. A guest's chats open only in the browser the guest joined with.
+- **Your backup code:** if you forget your password, only your backup code opens your old chats. Without your password and without the code, your old chats are gone forever. No exceptions: staff cannot get them back, nobody can. A guest has no backup code: a guest's chats are gone forever when the guest signs out or clears the browser.
 - **How long:** chats are kept for the number of days this organization sets, or until you delete a chat. If this organization turns chat history off, your new chats are not saved. Usage counts and receipts are always kept for billing and records.
 - **AI answers can be wrong.** Check important facts before you rely on them. Do not paste secrets, passwords or other people's private information into a chat.
 - **Acceptable use:** be polite and lawful. Do not use the chat to harass anyone, to break the law, or to make decisions that require a licensed professional.
@@ -59,7 +59,7 @@ Esta organización ofrece un chat con inteligencia artificial a sus miembros. Es
 
 - **Qué guardamos:** las preguntas que escribes y las respuestas (cuando esta organización guarda el historial del chat), y cuánto usa cada persona, para repartir el costo de forma justa y llevar los registros de la organización.
 - **Quién puede verlo:** puedes ver tus propios chats. Otros miembros no pueden. Tus chats guardados están bloqueados con una clave que solo tienes tú. El personal no puede leerlos, exportarlos ni sacarlos de una copia de seguridad hecha después de bloquearlos. Mientras la IA responde, la computadora de la organización lee tu pregunta. El personal puede ver los conteos de uso, y cuántos chats tienes y de qué fechas. Puede borrar los chats de una persona para responder a una solicitud legal. Cada exportación y cada borrado se anota en un registro.
-- **Tu código de recuperación:** si olvidas tu contraseña, tu código de recuperación abre tus chats anteriores. Sin tu contraseña y sin el código, tus chats anteriores se pierden y nadie puede recuperarlos. Los chats de un invitado solo se abren en el navegador con el que entró.
+- **Tu código de respaldo:** si olvidas tu contraseña, solo tu código de respaldo abre tus chats anteriores. Sin tu contraseña y sin el código, tus chats anteriores se pierden para siempre. Sin excepciones: el personal no puede recuperarlos, nadie puede. Un invitado no tiene código de respaldo: sus chats se pierden para siempre cuando cierra la sesión o borra los datos del navegador.
 - **Cuánto tiempo:** guardamos los chats durante el número de días que fija esta organización, o hasta que borres un chat. Si esta organización desactiva el historial, tus chats nuevos no se guardan. Los conteos de uso y los recibos se guardan siempre para la facturación y los registros.
 - **Las respuestas de la IA pueden ser incorrectas.** Verifica los datos importantes antes de confiar en ellos. No pegues secretos, contraseñas ni información privada de otras personas en un chat.
 - **Uso aceptable:** sé respetuoso y cumple la ley. No uses el chat para acosar a nadie, para infringir la ley ni para tomar decisiones que requieran un profesional autorizado.
@@ -76,7 +76,7 @@ This organization runs an AI chat for its members. Here is what you should know 
 
 - **What we store:** the questions you type and the answers (when this organization keeps chat history), and counts of how much each person uses, so we can share the cost fairly and keep the organization's records.
 - **Who can see it:** you can see your own chats. Other members cannot. Your saved chats are locked with a key only you hold. Staff cannot read them, export them or get them from a backup made after they were locked. While the AI answers, the organization's computer reads your question. Staff can see usage counts, and how many chats you have and when. They may delete a person's chats to answer a legal request. Every export and deletion is written in a records log.
-- **Your recovery code:** if you forget your password, your recovery code opens your old chats. Without your password and without the code, your old chats are gone and nobody can bring them back. A guest's chats open only in the browser the guest joined with.
+- **Your backup code:** if you forget your password, only your backup code opens your old chats. Without your password and without the code, your old chats are gone forever. No exceptions: staff cannot get them back, nobody can. A guest has no backup code: a guest's chats are gone forever when the guest signs out or clears the browser.
 - **How long:** chats are kept for the number of days this organization sets, or until you delete a chat. If this organization turns chat history off, your new chats are not saved. Usage counts and receipts are always kept for billing and records.
 - **AI answers can be wrong.** Check important facts before you rely on them. Do not paste secrets, passwords or other people's private information into a chat.
 - **Acceptable use:** be polite and lawful. Do not use the chat to harass anyone, to break the law, or to make decisions that require a licensed professional.
@@ -107,7 +107,7 @@ Esta organización ofrece un chat con inteligencia artificial a sus miembros. Es
 
 - **Qué guardamos:** las preguntas que escribes y las respuestas (cuando esta organización guarda el historial del chat), y cuánto usa cada persona, para repartir el costo de forma justa y llevar los registros de la organización.
 - **Quién puede verlo:** puedes ver tus propios chats. Otros miembros no pueden. Tus chats guardados están bloqueados con una clave que solo tienes tú. El personal no puede leerlos, exportarlos ni sacarlos de una copia de seguridad hecha después de bloquearlos. Mientras la IA responde, la computadora de la organización lee tu pregunta. El personal puede ver los conteos de uso, y cuántos chats tienes y de qué fechas. Puede borrar los chats de una persona para responder a una solicitud legal. Cada exportación y cada borrado se anota en un registro.
-- **Tu código de recuperación:** si olvidas tu contraseña, tu código de recuperación abre tus chats anteriores. Sin tu contraseña y sin el código, tus chats anteriores se pierden y nadie puede recuperarlos. Los chats de un invitado solo se abren en el navegador con el que entró.
+- **Tu código de respaldo:** si olvidas tu contraseña, solo tu código de respaldo abre tus chats anteriores. Sin tu contraseña y sin el código, tus chats anteriores se pierden para siempre. Sin excepciones: el personal no puede recuperarlos, nadie puede. Un invitado no tiene código de respaldo: sus chats se pierden para siempre cuando cierra la sesión o borra los datos del navegador.
 - **Cuánto tiempo:** guardamos los chats durante el número de días que fija esta organización, o hasta que borres un chat. Si esta organización desactiva el historial, tus chats nuevos no se guardan. Los conteos de uso y los recibos se guardan siempre para la facturación y los registros.
 - **Las respuestas de la IA pueden ser incorrectas.** Verifica los datos importantes antes de confiar en ellos. No pegues secretos, contraseñas ni información privada de otras personas en un chat.
 - **Uso aceptable:** sé respetuoso y cumple la ley. No uses el chat para acosar a nadie, para infringir la ley ni para tomar decisiones que requieran un profesional autorizado.

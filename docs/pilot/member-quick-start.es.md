@@ -14,14 +14,17 @@ Su organización le envía un enlace o un código de invitado.
 - **Código de invitado:** abra la dirección web de su organización, haga clic en
   **I have a guest code** (Tengo un código de invitado), escriba el código y haga
   clic en **Continue** (Continuar). Escriba su nombre y correo electrónico. Sus
-  chats se abren solo en ese navegador y solo hasta que cierre la sesión.
+  chats existen solo en ese navegador. Cuando cierre la sesión o borre sus datos,
+  se pierden para siempre. Un invitado no tiene código de respaldo.
 
-Si los chats se guardan, los miembros ven después un **código de recuperación**.
-Se muestra una sola vez. Anótelo aquí o guárdelo en un lugar seguro y haga clic
-en **I saved it** (Ya lo guardé). Si olvida su contraseña, solo este código abre
-sus chats anteriores.
+Si los chats se guardan, los miembros ven después un **código de respaldo**. Se
+muestra una sola vez. Anótelo aquí o imprímalo, y guárdelo en un lugar seguro.
+Después marque la casilla y haga clic en **Continue** (Continuar).
 
-Código de recuperación: ______________________________
+**Si olvida su contraseña y no tiene este código, sus chats anteriores se PIERDEN
+PARA SIEMPRE. Sin excepciones. El personal no puede recuperarlos. Nadie puede.**
+
+Código de respaldo: ______________________________
 
 Después de eso, inicie sesión en la misma dirección web con su correo y
 contraseña.

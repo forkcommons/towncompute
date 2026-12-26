@@ -17,9 +17,11 @@ All notable changes to TownCompute are recorded here. The format follows
 
 ### Added
 
-- **Recovery code.** A member gets one code, shown once. After a password reset
-  it opens the old chats. Without the password and without the code, the old
-  chats are gone.
+- **Backup code.** A member gets one code, shown once, and must confirm it is
+  saved before the first chat. After a password reset it opens the old chats.
+  Without the password and without the code, the old chats are gone forever.
+  Staff cannot get them back. The forgot-password page, the reset email and the
+  reset page say so too.
 - **Settings > Records** shows how many people still have chats that are not
   locked.
 
@@ -31,8 +33,9 @@ All notable changes to TownCompute are recorded here. The format follows
 - **Export records** has the full text of staff chats only. For members and
   guests it has the number of chats and messages, their dates and a line that
   says why there is no text.
-- **Guests lose their chats when they sign out**, and the page warns them first.
-- **The standard privacy notice** describes the lock and the recovery code. A
+- **Guests lose their chats when they sign out**, and the page warns them before
+  the first chat and at sign-out.
+- **The standard privacy notice** describes the lock and the backup code. A
   notice that staff have edited is not changed: check yours.
 
 ## [0.1.12] - 2026-12-25

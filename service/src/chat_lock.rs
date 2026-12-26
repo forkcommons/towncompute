@@ -4,7 +4,7 @@
 //! keeps the public key and seals every saved title, message and source list to
 //! it (libsodium's sealed box). Only the private key opens them, and the hub
 //! never has it: it stores two copies of it that are already locked, one with
-//! the person's password and one with their recovery code. A guest has no
+//! the person's password and one with their backup code. A guest has no
 //! password, so a guest's private key stays in the guest's browser.
 //!
 //! The hub can therefore save an answer after the page is closed, but it cannot
@@ -111,7 +111,7 @@ pub struct PasswordLocked {
     pub data: String,
 }
 
-/// The private key locked with the recovery code.
+/// The private key locked with the backup code.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecoveryLocked {
@@ -164,7 +164,7 @@ impl RecoveryLocked {
 pub struct KeyView {
     /// True when this person's chats are saved locked, so a key is needed.
     pub needed: bool,
-    /// False for a guest, who has no password and no recovery code.
+    /// False for a guest, who has no password and no backup code.
     pub has_password: bool,
     pub public_key: Option<String>,
     pub password_locked: Option<Value>,
@@ -401,7 +401,7 @@ pub struct CheckPasswordRequest {
 }
 
 /// `POST /me/chat-key/password`: is this the person's password? The page asks
-/// before it shows a recovery code, so nobody writes down a code that is never
+/// before it shows a backup code, so nobody writes down a code that is never
 /// used because of a typing mistake.
 pub async fn verify(
     State(state): State<AppState>,
@@ -470,7 +470,7 @@ pub struct StartOverRequest {
 }
 
 /// `POST /me/chat-key/start-over`: the person lost their password copy and
-/// their recovery code. Delete the locked chats and the key for good, in one
+/// their backup code. Delete the locked chats and the key for good, in one
 /// transaction, so a new key can be made. Staff keep their plain chats.
 pub async fn start_over(
     State(state): State<AppState>,

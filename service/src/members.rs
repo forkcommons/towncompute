@@ -401,6 +401,12 @@ pub struct ForgotPasswordRequest {
     pub invite_base: Option<String>,
 }
 
+const BACKUP_CODE_WARNING: &str = "\
+    WARNING: You will need your backup code to open your old chats. \
+    Without it they are gone forever.\n\
+    ADVERTENCIA: Necesitarás tu código de respaldo para abrir tus chats anteriores. \
+    Sin él se pierden para siempre.\n\n";
+
 /// `POST /auth/forgot-password`: email a one-time reset link. The answer is the
 /// same whether or not the email belongs to anyone.
 pub async fn forgot_password(
@@ -459,8 +465,20 @@ pub async fn forgot_password(
     .bind(expires_at)
     .execute(&state.pool)
     .await?;
+    // Someone whose saved chats are locked needs the code after the reset.
+    let has_lock: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chat_keys WHERE person_id = $1)")
+            .bind(person_id)
+            .fetch_one(&state.pool)
+            .await?;
+    let warning = if has_lock {
+        BACKUP_CODE_WARNING
+    } else {
+        ""
+    };
     let text = format!(
         "Someone asked to reset your password for this organization's AI chat.\n\n\
+         {warning}\
          Open this link to choose a new password:\n{base}/reset-password/{token}\n\n\
          The link works once and lasts 1 hour. If you did not ask, ignore this email.\n"
     );

@@ -21,6 +21,15 @@ const SERVED_URL = process.env.TC_E2E_SERVED_URL ?? ''
 
 test.setTimeout(120_000)
 
+/** The whole warning is on the first phone screen, before any scrolling. */
+async function expectWarningInView(page: Page): Promise<void> {
+  await page.setViewportSize({ width: 360, height: 740 })
+  await page.evaluate(() => window.scrollTo(0, 0))
+  const box = await page.getByRole('alert').boundingBox()
+  expect(box!.y).toBeGreaterThanOrEqual(0)
+  expect(box!.y + box!.height).toBeLessThanOrEqual(740)
+}
+
 /** Accessibility, no sideways scrolling, and a screenshot, desktop and phone. */
 async function checkScreen(page: Page, name: string): Promise<void> {
   for (const [width, height] of [
@@ -28,7 +37,7 @@ async function checkScreen(page: Page, name: string): Promise<void> {
     [360, 740],
   ]) {
     await page.setViewportSize({ width, height })
-    await page.screenshot({ path: `${SCREENS}/${name}-${width}.png` })
+    await page.screenshot({ path: `${SCREENS}/${name}-${width}.png`, fullPage: true })
     const { violations } = await new AxeBuilder({ page }).analyze()
     expect(
       violations
@@ -40,6 +49,18 @@ async function checkScreen(page: Page, name: string): Promise<void> {
       () => document.documentElement.scrollWidth - window.innerWidth,
     )
     expect(overflow, `${name} fits ${width}`).toBeLessThanOrEqual(0)
+    // A dialog is a fixed layer, so it does not make the page scroll.
+    const dialog = page.getByRole('dialog')
+    if (await dialog.isVisible()) {
+      const past = await dialog.evaluate((element) =>
+        Math.max(
+          ...[element, ...element.querySelectorAll('*')].map(
+            (part) => part.getBoundingClientRect().right,
+          ),
+        ),
+      )
+      expect(past, `the dialog of ${name} fits ${width}`).toBeLessThanOrEqual(width)
+    }
   }
   await page.setViewportSize({ width: 1440, height: 900 })
 }
@@ -112,10 +133,26 @@ async function resetPassword(
     DB_URL,
   )
   await page.goto(`/reset-password/${token}`)
+  await expect(page.locator('#reset-password')).toBeVisible()
+  await expect(page.getByTestId('lock-warning')).toContainText(
+    'Sin él se pierden para siempre',
+  )
+  await checkScreen(page, 'reset-password-es')
+  await checkInEnglish(page, 'reset-password')
   await page.locator('#reset-password').fill(password)
   await page.locator('#reset-confirm').fill(password)
   await page.locator('form button[type="submit"]').click()
   await expect(page).toHaveURL(/\/signin$/)
+}
+
+/** The same screen in English, for a person who reads Spanish. */
+async function checkInEnglish(page: Page, name: string): Promise<void> {
+  await page.getByRole('button', { name: 'English' }).click()
+  await expect(page.getByTestId('lock-warning')).toContainText(
+    'Without it they are gone forever.',
+  )
+  await checkScreen(page, name)
+  await page.getByRole('button', { name: 'Español' }).click()
 }
 
 /** Everything the hub returns about this person's chats, as it is stored. */
@@ -139,9 +176,40 @@ const chatItem = (page: Page, text: string) =>
 test('member_code_second_device_and_sign_out', async ({ page, browser }) => {
   const { page: member, email } = await joinMember(browser, page, 'first')
   await member.getByRole('button', { name: 'I agree' }).click()
-  const shown = member.getByTestId('chat-recovery-code')
+  const shown = member.getByTestId('chat-backup-code')
   await expect(shown).toHaveText(/^([0-9A-Z]{4}-){6}[0-9A-Z]{4}$/)
-  await checkScreen(member, 'recovery-code')
+  const warning = member.getByRole('alert')
+  for (const line of [
+    'Your saved chats are locked. Only your password or this backup code can open them.',
+    'If you forget your password and do not have this code, your old chats are GONE FOREVER.',
+    'No exceptions. Staff cannot get them back. Nobody can.',
+    'We show this code only once. Write it down or print it. Keep it in a safe place.',
+  ])
+    await expect(warning).toContainText(line)
+  await expect(
+    member.getByRole('heading', { name: 'Save this backup code now' }),
+  ).toBeVisible()
+  await expectWarningInView(member)
+  await checkScreen(member, 'backup-code')
+  // Only the tick lets the person go on. Escape does nothing.
+  const next = member.getByRole('button', { name: 'Continue' })
+  await member.keyboard.press('Escape')
+  await expect(shown).toBeVisible()
+  await expect(next).toBeDisabled()
+  await member
+    .getByLabel(
+      'I saved my backup code. I understand that without my password and this code, my old chats are gone forever.',
+    )
+    .check()
+  await expect(next).toBeEnabled()
+  await member.getByRole('checkbox').uncheck()
+  await expect(next).toBeDisabled()
+  await expect(member.getByRole('button', { name: 'Copy' })).toBeVisible()
+  await member.evaluate(() => {
+    window.print = () => document.body.setAttribute('data-printed', 'yes')
+  })
+  await member.getByRole('button', { name: 'Print' }).click()
+  await expect(member.locator('body')).toHaveAttribute('data-printed', 'yes')
   // Nothing is stored before the person says the code is saved.
   const before = await (await member.request.get('/me/chat-key')).json()
   expect(before.public_key).toBeNull()
@@ -212,7 +280,7 @@ test('old_plain_chats_are_locked_when_the_code_is_saved', async ({ page, browser
   await member.getByRole('button', { name: 'I agree' }).click()
   await member.locator('#lock-password').fill(PASSWORD)
   await member.getByRole('button', { name: 'Continue' }).click()
-  await expect(member.getByTestId('chat-recovery-code')).toBeVisible()
+  await expect(member.getByTestId('chat-backup-code')).toBeVisible()
   expect(await storedChats(member)).toContain('otterbridge')
 
   await passChatLock(member)
@@ -225,8 +293,25 @@ test('old_plain_chats_are_locked_when_the_code_is_saved', async ({ page, browser
 test('reset_opens_with_the_code_or_starts_over', async ({ page, browser }) => {
   const { page: member, email } = await joinMember(browser, page, 'reset', 'es-ES')
   await member.getByRole('button', { name: 'Acepto' }).click()
-  await expect(member.getByTestId('chat-recovery-code')).toBeVisible()
-  await checkScreen(member, 'recovery-code-es')
+  const shown = member.getByTestId('chat-backup-code')
+  await expect(shown).toBeVisible()
+  for (const line of [
+    'Solo tu contraseña o este código de respaldo pueden abrirlos.',
+    'tus chats anteriores se PIERDEN PARA SIEMPRE.',
+    'Sin excepciones. El personal no puede recuperarlos. Nadie puede.',
+    'Mostramos este código una sola vez.',
+  ])
+    await expect(member.getByRole('alert')).toContainText(line)
+  await expectWarningInView(member)
+  await checkScreen(member, 'backup-code-es')
+  // Leaving before the tick stores nothing; the next visit has a new code.
+  const unconfirmed = (await shown.innerText()).trim()
+  await member.getByRole('checkbox').check()
+  await member.reload()
+  await member.locator('#lock-password').fill(PASSWORD)
+  await member.getByRole('button', { name: 'Continuar' }).click()
+  await expect(shown).toBeVisible()
+  await expect(shown).not.toHaveText(unconfirmed)
   const code = await passChatLock(member)
   await ask(member, '¿Dónde está la garzablanca?')
 
@@ -234,11 +319,17 @@ test('reset_opens_with_the_code_or_starts_over', async ({ page, browser }) => {
   await signIn(member, email, NEW_PASSWORD)
   await expect(member.locator('#lock-code')).toBeVisible()
   await checkScreen(member, 'enter-code-es')
+  await checkInEnglish(member, 'enter-code')
   const open = member.getByRole('button', { name: 'Abrir mis chats' })
   await expect(open).toBeDisabled()
-  await member.locator('#lock-code').fill('0000-0000-0000-0000-0000-0000-0000')
-  await open.click()
-  await expect(member.getByRole('alert')).toContainText('no abrió tus chats')
+  await expect(member.getByTestId('lock-warning')).toContainText(
+    'Sin él se pierden para siempre',
+  )
+  for (const wrong of ['0000-0000-0000-0000-0000-0000-0000', unconfirmed]) {
+    await member.locator('#lock-code').fill(wrong)
+    await open.click()
+    await expect(member.getByRole('alert')).toContainText('no abrió tus chats')
+  }
   await member.locator('#lock-code').fill(code!.toLowerCase().replace(/-/g, ' '))
   await open.click()
   await expect(chatItem(member, 'garzablanca')).toBeVisible()
@@ -253,13 +344,26 @@ test('reset_opens_with_the_code_or_starts_over', async ({ page, browser }) => {
   await signIn(member, email, PASSWORD)
   await member.getByRole('button', { name: 'No tengo el código' }).click()
   const dialog = member.getByRole('dialog')
-  await expect(dialog).toContainText('Esto borra para siempre')
+  await expect(dialog).toContainText(
+    'Esto borra todos tus chats anteriores para siempre. Nadie puede recuperarlos.',
+  )
   await checkScreen(member, 'start-over-es')
   await dialog.getByRole('button', { name: 'Cancelar' }).click()
+  await member.getByRole('button', { name: 'English' }).click()
+  await member.getByRole('button', { name: 'I do not have the code' }).click()
+  await expect(dialog).toContainText(
+    'This deletes all your old chats forever. Nobody can get them back.',
+  )
+  await expect(
+    dialog.getByRole('button', { name: 'Delete all my old chats forever' }),
+  ).toBeVisible()
+  await checkScreen(member, 'start-over')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await member.getByRole('button', { name: 'Español' }).click()
   await expect(member.locator('#lock-code')).toBeVisible()
   await member.getByRole('button', { name: 'No tengo el código' }).click()
-  await dialog.getByRole('button', { name: /^Borrar mis chats/ }).click()
-  await expect(member.getByTestId('chat-recovery-code')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Borrar todos mis chats anteriores para siempre' }).click()
+  await expect(member.getByTestId('chat-backup-code')).toBeVisible()
   const second = await passChatLock(member)
   expect(second).not.toBe(code)
   await expect(member.locator('.chat-list-item')).toHaveCount(0)
@@ -302,8 +406,21 @@ test('guest_is_warned_before_sign_out', async ({ page, browser }) => {
   await guest.locator('#guest-name').fill('Lock Guest')
   await guest.locator('#guest-email').fill(`lock-guest-${Date.now()}@example.test`)
   await guest.getByRole('button', { name: 'Start chatting' }).click()
-  // No password and no code for a guest.
-  expect(await acceptNotice(guest)).toBeNull()
+  // No password and no code for a guest: a warning comes before the chat.
+  await guest.getByRole('button', { name: 'I agree' }).click()
+  for (const line of [
+    'You have no backup code.',
+    'your chats are GONE FOREVER.',
+    'No exceptions. Staff cannot get them back. Nobody can.',
+  ])
+    await expect(guest.getByRole('alert')).toContainText(line)
+  await expectWarningInView(guest)
+  await checkScreen(guest, 'guest-start')
+  await guest.getByRole('button', { name: 'Español' }).click()
+  await expect(guest.getByRole('alert')).toContainText('se PIERDEN PARA SIEMPRE')
+  await checkScreen(guest, 'guest-start-es')
+  await guest.getByRole('button', { name: 'English' }).click()
+  expect(await passChatLock(guest)).toBeNull()
   await ask(guest, 'Where is the guestheron?')
   expect(await storedChats(guest)).not.toContain('guestheron')
   await guest.reload()
@@ -311,7 +428,7 @@ test('guest_is_warned_before_sign_out', async ({ page, browser }) => {
 
   await guest.getByRole('button', { name: 'Sign out' }).click()
   const dialog = guest.getByRole('dialog')
-  await expect(dialog).toContainText('nobody can open them again')
+  await expect(dialog).toContainText('they are GONE FOREVER')
   await checkScreen(guest, 'guest-sign-out')
   await dialog.getByRole('button', { name: 'Stay signed in' }).click()
   await expect(chatItem(guest, 'guestheron')).toBeVisible()
@@ -323,7 +440,8 @@ test('guest_is_warned_before_sign_out', async ({ page, browser }) => {
     guest.getByRole('heading', { name: 'Your old chats cannot be opened' }),
   ).toBeVisible()
   await guest.getByRole('button', { name: 'Start over' }).click()
-  await guest.getByRole('button', { name: 'Delete my chats and start over' }).click()
+  await guest.getByRole('button', { name: 'Delete all my old chats forever' }).click()
+  await passChatLock(guest)
   await expect(guest.locator('#chat-input')).toBeVisible()
   await expect(guest.locator('.chat-list-item')).toHaveCount(0)
 
@@ -332,6 +450,21 @@ test('guest_is_warned_before_sign_out', async ({ page, browser }) => {
   await expect(guest).toHaveURL(/\/signin$/)
   expect(await localKeys(guest)).toEqual([])
   await guest.context().close()
+})
+
+test('forgot_password_warns_about_the_backup_code', async ({ browser }) => {
+  for (const [locale, open, text] of [
+    ['en-US', 'Forgot your password?', 'Without it they are gone forever.'],
+    ['es-ES', '¿Olvidaste tu contraseña?', 'Sin él se pierden para siempre.'],
+  ]) {
+    const context = await browser.newContext({ locale, storageState: undefined })
+    const page = await context.newPage()
+    await page.goto('/signin')
+    await page.getByText(open).click()
+    await expect(page.getByTestId('lock-warning')).toContainText(text)
+    await checkScreen(page, `forgot-password-${locale.slice(0, 2)}`)
+    await context.close()
+  }
 })
 
 test('staff_chats_say_the_organization_can_read_them', async ({ page }) => {
@@ -370,8 +503,10 @@ test('works_on_a_hub_without_https', async ({ page }) => {
     ).toEqual([false, 'undefined', 'undefined'])
     await fillInvite(phone)
     await phone.getByRole('button', { name: 'I agree' }).click()
-    await expect(phone.getByTestId('chat-recovery-code')).toBeVisible()
-    await expect(phone.getByRole('button', { name: 'Copy' })).toHaveCount(0)
+    await expect(phone.getByTestId('chat-backup-code')).toBeVisible()
+    // Copying works without the clipboard the browser hides here.
+    await phone.getByRole('button', { name: 'Copy' }).click()
+    await expect(phone.getByRole('button', { name: 'Copied' })).toBeVisible()
     await passChatLock(phone)
     await ask(phone, 'Where is the plainheron?')
     await phone.reload()

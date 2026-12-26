@@ -102,7 +102,7 @@ export const en = {
 
   'reset.title': 'Choose a new password',
   'reset.intro':
-    'This link works once and for one hour. Signing in with the new password signs out every older session. Have your chat recovery code ready: a member needs it to open old chats after this.',
+    'This link works once and for one hour. Signing in with the new password signs out every older session.',
   'reset.expired':
     'This reset link has expired or was already used. Ask {org} staff for a new link.',
   'reset.newPassword': 'New password',
@@ -175,37 +175,68 @@ export const en = {
   'lock.failed': 'Something went wrong. Nothing was lost. Please try again.',
   'lock.promise':
     "Your saved chats are locked with a key only you hold. Staff cannot read them, export them or get them from a backup made after they were locked. While the AI answers, the organization's computer reads your question.",
-  'lock.codeTitle': 'Save your recovery code',
-  'lock.codeIntro':
-    'If you forget your password, this code opens your old chats. Write it down or save it somewhere safe.',
+  'lock.warning':
+    'Warning',
+  'lock.codeTitle':
+    'Save this backup code now',
+  'lock.codeWarn1':
+    'Your saved chats are locked. Only your password or this backup code can open them.',
+  'lock.codeWarn2':
+    'If you forget your password and do not have this code, your old chats are GONE FOREVER.',
+  'lock.codeWarn3':
+    'No exceptions. Staff cannot get them back. Nobody can.',
   'lock.codeOnce':
-    'This code is shown only once. Without your password and without this code, your old chats are gone and nobody can bring them back.',
-  'lock.codeSaved': 'I saved it',
+    'We show this code only once. Write it down or print it. Keep it in a safe place.',
+  'lock.codeSaved':
+    'I saved my backup code. I understand that without my password and this code, my old chats are gone forever.',
+  'lock.print':
+    'Print',
+  'lock.continue':
+    'Continue',
   'lock.passwordTitle': 'Enter your password',
   'lock.passwordMake':
     'Your saved chats will be locked with a key only you hold. Enter your password once to make the lock.',
   'lock.passwordOpen': 'Enter your password to open your saved chats.',
-  'lock.enterTitle': 'Enter your recovery code',
+  'lock.needCode':
+    'You will need your backup code to open your old chats. Without it they are gone forever.',
+  'lock.needCodeMembers':
+    'Members: you will need your backup code to open your old chats. Without it they are gone forever.',
+  'lock.enterTitle':
+    'Enter your backup code',
   'lock.enterIntro':
-    'Your password was changed, so it does not open your old chats. Enter the recovery code you saved. Your chats will then open with your new password.',
-  'lock.code': 'Recovery code',
+    'Your password was changed, so it does not open your old chats. Enter the backup code you saved. Your chats will then open with your new password.',
+  'lock.code':
+    'Backup code',
   'lock.codeWrong': 'That code did not open your chats. Check it and try again.',
   'lock.openChats': 'Open my chats',
   'lock.noCode': 'I do not have the code',
   'lock.startOver': 'Start over',
-  'lock.startOverTitle': 'Delete your old chats and start over?',
+  'lock.startOverTitle':
+    'Delete all your old chats?',
   'lock.startOverBody':
-    'This deletes all your locked chats for good. Nobody can bring them back. You can then start new chats.',
-  'lock.startOverConfirm': 'Delete my chats and start over',
+    'This deletes all your old chats forever. Nobody can get them back.',
+  'lock.startOverConfirm':
+    'Delete all my old chats forever',
   'lock.mismatchTitle': 'Something does not match',
   'lock.mismatch':
     "The lock on this organization's computer does not belong to the key in this browser, so your chats stay closed and nothing was sent. If you started over on another device, sign out and sign in again. If you did not, tell staff before you use the chat.",
   'lock.guestLostTitle': 'Your old chats cannot be opened',
   'lock.guestLost':
     "A guest's chats open only in the browser the guest joined with. The key is not in this browser. You can delete the old chats and start over.",
-  'lock.guestSignOutTitle': 'Sign out and lose your chats?',
+  'lock.guestTitle':
+    'Your chats live only in this browser',
+  'lock.guestWarn1':
+    'You are a guest. You have no backup code.',
+  'lock.guestWarn2':
+    'If you sign out or clear this browser, your chats are GONE FOREVER. The same happens when your sign-in ends after 8 hours.',
+  'lock.guestUnderstand':
+    'I understand',
+  'lock.guestSignOutTitle':
+    'Sign out and lose your chats forever?',
   'lock.guestSignOut':
-    'Your chats open only in this browser while you are signed in. If you sign out, nobody can open them again, and you need a new invite to come back.',
+    'Your chats live only in this browser. If you sign out, they are GONE FOREVER. You have no backup code.',
+  'lock.guestReturn':
+    'You need a new invite to come back.',
   'lock.staySignedIn': 'Stay signed in',
 
   'chat.staffNote': 'Your organization can read and export these chats.',
@@ -406,7 +437,7 @@ export const es: Record<MessageKey, string> = {
 
   'reset.title': 'Elige una contraseña nueva',
   'reset.intro':
-    'Este enlace funciona una vez y durante una hora. Al iniciar sesión con la contraseña nueva se cierran todas las sesiones anteriores. Ten a mano tu código de recuperación del chat: un miembro lo necesita para abrir sus chats anteriores después de esto.',
+    'Este enlace funciona una vez y durante una hora. Al iniciar sesión con la contraseña nueva se cierran todas las sesiones anteriores.',
   'reset.expired':
     'Este enlace ha caducado o ya se usó. Pide al personal de {org} un enlace nuevo.',
   'reset.newPassword': 'Contraseña nueva',
@@ -482,37 +513,68 @@ export const es: Record<MessageKey, string> = {
   'lock.failed': 'Algo salió mal. No se perdió nada. Inténtalo de nuevo.',
   'lock.promise':
     'Tus chats guardados están bloqueados con una clave que solo tienes tú. El personal no puede leerlos, exportarlos ni sacarlos de una copia de seguridad hecha después de bloquearlos. Mientras la IA responde, la computadora de la organización lee tu pregunta.',
-  'lock.codeTitle': 'Guarda tu código de recuperación',
-  'lock.codeIntro':
-    'Si olvidas tu contraseña, este código abre tus chats anteriores. Anótalo o guárdalo en un lugar seguro.',
+  'lock.warning':
+    'Advertencia',
+  'lock.codeTitle':
+    'Guarda este código de respaldo ahora',
+  'lock.codeWarn1':
+    'Tus chats guardados están bloqueados. Solo tu contraseña o este código de respaldo pueden abrirlos.',
+  'lock.codeWarn2':
+    'Si olvidas tu contraseña y no tienes este código, tus chats anteriores se PIERDEN PARA SIEMPRE.',
+  'lock.codeWarn3':
+    'Sin excepciones. El personal no puede recuperarlos. Nadie puede.',
   'lock.codeOnce':
-    'Este código se muestra una sola vez. Sin tu contraseña y sin este código, tus chats anteriores se pierden y nadie puede recuperarlos.',
-  'lock.codeSaved': 'Ya lo guardé',
+    'Mostramos este código una sola vez. Anótalo o imprímelo. Guárdalo en un lugar seguro.',
+  'lock.codeSaved':
+    'Guardé mi código de respaldo. Entiendo que sin mi contraseña y sin este código, mis chats anteriores se pierden para siempre.',
+  'lock.print':
+    'Imprimir',
+  'lock.continue':
+    'Continuar',
   'lock.passwordTitle': 'Escribe tu contraseña',
   'lock.passwordMake':
     'Tus chats guardados se van a bloquear con una clave que solo tienes tú. Escribe tu contraseña una vez para crear el bloqueo.',
   'lock.passwordOpen': 'Escribe tu contraseña para abrir tus chats guardados.',
-  'lock.enterTitle': 'Escribe tu código de recuperación',
+  'lock.needCode':
+    'Necesitarás tu código de respaldo para abrir tus chats anteriores. Sin él se pierden para siempre.',
+  'lock.needCodeMembers':
+    'Miembros: necesitarán su código de respaldo para abrir sus chats anteriores. Sin él se pierden para siempre.',
+  'lock.enterTitle':
+    'Escribe tu código de respaldo',
   'lock.enterIntro':
-    'Tu contraseña cambió, así que no abre tus chats anteriores. Escribe el código de recuperación que guardaste. Después tus chats se abrirán con tu contraseña nueva.',
-  'lock.code': 'Código de recuperación',
+    'Tu contraseña cambió, así que no abre tus chats anteriores. Escribe el código de respaldo que guardaste. Después tus chats se abrirán con tu contraseña nueva.',
+  'lock.code':
+    'Código de respaldo',
   'lock.codeWrong': 'Ese código no abrió tus chats. Revísalo e inténtalo de nuevo.',
   'lock.openChats': 'Abrir mis chats',
   'lock.noCode': 'No tengo el código',
   'lock.startOver': 'Empezar de cero',
-  'lock.startOverTitle': '¿Borrar tus chats anteriores y empezar de cero?',
+  'lock.startOverTitle':
+    '¿Borrar todos tus chats anteriores?',
   'lock.startOverBody':
-    'Esto borra para siempre todos tus chats bloqueados. Nadie puede recuperarlos. Después puedes empezar chats nuevos.',
-  'lock.startOverConfirm': 'Borrar mis chats y empezar de cero',
+    'Esto borra todos tus chats anteriores para siempre. Nadie puede recuperarlos.',
+  'lock.startOverConfirm':
+    'Borrar todos mis chats anteriores para siempre',
   'lock.mismatchTitle': 'Algo no coincide',
   'lock.mismatch':
     'El bloqueo en la computadora de esta organización no corresponde a la clave de este navegador, así que tus chats siguen cerrados y no se envió nada. Si empezaste de cero en otro dispositivo, cierra la sesión y vuelve a entrar. Si no lo hiciste, avisa al personal antes de usar el chat.',
   'lock.guestLostTitle': 'No se pueden abrir tus chats anteriores',
   'lock.guestLost':
     'Los chats de un invitado solo se abren en el navegador con el que entró. La clave no está en este navegador. Puedes borrar los chats anteriores y empezar de cero.',
-  'lock.guestSignOutTitle': '¿Cerrar la sesión y perder tus chats?',
+  'lock.guestTitle':
+    'Tus chats existen solo en este navegador',
+  'lock.guestWarn1':
+    'Entraste como invitado. No tienes código de respaldo.',
+  'lock.guestWarn2':
+    'Si cierras la sesión o borras los datos de este navegador, tus chats se PIERDEN PARA SIEMPRE. Lo mismo pasa cuando tu sesión termina, después de 8 horas.',
+  'lock.guestUnderstand':
+    'Entiendo',
+  'lock.guestSignOutTitle':
+    '¿Cerrar la sesión y perder tus chats para siempre?',
   'lock.guestSignOut':
-    'Tus chats solo se abren en este navegador mientras tu sesión está abierta. Si cierras la sesión, nadie podrá abrirlos otra vez y necesitarás una invitación nueva para volver.',
+    'Tus chats existen solo en este navegador. Si cierras la sesión, se PIERDEN PARA SIEMPRE. No tienes código de respaldo.',
+  'lock.guestReturn':
+    'Necesitas una invitación nueva para volver.',
   'lock.staySignedIn': 'Seguir con la sesión abierta',
 
   'chat.staffNote': 'Tu organización puede leer y exportar estos chats.',

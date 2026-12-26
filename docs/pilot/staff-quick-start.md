@@ -48,7 +48,7 @@ technical contact.
 5. Click **Copy** and send the link yourself, or **Email it** if email is set up.
 
 The link works once and lasts 7 days. The member chooses a name and password,
-saves a recovery code, then lands on the chat page. Tell members to keep that
+saves a backup code, then lands on the chat page. Tell members to keep that
 code: after a password reset, only the code opens their old chats.
 
 To stop someone at once, open **Actions → Pause**. To let them back in, use

@@ -11,13 +11,17 @@ Your organization sends you a link or a guest code.
   lasts 7 days.
 - **Guest code:** open your organization's web address, click **I have a guest
   code**, type the code and click **Continue**. Enter your name and email. Your
-  chats open only in that browser, and only until you sign out.
+  chats live only in that browser. When you sign out or clear it, they are gone
+  forever. A guest has no backup code.
 
-Members then see a **recovery code**, if chats are saved. It is shown once. Write
-it here or keep it somewhere safe, then click **I saved it**. If you forget your
-password, only this code opens your old chats.
+Members then see a **backup code**, if chats are saved. It is shown only once.
+Write it here or print it, and keep it in a safe place. Then tick the box and
+click **Continue**.
 
-Recovery code: ______________________________
+**If you forget your password and do not have this code, your old chats are GONE
+FOREVER. No exceptions. Staff cannot get them back. Nobody can.**
+
+Backup code: ______________________________
 
 After that, sign in at the same web address with your email and password.
 

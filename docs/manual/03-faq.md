@@ -57,9 +57,10 @@ deleted. Staff chats are not locked: the organization can read and export them.
 See [Your chats are locked](01-new-users-non-technical.md#your-chats-are-locked).
 
 **What if a member forgets the password?**
-A reset link sets a new password. The next sign-in then asks for the recovery
-code the member saved. With the code, the old chats open. Without the password
-and without the code, the old chats are gone and nobody can bring them back.
+A reset link sets a new password. The next sign-in then asks for the backup code
+the member saved. With the code, the old chats open. Without the password and
+without the code, the old chats are gone forever. No exceptions: staff cannot get
+them back, and nobody can.
 
 **Can I see a member's password?**
 No. Passwords are stored as one-way hashes. You can send a reset link instead;

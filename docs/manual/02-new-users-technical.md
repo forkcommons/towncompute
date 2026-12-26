@@ -1504,7 +1504,7 @@ The code default is `127.0.0.1:8080`; the dashboard dev proxy expects 8090. Set
   `chat_messages.content` and `chat_messages.sources`, marked `sealed`. The
   browser makes the key pair. The service stores the public key and the private
   key in two locked copies (`chat_keys`): one under a key made from the password
-  (Argon2id, 64 MiB, 3 passes) and one under a 140-bit recovery code. Counts
+  (Argon2id, 64 MiB, 3 passes) and one under a 140-bit backup code. Counts
   and dates are not hidden. Staff chats are plain and exportable.
 - **The page sends the earlier messages** of a locked chat with each question
   (`history`, up to 256 KB), because the service cannot read them. The service
