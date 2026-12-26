@@ -166,6 +166,7 @@ async fn seed_member(env: &TestEnv, staff_cookie: &str) -> (String, Uuid, String
         .parse()
         .expect("uuid");
     accept_notice(env, &cookie).await;
+    common::lock_chats(env.addr, &cookie, Some(password)).await;
     (cookie, person_id, email, password.to_string())
 }
 
@@ -185,10 +186,12 @@ async fn create_chat(env: &TestEnv, cookie: &str) -> Uuid {
 }
 
 async fn send_message(env: &TestEnv, cookie: &str, chat_id: Uuid) -> reqwest::Response {
+    let body = json!({ "content": "Hello there" });
+    let body = common::page_body(env.addr, cookie, chat_id, body).await;
     client()
         .post(format!("http://{}/me/chats/{chat_id}/messages", env.addr))
         .header(reqwest::header::COOKIE, cookie)
-        .json(&json!({ "content": "Hello there" }))
+        .json(&body)
         .send()
         .await
         .expect("send message")

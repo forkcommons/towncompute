@@ -9,6 +9,11 @@
 //! upstream chunk through unchanged, and appends one final event with the
 //! receipt (served by, routing, model, tokens, receipt id). The assistant
 //! message and one `usage_receipts` row are saved when the stream ends.
+//!
+//! The saved chats of members and guests are locked (see [`crate::chat_lock`]):
+//! the hub can add to them but cannot read them back, so the page opens them
+//! and sends the earlier messages along with each question. Staff chats are
+//! saved as plain text.
 
 use std::convert::Infallible;
 
@@ -24,6 +29,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::auth::Session;
+use crate::chat_lock::{self, Sealer};
 use crate::{reference_id, router, AppError, AppState};
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -32,6 +38,8 @@ pub struct ChatRow {
     pub title: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// True when `title` is locked and only the person's own key opens it.
+    pub sealed: bool,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -50,7 +58,10 @@ pub struct MessageRow {
     pub phase_receipt: Option<String>,
     pub request_id: Option<String>,
     /// Web sources shown under this answer, `[{"n","title","url","snippet"}]`.
+    /// A locked message holds one sealed string here instead.
     pub sources: Option<Value>,
+    /// True when `content` and `sources` are locked.
+    pub sealed: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -108,7 +119,7 @@ pub async fn list(
     crate::notice::require_accepted(&state.pool, session.id, &session.role).await?;
     apply_retention(&state, session.id).await?;
     let rows = sqlx::query_as::<_, ChatRow>(
-        "SELECT id, title, created_at, updated_at FROM chats \
+        "SELECT id, title, created_at, updated_at, sealed FROM chats \
          WHERE person_id = $1 AND deleted_at IS NULL \
          ORDER BY updated_at DESC, created_at DESC, id DESC",
     )
@@ -127,9 +138,13 @@ pub async fn create(
     if !keep_history(&state).await? {
         return Err(AppError::Forbidden);
     }
+    // A member's or guest's chat is never started without a key to lock it.
+    if chat_lock::applies_to(&session.role) {
+        chat_lock::sealer_for(&state.pool, session.id).await?;
+    }
     let row = sqlx::query_as::<_, ChatRow>(
         "INSERT INTO chats (person_id) VALUES ($1) \
-         RETURNING id, title, created_at, updated_at",
+         RETURNING id, title, created_at, updated_at, sealed",
     )
     .bind(session.id)
     .fetch_one(&state.pool)
@@ -139,7 +154,7 @@ pub async fn create(
 
 async fn load_chat(state: &AppState, person_id: Uuid, chat_id: Uuid) -> Result<ChatRow, AppError> {
     sqlx::query_as::<_, ChatRow>(
-        "SELECT id, title, created_at, updated_at FROM chats \
+        "SELECT id, title, created_at, updated_at, sealed FROM chats \
          WHERE id = $1 AND person_id = $2 AND deleted_at IS NULL",
     )
     .bind(chat_id)
@@ -163,7 +178,7 @@ pub async fn get(
         "SELECT m.id, m.role, m.content, m.created_at, m.usage_receipt_id, \
                 u.served_by, u.model, u.x_lucid_routed_via AS routed_via, \
                 u.x_lucid_receipt_verified AS receipt_verified, \
-                u.x_phase_receipt AS phase_receipt, u.request_id, m.sources \
+                u.x_phase_receipt AS phase_receipt, u.request_id, m.sources, m.sealed \
          FROM chat_messages m LEFT JOIN usage_receipts u ON u.id = m.usage_receipt_id \
          WHERE m.chat_id = $1 ORDER BY m.created_at, m.id",
     )
@@ -205,6 +220,39 @@ pub async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// One earlier message, sent by the page because the hub cannot read it.
+#[derive(Debug, Deserialize)]
+pub struct HistoryMessage {
+    pub role: String,
+    pub content: String,
+}
+
+/// The most earlier text a page may send with a question. The page leaves out
+/// the oldest messages to stay under it (`HISTORY_MAX_BYTES` in chatLock.ts).
+const HISTORY_MAX_BYTES: usize = 256 * 1024;
+const HISTORY_MAX_MESSAGES: usize = 400;
+
+fn check_history(history: &[HistoryMessage]) -> Result<(), AppError> {
+    let bytes: usize = history.iter().map(|message| message.content.len()).sum();
+    if bytes > HISTORY_MAX_BYTES || history.len() > HISTORY_MAX_MESSAGES {
+        return Err(AppError::Coded {
+            status: StatusCode::PAYLOAD_TOO_LARGE,
+            code: "chat_too_long",
+            message: "This chat is too long to continue. Start a new chat.".into(),
+        });
+    }
+    // Only the two chat roles: a page must not add instructions of its own.
+    if history
+        .iter()
+        .any(|message| !matches!(message.role.as_str(), "user" | "assistant"))
+    {
+        return Err(AppError::BadRequest(
+            "an earlier message is not valid".into(),
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Deserialize)]
 pub struct MessageRequest {
     #[serde(default)]
@@ -222,15 +270,31 @@ pub struct MessageRequest {
     #[serde(default)]
     #[allow(dead_code)]
     pub web_search: bool,
+    /// Locked chats only: the earlier messages, opened by the page. After a
+    /// regenerate request the last one is the question to answer again.
+    #[serde(default)]
+    pub history: Vec<HistoryMessage>,
+    /// Locked chats only: the key the page holds. The hub refuses a question
+    /// from a page whose key is not the one it would lock the answer with.
+    #[serde(default)]
+    pub public_key: Option<String>,
 }
 
 fn title_for(content: &str) -> String {
     let trimmed = content.trim();
     let title: String = trimmed.chars().take(40).collect();
     if title.is_empty() {
-        "New chat".into()
+        chat_lock::UNTITLED.into()
     } else {
         title
+    }
+}
+
+/// Text as it is saved: locked when there is a sealer, plain for staff.
+fn stored_text(sealer: Option<&Sealer>, text: &str) -> Result<String, AppError> {
+    match sealer {
+        Some(sealer) => sealer.seal(text),
+        None => Ok(text.to_string()),
     }
 }
 
@@ -251,6 +315,26 @@ pub async fn post_message(
         return Err(AppError::Forbidden);
     }
     let chat = load_chat(&state, session.id, chat_id).await?;
+    // Members and guests: everything saved from here on is sealed to their own
+    // stored key. Staff: plain, and a chat locked before the person joined the
+    // staff can be read but not continued, so staff work is never locked away.
+    let sealer = if chat_lock::applies_to(&session.role) {
+        let sealer = chat_lock::sealer_for(&state.pool, session.id).await?;
+        if body.public_key.as_deref() != Some(sealer.public_key_base64().as_str()) {
+            return Err(chat_lock::key_changed());
+        }
+        check_history(&body.history)?;
+        Some(sealer)
+    } else {
+        if chat.sealed {
+            return Err(AppError::Coded {
+                status: StatusCode::CONFLICT,
+                code: "chat_read_only",
+                message: "This chat is locked and can only be read. Start a new chat.".into(),
+            });
+        }
+        None
+    };
     let account_id = account_for(&state, session.id).await?;
     let model = match body.model.clone().filter(|model| !model.trim().is_empty()) {
         Some(model) => model,
@@ -280,20 +364,26 @@ pub async fn post_message(
         new_content = Some(content.to_string());
     }
 
-    let history: Vec<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT id, role, content FROM chat_messages WHERE chat_id = $1 ORDER BY created_at, id",
-    )
-    .bind(chat_id)
-    .fetch_all(&state.pool)
-    .await?;
-    let mut messages: Vec<Value> = Vec::with_capacity(history.len() + 1);
-    for (id, role, content) in history {
-        // A regenerated answer is not part of the prompt the model sees.
-        if Some(id) == replaced_message_id {
-            continue;
-        }
-        messages.push(json!({ "role": role, "content": content }));
-    }
+    let mut messages: Vec<Value> = if sealer.is_some() {
+        body.history
+            .iter()
+            .map(|message| json!({ "role": message.role, "content": message.content }))
+            .collect()
+    } else {
+        let history: Vec<(Uuid, String, String)> = sqlx::query_as(
+            "SELECT id, role, content FROM chat_messages WHERE chat_id = $1 \
+             ORDER BY created_at, id",
+        )
+        .bind(chat_id)
+        .fetch_all(&state.pool)
+        .await?;
+        history
+            .into_iter()
+            // A regenerated answer is not part of the prompt the model sees.
+            .filter(|(id, _, _)| Some(*id) != replaced_message_id)
+            .map(|(_, role, content)| json!({ "role": role, "content": content }))
+            .collect()
+    };
     if let Some(content) = &new_content {
         messages.push(json!({ "role": "user", "content": content }));
     }
@@ -420,12 +510,15 @@ pub async fn post_message(
     // The upstream accepted the request; store the question now. If the stream
     // later fails, this row is removed again so a retry is not a duplicate.
     let question_id: Option<Uuid> = if let Some(content) = &new_content {
+        let saved_content = stored_text(sealer.as_ref(), content)?;
+        let saved_title = stored_text(sealer.as_ref(), &title_for(content))?;
         let id: Option<Uuid> = sqlx::query_scalar(
-            "INSERT INTO chat_messages (chat_id, role, content) VALUES ($1, 'user', $2) \
-             RETURNING id",
+            "INSERT INTO chat_messages (chat_id, role, content, sealed) \
+             VALUES ($1, 'user', $2, $3) RETURNING id",
         )
         .bind(chat_id)
-        .bind(content)
+        .bind(&saved_content)
+        .bind(sealer.is_some())
         .fetch_optional(&state.pool)
         .await
         .unwrap_or_else(|error| {
@@ -433,11 +526,14 @@ pub async fn post_message(
             None
         });
         if let Err(error) = sqlx::query(
-            "UPDATE chats SET title = CASE WHEN title = 'New chat' THEN $2 ELSE title END, \
+            "UPDATE chats SET title = CASE WHEN title = $4 THEN $2 ELSE title END, \
+                 sealed = CASE WHEN title = $4 THEN $3 ELSE sealed END, \
                  updated_at = now() WHERE id = $1",
         )
         .bind(chat_id)
-        .bind(title_for(content))
+        .bind(&saved_title)
+        .bind(sealer.is_some())
+        .bind(chat_lock::UNTITLED)
         .execute(&state.pool)
         .await
         {
@@ -448,7 +544,6 @@ pub async fn post_message(
         None
     };
 
-    let _ = chat;
     let pool = state.pool.clone();
     let served_by = started.served_by.clone();
     let provider_kind = started.provider_kind.clone();
@@ -693,17 +788,30 @@ pub async fn post_message(
                             false
                         }
                     };
-                    if chat_exists {
+                    // The answer and its sources as they are saved. When they
+                    // cannot be locked they are not saved at all.
+                    let stored = match &sealer {
+                        Some(sealer) => sealer.seal(&facts.text).and_then(|text| {
+                            let sources = saved_sources
+                                .as_ref()
+                                .map(|sources| sealer.seal_json(sources))
+                                .transpose()?;
+                            Ok((text, sources))
+                        }),
+                        None => Ok((facts.text.clone(), saved_sources.clone())),
+                    };
+                    if let (true, Ok((answer, sources))) = (chat_exists, stored) {
                         if !facts.text.is_empty() {
                             if let Err(error) = sqlx::query(
                                 "INSERT INTO chat_messages \
-                                 (chat_id, role, content, usage_receipt_id, sources) \
-                                 VALUES ($1, 'assistant', $2, $3, $4)",
+                                 (chat_id, role, content, usage_receipt_id, sources, sealed) \
+                                 VALUES ($1, 'assistant', $2, $3, $4, $5)",
                             )
                             .bind(chat_id)
-                            .bind(&facts.text)
+                            .bind(&answer)
                             .bind(receipt_id)
-                            .bind(saved_sources.clone())
+                            .bind(sources)
+                            .bind(sealer.is_some())
                             .execute(&mut *tx)
                             .await
                             {

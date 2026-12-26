@@ -611,13 +611,21 @@ async fn member_model_is_saved_and_used() {
     assert_eq!(saved.as_deref(), Some("phi4-mini"));
 
     // A member's chat with no model uses the saved choice.
+    common::lock_chats(env.addr, &member, Some("member password")).await;
     let (status, chat) = send_json(env, Method::POST, "/me/chats", &member, json!({})).await;
     assert_eq!(status, 201);
     let chat_id = chat["id"].as_str().expect("chat id").to_string();
+    let message = common::page_body(
+        env.addr,
+        &member,
+        chat_id.parse().expect("chat id"),
+        json!({ "content": "hi" }),
+    )
+    .await;
     let response = client()
         .post(format!("http://{}/me/chats/{chat_id}/messages", env.addr))
         .header(reqwest::header::COOKIE, &member)
-        .json(&json!({ "content": "hi" }))
+        .json(&message)
         .send()
         .await
         .expect("chat message");

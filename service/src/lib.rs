@@ -8,6 +8,7 @@ pub mod allowance;
 pub mod audit;
 pub mod auth;
 pub mod backups;
+pub mod chat_lock;
 pub mod chats;
 pub mod crypto;
 pub mod email;
@@ -217,6 +218,12 @@ pub fn build_app(state: AppState) -> Router {
         .route("/me/usage", get(members::usage))
         .route("/me/notice", get(notice::get_me_notice))
         .route("/me/accept-notice", post(notice::accept_notice))
+        .route("/me/chat-key", get(chat_lock::get).post(chat_lock::create))
+        .route(
+            "/me/chat-key/password",
+            post(chat_lock::verify).put(chat_lock::relock),
+        )
+        .route("/me/chat-key/start-over", post(chat_lock::start_over))
         .route("/me/chats", get(chats::list).post(chats::create))
         .route("/me/chats/{id}", get(chats::get).delete(chats::delete))
         .route("/me/chats/{id}/messages", post(chats::post_message))
@@ -420,7 +427,9 @@ pub fn build_app(state: AppState) -> Router {
 }
 
 /// Headers every response gets. The CSP suits the built single-page dashboard
-/// (its own scripts and styles, no framing). HSTS is added only when the
+/// (its own scripts and styles, no framing). `wasm-unsafe-eval` lets the page
+/// start libsodium, which is WebAssembly and locks the member's chat key; it
+/// does not allow `eval`. HSTS is added only when the
 /// service is serving TLS, so a plain-HTTP install is never told to upgrade.
 async fn security_headers(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
@@ -437,7 +446,7 @@ async fn security_headers(State(state): State<AppState>, request: Request, next:
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
              img-src 'self' data:; font-src 'self' data:; connect-src 'self'; \
              frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
         ),

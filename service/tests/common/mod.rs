@@ -508,3 +508,195 @@ pub fn closed_provider_url() -> String {
     drop(listener);
     format!("http://127.0.0.1:{port}/v1")
 }
+
+// ---------------------------------------------------------------------------
+// Locked chat history: what the chat page does in the browser.
+// ---------------------------------------------------------------------------
+
+/// The private key each test page holds, by session cookie.
+static PAGE_KEYS: Mutex<Vec<(String, crypto_box::SecretKey)>> = Mutex::new(Vec::new());
+
+fn page_key(cookie: &str) -> Option<crypto_box::SecretKey> {
+    let keys = PAGE_KEYS.lock().unwrap();
+    keys.iter()
+        .rev()
+        .find(|(held_by, _)| held_by == cookie)
+        .map(|(_, key)| key.clone())
+}
+
+fn base64_of(bytes: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// Give a second session of the same person the key, like unlocking with the
+/// password on a second device.
+pub fn copy_page_key(from: &str, to: &str) {
+    let key = page_key(from).expect("a key to copy");
+    PAGE_KEYS.lock().unwrap().push((to.to_string(), key));
+}
+
+/// A stand-in for a key copy locked with a password. The hub cannot open it, so
+/// it only checks the shape.
+pub fn password_copy() -> Value {
+    json!({
+        "alg": "argon2id13", "ops": 3, "mem": 67_108_864u64,
+        "salt": base64_of(&[1; 16]), "nonce": base64_of(&[2; 24]), "data": base64_of(&[3; 48]),
+    })
+}
+
+pub fn recovery_copy() -> Value {
+    json!({ "alg": "blake2b", "nonce": base64_of(&[4; 24]), "data": base64_of(&[5; 48]) })
+}
+
+/// Make a chat key the way the page does and store its public half. `password`
+/// is `None` for a guest.
+pub async fn try_lock_chats(
+    addr: SocketAddr,
+    cookie: &str,
+    password: Option<&str>,
+) -> reqwest::Response {
+    let secret = crypto_box::SecretKey::generate(&mut rand::rngs::OsRng);
+    let mut body = json!({ "public_key": base64_of(secret.public_key().as_bytes()) });
+    if let Some(password) = password {
+        body["password"] = json!(password);
+        body["password_locked"] = password_copy();
+        body["recovery_locked"] = recovery_copy();
+    }
+    let response = reqwest::Client::new()
+        .post(format!("http://{addr}/me/chat-key"))
+        .header(reqwest::header::COOKIE, cookie)
+        .json(&body)
+        .send()
+        .await
+        .expect("make chat key");
+    if response.status() == 201 {
+        PAGE_KEYS.lock().unwrap().push((cookie.to_string(), secret));
+    }
+    response
+}
+
+pub async fn lock_chats(addr: SocketAddr, cookie: &str, password: Option<&str>) {
+    let response = try_lock_chats(addr, cookie, password).await;
+    assert_eq!(response.status(), 201, "chat key stored");
+}
+
+/// Open one saved value with the page's private key. Panics when it is not a
+/// sealed box for this person, so a plain value can never pass.
+pub fn open_text(cookie: &str, sealed: &str) -> String {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(sealed)
+        .unwrap_or_else(|_| panic!("saved text is not locked: {sealed}"));
+    let opened = page_key(cookie)
+        .expect("this page has a key")
+        .unseal(&bytes)
+        .unwrap_or_else(|_| panic!("saved text does not open with this key: {sealed}"));
+    String::from_utf8(opened).expect("utf8 chat text")
+}
+
+/// `GET /me/chats/:id` with every locked title, message and source opened.
+pub async fn read_chat(addr: SocketAddr, cookie: &str, chat_id: uuid::Uuid) -> Option<Value> {
+    let response = reqwest::Client::new()
+        .get(format!("http://{addr}/me/chats/{chat_id}"))
+        .header(reqwest::header::COOKIE, cookie)
+        .send()
+        .await
+        .expect("get chat");
+    if response.status() != 200 {
+        return None;
+    }
+    let mut chat: Value = response.json().await.expect("chat json");
+    if chat["sealed"] == true {
+        chat["title"] = json!(open_text(cookie, chat["title"].as_str().expect("title")));
+    }
+    for message in chat["messages"].as_array_mut().expect("messages") {
+        if message["sealed"] != true {
+            continue;
+        }
+        let content = open_text(cookie, message["content"].as_str().expect("content"));
+        message["content"] = json!(content);
+        if let Some(sources) = message["sources"].as_str() {
+            message["sources"] =
+                serde_json::from_str(&open_text(cookie, sources)).expect("sources json");
+        }
+    }
+    Some(chat)
+}
+
+/// The message body the page sends: for a locked chat it adds the key it holds
+/// and the earlier messages, which it opens first.
+pub async fn page_body(
+    addr: SocketAddr,
+    cookie: &str,
+    chat_id: uuid::Uuid,
+    mut body: Value,
+) -> Value {
+    let Some(key) = page_key(cookie) else {
+        return body;
+    };
+    let chat = read_chat(addr, cookie, chat_id).await.unwrap_or_default();
+    let mut history: Vec<Value> = chat["messages"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|message| json!({ "role": message["role"], "content": message["content"] }))
+        .collect();
+    if body["regenerate"] == true {
+        if let Some(last) = history.iter().rposition(|m| m["role"] == "assistant") {
+            history.remove(last);
+        }
+    }
+    body["history"] = Value::Array(history);
+    body["public_key"] = json!(base64_of(key.public_key().as_bytes()));
+    body
+}
+
+/// A plain-text dump of the whole database. A compressed dump would hide the
+/// very words these tests look for.
+pub fn plain_dump(db_url: &str) -> String {
+    let dir = env_var("TOWNCOMPUTE_PG_BIN_DIR");
+    let output = std::process::Command::new(std::path::Path::new(&dir).join("pg_dump"))
+        .args(["--format=plain", "--no-owner", db_url])
+        .output()
+        .expect("run pg_dump");
+    assert!(
+        output.status.success(),
+        "pg_dump failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let dump = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(
+        dump.contains("chat_messages"),
+        "the dump has the chat table"
+    );
+    dump
+}
+
+/// Where `words` appear in a dump, as they are or only base64-encoded.
+pub fn words_in_dump(dump: &str, words: &[&str]) -> Vec<String> {
+    use base64::Engine;
+    let mut found = Vec::new();
+    let lower = dump.to_lowercase();
+    for word in words {
+        if lower.contains(&word.to_lowercase()) {
+            found.push(format!("plain: {word}"));
+        }
+    }
+    let is_base64 = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=');
+    for token in dump.split(|c: char| !is_base64(c)) {
+        if token.len() < 12 {
+            continue;
+        }
+        if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(token) {
+            let text = String::from_utf8_lossy(&bytes).to_lowercase();
+            for word in words {
+                if text.contains(&word.to_lowercase()) {
+                    found.push(format!("base64: {word}"));
+                }
+            }
+        }
+    }
+    found
+}

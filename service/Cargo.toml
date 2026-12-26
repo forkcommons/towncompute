@@ -19,6 +19,8 @@ async-trait = "0.1"
 axum = "0.8"
 axum-server = { version = "0.7", features = ["tls-rustls"] }
 base64 = "0.22"
+# Sealed boxes for locked chat history; opens and makes the same boxes as libsodium.
+crypto_box = { version = "0.9.1", features = ["seal"] }
 chrono = { version = "0.4", features = ["serde"] }
 data-encoding = "2.11.1"
 dotenvy = "0.15"

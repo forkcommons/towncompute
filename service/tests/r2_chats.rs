@@ -169,6 +169,7 @@ async fn seed_member(env: &TestEnv, pool: &PgPool) -> (String, Uuid) {
         .await
         .expect("member person");
     accept_notice(env, &cookie).await;
+    common::lock_chats(env.addr, &cookie, Some("member password")).await;
     (cookie, person_id)
 }
 
@@ -199,6 +200,7 @@ async fn seed_guest(env: &TestEnv, pool: &PgPool) -> String {
     assert_eq!(redeem.status(), 200, "guest redeem");
     let cookie = set_cookie(&redeem);
     accept_notice(env, &cookie).await;
+    common::lock_chats(env.addr, &cookie, None).await;
     cookie
 }
 
@@ -223,6 +225,7 @@ async fn send_message(
     chat_id: Uuid,
     body: Value,
 ) -> reqwest::Response {
+    let body = common::page_body(env.addr, cookie, chat_id, body).await;
     client()
         .post(format!("http://{}/me/chats/{chat_id}/messages", env.addr))
         .header(reqwest::header::COOKIE, cookie)
@@ -257,15 +260,9 @@ async fn answer_is_streamed_and_stored_with_a_receipt() {
     );
     assert!(stream.contains("\"served_by\":\"lucid\""), "receipt event");
 
-    let detail: Value = client()
-        .get(format!("http://{}/me/chats/{chat_id}", env.addr))
-        .header(reqwest::header::COOKIE, &cookie)
-        .send()
+    let detail = common::read_chat(env.addr, &cookie, chat_id)
         .await
-        .expect("get chat")
-        .json()
-        .await
-        .expect("chat json");
+        .expect("chat");
     let messages = detail["messages"].as_array().expect("messages");
     assert_eq!(messages.len(), 2, "question and answer stored");
     assert_eq!(messages[0]["role"], "user");
@@ -337,8 +334,9 @@ async fn chats_are_listed_newest_first_with_a_title() {
         .expect("chat list");
     assert_eq!(rows.len(), 2, "two chats");
     assert_eq!(rows[0]["id"], second.to_string(), "newest first");
-    assert_eq!(rows[0]["title"], "Second question");
-    assert_eq!(rows[1]["title"], "First question about water");
+    let title = |row: &Value| common::open_text(&cookie, row["title"].as_str().expect("title"));
+    assert_eq!(title(&rows[0]), "Second question");
+    assert_eq!(title(&rows[1]), "First question about water");
 }
 
 #[tokio::test]
@@ -512,7 +510,7 @@ async fn a_guest_can_chat_within_limits() {
     .fetch_one(&pool)
     .await
     .expect("stored answer");
-    assert_eq!(answer, "Guest answer");
+    assert_eq!(common::open_text(&cookie, &answer), "Guest answer");
 
     let kind: String = sqlx::query_scalar(
         "SELECT a.kind FROM accounts a JOIN people p ON p.id = a.person_id \
@@ -638,7 +636,12 @@ async fn regenerate_keeps_the_old_answer_when_the_ai_fails() {
     .fetch_all(&pool)
     .await
     .expect("answers");
-    assert_eq!(answers, vec!["First answer".to_string()], "old answer kept");
+    assert_eq!(answers.len(), 1, "one answer");
+    assert_eq!(
+        common::open_text(&cookie, &answers[0]),
+        "First answer",
+        "old answer kept"
+    );
 }
 
 #[tokio::test]

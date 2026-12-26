@@ -223,7 +223,7 @@ async fn reset_test_db_command() -> Result<(), Box<dyn std::error::Error>> {
         "TRUNCATE password_resets, staff_invites, member_invites, member_credentials, \
          sessions, staff_credentials, encrypted_keys, accounts, guest_ledger, guests, \
          tool_api_keys, usage_receipts, allowance_log, credit_ledger, allowance_decisions, \
-         chat_messages, chats, overflow_providers, router_events, daily_metrics, people, \
+         chat_messages, chats, chat_keys, overflow_providers, router_events, daily_metrics, people, \
          backups, alert_events, problem_reports, records_log, lucid_actions, \
          lucid_peer_names, staff_two_step, staff_recovery_codes, login_challenges, \
          login_failures, login_lockouts, staff_audit_log, known_origins \

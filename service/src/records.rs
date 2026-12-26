@@ -3,7 +3,8 @@
 //!
 //! Admins set whether chat history is kept and for how long. An hourly job
 //! deletes chats older than the retention rule in batches of 500. Admins can
-//! export one person's records as a ZIP, or delete one person's chat history
+//! export one person's records as a ZIP (chat text only for staff: the chats of
+//! members and guests are locked, see [`crate::chat_lock`]), or delete one person's chat history
 //! on request. Every export and deletion is written to `records_log` with who,
 //! when, whose records and why. The log has no delete route.
 
@@ -33,13 +34,24 @@ pub struct RecordsSettings {
     pub retention_days: Option<i32>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct SettingsView {
+    #[serde(flatten)]
+    pub settings: RecordsSettings,
+    /// Members and guests with saved chats that are not locked yet.
+    pub people_not_locked: i64,
+}
+
 /// `GET /admin/records/settings` (admin session).
 pub async fn get_settings(
     State(state): State<AppState>,
     staff: StaffSession,
-) -> Result<Json<RecordsSettings>, AppError> {
+) -> Result<Json<SettingsView>, AppError> {
     require_admin(&state.pool, &staff).await?;
-    Ok(Json(load_settings(&state).await?))
+    Ok(Json(SettingsView {
+        settings: load_settings(&state).await?,
+        people_not_locked: crate::chat_lock::people_not_locked(&state.pool).await?,
+    }))
 }
 
 async fn load_settings(state: &AppState) -> Result<RecordsSettings, AppError> {
@@ -396,7 +408,7 @@ pub async fn log_invite_reset(
 }
 
 /// An invite or staff reset accepted for an existing person resets their
-/// password. Delete all their saved chats and messages for good, end their old
+/// password. Delete all their saved chats and messages and their chat key for good, end their old
 /// sessions, and write the `invite_reset` records log line, all on the caller's
 /// transaction. A brand-new person is not passed here.
 pub async fn wipe_person_chats_for_invite_reset(
@@ -424,6 +436,11 @@ pub async fn wipe_person_chats_for_invite_reset(
     .execute(&mut *tx)
     .await?;
     sqlx::query("DELETE FROM chats WHERE person_id = $1")
+        .bind(person_id)
+        .execute(&mut *tx)
+        .await?;
+    // The key goes with the chats it locked. The next sign-in makes a new one.
+    sqlx::query("DELETE FROM chat_keys WHERE person_id = $1")
         .bind(person_id)
         .execute(&mut *tx)
         .await?;
@@ -554,46 +571,86 @@ struct ExportMessage {
 #[derive(Debug, Serialize)]
 struct ExportChat {
     id: Uuid,
-    title: String,
+    /// Left out, with `messages`, when the text is not exported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     deleted_at: Option<DateTime<Utc>>,
-    messages: Vec<ExportMessage>,
+    message_count: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    messages: Option<Vec<ExportMessage>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'static str>,
 }
 
-/// `(id, title, created_at, updated_at, deleted_at)`.
+const LOCKED_NOTE: &str =
+    "The text of this chat is locked. Only the person can open it, so it is not in this export.";
+const NOT_LOCKED_YET_NOTE: &str =
+    "The text of this chat is private to the person, so it is not in this export. It is still \
+     stored without a lock, because the person has not signed in since the update.";
+
+/// `(id, title, created_at, updated_at, deleted_at, message_count, locked)`.
 type ChatExportRow = (
     Uuid,
     String,
     DateTime<Utc>,
     DateTime<Utc>,
     Option<DateTime<Utc>>,
+    i64,
+    bool,
 );
 
-async fn chats_for(state: &AppState, person_id: Uuid) -> Result<Vec<ExportChat>, AppError> {
+/// Staff chats in full. For a member or guest, and for a chat a staff member
+/// locked before joining the staff: the count and dates only.
+async fn chats_for(
+    state: &AppState,
+    person_id: Uuid,
+    is_staff: bool,
+) -> Result<Vec<ExportChat>, AppError> {
     let chats: Vec<ChatExportRow> = sqlx::query_as(
-        "SELECT id, title, created_at, updated_at, deleted_at FROM chats \
-             WHERE person_id = $1 AND deleted_at IS NULL ORDER BY created_at, id",
+        "SELECT c.id, c.title, c.created_at, c.updated_at, c.deleted_at, \
+                (SELECT count(*) FROM chat_messages m WHERE m.chat_id = c.id), \
+                (c.sealed OR c.title = $2) AND NOT EXISTS ( \
+                    SELECT 1 FROM chat_messages m WHERE m.chat_id = c.id AND NOT m.sealed) \
+         FROM chats c \
+         WHERE c.person_id = $1 AND c.deleted_at IS NULL ORDER BY c.created_at, c.id",
     )
     .bind(person_id)
+    .bind(crate::chat_lock::UNTITLED)
     .fetch_all(&state.pool)
     .await?;
     let mut out = Vec::with_capacity(chats.len());
-    for (id, title, created_at, updated_at, deleted_at) in chats {
-        let messages = sqlx::query_as::<_, ExportMessage>(
-            "SELECT id, role, content, created_at, usage_receipt_id \
-             FROM chat_messages WHERE chat_id = $1 ORDER BY created_at, id",
-        )
-        .bind(id)
-        .fetch_all(&state.pool)
-        .await?;
+    for (id, title, created_at, updated_at, deleted_at, message_count, locked) in chats {
+        let empty = message_count == 0 && title == crate::chat_lock::UNTITLED;
+        let with_text = is_staff && (empty || !locked);
+        let messages = if with_text {
+            Some(
+                sqlx::query_as::<_, ExportMessage>(
+                    "SELECT id, role, content, created_at, usage_receipt_id \
+                     FROM chat_messages WHERE chat_id = $1 AND NOT sealed \
+                     ORDER BY created_at, id",
+                )
+                .bind(id)
+                .fetch_all(&state.pool)
+                .await?,
+            )
+        } else {
+            None
+        };
         out.push(ExportChat {
             id,
-            title,
+            title: with_text.then_some(title),
             created_at,
             updated_at,
             deleted_at,
+            message_count,
             messages,
+            note: match (with_text, locked) {
+                (true, _) => None,
+                (false, true) => Some(LOCKED_NOTE),
+                (false, false) => Some(NOT_LOCKED_YET_NOTE),
+            },
         });
     }
     Ok(out)
@@ -659,7 +716,25 @@ fn usage_csv(rows: &[UsageCsvRow]) -> String {
     out
 }
 
-fn readme(person: &str, staff: &str, reason: &str, at: DateTime<Utc>, chats: usize) -> String {
+fn readme(
+    person: &str,
+    staff: &str,
+    reason: &str,
+    at: DateTime<Utc>,
+    chats: &[ExportChat],
+) -> String {
+    let with_text = chats.iter().filter(|chat| chat.messages.is_some()).count();
+    let without_text = chats.len() - with_text;
+    let about_chats = if without_text == 0 {
+        "- chats.json: every chat this organization still stores for this person,\n\
+         \x20 with its messages and timestamps. Chats the person deleted are left out.\n"
+    } else {
+        "- chats.json: the number of messages and the dates of every chat this\n\
+         \x20 organization still stores for this person. The saved chats of members and\n\
+         \x20 guests are private: they are locked with a key only the person holds, so\n\
+         \x20 their text is not in this export. A note on each chat says why its text\n\
+         \x20 is missing. Chats the person deleted are left out.\n"
+    };
     format!(
         "Records export\n\
          ==============\n\n\
@@ -667,10 +742,11 @@ fn readme(person: &str, staff: &str, reason: &str, at: DateTime<Utc>, chats: usi
          Exported: {at}\n\
          By: {staff}\n\
          Reason given: {reason}\n\
-         Chats included: {chats}\n\n\
+         Chats listed: {}\n\
+         Chats with text: {with_text}\n\
+         Chats without text: {without_text}\n\n\
          This folder holds:\n\
-         - chats.json: every chat this organization still stores for this person,\n\
-           with its messages and timestamps. Chats the person deleted are left out.\n\
+         {about_chats}\
          - usage.csv: the usage receipts kept for billing, one row per answer.\n\
          - person.json: the person's profile, without password data or saved keys.\n\
          - README.txt: this note.\n\n\
@@ -678,7 +754,8 @@ fn readme(person: &str, staff: &str, reason: &str, at: DateTime<Utc>, chats: usi
          are the organization's billing records. Nightly database backups may also\n\
          hold a copy of deleted chats until they age out under the backup setting.\n\
          Chats deleted by a person are not included in this export. This export is\n\
-         written in the records log with its reason.\n"
+         written in the records log with its reason.\n",
+        chats.len()
     )
 }
 
@@ -790,7 +867,8 @@ pub async fn export_person(
     let staff_display = staff_name(&state, staff.id).await?;
     let at = Utc::now();
 
-    let chats = chats_for(&state, person_id).await?;
+    let is_staff = person["role"] == "staff";
+    let chats = chats_for(&state, person_id, is_staff).await?;
     let usage = usage_for(&state, person_id).await?;
     let chats_json = serde_json::to_vec_pretty(&chats).map_err(|error| {
         tracing::error!(%error, "failed to serialize chats for export");
@@ -801,7 +879,7 @@ pub async fn export_person(
         AppError::BadRequest("the export could not be prepared".into())
     })?;
     let csv = usage_csv(&usage);
-    let readme = readme(&person_name, &staff_display, &reason, at, chats.len());
+    let readme = readme(&person_name, &staff_display, &reason, at, &chats);
 
     let zip = zip_store(&[
         ("chats.json", &chats_json),
