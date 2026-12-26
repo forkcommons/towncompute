@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { answeredByText } from './answeredBy'
 import { api } from './api'
 import { bytes } from './format'
 import { useAuth } from './auth'
@@ -868,7 +869,13 @@ export function SetupWizard() {
               {testResult ? (
                 <div className="card stack" role="status">
                   <p>{testResult.answer}</p>
-                  <p className="muted small">{testResult.receipt_line}</p>
+                  <p className="muted small" data-testid="wizard-answered-by">
+                    {answeredByText(t, {
+                      servedBy: testResult.served_by,
+                      providerKind: testResult.provider_kind,
+                      routedVia: testResult.routed_via,
+                    })}
+                  </p>
                 </div>
               ) : null}
               {testError ? (

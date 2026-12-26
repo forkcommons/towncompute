@@ -7,6 +7,13 @@ All notable changes to TownCompute are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **The setup wizard says who really answered the test question.** It always
+  said "this organization's computers", also when a backup provider answered. It
+  now names the backup provider, or says that a computer in your group answered,
+  like the chat page does.
+
 ## [0.1.12] - 2026-12-25
 
 ### Security

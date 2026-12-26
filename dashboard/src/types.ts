@@ -769,11 +769,11 @@ export interface TestChatResult {
   answer: string
   model: string
   served_by: string
+  provider_kind: string
   routed_via: string | null
   trust_label: string | null
   receipt_verified: string | null
   phase_receipt: string | null
-  receipt_line: string
 }
 
 export interface UpdateStatus {
