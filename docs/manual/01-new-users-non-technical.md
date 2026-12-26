@@ -1060,7 +1060,8 @@ answers, the organization's computer reads your question.
   shows a new code next time. Use the new one.
 - **No password and no code means the old chats are gone forever.** No
   exceptions. Staff cannot get them back. Nobody can. Click **I do not have the
-  code**, then **Delete all my old chats forever**. You then get a new code.
+  code**, then **Start over**, then **Delete all my old chats forever**. You then
+  get a new code.
 - **A new invite for the same email address** deletes the saved chats and the
   lock.
 - **Guests have no password and no code.** Their chats open only in the browser

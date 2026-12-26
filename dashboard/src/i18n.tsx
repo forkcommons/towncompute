@@ -211,6 +211,12 @@ export const en = {
   'lock.openChats': 'Open my chats',
   'lock.noCode': 'I do not have the code',
   'lock.startOver': 'Start over',
+  'lock.voidTitle': 'This code does not work',
+  'lock.void':
+    'Your chats were locked in another tab or on another device first. Throw away the code you just saved. Only the backup code from that tab or device works.',
+  'lock.startOverAsk': 'Start over without your old chats?',
+  'lock.startOverAskBody':
+    'Your old chats cannot be opened here. If you start over, you get new chats and lose the old ones.',
   'lock.startOverTitle':
     'Delete all your old chats?',
   'lock.startOverBody':
@@ -549,6 +555,12 @@ export const es: Record<MessageKey, string> = {
   'lock.openChats': 'Abrir mis chats',
   'lock.noCode': 'No tengo el código',
   'lock.startOver': 'Empezar de cero',
+  'lock.voidTitle': 'Este código no sirve',
+  'lock.void':
+    'Tus chats se bloquearon primero en otra pestaña o en otro dispositivo. Tira el código que acabas de guardar. Solo sirve el código de respaldo de esa pestaña o dispositivo.',
+  'lock.startOverAsk': '¿Empezar de cero sin tus chats anteriores?',
+  'lock.startOverAskBody':
+    'Tus chats anteriores no se pueden abrir aquí. Si empiezas de cero, tendrás chats nuevos y perderás los anteriores.',
   'lock.startOverTitle':
     '¿Borrar todos tus chats anteriores?',
   'lock.startOverBody':

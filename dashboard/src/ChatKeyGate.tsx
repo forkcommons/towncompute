@@ -29,6 +29,8 @@ type Step =
   | { kind: 'guest' }
   | { kind: 'password'; view: ChatKeyView }
   | { kind: 'show-code'; key: ChatKey; code: string; password: string }
+  /** Another tab or device made the lock first: the code just shown is void. */
+  | { kind: 'void-code' }
   | { kind: 'code'; view: ChatKeyView; password: string }
   | { kind: 'ready'; key: ChatKey | null; canUnlock: boolean }
 
@@ -252,6 +254,21 @@ export function ChatKeyGate({
     )
   }
 
+  if (step.kind === 'void-code') {
+    return (
+      <Card title={t('lock.voidTitle')}>
+        <LockWarning lines={[t('lock.void')]} />
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => void start(true)}
+        >
+          {t('lock.continue')}
+        </button>
+      </Card>
+    )
+  }
+
   if (step.kind === 'show-code') {
     return (
       <ShowCode
@@ -267,12 +284,15 @@ export function ChatKeyGate({
               recovery_locked: await lockWithCode(key, code),
             })
           } catch (cause) {
-            // Another tab or device made the key first; use that one.
-            if (cause instanceof ApiError && cause.code === 'chat_key_exists') {
-              await start(true)
+            if (!(cause instanceof ApiError && cause.code === 'chat_key_exists'))
+              throw cause
+            // Either the hub stored this key and its answer was lost, or
+            // another tab or device made a key first.
+            const local = await checkLocalKey(personId, await api.chatKey())
+            if (local.state !== 'ok' || local.key.publicKey !== key.publicKey) {
+              setStep({ kind: 'void-code' })
               return
             }
-            throw cause
           }
           saveChatKey(personId, key)
           setStep({ kind: 'ready', key, canUnlock: false })
@@ -556,7 +576,8 @@ function AskCode({
   const { t } = useT()
   const { busy, error, setError, act } = useStep()
   const [code, setCode] = useState('')
-  const [confirming, setConfirming] = useState(false)
+  // Starting over asks twice: first whether, then the delete itself.
+  const [confirming, setConfirming] = useState<'no' | 'ask' | 'delete'>('no')
 
   return (
     <Card title={guest ? t('lock.guestLostTitle') : t('lock.enterTitle')}>
@@ -600,20 +621,46 @@ function AskCode({
       <button
         type="button"
         className={guest ? 'btn btn-secondary' : 'btn-link'}
-        onClick={() => setConfirming(true)}
+        onClick={() => setConfirming('ask')}
       >
         {guest ? t('lock.startOver') : t('lock.noCode')}
       </button>
-      {confirming ? (
+      {confirming === 'ask' ? (
         <Modal
-          title={t('lock.startOverTitle')}
-          onClose={() => setConfirming(false)}
+          title={t('lock.startOverAsk')}
+          onClose={() => setConfirming('no')}
           footer={
             <>
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => setConfirming(false)}
+                onClick={() => setConfirming('no')}
+              >
+                {t('report.cancel')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setConfirming('delete')}
+              >
+                {t('lock.startOver')}
+              </button>
+            </>
+          }
+        >
+          <p>{t('lock.startOverAskBody')}</p>
+        </Modal>
+      ) : null}
+      {confirming === 'delete' ? (
+        <Modal
+          title={t('lock.startOverTitle')}
+          onClose={() => setConfirming('no')}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setConfirming('no')}
               >
                 {t('report.cancel')}
               </button>
@@ -622,7 +669,7 @@ function AskCode({
                 className="btn btn-danger"
                 disabled={busy}
                 onClick={() => {
-                  setConfirming(false)
+                  setConfirming('no')
                   void act(onStartOver)
                 }}
               >

@@ -344,6 +344,10 @@ test('reset_opens_with_the_code_or_starts_over', async ({ page, browser }) => {
   await signIn(member, email, PASSWORD)
   await member.getByRole('button', { name: 'No tengo el código' }).click()
   const dialog = member.getByRole('dialog')
+  // Two confirms: the first deletes nothing and offers no delete button.
+  await expect(dialog.getByRole('button', { name: /^Borrar/ })).toHaveCount(0)
+  await checkScreen(member, 'start-over-first-es')
+  await dialog.getByRole('button', { name: 'Empezar de cero' }).click()
   await expect(dialog).toContainText(
     'Esto borra todos tus chats anteriores para siempre. Nadie puede recuperarlos.',
   )
@@ -351,6 +355,8 @@ test('reset_opens_with_the_code_or_starts_over', async ({ page, browser }) => {
   await dialog.getByRole('button', { name: 'Cancelar' }).click()
   await member.getByRole('button', { name: 'English' }).click()
   await member.getByRole('button', { name: 'I do not have the code' }).click()
+  await checkScreen(member, 'start-over-first')
+  await dialog.getByRole('button', { name: 'Start over' }).click()
   await expect(dialog).toContainText(
     'This deletes all your old chats forever. Nobody can get them back.',
   )
@@ -362,6 +368,7 @@ test('reset_opens_with_the_code_or_starts_over', async ({ page, browser }) => {
   await member.getByRole('button', { name: 'Español' }).click()
   await expect(member.locator('#lock-code')).toBeVisible()
   await member.getByRole('button', { name: 'No tengo el código' }).click()
+  await dialog.getByRole('button', { name: 'Empezar de cero' }).click()
   await dialog.getByRole('button', { name: 'Borrar todos mis chats anteriores para siempre' }).click()
   await expect(member.getByTestId('chat-backup-code')).toBeVisible()
   const second = await passChatLock(member)
@@ -369,6 +376,28 @@ test('reset_opens_with_the_code_or_starts_over', async ({ page, browser }) => {
   await expect(member.locator('.chat-list-item')).toHaveCount(0)
   await ask(member, 'Otra pregunta')
   await member.context().close()
+})
+
+test('a_code_from_the_slower_tab_is_called_void', async ({ page, browser }) => {
+  const { page: first } = await joinMember(browser, page, 'tabs')
+  await first.getByRole('button', { name: 'I agree' }).click()
+  await expect(first.getByTestId('chat-backup-code')).toBeVisible()
+  const second = await first.context().newPage()
+  await second.goto('/chat')
+  await second.locator('#lock-password').fill(PASSWORD)
+  await second.getByRole('button', { name: 'Continue' }).click()
+  await expect(second.getByTestId('chat-backup-code')).toBeVisible()
+  await passChatLock(first)
+
+  await second.getByRole('checkbox').check()
+  await second.getByRole('button', { name: 'Continue' }).click()
+  await expect(
+    second.getByRole('heading', { name: 'This code does not work' }),
+  ).toBeVisible()
+  await checkScreen(second, 'void-code')
+  await second.getByRole('button', { name: 'Continue' }).click()
+  await ask(second, 'Does the second tab work?')
+  await first.context().close()
 })
 
 test('a_changed_lock_stops_the_chat', async ({ page, browser }) => {
@@ -432,6 +461,12 @@ test('guest_is_warned_before_sign_out', async ({ page, browser }) => {
   await checkScreen(guest, 'guest-sign-out')
   await dialog.getByRole('button', { name: 'Stay signed in' }).click()
   await expect(chatItem(guest, 'guestheron')).toBeVisible()
+  await guest.getByRole('button', { name: 'Español' }).click()
+  await guest.getByRole('button', { name: 'Cerrar sesión' }).click()
+  await expect(dialog).toContainText('se PIERDEN PARA SIEMPRE')
+  await checkScreen(guest, 'guest-sign-out-es')
+  await dialog.getByRole('button', { name: 'Seguir con la sesión abierta' }).click()
+  await guest.getByRole('button', { name: 'English' }).click()
 
   // The same browser without its key: only starting over is left.
   await guest.evaluate(() => localStorage.clear())
@@ -440,6 +475,7 @@ test('guest_is_warned_before_sign_out', async ({ page, browser }) => {
     guest.getByRole('heading', { name: 'Your old chats cannot be opened' }),
   ).toBeVisible()
   await guest.getByRole('button', { name: 'Start over' }).click()
+  await guest.getByRole('dialog').getByRole('button', { name: 'Start over' }).click()
   await guest.getByRole('button', { name: 'Delete all my old chats forever' }).click()
   await passChatLock(guest)
   await expect(guest.locator('#chat-input')).toBeVisible()
