@@ -48,6 +48,19 @@ still need a model on the computer.
 No. Members use the chat page. They sign in on the same page as staff and land on
 the chat page; only staff reach the dashboard.
 
+**Can staff read a member's chats?**
+Not the saved ones. They are locked with a key only the member holds. Staff
+cannot read them, export them or get them from a backup made after they were
+locked. While the AI answers, the organization's computer reads the question.
+Backups made before the chats were locked still hold the old text until they are
+deleted. Staff chats are not locked: the organization can read and export them.
+See [Your chats are locked](01-new-users-non-technical.md#your-chats-are-locked).
+
+**What if a member forgets the password?**
+A reset link sets a new password. The next sign-in then asks for the recovery
+code the member saved. With the code, the old chats open. Without the password
+and without the code, the old chats are gone and nobody can bring them back.
+
 **Can I see a member's password?**
 No. Passwords are stored as one-way hashes. You can send a reset link instead;
 the member chooses a new password.

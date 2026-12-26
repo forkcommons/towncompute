@@ -26,7 +26,7 @@ import {
   seedUsageHistory,
   startFakeSmtp,
 } from './ux_fixtures'
-import { browserRequestHeaders } from './helpers'
+import { browserRequestHeaders, passChatLock } from './helpers'
 
 const OUT = process.env.TC_UX_OUT ?? 'C:/dev/phase-logs/uxpass/before'
 // CI points these at a runner temp folder; the coordinator's PC keeps the
@@ -180,6 +180,7 @@ async function signIn(
   await page.locator('#signin-password').fill(password)
   await page.getByRole('button', { name: /Sign in|Iniciar sesión/ }).click()
   await expect(page).toHaveURL(/\/(activity|chat|welcome)$/, { timeout: 20_000 })
+  if (page.url().endsWith('/chat')) await passChatLock(page)
   return { context, page }
 }
 
@@ -829,6 +830,10 @@ test('4: member pages, Spanish, and the error states', async ({ browser }) => {
   )
   await welcomePage.getByRole('button', { name: 'I agree' }).click()
   await expect(welcomePage).toHaveURL(/\/chat$/)
+  await expect(welcomePage.getByTestId('chat-recovery-code')).toBeVisible()
+  await capture(welcomePage, 'member', 'recovery-code', 'The recovery code of the chat lock, shown once',
+    'A new member agrees to the notice',
+  )
   await welcomeContext.close()
 
   // The same welcome notice for a Spanish browser.

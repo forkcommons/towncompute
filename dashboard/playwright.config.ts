@@ -37,6 +37,8 @@ const TOKEN_FILE = fileURLToPath(new URL('./e2e/.lucid-token', import.meta.url))
 if (!REAL_LUCID) process.env.TOWNCOMPUTE_LUCID_URL = STUB_LUCID_URL
 const SERVICE_URL =
   process.env.TC_E2E_SERVICE_URL ?? `http://127.0.0.1:${SERVICE_PORT}`
+// For the spec that opens the hub the way a phone on the network does.
+process.env.TC_E2E_SERVED_URL = SERVICE_URL
 const DASHBOARD_URL =
   process.env.TC_E2E_DASHBOARD_URL ?? `http://127.0.0.1:${DASHBOARD_PORT}`
 const DASHBOARD_COMMAND =
@@ -97,6 +99,8 @@ export default defineConfig({
         TOWNCOMPUTE_COOKIE_SECURE: '0',
         RUST_LOG: 'warn',
         CARGO_TARGET_DIR,
+        // Serve the built dashboard too, as an installed hub does.
+        TOWNCOMPUTE_DASHBOARD_DIR: fileURLToPath(new URL('./dist', import.meta.url)),
         // The stub engine (or the real one for the read-only check).
         ...(REAL_LUCID
           ? {}

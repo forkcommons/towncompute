@@ -13,7 +13,15 @@ Su organización le envía un enlace o un código de invitado.
   cuenta). El enlace funciona una sola vez y dura 7 días.
 - **Código de invitado:** abra la dirección web de su organización, haga clic en
   **I have a guest code** (Tengo un código de invitado), escriba el código y haga
-  clic en **Continue** (Continuar). Escriba su nombre y correo electrónico.
+  clic en **Continue** (Continuar). Escriba su nombre y correo electrónico. Sus
+  chats se abren solo en ese navegador y solo hasta que cierre la sesión.
+
+Si los chats se guardan, los miembros ven después un **código de recuperación**.
+Se muestra una sola vez. Anótelo aquí o guárdelo en un lugar seguro y haga clic
+en **I saved it** (Ya lo guardé). Si olvida su contraseña, solo este código abre
+sus chats anteriores.
+
+Código de recuperación: ______________________________
 
 Después de eso, inicie sesión en la misma dirección web con su correo y
 contraseña.
@@ -78,11 +86,14 @@ No escriba ni pegue:
 - detalles médicos privados que no querría que se guardaran;
 - nada que no tenga permiso de compartir.
 
-Su pregunta y la respuesta se guardan en la computadora de su organización para
-que pueda volver a ellas. Las pantallas del personal muestran cantidades y
-costos, no el texto de sus conversaciones. Su organización decide cuánto tiempo
-se guardan las conversaciones y quién puede abrir la base de datos; pregúntele
-si no está seguro.
+## Quién puede leer sus chats
+
+Sus chats guardados están bloqueados con una clave que solo tiene usted. El
+personal no puede leerlos, exportarlos ni sacarlos de una copia de seguridad
+hecha después de bloquearlos. Mientras la IA responde, la computadora de la
+organización lee su pregunta. Su organización decide si los chats se guardan y
+por cuánto tiempo. Los chats guardados antes de que existiera el bloqueo pueden
+seguir en copias de seguridad anteriores; pregunte al personal si no está seguro.
 
 ## Si algo sale mal
 

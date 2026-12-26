@@ -262,17 +262,25 @@ terms**. Read it and click **I agree**. It is shown once, and again whenever
 staff save a new version. Until you agree, the chat is closed. You can sign out
 instead if you do not agree.
 
+If your organization keeps chat history, members then see a **recovery code**,
+once. Write it down or save it somewhere safe, then click **I saved it**. If you
+forget your password, only this code opens your old chats. See
+[Your chats are locked](#your-chats-are-locked).
+
 Every member page works in **English and Spanish**. Use the **English / Español**
 switch on the sign-in page, the notice page or the chat page. Your choice is
 remembered in that browser. If you have not chosen, a Spanish-language browser
 starts in Spanish.
 
 Your session lasts 8 hours. Use **Sign out** in the top-right corner when you
-finish, especially on a shared computer.
+finish, especially on a shared computer. If you are a guest, signing out means
+your chats are lost; the page warns you first.
 
 If you forget your password, use **Forgot your password?** on the sign-in page.
 When email is set up, a one-time reset link arrives by email and works for one
-hour. When email is not set up, the dashboard has no direct reset button for a
+hour. After a reset, the next sign-in asks for your recovery code, because the
+new password does not open your old chats. When email is not set up, the
+dashboard has no direct reset button for a
 member. An admin can make a member invite for the member's email instead; when
 the member accepts it, it resets their password and deletes their saved chats.
 Set up email before the pilot, or decide with staff what to do if someone forgets
@@ -341,7 +349,9 @@ left. On a phone, the list is behind the **Chats** button.
   shows how much credit you have left this month. Otherwise no balance is shown,
   because a balance without an allowance would only be confusing.
 - If your organization keeps chat history, your chats are listed when you come
-  back. If not, they last only while the browser tab is open.
+  back, and they are saved locked. See
+  [Your chats are locked](#your-chats-are-locked). If not, they last only while
+  the browser tab is open.
 - When a question needs current facts, the hub may search the web first. Under
   the answer you then see "Searched the web for:" and a **Sources** list. See
   [Web search](#web-search).
@@ -444,8 +454,8 @@ and remove them.
    set up.
 
 The link works once and lasts 7 days. The member chooses a name and a password,
-reads the privacy notice and agrees, then lands on the chat page. There is only
-one way to add someone; the old "Add person" and "Make key" buttons are gone.
+reads the privacy notice and agrees, saves a recovery code when chat history is
+kept, then lands on the chat page. There is only one way to add someone; the old "Add person" and "Make key" buttons are gone.
 
 If you enter the email of a member who already exists, the screen warns you
 before you make the link. When that member accepts the link, their password is
@@ -479,7 +489,8 @@ chat again immediately.
 2. Confirm that you want to remove them.
 
 They can no longer sign in and their tool keys stop working. Their chats and
-usage history are kept, so a records request can still be answered. An admin can
+usage history are kept. The text of a member's chats stays locked (see
+[Records](#records)). An admin can
 delete the chats separately under **Actions > Delete chat history**. Removed
 people are hidden from the list; tick **Show removed** to see them.
 
@@ -889,6 +900,7 @@ organization's billing records.
 | Setting | Meaning |
 | --- | --- |
 | Keep chat history | On by default. When off, new chats are not stored at all. Turning it off deletes existing chats when you save, after a confirmation. |
+| Chat locks | A line under the settings says how many members and guests still have chats that are not locked, because they have not signed in since the update. |
 | Delete chats older than (days) | Empty keeps chats until a person deletes them. A number means the service deletes chats older than that many days. Minimum 1 day. |
 
 The service checks the rule once an hour and deletes old chats in small batches.
@@ -902,9 +914,19 @@ button, in the dashboard or in the service.
 
 **Export records** and **Delete chat history** are on the **People** screen,
 under **Actions** for a person. Both are for admins and both ask for a reason,
-such as a request number. The export makes a ZIP with `chats.json` (every chat
-and message), `usage.csv` (usage receipts), `person.json` (the profile, without
-password data) and `README.txt` (what it is, when, by whom and why). Deleting
+such as a request number. The export makes a ZIP with `chats.json`, `usage.csv` (usage receipts), `person.json` (the profile, without
+password data) and `README.txt` (what it is, when, by whom and why). What
+`chats.json` has depends on the person:
+
+- **Staff:** every chat and message in full. The staff chat page says "Your
+  organization can read and export these chats."
+- **Members and guests:** how many chats and messages there are, their dates, and
+  a plain line that says the text is locked with a key only that person holds.
+  Nobody on the staff can produce the text.
+- **A member who joined the staff:** the older chats stay locked and are listed
+  without text; new chats are exported in full.
+
+Deleting
 chat history removes the person's chats and messages but keeps usage receipts.
 Every export and deletion is written in the records log.
 
@@ -1020,6 +1042,47 @@ account and allowance.
   clicks **I agree**. Staff edit the text on **Settings**.
 
 Library-card sign-in is planned, not built.
+
+### Your chats are locked
+
+Your saved chats are locked with a key only you hold. Staff cannot read them,
+export them or get them from a backup made after they were locked. While the AI
+answers, the organization's computer reads your question.
+
+- **Your password opens your chats.** Signing in on another computer or phone is
+  enough. If a page asks for your password once more, it needs it to open the
+  lock.
+- **Your recovery code is the spare key.** It is shown once. You need it after a
+  password reset. Enter it, and your chats open with the new password from then
+  on.
+- **No password and no code means the old chats are gone.** Nobody can bring them
+  back. Click **I do not have the code**, then **Delete my chats and start
+  over**. You then get a new code.
+- **A new invite for the same email address** deletes the saved chats and the
+  lock.
+- **Guests have no password and no code.** Their chats open only in the browser
+  they joined with. When a guest signs out or the session ends, those chats
+  cannot be opened again.
+- **Staff chats are not locked.** They are work records, and the organization can
+  read and export them.
+- **Chats from before this feature** are locked the first time you open the chat
+  page after the update.
+- If the page says **Something does not match**, nothing was sent. Do what the
+  page says before you use the chat.
+
+**What the lock does not do:**
+
+- The organization's computer reads each question while the AI answers it, and a
+  backup provider or helper computer that answers reads it too.
+- It does not hide how many chats you have, their dates or their size.
+- Database backups made before your chats were locked still hold the old text
+  until those backups are deleted under the backup setting.
+- The database can hold old text on its disk for a while after the chats are
+  locked, until it reuses that space.
+- Someone who changes the hub's software, or changes its database on purpose
+  while you use it, can capture new chats.
+- Someone with a copy of the database can try to guess a weak password. Choose a
+  long one.
 
 ## Common questions
 

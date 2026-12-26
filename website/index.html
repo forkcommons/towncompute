@@ -346,7 +346,7 @@
           <li><h3>Updates and Go back</h3><p>Check for updates and download from the dashboard, with the checksum verified. On Windows, Install update makes a backup first and Go back returns to the previous version.</p></li>
           <li><h3>Automatic HTTPS</h3><p>Certificates from Let's Encrypt over port 80 or Hostinger DNS, or your own certificate, set in the setup wizard.</p></li>
           <li><h3>Two-step sign-in and an audit log</h3><p>Staff can turn on two-step sign-in. Failed sign-ins lock an account for a while, and a staff activity log records changes.</p></li>
-          <li><h3>Records and retention</h3><p>Set how long chats are kept, export a person's records, delete on request, and read a records log. Built with clerks and records officers in mind.</p></li>
+          <li><h3>Records and retention</h3><p>Set how long chats are kept, export a person's records (members' chats stay locked), delete on request, and read a records log. Built with clerks and records officers in mind.</p></li>
           <li><h3>A pilot kit</h3><p>A pilot plan, one-page quick-starts for staff and members, a records worksheet and a usability test script.</p></li>
         </ul>
       </div>
@@ -362,7 +362,7 @@
       <div>
         <ul class="facts" role="list">
           <li class="plate blue fact"><p><strong>Chat requests stay on your machines</strong> by default. A backup provider only sees a request when your own machines cannot answer and staff have enabled that provider. Web search is the one other way out: when a question needs current facts, short search phrases go to public search engines from your hub's own address. It is automatic and makes at most 30 searches a minute. Local-only mode turns it off.</p></li>
-          <li class="plate blue fact"><p><strong>Chat history stays on your computer.</strong> Members' chats are stored in your database so they can return to them. Staff screens show counts, cost and a rough daily energy estimate, not the text. You choose how long chats are kept.</p></li>
+          <li class="plate blue fact"><p><strong>Chat history stays on your computer.</strong> Members' saved chats are locked with a key only the member holds. Staff cannot read them, export them or get them from a backup made after they were locked. While the AI answers, your organization's computer reads the question. Staff chats are not locked. You choose how long chats are kept.</p></li>
           <li class="plate blue fact"><p><strong>Secrets are protected.</strong> Optional tool keys are stored as a one-way hash and shown once. Provider keys and email passwords are sealed with AES-256-GCM. Members sign in with a password; staff can add two-step sign-in, with lockout after repeated failures and a staff activity log.</p></li>
           <li class="plate blue fact"><p><strong>Routed answers carry a signed receipt</strong> from the machine that answered, so you can check that an answer came from where it claims. Local answers record where they ran.</p></li>
           <li class="plate blue fact"><p><strong>Installers are signed.</strong> The Windows installer is signed by Scott Converse (Authenticode); the Mac package is Developer ID signed and notarized by Apple. Every release file has a checksum in SHA256SUMS.txt.</p></li>
@@ -452,7 +452,7 @@
         </details>
         <details>
           <summary>Do you read our conversations?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
-          <p>No. Members' chat history stays on your organization's computer so they can return to it. Staff screens show usage: counts and cost per request, plus a rough daily energy estimate, not the text. Whoever looks after the computer or its backups can read the database, so your organization should say who that is.</p>
+          <p>No. Members' saved chats stay on your organization's computer, locked with a key only the member holds. Staff cannot read them, export them or get them from a backup made after they were locked. While the AI answers, the organization's computer reads the question. Staff screens show usage: counts and cost per request, plus a rough daily energy estimate. Staff chats are not locked: the organization can read and export them.</p>
         </details>
         <details>
           <summary>What if our machines are busy or down?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>

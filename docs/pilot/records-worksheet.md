@@ -16,7 +16,8 @@ On the organization's own computer, in one PostgreSQL database:
 
 - staff accounts: name, email, password hash, role, last sign-in;
 - member and guest accounts: name, email, status, last used;
-- chat history: the text of questions and answers, per person;
+- chat history, per person: the text of staff chats, and the locked text of
+  member and guest chats (see Decision 4);
 - usage records: who asked, when, tokens, cost, which machine answered, receipt
   fields;
 - allowance records and decisions;
@@ -101,21 +102,32 @@ Names of staff accounts: ______________________________
 
 ## Decision 4: who may see the text of chats?
 
-**What TownCompute does today:** no dashboard screen shows the text of a
-member's chats. But the text is in the database, in the nightly backups, and on
-the computer. Anyone who can open the database or a backup file can read it.
-That includes whoever looks after the computer, and anyone with an administrator
-account on it.
+**What TownCompute does today:** the saved chats of members and guests are locked
+with a key only that person holds. Staff cannot read them, export them or get
+them from a backup made after they were locked. While the AI answers, the
+organization's computer reads the question.
+
+Staff chats are not locked. Their text is in the database and in the nightly
+backups, and anyone who can open those can read it. An admin can export it. The
+staff chat page says so.
+
+Two limits to know:
+
+- Someone who changes the hub's software, or its database on purpose while a
+  member uses it, can capture new chats. Decide who may look after the computer.
+- If the hub ran an earlier version, a person's old chats are locked when that
+  person next opens the chat page. **Settings > Records** shows how many people
+  still have chats that are not locked.
 
 | Choice | What it means |
 | --- | --- |
-| Only the technical operator, on request | Written rule: staff do not open the database to read chats. |
+| Only the technical operator, on request | Written rule: nobody else opens the database to read staff chats or chats that are not locked yet. |
 | Named people only | List them. |
-| Treat as readable by IT staff | Say so in your privacy notice. |
+| Treat staff chats as readable by IT staff | Tell staff before they use the chat. |
 
 Our choice: ______________________________
 
-How will you tell members? ______________________________
+How will you tell members and staff? ______________________________
 
 ## Decision 5: records requests
 
@@ -123,11 +135,17 @@ A records request may ask for a person's chats, usage or account details.
 
 **What the product does today:** an admin opens **People**, finds the person,
 and chooses **Actions > Export records**. A reason is required, such as a request
-number. The service makes a ZIP with `chats.json` (chats, messages and
-timestamps), `usage.csv` (usage receipts), `person.json` (profile without
+number. The service makes a ZIP with `chats.json`, `usage.csv` (usage receipts), `person.json` (profile without
 password data) and `README.txt` (what it is, when, by whom, why). The export is
 written in **Settings > Records > Open the records log**. The log cannot be
 edited or deleted from the dashboard.
+
+What `chats.json` has:
+
+- **Staff:** the chats in full, with messages and times.
+- **Members and guests:** the number of chats and messages, their dates, and a
+  line that says the text is locked with a key only that person holds. The
+  organization cannot produce the text. The person can open it on the chat page.
 
 Decide:
 
@@ -136,6 +154,8 @@ Decide:
 - How you will log each request outside TownCompute, if you keep a separate
   register: ______________________________
 - How you will tell the person, if the law allows it: ______________________
+- What you will answer when a request asks for the text of a member's locked
+  chats: ______________________________
 
 This part needs your clerk or lawyer. TownCompute gives no legal advice.
 
@@ -145,7 +165,12 @@ This part needs your clerk or lawyer. TownCompute gives no legal advice.
 chat page. An admin can delete all of a person's chats from **People > Actions >
 Delete chat history**, with a required reason and a confirmation that says the
 deletion cannot be undone. Usage receipts are kept, and the deletion is written
-in the records log. Backups are not changed.
+in the records log. Backups are not changed. Deleting needs no key: an admin can
+delete locked chats without being able to read them.
+
+A member who has lost both the password and the recovery code can only start
+over, which deletes the old locked chats. A guest's chats cannot be opened again
+after the guest signs out; they stay stored, locked, until they are deleted.
 
 Decide:
 
@@ -161,7 +186,9 @@ Decide:
 ## Decision 7: backups
 
 **What TownCompute does today:** a nightly backup copies the whole database,
-including chat text, accounts and usage. Defaults: every day at 02:30, keep 14
+including accounts, usage, the text of staff chats and the locked chats of
+members and guests. A backup made before a person's chats were locked holds
+their old text until that backup is deleted. Defaults: every day at 02:30, keep 14
 days. Staff can change the folder, the time and the number of days, and can make
 a backup on demand. **Check this backup** tests a copy without touching live
 data.
@@ -203,7 +230,10 @@ These gaps matter for records. Check that your plan works without them:
 
 - No log of who viewed usage. The records log covers exports and deletions, not
   who opened which screen.
-- Chat text still exists in backups until those backups age out (Decision 7).
+- Deleted chats still exist in backups until those backups age out, and backups
+  made before chats were locked hold the old text (Decision 7).
+- The organization cannot open a member's locked chats, for a records request or
+  for the member.
 - The settings and log are in the dashboard; they do not replace your own
   written records policy.
 - The privacy notice shown at first sign-in is a template: staff edit it under Settings. Have your records officer or lawyer review it.

@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Page } from '@playwright/test'
 
+import { acceptNotice, passChatLock } from './helpers'
 import { screens } from './screens'
 
 const SCREENS = screens('feedback/screens')
@@ -59,8 +60,9 @@ async function acceptMember(
   await expect(page).toHaveURL(/\/(chat|welcome)$/)
   // A notice set up by an earlier spec comes first.
   if (page.url().endsWith('/welcome')) {
-    await page.getByRole('button', { name: /^(I agree|Acepto)$/ }).click()
-    await expect(page).toHaveURL(/\/chat$/)
+    await acceptNotice(page)
+  } else {
+    await passChatLock(page)
   }
   return page
 }

@@ -330,6 +330,33 @@ erDiagram
         timestamptz grace_started_at
         date reminder_sent_period
     }
+    CHATS {
+        uuid id PK
+        uuid person_id FK
+        text title
+        boolean sealed
+        timestamptz created_at
+        timestamptz updated_at
+        timestamptz deleted_at
+    }
+    CHAT_MESSAGES {
+        uuid id PK
+        uuid chat_id FK
+        text role
+        text content
+        jsonb sources
+        boolean sealed
+        timestamptz created_at
+        uuid usage_receipt_id FK
+    }
+    CHAT_KEYS {
+        uuid person_id PK
+        bytea public_key
+        jsonb password_locked
+        jsonb recovery_locked
+        timestamptz created_at
+        timestamptz updated_at
+    }
     ENCRYPTED_KEYS {
         uuid id PK
         uuid account_id FK
@@ -443,6 +470,9 @@ erDiagram
     }
 
     PEOPLE ||--o{ ACCOUNTS : has
+    PEOPLE ||--o{ CHATS : saves
+    PEOPLE ||--o| CHAT_KEYS : locks_chats_with
+    CHATS ||--o{ CHAT_MESSAGES : contains
     PEOPLE ||--o| STAFF_CREDENTIALS : signs_in_with
     PEOPLE ||--o{ SESSIONS : opens
     PEOPLE ||--o{ STAFF_INVITES : created
@@ -656,6 +686,7 @@ switch the engine. Linux has no CUDA build.
 | Staff and member passwords | Argon2id PHC hashes |
 | Session tokens | 32 random bytes; only SHA-256 hash stored; `HttpOnly`, `SameSite=Strict`, 8-hour cookie |
 | Per-person chat keys | `tc_` + 32 random bytes; only the SHA-256 hash stored in `tool_api_keys` |
+| Saved chats of members and guests | Titles, messages and web sources sealed to the person's own X25519 public key (libsodium sealed box) before they are written; the private key is stored only locked, under a key made from the password (Argon2id) and under a recovery code. Staff chats are plain. Counts, dates and sizes stay visible |
 | Provider keys | AES-256-GCM with a 32-byte key and 12-byte nonce; provider rows keep only the last four characters in clear text |
 | Staff and member invites, guest codes | 32 random bytes; only SHA-256 hash stored; single use; 7-day default |
 | Chat authentication | Signed-in session cookie (staff, member or guest) or a `tc_` bearer key; the old shared app token and `X-TownCompute-User` header are gone |
@@ -672,7 +703,10 @@ Trust boundaries:
 - **Service to backup providers:** the provider's own key, over the network.
 
 A backup provider sees the prompt in plain text. So does a LUCID peer that serves
-a request. For material that must not leave the machine, turn on local-only mode:
+a request. For a locked chat the page sends the earlier messages with each
+question, because the service cannot open them; the service reads them only to
+answer. Changed service software could capture new chats: the lock protects what
+is saved, in the database and in backups. For material that must not leave the machine, turn on local-only mode:
 it tries no fallbacks and marks every request so LUCID stays local. Web search is
 off in that mode, so no search phrase leaves the machine either.
 
@@ -714,6 +748,8 @@ The design follows the plan in
 | Write the service in Rust with Postgres | One binary, strong typing, and the same database the rest of the stack uses. |
 | Run LUCID as-is | It already does peer-to-peer inference and signed receipts. Forking it would add maintenance and licensing work. |
 | Store keys encrypted, never return them | A database leak should not expose usable gateway keys. |
+| Lock members' saved chats with the member's own key | Staff, exports and backups then hold no chat text. Staff chats stay plain because they are work records. |
+| Use libsodium in the browser, not the browser's own crypto | Browsers switch their own crypto off on a hub without HTTPS. |
 | Port the co-op's allowance model | It is proven in production: join-day renewal, top-up credit, a report-only switch, one reminder, grace, cutoff. |
 | Log every allowance decision | Report-only mode is only useful if you can review what enforcement would have done. |
 | Fall back inside the service, per request | The service already knows the provider order and each provider's budget, so no external routing layer is needed. |

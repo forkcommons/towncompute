@@ -10,7 +10,14 @@ Your organization sends you a link or a guest code.
   characters, typed twice). Click **Create my account**. The link works once and
   lasts 7 days.
 - **Guest code:** open your organization's web address, click **I have a guest
-  code**, type the code and click **Continue**. Enter your name and email.
+  code**, type the code and click **Continue**. Enter your name and email. Your
+  chats open only in that browser, and only until you sign out.
+
+Members then see a **recovery code**, if chats are saved. It is shown once. Write
+it here or keep it somewhere safe, then click **I saved it**. If you forget your
+password, only this code opens your old chats.
+
+Recovery code: ______________________________
 
 After that, sign in at the same web address with your email and password.
 
@@ -69,10 +76,14 @@ Do not type or paste:
 - private medical details you would not want stored;
 - anything you are not allowed to share.
 
-Your question and the answer are saved on your organization's computer so you
-can come back to them. Staff screens show counts and cost, not the text of your
-chats. Your organization decides how long chats are kept and who can open the
-database; ask them if you are not sure.
+## Who can read your chats
+
+Your saved chats are locked with a key only you hold. Staff cannot read them,
+export them or get them from a backup made after they were locked. While the AI
+answers, the organization's computer reads your question.
+Your organization decides whether chats are saved and for how long. Chats saved
+before the lock was added can still be in older backups; ask staff if you are not
+sure.
 
 ## If something goes wrong
 

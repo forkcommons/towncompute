@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Page } from '@playwright/test'
+import { acceptNotice } from './helpers'
 import { screens } from './screens'
 
 const SCREENS = screens('records/screens')
@@ -56,9 +57,7 @@ async function memberWithOneChat(
   await page.locator('#member-invite-password').fill(PASSWORD)
   await page.locator('#member-invite-confirm').fill(PASSWORD)
   await page.getByRole('button', { name: 'Create my account' }).click()
-  await expect(page).toHaveURL(/\/welcome$/)
-  await page.getByRole('button', { name: 'I agree' }).click()
-  await expect(page).toHaveURL(/\/chat$/)
+  await acceptNotice(page)
   await page.locator('#chat-input').fill('Say hello in two words.')
   await page.getByRole('button', { name: 'Send' }).click()
   await expect(
@@ -80,6 +79,10 @@ test('admin_sets_retention', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Records' })).toBeVisible()
   await expect(page.getByTestId('records-summary')).toContainText(
     'kept until a person deletes them',
+  )
+
+  await expect(page.getByTestId('records-locked')).toContainText(
+    'staff cannot read or export them',
   )
 
   await page.locator('#records-days').fill('30')
@@ -125,6 +128,7 @@ test('admin_exports_a_person', async ({ page, browser }) => {
   await openPersonAction(page, name, 'Export records')
   const dialog = page.getByRole('dialog', { name: /Export records for/ })
   await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('The chats of members and guests are locked')
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.screenshot({ path: `${SCREENS}/records-export-dialog-1440.png` })
   expect(await seriousViolations(page), 'accessibility on the export dialog').toEqual(

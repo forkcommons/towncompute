@@ -387,15 +387,24 @@ export function forgetChatKey(personId: string) {
   drop(NEW_KEY_PREFIX + personId)
 }
 
-/** Delete every chat key in this browser, except one person's when named. */
-export function forgetChatKeys(exceptPersonId?: string) {
+function storedNames(): string[] {
   const names = [...memory.keys()]
   try {
     names.push(...Object.keys(window.localStorage))
   } catch {
     // Storage refused.
   }
-  for (const name of names) {
+  return names
+}
+
+/** True when this browser holds anyone's chat key. */
+export function anyChatKey(): boolean {
+  return storedNames().some((name) => name.startsWith(KEY_PREFIX))
+}
+
+/** Delete every chat key in this browser, except one person's when named. */
+export function forgetChatKeys(exceptPersonId?: string) {
+  for (const name of storedNames()) {
     const prefix = [KEY_PREFIX, NEW_KEY_PREFIX].find((p) => name.startsWith(p))
     if (prefix && name.slice(prefix.length) !== exceptPersonId) drop(name)
   }

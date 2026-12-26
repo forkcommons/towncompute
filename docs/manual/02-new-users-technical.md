@@ -837,8 +837,8 @@ Staff use the first-run setup page, then invite staff from **Staff**. Staff can
 invite a member from **People**; the invite link is valid for 7 days and the
 member sets a password on it. An invite (member or staff) or a staff reset
 accepted for an email that already belongs to a person resets that person's
-password, hard-deletes their chats and messages, ends their old sessions, and
-writes an `invite_reset` line to `records_log`. Guests redeem a guest invite
+password, hard-deletes their chats, messages and chat key, ends their old
+sessions, and writes an `invite_reset` line to `records_log`. Guests redeem a guest invite
 and are signed in with a 200-credit, 60-day window.
 
 ### Two-step sign-in, lockout and the staff activity log
@@ -1499,6 +1499,28 @@ The code default is `127.0.0.1:8080`; the dashboard dev proxy expects 8090. Set
 - **Two-step secrets** are encrypted with the same AES-256-GCM key as provider
   keys. Recovery codes and sign-in challenges are stored as SHA-256 hashes only.
   A used TOTP step is remembered so a code cannot be replayed in its window.
+- **Saved chats of members and guests** are sealed with a libsodium sealed box
+  (X25519, XSalsa20-Poly1305) before they are written: `chats.title`,
+  `chat_messages.content` and `chat_messages.sources`, marked `sealed`. The
+  browser makes the key pair. The service stores the public key and the private
+  key in two locked copies (`chat_keys`): one under a key made from the password
+  (Argon2id, 64 MiB, 3 passes) and one under a 140-bit recovery code. Counts,
+  dates and sizes are not hidden. Staff chats are plain and exportable.
+- **The page sends the earlier messages** of a locked chat with each question
+  (`history`, up to 256 KB), because the service cannot read them. The service
+  reads the question and that history while the AI answers and writes neither to
+  its log.
+- **The open private key** stays in the browser's `localStorage` until sign-out,
+  the end of the session or another person's sign-in. It works on a hub without
+  HTTPS, but then anyone on the network path can read or change the traffic; use
+  HTTPS.
+- **When old chats are locked** (a member's or guest's first chat page after the
+  update), the change is one transaction, followed by a `VACUUM` of both tables.
+  PostgreSQL can keep old rows on disk until it reuses the space, and backups
+  made earlier still have the plain text until they age out.
+- **What the lock does not cover:** changed hub software, or a database changed on
+  purpose while a member uses the hub, can capture new chats. A copy of the
+  database lets someone try to guess a weak password.
 - **Wrong-password counters** live in Postgres (`login_failures`,
   `login_lockouts`), so a restart does not clear them. Locking never answers
   differently for a real and a made-up email address.

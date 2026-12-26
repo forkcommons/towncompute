@@ -99,11 +99,29 @@ export async function freshStaff(
   return { page, email, password }
 }
 
-/** A member or guest lands on the welcome page and accepts the notice. */
-export async function acceptNotice(page: Page): Promise<void> {
+/**
+ * A member or guest lands on the welcome page and accepts the notice. A member
+ * then saves the recovery code of their chat lock; this returns it.
+ */
+export async function acceptNotice(page: Page): Promise<string | null> {
   await expect(page).toHaveURL(/\/welcome$/)
-  await page.getByRole('button', { name: 'I agree' }).click()
+  await page.getByRole('button', { name: /^(I agree|Acepto)$/ }).click()
   await expect(page).toHaveURL(/\/chat$/)
+  return passChatLock(page)
+}
+
+/** Save the recovery code when the chat page shows one, and reach the chat. */
+export async function passChatLock(page: Page): Promise<string | null> {
+  const shown = page.getByTestId('chat-recovery-code')
+  const input = page.locator('#chat-input')
+  await expect(shown.or(input)).toBeVisible({ timeout: 20_000 })
+  let code: string | null = null
+  if (await shown.isVisible()) {
+    code = (await shown.innerText()).trim()
+    await page.getByRole('button', { name: /^(I saved it|Ya lo guardé)$/ }).click()
+  }
+  await expect(input).toBeVisible({ timeout: 20_000 })
+  return code
 }
 
 export async function screenshot(

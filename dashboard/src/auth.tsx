@@ -10,7 +10,7 @@ import {
 } from 'react'
 import type { ReactNode } from 'react'
 import { api, UnauthorizedError } from './api'
-import { forgetChatKeys } from './chatLock'
+import { anyChatKey, forgetChatKeys } from './chatLock'
 import { isTwoStepChallenge } from './types'
 import type { LoginResult, Me, SetupStatus } from './types'
 
@@ -82,6 +82,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!live) return
         setSetup(status)
         if (status.needs_setup || isAuthScreen) {
+          // A chat key is still here: delete it if its session has ended, for
+          // example after a password reset.
+          if (anyChatKey()) {
+            await api.me().catch((cause: unknown) => {
+              if (cause instanceof UnauthorizedError) forgetChatKeys()
+            })
+            if (!live) return
+          }
           setMe(null)
           setReady(true)
           return

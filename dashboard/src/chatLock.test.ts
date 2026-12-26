@@ -1,6 +1,7 @@
 import sodium from 'libsodium-wrappers-sumo'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  anyChatKey,
   checkLocalKey,
   ChatLockError,
   forgetChatKeys,
@@ -225,8 +226,10 @@ describe('the key in this browser', () => {
     saveChatKey('ben', key)
     forgetChatKeys('ben')
     expect([hasChatKey('ana'), hasChatKey('ben')]).toEqual([false, true])
+    expect(anyChatKey()).toBe(true)
     forgetChatKeys()
     expect(hasChatKey('ben')).toBe(false)
+    expect(anyChatKey()).toBe(false)
   })
 
   it('stays in memory when the browser refuses storage', async () => {
