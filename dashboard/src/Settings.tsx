@@ -5,7 +5,7 @@ import { api } from './api'
 import { AutomaticHttpsForm } from './AutomaticHttps'
 import { ChatMarkdown } from './ChatMarkdown'
 import { bytes, when } from './format'
-import { deleteWarning, parseDays, retentionSummary } from './records'
+import { deleteWarning, parseDays, lockSummary, retentionSummary } from './records'
 import { strataFormValid } from './strata'
 import { Modal, PageHead, Pill } from './ui'
 import { SupportSection } from './Support'
@@ -513,6 +513,9 @@ function RecordsBody({
         </p>
         <p className="small" data-testid="records-summary">
           {retentionSummary(keep, days === 'invalid' ? null : days)}
+        </p>
+        <p className="small" data-testid="records-locked">
+          {lockSummary(initial.people_not_locked ?? 0)}
         </p>
       </div>
 

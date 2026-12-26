@@ -13,6 +13,7 @@ import { Allowance } from './Allowance'
 import { api } from './api'
 import { useAuth } from './auth'
 import { Chat } from './Chat'
+import { ChatKeyGate } from './ChatKeyGate'
 import { LanguageSwitch, useT, type MessageKey } from './i18n'
 import { GuestRedeem } from './GuestRedeem'
 import { Guests } from './Guests'
@@ -244,6 +245,12 @@ function Layout() {
   )
 }
 
+/** The chat page, once the lock on this person's saved chats is open. */
+function LockedChat() {
+  const { me } = useAuth()
+  return <ChatKeyGate key={me?.id} page={Chat} />
+}
+
 function MachinesOnly() {
   // Plain staff may look; the page hides every change.
   return <Machines />
@@ -380,7 +387,7 @@ export default function App() {
     if (location.pathname === '/chat') {
       return (
         <Routes>
-          <Route path="/chat" element={<Chat />} />
+          <Route path="/chat" element={<LockedChat />} />
         </Routes>
       )
     }
@@ -396,7 +403,7 @@ export default function App() {
   return (
     <Routes>
       {/* Staff can chat too, from the Chat link in the sidebar. */}
-      <Route path="/chat" element={<Chat />} />
+      <Route path="/chat" element={<LockedChat />} />
       <Route element={<Layout />}>
         <Route path="/" element={<Navigate to="/activity" replace />} />
         <Route path="/activity" element={<Activity />} />

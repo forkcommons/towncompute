@@ -30,6 +30,16 @@ export function retentionSummary(
   return `Chats are deleted automatically after ${days} ${days === 1 ? 'day' : 'days'}.`
 }
 
+/** Who can read saved chats, and how many people are still without a lock. */
+export function lockSummary(peopleNotLocked: number): string {
+  const base =
+    'The saved chats of members and guests are locked: staff cannot read or export them. Staff chats are not locked.'
+  if (peopleNotLocked === 0) return base
+  const people =
+    peopleNotLocked === 1 ? '1 person still has' : `${peopleNotLocked} people still have`
+  return `${base} ${people} chats that are not locked, because they have not signed in since the update.`
+}
+
 /** The confirmation sentence shown when saving a rule would delete chats. */
 export function deleteWarning(preview: RecordsPreview): string {
   const chats = `${preview.chats} ${preview.chats === 1 ? 'chat' : 'chats'}`

@@ -8,6 +8,7 @@ import type {
   BackupRow,
   BackupSettings,
   ChatDetail,
+  ChatKeyView,
   ChatSummary,
   CreatedGuest,
   DailyMetric,
@@ -41,6 +42,8 @@ import type {
   RecordsLogRow,
   RecordsPreview,
   RecordsSettings,
+  PasswordLocked,
+  RecoveryLocked,
   SetupStatus,
   SetupWizardState,
   ShareBase,
@@ -342,6 +345,45 @@ export const api = {
   cancelInvite: (id: string) =>
     request<{ ok: boolean }>(`/admin/members/invites/${id}/cancel`, {
       method: 'POST',
+    }),
+
+  /** This person's chat lock: the public key and the two locked copies. */
+  chatKey: () => request<ChatKeyView>('/me/chat-key'),
+
+  /** Store a new lock. The hub locks every older saved chat with it. */
+  createChatKey: (input: {
+    public_key: string
+    password?: string
+    password_locked?: PasswordLocked
+    recovery_locked?: RecoveryLocked
+  }) =>
+    request<{ ok: boolean }>('/me/chat-key', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  checkOwnPassword: (password: string) =>
+    request<{ ok: boolean }>('/me/chat-key/password', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+
+  /** After a password reset: replace the copy the old password locked. */
+  relockChatKey: (input: {
+    password: string
+    public_key: string
+    password_locked: PasswordLocked
+  }) =>
+    request<{ ok: boolean }>('/me/chat-key/password', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+
+  /** Delete the locked chats and the lock for good. */
+  startOverChatKey: () =>
+    request<void>('/me/chat-key/start-over', {
+      method: 'POST',
+      body: JSON.stringify({ confirm: true }),
     }),
 
   chats: () => request<ChatSummary[]>('/me/chats'),
@@ -810,6 +852,10 @@ export const api = {
       regenerate?: boolean
       web_search?: boolean
       lang?: 'en' | 'es'
+      /** Locked chats: the earlier messages, which the hub cannot read. */
+      history?: { role: 'user' | 'assistant'; content: string }[]
+      /** Locked chats: the hub refuses when this is not the key it has. */
+      public_key?: string
     },
     signal?: AbortSignal,
   ) =>

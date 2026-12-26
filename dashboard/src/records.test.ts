@@ -3,6 +3,7 @@ import {
   actionLabel,
   deleteWarning,
   parseDays,
+  lockSummary,
   retentionSummary,
 } from './records'
 
@@ -22,6 +23,14 @@ describe('parseDays', () => {
     expect(parseDays('1.5')).toBe('invalid')
     expect(parseDays('-3')).toBe('invalid')
     expect(parseDays('thirty')).toBe('invalid')
+  })
+})
+
+describe('lockSummary', () => {
+  it('counts the people whose chats are not locked yet', () => {
+    expect(lockSummary(0)).not.toMatch(/still have|still has/)
+    expect(lockSummary(1)).toContain('1 person still has')
+    expect(lockSummary(12)).toContain('12 people still have')
   })
 })
 

@@ -315,9 +315,41 @@ export interface MeSummary extends Me {
   web_search_available: boolean
 }
 
+/** The private key locked with a key made from the password. Base64 fields. */
+export interface PasswordLocked {
+  alg: string
+  ops: number
+  mem: number
+  salt: string
+  nonce: string
+  data: string
+}
+
+/** The private key locked with the recovery code. */
+export interface RecoveryLocked {
+  alg: string
+  nonce: string
+  data: string
+}
+
+/** `GET /me/chat-key` */
+export interface ChatKeyView {
+  /** This person's chats are saved locked, so a key is needed. */
+  needed: boolean
+  /** False for a guest, who has no password and no recovery code. */
+  has_password: boolean
+  public_key: string | null
+  password_locked: PasswordLocked | null
+  recovery_locked: RecoveryLocked | null
+  /** Saved chats that only this person's key opens. */
+  locked_chats: number
+}
+
 export interface ChatSummary {
   id: string
+  /** A sealed box when `sealed` is true. */
   title: string
+  sealed?: boolean
   created_at: string
   updated_at: string
 }
@@ -325,7 +357,9 @@ export interface ChatSummary {
 export interface StoredMessage {
   id: string
   role: 'user' | 'assistant'
+  /** A sealed box when `sealed` is true. */
   content: string
+  sealed?: boolean
   created_at: string
   usage_receipt_id: string | null
   served_by: string | null
@@ -334,13 +368,17 @@ export interface StoredMessage {
   receipt_verified: string | null
   phase_receipt: string | null
   request_id: string | null
-  /** Web sources saved with this answer, when it used a search. */
-  sources?: {
-    n: number
-    title: string
-    url: string
-    snippet?: string
-  }[] | null
+  /** Web sources saved with this answer, when it used a search. One sealed
+   * string when `sealed` is true. */
+  sources?:
+    | {
+        n: number
+        title: string
+        url: string
+        snippet?: string
+      }[]
+    | string
+    | null
 }
 
 export interface ChatDetail extends ChatSummary {
@@ -738,6 +776,8 @@ export interface RecordsSettings {
   keep_chat_history: boolean
   /** Empty means chats are kept until someone deletes them. */
   retention_days: number | null
+  /** Members and guests whose saved chats are not locked yet. */
+  people_not_locked?: number
 }
 
 /** `GET /admin/records/preview` */

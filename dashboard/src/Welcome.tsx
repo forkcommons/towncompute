@@ -2,6 +2,8 @@ import { useCallback, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, ApiError } from './api'
 import { useAuth } from './auth'
+import { GuestSignOutWarning } from './ChatKeyGate'
+import { hasChatKey } from './chatLock'
 import { ChatMarkdown } from './ChatMarkdown'
 import { LanguageSwitch, useT } from './i18n'
 import { useApiData } from './useApiData'
@@ -12,12 +14,13 @@ import { useApiData } from './useApiData'
  */
 export function Welcome() {
   const { lang, t } = useT()
-  const { refresh, signOut } = useAuth()
+  const { me, refresh, signOut } = useAuth()
   const navigate = useNavigate()
   const load = useCallback(() => api.notice(), [])
   const { data, error, loading } = useApiData(load)
   const [busy, setBusy] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [warnGuest, setWarnGuest] = useState(false)
 
   async function agree() {
     if (!data || busy) return
@@ -82,12 +85,21 @@ export function Welcome() {
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={() => void leave()}
+            onClick={() => {
+              if (me?.role === 'guest' && hasChatKey(me.id)) setWarnGuest(true)
+              else void leave()
+            }}
           >
             {t('welcome.signOut')}
           </button>
         </div>
       </div>
+      {warnGuest ? (
+        <GuestSignOutWarning
+          onCancel={() => setWarnGuest(false)}
+          onSignOut={() => void leave()}
+        />
+      ) : null}
     </main>
   )
 }
