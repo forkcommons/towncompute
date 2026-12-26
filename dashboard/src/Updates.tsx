@@ -21,9 +21,13 @@ import type { UpdateStatus } from './types'
 
 /** Settings > Updates. Admin-only screen (Settings is admin-only). */
 export function UpdatesSection() {
-  const load = useCallback(() => api.updateStatus(), [])
-  const { data, error, loading } = useApiData(load)
-  if (!data) {
+  const load = useCallback(async () => {
+    shareUpdateStatus(await api.updateStatus())
+    return true
+  }, [])
+  const { data: loaded, error, loading } = useApiData(load)
+  const status = useSyncExternalStore(onSharedUpdateStatus, sharedUpdateStatus)
+  if (!loaded || !status) {
     return (
       <section className="card stack" aria-labelledby="updates-heading">
         <h2 id="updates-heading">Updates</h2>
@@ -32,13 +36,14 @@ export function UpdatesSection() {
       </section>
     )
   }
-  return <UpdatesBody initial={data} />
+  return <UpdatesBody status={status} />
 }
 
-function UpdatesBody({ initial }: { initial: UpdateStatus }) {
-  const [status, setStatus] = useState(initial)
+function UpdatesBody({ status }: { status: UpdateStatus }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
+  // After "Check for updates" the note repeats the state, always the latest one.
+  const [checked, setChecked] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [downloaded, setDownloaded] = useState(false)
   const [confirming, setConfirming] = useState(false)
@@ -47,9 +52,6 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
   // True after an install was started on Linux or macOS: the page then asks
   // for the progress every few seconds until it is done or has failed.
   const [watching, setWatching] = useState(false)
-
-  // Keep the "Update available" menu link in step with this page.
-  useEffect(() => shareUpdateStatus(status), [status])
 
   useEffect(() => {
     if (!watching) return
@@ -60,7 +62,7 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
         try {
           const fresh = await api.updateStatus()
           if (stopped) return
-          setStatus(fresh)
+          shareUpdateStatus(fresh)
           if (!installInProgress(fresh) && fresh.install_progress) setWatching(false)
         } catch {
           // The hub restarts during an update; keep asking.
@@ -79,7 +81,7 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
     setBusy('toggle')
     setFormError(null)
     try {
-      setStatus(await api.saveUpdateSettings(enabled))
+      shareUpdateStatus(await api.saveUpdateSettings(enabled))
       setNote(enabled ? 'TownCompute will check for updates once a day.' : 'The daily update check is off.')
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : 'The setting could not be saved')
@@ -93,11 +95,11 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
     setBusy('check')
     setFormError(null)
     setNote(null)
+    setChecked(false)
     try {
-      const outcome = await api.checkUpdates()
-      const fresh = await api.updateStatus()
-      setStatus(fresh)
-      setNote(updateStateText({ ...fresh, state: outcome.state as UpdateStatus['state'] }))
+      await api.checkUpdates()
+      shareUpdateStatus(await api.updateStatus())
+      setChecked(true)
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : 'The update check did not finish')
     } finally {
@@ -155,6 +157,8 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
     }
   }
 
+  const shownNote = note ?? (checked ? updateStateText(status) : null)
+
   return (
     <section className="card stack" aria-labelledby="updates-heading" data-testid="updates-settings">
       <div>
@@ -196,9 +200,9 @@ function UpdatesBody({ initial }: { initial: UpdateStatus }) {
       </label>
 
       {formError ? <p className="form-error" role="alert">{formError}</p> : null}
-      {note ? (
+      {shownNote ? (
         <p className="small" role="status" data-testid="update-note">
-          {note}
+          {shownNote}
         </p>
       ) : null}
       {installProgressText(status) ? (

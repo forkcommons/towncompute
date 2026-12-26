@@ -253,6 +253,39 @@ test('updates: up to date, a newer release with notes, a checked download, and t
   await expect(dialog).toBeHidden()
 })
 
+test('updates: an open page follows the hourly refresh of the menu link', async ({
+  page,
+}) => {
+  await page.clock.install()
+  mode = 'up_to_date'
+  await page.goto('/settings')
+  const card = updatesSection(page)
+  await card.getByTestId('update-check').click()
+  await expect(card.getByTestId('update-note')).toHaveText('Up to date')
+
+  // The daily check on the hub finds a release while the page stays open.
+  await page.route('**/admin/updates', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({
+      json: {
+        ...(await response.json()),
+        state: 'available',
+        latest_version: '9.9.9',
+      },
+    })
+  })
+  await page.clock.fastForward('01:00:01')
+  await expect(page.getByTestId('update-notice')).toHaveText(
+    'Update available: version 9.9.9',
+  )
+  await expect(card.getByTestId('update-state')).toContainText(
+    'Version 9.9.9 is available',
+  )
+  await expect(card.getByTestId('update-note')).toHaveText(
+    'Version 9.9.9 is available',
+  )
+})
+
 test('updates: no published releases is a plain sentence', async ({ page }) => {
   mode = 'no_releases'
   await page.goto('/settings')
