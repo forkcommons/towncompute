@@ -122,7 +122,12 @@ function Protect-DataFolder {
         if ((Test-IsLink $Root) -and -not $rootTrusted) { $ours = $false; $Installed = $false }
         if (-not $ours -and -not $Installed) {
             $aside = "$Root.set-aside-" + (Get-Date -Format 'yyyyMMddHHmmss')
-            [IO.Directory]::Move($Root, $aside)
+            try { [IO.Directory]::Move($Root, $aside) }
+            catch {
+                # Its owner can lock it against a rename: take it over first.
+                if (-not (Reset-ItemRights $Root)) { throw }
+                [IO.Directory]::Move($Root, $aside)
+            }
             $mustBeOurs = $true
             Write-Output ("TownCompute: {0} was not made by TownCompute. It is now {1} and is not used." -f $Root, $aside)
         }
