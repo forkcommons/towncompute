@@ -182,6 +182,17 @@ try {
     Protect-DataFolder -Root $root -Installed | Out-Null
     Check 'the next run removes it' (-not (Test-Path -LiteralPath $held))
 
+    # In run the hub writes: a file left there must stay usable after a restart.
+    $flag = Join-Path $root 'run\stop.flag'
+    New-File $flag $other
+    $stream = [IO.File]::Open($flag, 'Open', 'ReadWrite', 'ReadWrite')
+    try { Protect-DataFolder -Root $root -Installed | Out-Null }
+    finally { $stream.Dispose() }
+    $usable = $true
+    try { Set-Content -LiteralPath $flag -Value 'y' -Encoding ASCII } catch { $usable = $false }
+    Check 'a file held open in run can be written afterwards' $usable
+    Protect-DataFolder -Root $root -Installed | Out-Null
+
     # A settings folder of somebody else that cannot be moved now: its files are
     # moved in this run, the folder itself in the next one.
     $folder = Join-Path $root 'lucid\busy'

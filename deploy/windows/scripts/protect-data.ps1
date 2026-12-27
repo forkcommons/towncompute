@@ -165,6 +165,9 @@ function Protect-DataFolder {
     $pgData = (Join-Path $Root 'pgdata') + '\'
     $onlyOurs = @('data\updates', 'data\setup', 'run' | ForEach-Object { (Join-Path $Root $_) + '\' })
     $settings = @('lucid', 'searxng' | ForEach-Object { (Join-Path $Root $_) + '\' })
+    # Where SYSTEM runs files from or takes settings from. Not run or logs: the
+    # hub writes there, and a file it cannot open would stop every start.
+    $noOpen = @('data\updates', 'data\setup', 'lucid', 'searxng' | ForEach-Object { (Join-Path $Root $_) + '\' })
     $asideDir = Join-Path $Root 'set-aside'
     $ignoreCase = [StringComparison]::OrdinalIgnoreCase
     $changed = 0
@@ -224,11 +227,13 @@ function Protect-DataFolder {
                 # now, so that a later run corrects it. What is in it is corrected
                 # in this run, but only if the folder itself is already ours:
                 # else its owner could swap a link into it during the walk.
-                [void](Invoke-Icacls @($item, '/setowner', "*$script:SidNobody", '/L'))
+                $marked = Invoke-Icacls @($item, '/setowner', "*$script:SidNobody", '/L')
                 try {
-                    # A file that stays is not read either: nobody may open it,
-                    # also not SYSTEM, until a later run corrects it.
-                    if ([IO.File]::Exists($item) -and -not (Test-IsLink $item)) {
+                    # A file there that stays is not read either: nobody may open
+                    # it, also not SYSTEM, until a later run corrects it. Only
+                    # with the mark, so that a later run does correct it.
+                    if ($marked -and ($noOpen | Where-Object { $item.StartsWith($_, $ignoreCase) }) -and
+                        [IO.File]::Exists($item) -and -not (Test-IsLink $item)) {
                         [void](Invoke-Icacls @($item, '/deny', '*S-1-1-0:F', '/L'))
                     }
                     if ($takenOver -and [IO.Directory]::Exists($item) -and -not (Test-IsLink $item)) {
