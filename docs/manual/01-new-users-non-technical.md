@@ -109,7 +109,8 @@ inside TownCompute, not by hand.
 
 The program lives in `C:\Program Files\TownCompute`. Your organization's data,
 settings and logs live in `C:\ProgramData\TownCompute`; they stay there if you
-uninstall and reinstall. The Start Menu has **TownCompute** shortcuts to open
+uninstall and reinstall. Only administrators of the computer can open that
+folder. The Start Menu has **TownCompute** shortcuts to open
 the dashboard, start the hub and stop the hub. Starting or stopping the hub
 affects everyone using it, so ask the person who looks after the computer.
 
@@ -170,6 +171,9 @@ the circle:
 
 - Windows: `hubctl.ps1 get-model`
 - Linux or macOS: `sudo towncompute-get-model`
+
+On Windows, the commands in this section need PowerShell opened with **Run as
+administrator**.
 
 To choose another model from the list, add its name, for example
 `hubctl.ps1 get-model granite4.2-3b` or

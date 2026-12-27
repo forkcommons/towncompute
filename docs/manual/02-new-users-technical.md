@@ -248,7 +248,7 @@ them in the configure log (`%ProgramData%\TownCompute-configure.log`) instead.
 The dashboard shows the hub's check on **Your computers**, under **This
 computer**, as **Installer hardware check**.
 
-Run the check by hand again (it only reads):
+Run the check by hand again (it only reads; on Windows, as administrator):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File "C:\Program Files\TownCompute\scripts\hardware-check.ps1" `
@@ -428,6 +428,25 @@ them:
 | `%ProgramData%\TownCompute\run\` | Process id files kept by the supervisor. |
 | `%ProgramData%\TownCompute\config\hub.env` | Secrets and settings; readable only by SYSTEM, Administrators and the installing user. |
 
+Only SYSTEM and Administrators can read or change `%ProgramData%\TownCompute`.
+Two folders in it have more: `pgdata` is also open to the Postgres service
+account, and `pgdata` and `config` to the installing user. The installer sets
+these rights on every install and update:
+
+- Files of other accounts become the property of Administrators and stay where
+  they are. In `data\updates`, `data\setup` and `run`, which only TownCompute
+  fills, they are deleted. Links made by other accounts are removed; what they
+  point at is not touched.
+- If another account made the folder before the first install, the installer
+  renames it to `TownCompute.set-aside-<date>` and starts with a new folder.
+- The configure log (`%ProgramData%\TownCompute-configure.log`) says what was
+  corrected.
+
+To look at a file there, for example a log, open your editor or PowerShell as
+administrator. If you keep the data or the models on another drive with a link,
+set the rights of a linked `models` folder there yourself; the installer only
+follows a link of the whole `TownCompute` folder.
+
 ### Services, task and ports
 
 The installer registers PostgreSQL as the Windows service `TownComputePostgres`
@@ -455,6 +474,9 @@ Start Menu shortcut and the installer's final link run
 with `/setup` appended while setup is not complete.
 
 ### Start, stop and status
+
+Use PowerShell opened with **Run as administrator**. This also holds for
+`models`, `get-model` and `offer`.
 
 ```powershell
 powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" status

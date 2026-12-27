@@ -1,0 +1,148 @@
+# The Windows data folder is for SYSTEM and Administrators only. Runs the same
+# Protect-DataFolder that configure.ps1 dot-sources, on scratch folders under
+# the temp folder. Needs an elevated shell (CI runners have one): it gives files
+# to the Guests group to stand for an account that is not an administrator.
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File deploy\tests\protect-data-windows.ps1
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $here '..\windows\scripts\protect-data.ps1')
+
+$other = 'S-1-5-32-546'
+$users = 'S-1-5-32-545'
+$admins = 'S-1-5-32-544'
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ('protect-data-test-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tmp | Out-Null
+# Like C:\ProgramData: everyone may read and add files, and new items inherit that.
+& icacls.exe $tmp /grant "*${users}:(OI)(CI)(RX,WD,AD)" | Out-Null
+$failures = 0
+
+function Check([string]$Label, [bool]$Good, [string]$Why = '') {
+    if ($Good) { Write-Output "ok - $Label"; return }
+    Write-Output "not ok - $Label"
+    if ($Why) { Write-Output "  $Why" }
+    $script:failures++
+}
+
+function New-File([string]$Path, [string]$Owner = '') {
+    New-Item -ItemType Directory -Force (Split-Path -Parent $Path) | Out-Null
+    Set-Content -LiteralPath $Path -Value 'x' -Encoding ASCII
+    if ($Owner) { Set-Owner $Path $Owner }
+}
+
+# The owner, and a right of its own like a file's maker can add.
+function Set-Owner([string]$Path, [string]$Owner) {
+    & icacls.exe $Path /grant "*${Owner}:F" /L | Out-Null
+    & icacls.exe $Path /setowner "*$Owner" /L | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "could not give $Path to $Owner" }
+}
+
+function Get-Sids([string]$Path) {
+    $acl = Get-Acl -LiteralPath $Path
+    return @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) |
+            ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique)
+}
+
+function Get-Everything([string]$Root) {
+    return @($Root) + @(Get-ChildItem -LiteralPath $Root -Recurse -Force | ForEach-Object { $_.FullName })
+}
+
+$adminOnly = 'S-1-5-18,S-1-5-32-544'
+
+try {
+    # --- A new install ------------------------------------------------------
+    $root = Join-Path $tmp 'new'
+    Protect-DataFolder -Root $root | Out-Null
+    Check 'a new folder is for SYSTEM and Administrators' ((Get-Sids $root) -join ',' -eq $adminOnly) ((Get-Sids $root) -join ',')
+    New-File (Join-Path $root 'data\updates\later.txt')
+    $sids = (Get-Sids (Join-Path $root 'data\updates\later.txt')) -join ','
+    Check 'what is made there later has the same rights' ($sids -eq $adminOnly) $sids
+
+    # --- An update of an older install --------------------------------------
+    $root = Join-Path $tmp 'old'
+    $canary = Join-Path $tmp 'elsewhere'
+    New-File (Join-Path $canary 'keep.txt') $other
+    $canaryBefore = (Get-Acl $canary).Sddl + (Get-Acl (Join-Path $canary 'keep.txt')).Sddl
+    foreach ($name in @('config\hub.env', 'lucid\identity.key', 'pgdata\PG_VERSION', 'models\ours.gguf',
+            'data\updates\Setup-1.exe', 'run\service.pid')) { New-File (Join-Path $root $name) }
+    foreach ($name in @('models\theirs.gguf', 'models\sub\deep.gguf', 'backups\theirs.dump', 'logs\theirs.log',
+            'data\updates\theirs.exe', 'data\updates\sub\theirs.txt', 'data\setup\theirs.json', 'run\theirs.pid',
+            'pgdata\theirs')) { New-File (Join-Path $root $name) $other }
+    Set-Owner (Join-Path $root 'models\sub') $other
+    Set-Owner (Join-Path $root 'data\updates\sub') $other
+    New-File (Join-Path $root 'pgdata\base\1') $script:SidNetworkService
+    & cmd.exe /c mklink /J "$root\logs\link" "$canary" | Out-Null
+    Set-Owner (Join-Path $root 'logs\link') $other
+    # The rights configure.ps1 gives, one of them to an installing account.
+    & icacls.exe "$root\pgdata" /grant '*S-1-5-20:(OI)(CI)F' | Out-Null
+    & icacls.exe "$root\config" /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' "*${admins}:(OI)(CI)F" '*S-1-5-32-551:(OI)(CI)F' | Out-Null
+    $configBefore = (Get-Sids (Join-Path $root 'config\hub.env')) -join ','
+
+    $said = (Protect-DataFolder -Root $root -Installed) -join "`n"
+    Check 'no warning' ($said -notmatch 'warning') $said
+
+    $bad = @(Get-Everything $root | Where-Object {
+            $sids = @(Get-Sids $_); ($sids -contains $other) -or ($sids -contains $users) -or
+            ((Get-ItemOwnerSid $_) -eq $other)
+        })
+    Check 'nobody else owns or can use anything' ($bad.Count -eq 0) ($bad -join '; ')
+    $kept = @('models\theirs.gguf', 'models\sub\deep.gguf', 'backups\theirs.dump', 'logs\theirs.log', 'pgdata\theirs',
+        'config\hub.env', 'lucid\identity.key', 'models\ours.gguf', 'data\updates\Setup-1.exe', 'run\service.pid')
+    $lost = @($kept | Where-Object { -not (Test-Path (Join-Path $root $_)) })
+    Check 'our files, models, backups and logs stay' ($lost.Count -eq 0) ($lost -join '; ')
+    $left = @('data\updates\theirs.exe', 'data\updates\sub\theirs.txt', 'data\setup\theirs.json', 'run\theirs.pid',
+        'logs\link' | Where-Object { Test-Path (Join-Path $root $_) })
+    Check 'their files in our own folders and their links are gone' ($left.Count -eq 0) ($left -join '; ')
+    $canaryAfter = (Get-Acl $canary).Sddl + (Get-Acl (Join-Path $canary 'keep.txt')).Sddl
+    Check 'what a link points at is not touched' ($canaryAfter -ceq $canaryBefore) "$canaryBefore / $canaryAfter"
+    Check 'the database service keeps its right' ((Get-Sids (Join-Path $root 'pgdata\theirs')) -contains 'S-1-5-20')
+    Check 'database files keep their owner' ((Get-ItemOwnerSid (Join-Path $root 'pgdata\base\1')) -eq 'S-1-5-20')
+    $configAfter = (Get-Sids (Join-Path $root 'config\hub.env')) -join ','
+    Check 'the config folder keeps its own rights' ($configAfter -eq $configBefore) "$configBefore / $configAfter"
+
+    $again = (Protect-DataFolder -Root $root -Installed) -join "`n"
+    Check 'a second run corrects nothing' ($again -match '\(0 older items corrected\)') $again
+
+    # --- A folder that was there before the first install -------------------
+    foreach ($case in @(
+            @{ name = 'theirs-empty'; owned = @('') },
+            @{ name = 'theirs-config'; owned = @('', 'config', 'config\hub.env') },
+            @{ name = 'theirs-env'; owned = @('config\hub.env') })) {
+        $root = Join-Path $tmp $case.name
+        New-File (Join-Path $root 'config\hub.env')
+        if ($case.name -eq 'theirs-empty') { Remove-Item -Recurse -Force (Join-Path $root 'config') }
+        foreach ($part in $case.owned) { Set-Owner $(if ($part) { Join-Path $root $part } else { $root }) $other }
+        Protect-DataFolder -Root $root | Out-Null
+        $aside = @(Get-ChildItem -LiteralPath $tmp -Filter "$($case.name).set-aside-*")
+        Check "$($case.name): set aside, a clean folder takes its place" ($aside.Count -eq 1 -and
+            @(Get-ChildItem -LiteralPath $root -Force).Count -eq 0 -and (Get-Sids $root) -join ',' -eq $adminOnly)
+    }
+
+    # Reinstall after "uninstall, keep my data".
+    $root = Join-Path $tmp 'kept'
+    New-File (Join-Path $root 'config\hub.env')
+    & icacls.exe $root /setowner "*$admins" /T | Out-Null
+    Protect-DataFolder -Root $root | Out-Null
+    Check 'data kept from an earlier install stays in place' (Test-Path (Join-Path $root 'config\hub.env'))
+
+    # An administrator's link to another place.
+    $far = Join-Path $tmp 'far'
+    New-File (Join-Path $far 'config\hub.env')
+    & icacls.exe $far /setowner "*$admins" /T | Out-Null
+    $root = Join-Path $tmp 'linked'
+    & cmd.exe /c mklink /J "$root" "$far" | Out-Null
+    Protect-DataFolder -Root $root -Installed | Out-Null
+    Check 'the folder behind an administrator''s link is protected' ((Get-Sids $far) -join ',' -eq $adminOnly -and
+        (Test-Path (Join-Path $root 'config\hub.env')))
+    [IO.Directory]::Delete($root, $false)
+}
+finally {
+    & icacls.exe $tmp /reset /T /L | Out-Null
+    & cmd.exe /c rd /s /q "$tmp"
+}
+
+if ($failures -gt 0) { Write-Output "$failures failed"; exit 1 }
+Write-Output 'all passed'

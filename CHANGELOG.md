@@ -7,6 +7,18 @@ All notable changes to TownCompute are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **Windows: only administrators can use the data folder.** The installer now
+  gives `C:\ProgramData\TownCompute` to Windows itself and to administrators
+  only, on every install and update, and corrects older files in it.
+
+### Changed
+
+- **Windows: `hubctl.ps1` commands need PowerShell opened as administrator**
+  (`status`, `join`, `models`, `get-model`, `offer`). The Start Menu shortcuts
+  work as before.
+
 ## [0.1.14] - 2026-12-27
 
 ### Changed

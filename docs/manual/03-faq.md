@@ -186,7 +186,8 @@ gets up to $2.00 (200 credits) for 60 days.
 **Where are the logs?**
 The service logs to standard output. In the dev setup the start script writes
 Postgres and LUCID logs to `C:\dev\phase-logs\s2gw`. The Windows installer writes
-logs under `C:\ProgramData\TownCompute\logs`, including the web search log;
+logs under `C:\ProgramData\TownCompute\logs`, including the web search log
+(only administrators can open that folder);
 Linux uses `journalctl`, and macOS uses `/Library/Logs/TownCompute`. See the
 technical guide.
 
