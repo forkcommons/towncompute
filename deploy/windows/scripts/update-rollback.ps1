@@ -82,9 +82,10 @@ if ($DryRun) {
 }
 
 # The previous installer deletes the scripts folder before it copies its own. A
-# copy of the stop script lets a failed install still be undone.
+# copy of the stop script lets a failed install still be undone. It goes in the
+# program folder, where only administrators can write.
 if (Test-Path -LiteralPath $PrepScript) {
-    $prepCopy = Join-Path $LogDir 'update-prep-for-rollback.ps1'
+    $prepCopy = Join-Path $InstallDir 'update-prep-for-rollback.ps1'
     Copy-Item -LiteralPath $PrepScript -Destination $prepCopy -Force
     $PrepScript = $prepCopy
 }
@@ -136,12 +137,13 @@ function Invoke-Pg([string]$Exe, [string[]]$Arguments, [string]$What) {
         foreach ($line in ($said | Select-Object -Last 10)) { Write-Step "update-rollback:   $line" }
         throw "$What failed with code $code"
     }
+    $said
 }
 
 # Database names are changed from the maintenance database, one statement each.
 function Invoke-Sql([string]$Sql, [string]$What) {
     Invoke-Pg $psql @('-X', '-w', '-q', '-v', 'ON_ERROR_STOP=1', '-h', $dbHost, '-p', "$dbPort",
-        '-U', $user, '-d', 'postgres', '-c', $Sql) $What
+        '-U', $user, '-d', 'postgres', '-c', $Sql) $What | Out-Null
 }
 
 $previousPassword = $env:PGPASSWORD
@@ -173,7 +175,7 @@ try {
     Invoke-Sql "CREATE DATABASE $restoredName" 'making the new database'
     $created = $true
     Invoke-Pg $pgRestore @('--no-password', '--no-owner', '--exit-on-error', '-h', $dbHost,
-        '-p', "$dbPort", '-U', $user, '-d', $restoredName, $BackupFile) 'pg_restore'
+        '-p', "$dbPort", '-U', $user, '-d', $restoredName, $BackupFile) 'pg_restore' | Out-Null
 
     Write-Step ("update-rollback: the restore worked; putting it in the place of {0}" -f $dbName)
     Invoke-Sql "ALTER DATABASE $dbName RENAME TO $newerName" 'setting the newer database aside'
@@ -195,6 +197,14 @@ try {
     # Delete it only when the older version is really up.
     $port = 0
     if ($values.ContainsKey('BIND_ADDR')) { try { $port = ([Uri]('http://' + $values['BIND_ADDR'])).Port } catch { } }
+    # With HTTPS on, the service listens on the port the setup wizard saved
+    # (hub-host.ps1 reads it the same way).
+    try {
+        $saved = Invoke-Pg $psql @('-X', '-w', '-t', '-A', '-h', $dbHost, '-p', "$dbPort", '-U', $user, '-d', $dbName, '-c',
+            "SELECT public_port FROM org_settings WHERE id AND public_port BETWEEN 1 AND 65535 AND tls_mode IN ('cert', 'self_signed', 'acme')") 'reading the saved port'
+        if ("$saved" -match '^\s*(\d+)\s*$') { $port = [int]$Matches[1] }
+    }
+    catch { Write-Step ("update-rollback: {0}" -f $_.Exception.Message) }
     $deadline = (Get-Date).AddMinutes(5)
     $up = $false
     while (-not $up -and (Get-Date) -lt $deadline) {
@@ -238,7 +248,7 @@ catch {
     exit 1
 }
 finally {
-    Remove-Item -Path (Join-Path $LogDir 'update-prep-for-rollback.ps1') -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path (Join-Path $InstallDir 'update-prep-for-rollback.ps1') -Force -ErrorAction SilentlyContinue
     if ($null -eq $previousPassword) { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
     else { $env:PGPASSWORD = $previousPassword }
 }
