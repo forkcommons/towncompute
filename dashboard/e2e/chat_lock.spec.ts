@@ -883,6 +883,10 @@ test('a_new_invite_keeps_the_locked_chats', async ({ page, browser }) => {
   await checkScreen(member, 'invite-again')
   await member.evaluate(() => localStorage.clear())
   await fillInvite(member, /\/chat$/)
+  // The chat page saves the key a moment after it opens; cleared too early, it
+  // would come back and the page would not ask for the password.
+  await expect(chatItem(member, 'inviteheron')).toBeVisible()
+  await expect.poll(() => localKeys(member)).toHaveLength(1)
   await member.evaluate(() => localStorage.clear())
   await member.reload()
   // The test uses the same password again, so the password still opens them.
