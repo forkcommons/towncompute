@@ -1365,6 +1365,8 @@ Admins update from the dashboard: **Settings > Updates**.
   database, puts that in the place of the live one and then runs the previous
   installer silently. When a step fails, the live database is put back and the
   hub starts again on the current version; `logs\update-rollback.log` says why.
+  If the previous installer stopped halfway, program files can be missing: run
+  the installer of the newer version again. Its data is still there.
   A backup folder must be set, or there is no backup to go back to. The restore must finish before the
   older service starts: an older version cannot read a database that newer
   migrations changed, which is why the pre-update backup is required. Without

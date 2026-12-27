@@ -81,6 +81,14 @@ if ($DryRun) {
     exit 0
 }
 
+# The previous installer deletes the scripts folder before it copies its own. A
+# copy of the stop script lets a failed install still be undone.
+if (Test-Path -LiteralPath $PrepScript) {
+    $prepCopy = Join-Path $LogDir 'update-prep-for-rollback.ps1'
+    Copy-Item -LiteralPath $PrepScript -Destination $prepCopy -Force
+    $PrepScript = $prepCopy
+}
+
 $values = Read-EnvFile $EnvFile
 if (-not $values.ContainsKey('DATABASE_URL') -or -not $values['DATABASE_URL']) {
     Write-Step 'update-rollback: hub.env has no DATABASE_URL; nothing was changed'
@@ -184,15 +192,31 @@ try {
 
     # The confirm dialog said that changes since the backup are lost. The newer
     # database holds them, so it does not stay on the disk.
-    try { Invoke-Sql "DROP DATABASE $newerName" 'deleting the newer database' }
-    catch { Write-Step ("update-rollback: warning: {0}" -f $_.Exception.Message) }
-
-    Write-Step 'update-rollback: done; the hub starts again from the installer'
+    # Delete it only when the older version is really up.
+    $port = 0
+    if ($values.ContainsKey('BIND_ADDR')) { try { $port = ([Uri]('http://' + $values['BIND_ADDR'])).Port } catch { } }
+    $deadline = (Get-Date).AddMinutes(5)
+    $up = $false
+    while (-not $up -and (Get-Date) -lt $deadline) {
+        $up = [bool](Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+        if (-not $up) { Start-Sleep -Seconds 3 }
+    }
+    if ($up) {
+        try { Invoke-Sql "DROP DATABASE $newerName" 'deleting the newer database' }
+        catch { Write-Step ("update-rollback: warning: {0}" -f $_.Exception.Message) }
+        Write-Step 'update-rollback: done; the previous version is running'
+    }
+    else {
+        Write-Step ("update-rollback: warning: the previous version is installed but does not answer on port " +
+            "$port. The newer database is kept as $newerName")
+    }
     exit 0
 }
 catch {
     Write-Step ("update-rollback: failed: {0}" -f $_.Exception.Message)
-    # Put things back as they were and start the current version again.
+    # Put things back as they were and start the current version again. After an
+    # installer that stopped halfway, program files can be missing: then the
+    # newer installer has to run once more, and its data is in place for it.
     try {
         if ($swapped) {
             & $PrepScript -InstallDir $InstallDir -Root $Root
@@ -205,13 +229,16 @@ catch {
             Invoke-Sql "ALTER DATABASE $newerName RENAME TO $dbName" 'putting the newer database back'
         }
         if ($created) { Invoke-Sql "DROP DATABASE $restoredName" 'deleting the restored copy' }
-        Write-Step 'update-rollback: the database is as it was before going back'
+        Write-Step ('update-rollback: the database is as it was before going back. If TownCompute does ' +
+            'not start, run the installer of the newer version again')
     }
     catch { Write-Step ("update-rollback: could not undo: {0}" -f $_.Exception.Message) }
+    Remove-Item -Path (Join-Path $Root 'run\stop.flag') -Force -ErrorAction SilentlyContinue
     Start-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     exit 1
 }
 finally {
+    Remove-Item -Path (Join-Path $LogDir 'update-prep-for-rollback.ps1') -Force -ErrorAction SilentlyContinue
     if ($null -eq $previousPassword) { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
     else { $env:PGPASSWORD = $previousPassword }
 }
