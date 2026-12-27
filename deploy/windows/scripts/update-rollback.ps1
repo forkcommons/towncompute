@@ -8,12 +8,17 @@
 # work continues after the service stops. Order matters:
 #   1. stop everything (update-prep), so nothing reads the database,
 #   2. start the database service again (update-prep stopped it),
-#   3. pg_restore the pre-update backup into the same database,
+#   3. restore the pre-update backup into a NEW database, then swap the names,
 #   4. run the previous installer silently; its own start step brings the hub
-#      back up.
+#      back up,
+#   5. delete the newer database.
 # Step 3 must finish before the old service starts: the older version cannot
 # read a database that the newer migrations changed, which is why the backup is
-# required at all. Restoring before the installer runs guarantees that.
+# required at all. The backup is not restored over the live database: tables
+# that the newer version added are not in the backup, so the old tables they
+# point at cannot be dropped and the restore stops halfway. With a new database
+# the live one stays whole until the restore has worked. When a step fails, the
+# live database is put back and the hub starts again on the current version.
 #
 # Every step is appended to <Root>\logs\update-rollback.log. -DryRun logs the
 # plan and changes nothing; the test uses it.
@@ -97,7 +102,45 @@ $dbHost = $uri.Host
 $dbPort = if ($uri.Port -gt 0) { $uri.Port } else { 5432 }
 $dbName = $uri.AbsolutePath.TrimStart('/')
 
+$TaskName = 'TownComputeHub'
+$stamp = Get-Date -Format 'yyyyMMddHHmmss'
+$restoredName = "towncompute_goback_$stamp"
+$newerName = "towncompute_newer_$stamp"
+$created = $false
+$swapped = $false
+
+$psql = Join-Path $PostgresBin 'psql.exe'
+if (-not (Test-Path -LiteralPath $psql)) { $psql = 'psql.exe' }
+$pgRestore = Join-Path $PostgresBin 'pg_restore.exe'
+if (-not (Test-Path -LiteralPath $pgRestore)) { $pgRestore = 'pg_restore.exe' }
+
+# Run a PostgreSQL tool and log what it says. Its messages go to stderr, which
+# must not stop this script: the exit code decides.
+function Invoke-Pg([string]$Exe, [string[]]$Arguments, [string]$What) {
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $said = @(& $Exe @Arguments 2>&1 | ForEach-Object { [string]$_ })
+        $code = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $previousPreference }
+    if ($code -ne 0) {
+        foreach ($line in ($said | Select-Object -Last 10)) { Write-Step "update-rollback:   $line" }
+        throw "$What failed with code $code"
+    }
+}
+
+# Database names are changed from the maintenance database, one statement each.
+function Invoke-Sql([string]$Sql, [string]$What) {
+    Invoke-Pg $psql @('-X', '-w', '-q', '-v', 'ON_ERROR_STOP=1', '-h', $dbHost, '-p', "$dbPort",
+        '-U', $user, '-d', 'postgres', '-c', $Sql) $What
+}
+
+$previousPassword = $env:PGPASSWORD
+if ($password) { $env:PGPASSWORD = $password }
 try {
+    if ($dbName -notmatch '^[A-Za-z0-9_]+$') { throw "the database name $dbName cannot be used" }
+
     Write-Step 'update-rollback: stopping TownCompute'
     if (-not (Test-Path -LiteralPath $PrepScript)) {
         throw "update-prep.ps1 is missing; reinstall TownCompute"
@@ -107,7 +150,7 @@ try {
         throw "update-prep exited with code $LASTEXITCODE"
     }
 
-    # update-prep stops the database so files can be replaced. pg_restore needs
+    # update-prep stops the database so files can be replaced. The restore needs
     # it running, and nothing else may use it while the restore runs.
     $pgService = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if ($pgService -and $pgService.Status -ne 'Running') {
@@ -116,32 +159,57 @@ try {
         (Get-Service -Name $ServiceName).WaitForStatus('Running', '00:01:00')
     }
 
-    $pgRestore = Join-Path $PostgresBin 'pg_restore.exe'
-    if (-not (Test-Path -LiteralPath $pgRestore)) { $pgRestore = 'pg_restore.exe' }
-    $previousPassword = $env:PGPASSWORD
-    if ($password) { $env:PGPASSWORD = $password }
-    try {
-        Write-Step ("update-rollback: restoring {0} into {1}" -f $BackupFile, $dbName)
-        & $pgRestore --no-owner --clean --if-exists -h $dbHost -p $dbPort -U $user -d $dbName $BackupFile
-        if ($LASTEXITCODE -ne 0) {
-            throw "pg_restore exited with code $LASTEXITCODE"
-        }
-    }
-    finally {
-        if ($null -eq $previousPassword) { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
-        else { $env:PGPASSWORD = $previousPassword }
-    }
+    Write-Step ("update-rollback: restoring {0} into the new database {1}" -f $BackupFile, $restoredName)
+    Invoke-Sql "CREATE DATABASE $restoredName" 'making the new database'
+    $created = $true
+    Invoke-Pg $pgRestore @('--no-password', '--no-owner', '--exit-on-error', '-h', $dbHost,
+        '-p', "$dbPort", '-U', $user, '-d', $restoredName, $BackupFile) 'pg_restore'
+
+    Write-Step ("update-rollback: the restore worked; putting it in the place of {0}" -f $dbName)
+    Invoke-Sql "ALTER DATABASE `"$dbName`" RENAME TO $newerName" 'setting the newer database aside'
+    $swapped = $true
+    Invoke-Sql "ALTER DATABASE $restoredName RENAME TO `"$dbName`"" 'putting the restored database in place'
+    $created = $false
 
     Write-Step ("update-rollback: installing the previous version from {0}" -f $InstallerPath)
-    & $InstallerPath /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/LOG=$InstallLog"
-    if ($LASTEXITCODE -ne 0) {
-        throw "the installer exited with code $LASTEXITCODE"
+    # Start-Process -Wait: PowerShell does not wait for a windowed program that
+    # it starts with "&".
+    $setup = Start-Process -FilePath $InstallerPath -PassThru -Wait -ArgumentList @(
+        '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$InstallLog`"")
+    if ($setup.ExitCode -ne 0) {
+        throw "the installer exited with code $($setup.ExitCode)"
     }
+
+    # The confirm dialog said that changes since the backup are lost. The newer
+    # database holds them, so it does not stay on the disk.
+    try { Invoke-Sql "DROP DATABASE $newerName" 'deleting the newer database' }
+    catch { Write-Step ("update-rollback: warning: {0}" -f $_.Exception.Message) }
 
     Write-Step 'update-rollback: done; the hub starts again from the installer'
     exit 0
 }
 catch {
     Write-Step ("update-rollback: failed: {0}" -f $_.Exception.Message)
+    # Put things back as they were and start the current version again.
+    try {
+        if ($swapped) {
+            & $PrepScript -InstallDir $InstallDir -Root $Root
+            Start-Service -Name $ServiceName
+            (Get-Service -Name $ServiceName).WaitForStatus('Running', '00:01:00')
+            if (-not $created) {
+                Invoke-Sql "ALTER DATABASE `"$dbName`" RENAME TO $restoredName" 'taking the restored database out'
+                $created = $true
+            }
+            Invoke-Sql "ALTER DATABASE $newerName RENAME TO `"$dbName`"" 'putting the newer database back'
+        }
+        if ($created) { Invoke-Sql "DROP DATABASE $restoredName" 'deleting the restored copy' }
+        Write-Step 'update-rollback: the database is as it was before going back'
+    }
+    catch { Write-Step ("update-rollback: could not undo: {0}" -f $_.Exception.Message) }
+    Start-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     exit 1
+}
+finally {
+    if ($null -eq $previousPassword) { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
+    else { $env:PGPASSWORD = $previousPassword }
 }

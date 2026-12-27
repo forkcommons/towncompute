@@ -1361,8 +1361,11 @@ Admins update from the dashboard: **Settings > Updates**.
   it needs an older verified download in the updates folder. Going back
   asks for confirmation because chats and other changes made since the backup
   are lost. A scheduled task runs `scripts\update-rollback.ps1`, which stops
-  the hub, starts Postgres, restores the backup with `pg_restore` and then
-  runs the previous installer silently. The restore must finish before the
+  the hub, starts Postgres, restores the backup with `pg_restore` into a new
+  database, puts that in the place of the live one and then runs the previous
+  installer silently. When a step fails, the live database is put back and the
+  hub starts again on the current version; `logs\update-rollback.log` says why.
+  A backup folder must be set, or there is no backup to go back to. The restore must finish before the
   older service starts: an older version cannot read a database that newer
   migrations changed, which is why the pre-update backup is required. Without
   a previous installer or a usable backup the button refuses and changes

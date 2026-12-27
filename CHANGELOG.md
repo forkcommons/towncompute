@@ -33,6 +33,9 @@ All notable changes to TownCompute are recorded here. The format follows
   the engine could answer "too large" instead of "busy, try again".
 - **A helper that works for another computer says so** and no longer fails the
   load.
+- **Going back** to the version before (Windows, **Settings > Updates**) puts the
+  database backup in a new database first. If a step fails, your current database
+  stays as it is and TownCompute starts again.
 - **An admin who has not finished the setup wizard** always lands in the wizard
   after sign-in. In some browsers the Activity page opened instead.
 - **Screen readers** now find the main part and a heading on the chat page, and

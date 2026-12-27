@@ -1014,7 +1014,8 @@ that it follows the hub by itself.
 from this screen. Before the update installs, TownCompute keeps the previous
 installer and takes a database backup. Going back asks you to confirm first,
 because the database goes back to that backup: chats and other changes made
-since the update are lost. The button is normally not offered after the first
+since the update are lost. It needs a backup folder: choose one in **Settings**
+before you update. The button is normally not offered after the first
 update from this screen, because it needs an older installer that TownCompute
 downloaded itself. The older version cannot read a database that the newer
 version changed, so the backup is restored before the older version starts. On
