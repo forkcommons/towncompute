@@ -233,6 +233,21 @@ try {
         foreach ($item in @(Get-ChildItem -LiteralPath $aside.FullName -Force)) { [void](Reset-ItemRights $item.FullName) }
     }
 
+    # A folder made before the first install that cannot be renamed now: the run
+    # stops, and the next run still does not take it as ours.
+    $root = Join-Path $tmp 'busy-first'
+    New-File (Join-Path $root 'models\theirs.gguf') $other
+    Set-Owner $root $other
+    $stream = [IO.File]::Open((Join-Path $root 'models\theirs.gguf'), 'Open', 'ReadWrite', 'ReadWrite')
+    $stopped = $false
+    try { Protect-DataFolder -Root $root | Out-Null }
+    catch { $stopped = $true }
+    finally { $stream.Dispose() }
+    Check 'a folder that cannot be renamed stops the run' $stopped
+    Protect-DataFolder -Root $root | Out-Null
+    Check 'the next run sets it aside' (@(Get-ChildItem -LiteralPath $tmp -Filter 'busy-first.set-aside-*').Count -eq 1 -and
+        @(Get-ChildItem -LiteralPath $root -Force).Count -eq 0)
+
     # --- A folder that was there before the first install -------------------
     foreach ($case in @(
             @{ name = 'theirs-empty'; owned = @('') },

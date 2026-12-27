@@ -125,8 +125,15 @@ function Protect-DataFolder {
             try { [IO.Directory]::Move($Root, $aside) }
             catch {
                 # Its owner can lock it against a rename: take it over first.
-                if (-not (Reset-ItemRights $Root)) { throw }
-                [IO.Directory]::Move($Root, $aside)
+                try {
+                    if (-not (Reset-ItemRights $Root)) { throw "could not take over $Root" }
+                    [IO.Directory]::Move($Root, $aside)
+                }
+                catch {
+                    # It must not count as ours at the next run.
+                    [void](Invoke-Icacls @($Root, '/setowner', "*$script:SidNobody", '/L'))
+                    throw
+                }
             }
             $mustBeOurs = $true
             Write-Output ("TownCompute: {0} was not made by TownCompute. It is now {1} and is not used." -f $Root, $aside)
@@ -171,6 +178,7 @@ function Protect-DataFolder {
         catch { $failed += $folder; continue }
         foreach ($item in $items) {
             $known = $true
+            $takenOver = $false
             try {
                 $isLink = Test-IsLink $item
                 $isFolder = [bool]([IO.File]::GetAttributes($item) -band [IO.FileAttributes]::Directory)
@@ -179,6 +187,7 @@ function Protect-DataFolder {
                     ($owner -eq $script:SidNetworkService -and "$item\".StartsWith($pgData, $ignoreCase))
                 if (-not $known) {
                     if (-not (Reset-ItemRights $item)) { throw 'the rights could not be set' }
+                    $takenOver = $true
                     $changed++
                     # Look again: only now can nobody else swap the item.
                     $isLink = Test-IsLink $item
@@ -212,11 +221,14 @@ function Protect-DataFolder {
                 $failed += $item
                 if ($known) { continue }
                 # Somebody holds it open, for example. It must not count as ours
-                # now, so that a later run corrects it; what is in it is
-                # corrected in this run.
+                # now, so that a later run corrects it. What is in it is corrected
+                # in this run, but only if the folder itself is already ours:
+                # else its owner could swap a link into it during the walk.
                 [void](Invoke-Icacls @($item, '/setowner', "*$script:SidNobody", '/L'))
                 try {
-                    if ([IO.Directory]::Exists($item) -and -not (Test-IsLink $item)) { $folders.Push($item) }
+                    if ($takenOver -and [IO.Directory]::Exists($item) -and -not (Test-IsLink $item)) {
+                        $folders.Push($item)
+                    }
                 }
                 catch { }
             }
