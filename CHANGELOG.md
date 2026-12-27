@@ -33,6 +33,11 @@ All notable changes to TownCompute are recorded here. The format follows
   the engine could answer "too large" instead of "busy, try again".
 - **A helper that works for another computer says so** and no longer fails the
   load.
+- **An admin who has not finished the setup wizard** always lands in the wizard
+  after sign-in. In some browsers the Activity page opened instead.
+- **Screen readers** now find the main part and a heading on the chat page, and
+  the warning in **Staff > Reset password** is read aloud. That warning also
+  says what a guest without a backup code must do.
 
 ## [0.1.13] - 2026-12-26
 
