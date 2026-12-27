@@ -226,6 +226,11 @@ function Protect-DataFolder {
                 # else its owner could swap a link into it during the walk.
                 [void](Invoke-Icacls @($item, '/setowner', "*$script:SidNobody", '/L'))
                 try {
+                    # A file that stays is not read either: nobody may open it,
+                    # also not SYSTEM, until a later run corrects it.
+                    if ([IO.File]::Exists($item) -and -not (Test-IsLink $item)) {
+                        [void](Invoke-Icacls @($item, '/deny', '*S-1-1-0:F', '/L'))
+                    }
                     if ($takenOver -and [IO.Directory]::Exists($item) -and -not (Test-IsLink $item)) {
                         $folders.Push($item)
                     }

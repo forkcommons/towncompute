@@ -170,8 +170,14 @@ try {
     $held = Join-Path $root 'data\updates\held.dll'
     New-File $held $other
     $stream = [IO.File]::Open($held, 'Open', 'ReadWrite', 'ReadWrite')
-    try { $said = (Protect-DataFolder -Root $root -Installed) -join "`n" }
+    $opened = $true
+    try {
+        $said = (Protect-DataFolder -Root $root -Installed) -join "`n"
+        try { [IO.File]::Open($held, 'Open', 'Read', 'ReadWrite').Dispose() }
+        catch [UnauthorizedAccessException] { $opened = $false }
+    }
     finally { $stream.Dispose() }
+    Check 'a file held open cannot be opened again' (-not $opened) $said
     Check 'a file held open gives a warning' ($said -match 'warning: could not check or correct .*held\.dll') $said
     Protect-DataFolder -Root $root -Installed | Out-Null
     Check 'the next run removes it' (-not (Test-Path -LiteralPath $held))
