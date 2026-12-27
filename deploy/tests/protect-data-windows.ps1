@@ -190,6 +190,27 @@ try {
     Protect-DataFolder -Root $root -Installed | Out-Null
     Check 'the next run sets the folder aside' (-not (Test-Path -LiteralPath $folder))
 
+    # Entries that deny Administrators and SYSTEM, not only missing ones.
+    $denied = @('models\deny.gguf', 'models\deny-folder', 'data\updates\deny.dll')
+    New-File (Join-Path $root 'models\deny.gguf') $other
+    New-File (Join-Path $root 'models\deny-folder\in.gguf') $other
+    Set-Owner (Join-Path $root 'models\deny-folder') $other
+    New-File (Join-Path $root 'data\updates\deny.dll') $other
+    foreach ($name in $denied) {
+        $path = Join-Path $root $name
+        & icacls.exe $path /inheritance:r /grant:r "*${other}:F" "*${admins}:(R)" /deny "*${admins}:(WD,AD,WDAC,WO,DE)" '*S-1-5-18:(WD,AD,WDAC,WO,DE)' | Out-Null
+        if ($LASTEXITCODE -ne 0 -or (Get-Acl -LiteralPath $path).Sddl -notmatch '\(D;') { throw "no deny entry on $path" }
+    }
+    $said = (Protect-DataFolder -Root $root -Installed) -join "`n"
+    Check 'denied items: no warning' ($said -notmatch 'warning') $said
+    $bad = @('models\deny.gguf', 'models\deny-folder', 'models\deny-folder\in.gguf' | Where-Object {
+            $path = Join-Path $root $_
+            (Get-Acl -LiteralPath $path).Sddl -match '\(D;' -or (Get-Sids $path) -contains $other -or
+            (Get-ItemOwnerSid $path) -eq $other
+        })
+    Check 'denied items are corrected' ($bad.Count -eq 0) ($bad -join '; ')
+    Check 'a denied file in our own folders is gone' (-not (Test-Path -LiteralPath (Join-Path $root 'data\updates\deny.dll')))
+
     # The data folder itself, locked.
     $root = Join-Path $tmp 'locked-root'
     New-File (Join-Path $root 'config\hub.env')

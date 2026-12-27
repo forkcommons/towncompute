@@ -136,6 +136,9 @@ function Protect-DataFolder {
     # An administrator can keep the data on another drive with a link; then the
     # folder behind the link is the one to protect.
     if ((Test-Path -LiteralPath $Root) -and (Test-IsLink $Root)) {
+        if ($mustBeOurs -and (Get-ItemOwnerSid $Root) -notin $trusted) {
+            throw "another account made the data folder $Root during the install; run the installer again"
+        }
         $target = [string](@((Get-Item -LiteralPath $Root -Force).Target)[0])
         if (-not $target) { throw "could not read where $Root points" }
         $Root = $target
