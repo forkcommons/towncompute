@@ -25,7 +25,7 @@ The wizard has seven steps. You can stop after any step and sign in again later.
 | --- | --- |
 | 1. Organization and admin | Enter the organization name, your name, email and a password (at least 8 characters). Click **Create my account**. |
 | 2. Address | Type the address members will use, such as `ai.example.org`. TownCompute suggests this computer's names. |
-| 3. HTTPS | **I have a certificate**: enter the two file paths. **Make a test certificate**: fine for a trial; browsers warn. **Not now**: only this computer can be used. |
+| 3. HTTPS | **Make a test certificate**: fine for a trial; browsers warn. **I already have a certificate**: enter the two file paths. **Automatic certificate (Let's Encrypt)**: TownCompute gets and renews a trusted certificate for a public address. **Not now**: only this computer can be used. |
 | 4. AI model | Pick a model, or download one that fits this computer. Wait for the download to finish. |
 | 5. Test chat | Ask one question. You should see an answer and the line "Answered on: this organization's computers". |
 | 6. Members and email | Optional: **Add a member** and **Set up email**. You can do both later. |
