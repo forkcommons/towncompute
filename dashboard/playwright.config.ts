@@ -26,6 +26,15 @@ if (!TEST_DATABASE_URL || !TEST_DATABASE_URL.includes('towncompute_test')) {
 }
 process.env.TC_TEST_DATABASE_URL = TEST_DATABASE_URL
 
+// Which browser runs the suite. One per run, each on a fresh database:
+// TC_E2E_BROWSER=firefox or webkit (`playwright install` it first).
+const BROWSERS = ['chromium', 'firefox', 'webkit'] as const
+const BROWSER =
+  BROWSERS.find((name) => name === (process.env.TC_E2E_BROWSER ?? 'chromium'))
+if (!BROWSER) {
+  throw new Error(`TC_E2E_BROWSER must be one of ${BROWSERS.join(', ')}`)
+}
+
 const SERVICE_PORT = process.env.TC_E2E_SERVICE_PORT ?? '8095'
 const DASHBOARD_PORT = process.env.TC_E2E_DASHBOARD_PORT ?? '5176'
 const STUB_LUCID_PORT = process.env.TC_E2E_STUB_PORT ?? '8199'
@@ -64,12 +73,16 @@ export default defineConfig({
   },
   projects: [
     // Creates the first admin and saves the signed-in state for the rest.
-    { name: 'setup', testMatch: /first_run_setup\.spec\.ts/ },
     {
-      name: 'chromium',
+      name: 'setup',
+      testMatch: /first_run_setup\.spec\.ts/,
+      use: { browserName: BROWSER },
+    },
+    {
+      name: BROWSER,
       testIgnore: /first_run_setup\.spec\.ts|ux_shots\.spec\.ts/,
       dependencies: ['setup'],
-      use: { storageState: 'e2e/.auth/admin.json' },
+      use: { browserName: BROWSER, storageState: 'e2e/.auth/admin.json' },
     },
   ],
   webServer: [
