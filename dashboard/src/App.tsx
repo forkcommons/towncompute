@@ -283,6 +283,29 @@ function RecordsOnly() {
   return <RecordsLog />
 }
 
+/** The sign-in address once a staff member is signed in. It must agree with
+ * where the sign-in page sends them: both run, in no fixed order, and an admin
+ * with an unfinished setup wizard belongs in the wizard. */
+function SignedInHome() {
+  const { me } = useAuth()
+  const admin = me?.staff_role === 'admin'
+  const [to, setTo] = useState<string | null>(admin ? null : '/activity')
+  useEffect(() => {
+    if (!admin) return
+    let gone = false
+    void api
+      .setupWizard()
+      .catch(() => null)
+      .then((wizard) => {
+        if (!gone) setTo(wizard && !wizard.completed ? '/setup' : '/activity')
+      })
+    return () => {
+      gone = true
+    }
+  }, [admin])
+  return to ? <Navigate to={to} replace /> : null
+}
+
 export default function App() {
   const { me, setup, ready } = useAuth()
   const location = useLocation()
@@ -422,7 +445,7 @@ export default function App() {
         <Route path="/staff-activity" element={<StaffActivityOnly />} />
         <Route path="/settings" element={<SettingsOnly />} />
         <Route path="/records" element={<RecordsOnly />} />
-        <Route path="/signin" element={<Navigate to="/activity" replace />} />
+        <Route path="/signin" element={<SignedInHome />} />
         {/* Old addresses keep working. */}
         <Route path="/usage" element={<Navigate to="/activity" replace />} />
         <Route path="/keys" element={<Navigate to="/people" replace />} />
