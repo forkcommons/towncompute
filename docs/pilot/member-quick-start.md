@@ -10,9 +10,12 @@ Your organization sends you a link or a guest code.
   characters, typed twice). Click **Create my account**. The link works once and
   lasts 7 days.
 - **Guest code:** open your organization's web address, click **I have a guest
-  code**, type the code and click **Continue**. Enter your name and email. Your
+  code**, type the code and click **Continue**. Enter your name and email and
+  click **Start chatting**. Your
   chats live only in that browser. When you sign out or clear it, or when your
   sign-in ends after 8 hours, they are gone forever. A guest has no backup code.
+
+If your organization has a notice, read it and click **I agree**.
 
 Members then see a **backup code**, if chats are saved. It is shown only once.
 Write it here or print it, and keep it in a safe place. Then tick the box and
@@ -47,10 +50,10 @@ Under every answer is a short line, such as:
 
 > Answered on: this organization's computers
 
-Click it to see the receipt number and the model name. If the answer came from
-another computer in your organization's circle, the line says so and notes that
-the receipt was verified. If it came from a backup AI provider, the line names
-the provider.
+Click it to see the **Answer record** number and the **AI model**. If the answer
+came from another computer in your organization's group, the line says so. It
+adds "receipt verified" only when the receipt was checked. If it came from a
+backup AI provider, the line names the provider.
 
 The line tells you where the answer ran. It does not mean the answer is correct.
 
@@ -92,7 +95,7 @@ sure.
 ## If something goes wrong
 
 - **The page says the AI is busy or not reachable:** wait a minute and try again.
-- **The page says you are out of credit:** ask a staff member.
+- **The page says you have used all the AI time for this month:** ask a staff member.
 - **You cannot sign in:** use **Forgot your password?**, or ask a staff member.
 - **Something looks wrong or unsafe:** tell ______________________________
   at ______________________________.
