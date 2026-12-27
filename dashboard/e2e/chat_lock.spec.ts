@@ -3,7 +3,13 @@
 // person gets through every case, and that the hub only ever holds sealed text.
 import { createHash, randomBytes } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
-import { chromium, expect, test, type Browser, type Page } from '@playwright/test'
+import {
+  expect,
+  test,
+  type Browser,
+  type BrowserContext,
+  type Page,
+} from '@playwright/test'
 import {
   acceptNotice,
   browserRequestHeaders,
@@ -576,20 +582,41 @@ test('staff_chats_say_the_organization_can_read_them', async ({ page }) => {
   await checkScreen(page, 'staff-chat')
 })
 
-test('works_on_a_hub_without_https', async ({ page }) => {
+/** Firefox and WebKit have no flag that gives the hub a second name, so the
+ * test answers the browser's requests for that name from the hub itself. */
+async function answerAsHub(context: BrowserContext, hub: URL) {
+  await context.route(`http://hub.test:${hub.port}/**`, async (route) => {
+    const asked = new URL(route.request().url())
+    const answer = await route.fetch({
+      url: `${hub.origin}${asked.pathname}${asked.search}`,
+      headers: { ...(await route.request().allHeaders()), host: asked.host },
+      maxRedirects: 0,
+    })
+    await route.fulfill({ response: answer })
+  })
+}
+
+test('works_on_a_hub_without_https', async ({
+  page,
+  playwright,
+  browserName,
+}) => {
   // A phone opens the hub at a plain http:// name on the network. The browser
   // then hides its own crypto and clipboard, and the hub's real page rules
   // (CSP) apply, because the service itself serves the page.
   const token = await memberInvite(page, `lock-http-${Date.now()}@example.test`)
   const url = new URL(SERVED_URL)
-  const browser = await chromium.launch({
-    args: [`--host-resolver-rules=MAP hub.test ${url.hostname}`],
-  })
+  const browser = await playwright[browserName].launch(
+    browserName === 'chromium'
+      ? { args: [`--host-resolver-rules=MAP hub.test ${url.hostname}`] }
+      : {},
+  )
   try {
     const context = await browser.newContext({
       viewport: { width: 360, height: 740 },
       baseURL: `http://hub.test:${url.port}`,
     })
+    if (browserName !== 'chromium') await answerAsHub(context, url)
     const phone = await context.newPage()
     const problems: string[] = []
     phone.on('pageerror', (error) => problems.push(error.message))
