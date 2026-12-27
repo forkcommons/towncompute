@@ -40,6 +40,19 @@ function Set-Owner([string]$Path, [string]$Owner) {
     if ($LASTEXITCODE -ne 0) { throw "could not give $Path to $Owner" }
 }
 
+# As above, and then only that account has a right: not even Administrators.
+# The setup must be proven: an item that is not locked would pass for nothing.
+function Lock-Item([string]$Path) {
+    & icacls.exe $Path /setowner "*$other" /L | Out-Null
+    & icacls.exe $Path /inheritance:r /grant:r "*${other}:F" /L | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "could not lock $Path" }
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & icacls.exe $Path /setowner "*$admins" /L 2>&1 | Out-Null
+    $ErrorActionPreference = $previous
+    if ($LASTEXITCODE -eq 0) { throw "$Path is not locked against Administrators" }
+}
+
 function Get-Sids([string]$Path) {
     $acl = Get-Acl -LiteralPath $Path
     return @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) |
@@ -65,6 +78,7 @@ try {
     $root = Join-Path $tmp 'old'
     $canary = Join-Path $tmp 'elsewhere'
     New-File (Join-Path $canary 'keep.txt') $other
+    Set-Owner $canary $other
     $canaryBefore = (Get-Acl $canary).Sddl + (Get-Acl (Join-Path $canary 'keep.txt')).Sddl
     foreach ($name in @('config\hub.env', 'lucid\identity.key', 'pgdata\PG_VERSION', 'models\ours.gguf',
             'data\updates\Setup-1.exe', 'run\service.pid')) { New-File (Join-Path $root $name) }
@@ -120,6 +134,83 @@ try {
     Set-Owner (Join-Path $root 'pgdata') $other
     Protect-DataFolder -Root $root -Installed | Out-Null
     Check 'a database of somebody else is set aside' (-not (Test-Path (Join-Path $root 'pgdata')))
+
+    # --- Items that Administrators have no right on --------------------------
+    $root = Join-Path $tmp 'locked'
+    $far = Join-Path $tmp 'locked-far'
+    New-File (Join-Path $far 'keep.txt') $other
+    Set-Owner $far $other
+    New-File (Join-Path $tmp 'locked-far.txt') $other
+    $farItems = @($far, (Join-Path $far 'keep.txt'), (Join-Path $tmp 'locked-far.txt'))
+    $farBefore = ($farItems | ForEach-Object { (Get-Acl $_).Sddl }) -join '|'
+    New-File (Join-Path $root 'config\hub.env')
+    foreach ($name in @('data\updates\file.dll', 'data\updates\folder\in.dll', 'models\file.gguf',
+            'models\folder\in.gguf', 'lucid\file.toml', 'logs\x.log')) { New-File (Join-Path $root $name) $other }
+    & cmd.exe /c mklink /J "$root\data\updates\junction" "$far" | Out-Null
+    & cmd.exe /c mklink "$root\data\updates\filelink" "$tmp\locked-far.txt" | Out-Null
+    foreach ($name in @('data\updates\file.dll', 'data\updates\folder\in.dll', 'data\updates\folder',
+            'data\updates\junction', 'data\updates\filelink', 'models\file.gguf', 'models\folder\in.gguf',
+            'models\folder', 'lucid\file.toml')) { Lock-Item (Join-Path $root $name) }
+    $said = (Protect-DataFolder -Root $root -Installed) -join "`n"
+    Check 'locked items: no warning' ($said -notmatch 'warning') $said
+    $left = @(Get-ChildItem -LiteralPath (Join-Path $root 'data\updates') -Recurse -Force |
+            Where-Object { -not $_.PSIsContainer -or (Test-IsLink $_.FullName) } | ForEach-Object { $_.FullName })
+    Check 'locked items in our own folders are gone' ($left.Count -eq 0) ($left -join '; ')
+    $bad = @(Get-Everything $root | Where-Object {
+            $sids = @(Get-Sids $_); ($sids -contains $other) -or ((Get-ItemOwnerSid $_) -eq $other)
+        })
+    Check 'locked items: nobody else owns or can use anything' ($bad.Count -eq 0) ($bad -join '; ')
+    Check 'locked models stay' ((Test-Path (Join-Path $root 'models\file.gguf')) -and
+        (Test-Path (Join-Path $root 'models\folder\in.gguf')))
+    Check 'locked settings are set aside' (-not (Test-Path (Join-Path $root 'lucid\file.toml')))
+    $farAfter = ($farItems | ForEach-Object { (Get-Acl $_).Sddl }) -join '|'
+    Check 'what a locked link points at is not touched' ($farAfter -ceq $farBefore) "$farBefore / $farAfter"
+
+    # A file that is held open cannot be removed now. It is removed later.
+    $held = Join-Path $root 'data\updates\held.dll'
+    New-File $held $other
+    $stream = [IO.File]::Open($held, 'Open', 'ReadWrite', 'ReadWrite')
+    try { $said = (Protect-DataFolder -Root $root -Installed) -join "`n" }
+    finally { $stream.Dispose() }
+    Check 'a file held open gives a warning' ($said -match 'warning: could not check or correct .*held\.dll') $said
+    Protect-DataFolder -Root $root -Installed | Out-Null
+    Check 'the next run removes it' (-not (Test-Path -LiteralPath $held))
+
+    # A settings folder of somebody else that cannot be moved now: its files are
+    # moved in this run, the folder itself in the next one.
+    $folder = Join-Path $root 'lucid\busy'
+    New-File (Join-Path $folder 'open.toml') $other
+    New-File (Join-Path $folder 'other.toml') $other
+    Set-Owner $folder $other
+    $stream = [IO.File]::Open((Join-Path $folder 'open.toml'), 'Open', 'ReadWrite', 'ReadWrite')
+    try { $said = (Protect-DataFolder -Root $root -Installed) -join "`n" }
+    finally { $stream.Dispose() }
+    Check 'a folder that cannot be moved gives a warning' ($said -match 'warning: could not check or correct .*busy') $said
+    Check 'what is in it is set aside all the same' (-not (Test-Path (Join-Path $folder 'other.toml'))) $said
+    Protect-DataFolder -Root $root -Installed | Out-Null
+    Check 'the next run sets the folder aside' (-not (Test-Path -LiteralPath $folder))
+
+    # The data folder itself, locked.
+    $root = Join-Path $tmp 'locked-root'
+    New-File (Join-Path $root 'config\hub.env')
+    Lock-Item $root
+    Protect-DataFolder -Root $root -Installed | Out-Null
+    Check 'a locked data folder is taken over' ((Get-Sids $root) -join ',' -eq $adminOnly -and
+        (Test-Path (Join-Path $root 'config\hub.env')))
+
+    $root = Join-Path $tmp 'locked-first'
+    New-File (Join-Path $root 'planted.dll') $other
+    Lock-Item (Join-Path $root 'planted.dll')
+    Lock-Item $root
+    Protect-DataFolder -Root $root | Out-Null
+    Check 'a locked folder made before the first install is set aside' (
+        @(Get-ChildItem -LiteralPath $tmp -Filter 'locked-first.set-aside-*').Count -eq 1 -and
+        @(Get-ChildItem -LiteralPath $root -Force).Count -eq 0)
+    # It stays locked, by design. Unlock it so that the clean-up can remove it.
+    foreach ($aside in @(Get-ChildItem -LiteralPath $tmp -Filter 'locked-first.set-aside-*')) {
+        [void](Reset-ItemRights $aside.FullName)
+        foreach ($item in @(Get-ChildItem -LiteralPath $aside.FullName -Force)) { [void](Reset-ItemRights $item.FullName) }
+    }
 
     # --- A folder that was there before the first install -------------------
     foreach ($case in @(

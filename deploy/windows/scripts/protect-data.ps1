@@ -23,6 +23,8 @@
 $script:SidSystem = 'S-1-5-18'
 $script:SidAdministrators = 'S-1-5-32-544'
 $script:SidNetworkService = 'S-1-5-20'
+# The SID that no account has.
+$script:SidNobody = 'S-1-0-0'
 $script:SidTrustedInstaller = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
 
 # The owner's SID; '' when it cannot be read. For a link this is the owner of
@@ -43,19 +45,30 @@ function Test-IsLink([string]$Path) {
     return [bool]([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint)
 }
 
-function Invoke-Icacls([string[]]$Arguments) {
-    # icacls writes errors to stderr; the exit code decides.
+function Invoke-Tool([string]$Name, [string[]]$Arguments) {
+    # icacls and takeown write errors to stderr; the exit code decides.
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    try { & icacls.exe @Arguments 2>&1 | Out-Null }
+    try { & $Name @Arguments 2>&1 | Out-Null }
     finally { $ErrorActionPreference = $previous }
     return ($LASTEXITCODE -eq 0)
 }
 
+function Invoke-Icacls([string[]]$Arguments) {
+    return (Invoke-Tool 'icacls.exe' $Arguments)
+}
+
+# Administrators become the owner of this one item. icacls cannot do that when
+# the owner took away the rights of Administrators; takeown can, and on a link
+# it changes the link itself. Never give takeown /R: it would walk the folder.
+function Set-AdminOwner([string]$Path) {
+    if (Invoke-Icacls @($Path, '/setowner', "*$script:SidAdministrators", '/L')) { return $true }
+    return (Invoke-Tool 'takeown.exe' @('/F', $Path, '/A'))
+}
+
 # Administrators own this one item, and only the rights of its folder apply.
 function Reset-ItemRights([string]$Path) {
-    return (Invoke-Icacls @($Path, '/setowner', "*$script:SidAdministrators", '/L')) -and
-        (Invoke-Icacls @($Path, '/reset', '/L'))
+    return (Set-AdminOwner $Path) -and (Invoke-Icacls @($Path, '/reset', '/L'))
 }
 
 # The accounts that configure.ps1 gave full control of the config folder: the
@@ -94,7 +107,10 @@ function Protect-DataFolder {
     $trusted = @($script:SidSystem, $script:SidAdministrators, $script:SidTrustedInstaller,
         [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
 
-    if (Test-Path -LiteralPath $Root) {
+    # A folder that is not there now, or that is moved away below, must be ours
+    # when it is made: another account can make it in between.
+    $mustBeOurs = -not (Test-Path -LiteralPath $Root)
+    if (-not $mustBeOurs) {
         $rootTrusted = (Get-ItemOwnerSid $Root) -in $trusted
         $configDir = Join-Path $Root 'config'
         $envFile = Join-Path $configDir 'hub.env'
@@ -107,6 +123,7 @@ function Protect-DataFolder {
         if (-not $ours -and -not $Installed) {
             $aside = "$Root.set-aside-" + (Get-Date -Format 'yyyyMMddHHmmss')
             [IO.Directory]::Move($Root, $aside)
+            $mustBeOurs = $true
             Write-Output ("TownCompute: {0} was not made by TownCompute. It is now {1} and is not used." -f $Root, $aside)
         }
     }
@@ -120,12 +137,11 @@ function Protect-DataFolder {
     }
 
     # A new folder gets its rights in the same step that makes it.
-    $new = -not (Test-Path -LiteralPath $Root)
     [void][IO.Directory]::CreateDirectory($Root, (New-DataFolderSecurity))
-    if ($new -and (Get-ItemOwnerSid $Root) -notin $trusted) {
+    if ($mustBeOurs -and (Get-ItemOwnerSid $Root) -notin $trusted) {
         throw "another account made the data folder $Root during the install; run the installer again"
     }
-    if (-not (Invoke-Icacls @($Root, '/setowner', "*$script:SidAdministrators", '/L'))) {
+    if (-not (Set-AdminOwner $Root)) {
         throw "could not take over the data folder $Root"
     }
     [IO.Directory]::SetAccessControl($Root, (New-DataFolderSecurity))
@@ -146,6 +162,7 @@ function Protect-DataFolder {
         try { $items = [IO.Directory]::GetFileSystemEntries($folder) }
         catch { $failed += $folder; continue }
         foreach ($item in $items) {
+            $known = $true
             try {
                 $isLink = Test-IsLink $item
                 $isFolder = [bool]([IO.File]::GetAttributes($item) -band [IO.FileAttributes]::Directory)
@@ -183,11 +200,22 @@ function Protect-DataFolder {
             }
             catch {
                 # A file that TownCompute itself removed in the meantime is fine.
-                if (Test-Path -LiteralPath $item) { $failed += $item }
+                if (-not (Test-Path -LiteralPath $item)) { continue }
+                $failed += $item
+                if ($known) { continue }
+                # Somebody holds it open, for example. It must not count as ours
+                # now, so that a later run corrects it; what is in it is
+                # corrected in this run.
+                [void](Invoke-Icacls @($item, '/setowner', "*$script:SidNobody", '/L'))
+                try {
+                    if ([IO.Directory]::Exists($item) -and -not (Test-IsLink $item)) { $folders.Push($item) }
+                }
+                catch { }
             }
         }
     }
 
     Write-Output ("TownCompute: only SYSTEM and Administrators can use {0} ({1} older items corrected)" -f $Root, $changed)
     foreach ($item in $failed) { Write-Output "TownCompute: warning: could not check or correct $item" }
+    if ($failed) { Write-Output 'TownCompute: warning: restart this computer, then run the installer again' }
 }
