@@ -257,9 +257,9 @@ bundled PostgreSQL answers on 5545 (loopback only, arm64, version 17.6), that
 
 | Part | Pin |
 | --- | --- |
-| third-party release | `deps-76a2d48-llama-b12994-2` from `https://github.com/forkcommons/towncompute-third-party` |
-| LUCID | `https://github.com/scottconverse/phase` commit `76a2d48` |
-| llama.cpp | release `b12994`, asset `llama-b12994-bin-macos-arm64.tar.gz` (Metal) |
+| third-party release | `deps-d0f55b8-llama-b13526` from `https://github.com/forkcommons/towncompute-third-party` |
+| LUCID | `https://github.com/scottconverse/phase` commit `d0f55b8` |
+| llama.cpp | release `b13526`, asset `llama-b13526-bin-macos-arm64.tar.gz` (Metal) |
 | checksums | the archive sha256 and size are in `deploy/third-party.lock` |
 | PostgreSQL | 17.6-1, `postgresql-17.6-1-osx-binaries.zip` from `get.enterprisedb.com`, sha256 `5afb85f5d764176bb00a527cfc5dd9127b9f8efaa33f5a9afbedbf6ceb985fcc` (pinned in `deploy/macos/postgres-bundle.sh`) |
 

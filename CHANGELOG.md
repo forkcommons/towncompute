@@ -3,9 +3,36 @@
 All notable changes to TownCompute are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/). Release notes with download links:
-[docs/releases/v0.1.13.md](docs/releases/v0.1.13.md).
+[docs/releases/v0.1.14.md](docs/releases/v0.1.14.md).
 
 ## [Unreleased]
+
+## [0.1.14] - 2026-12-27
+
+### Changed
+
+- **New AI engine versions.** LUCID moves from a base of v0.3.1 to v0.3.10
+  (commit `d0f55b8`), and llama.cpp from b12994 to b13526. Helpers and hubs with
+  0.1.13 and 0.1.14 work together, so you do not have to update all computers at
+  the same moment.
+
+### Fixed
+
+- **A big model comes back by itself.** When the first look at the graphics card
+  failed at start, a model with its own launch settings could stay hidden until
+  a restart. The engine now looks again.
+- **A model that is too big for one computer** is never offered to LUCID's
+  Public Pool. Only the computers in your group can answer for it. TownCompute
+  keeps the Public Pool off; this is a second guard.
+- **Launch settings always apply.** A model could start without them when the
+  engine was busy adding another model at that moment.
+- **A model that is approved only for this computer** can no longer be copied by
+  other computers in the group when sharing of model files is on. TownCompute
+  keeps that sharing off.
+- **"Busy" is said when it is busy.** When no helper could take a long question,
+  the engine could answer "too large" instead of "busy, try again".
+- **A helper that works for another computer says so** and no longer fails the
+  load.
 
 ## [0.1.13] - 2026-12-26
 
