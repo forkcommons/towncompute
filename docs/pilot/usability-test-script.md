@@ -46,9 +46,9 @@ Keep to the times. If a task runs over, stop it and move on. Write what happened
 | Time | Task | Say this | Watch for |
 | --- | --- | --- | --- |
 | 0–5 min | Install | "Please install TownCompute using this file and the checksum." | Do they find the file? Do they understand the checksum? What do they do with the Windows warning? |
-| 5–15 min | Setup wizard | "Set up the organization and get to the end of the wizard. Use this test certificate and pick the model already on the computer." | Where do they hesitate? Do they understand address, HTTPS and model? Do they know what "test certificate" means? |
+| 5–15 min | Setup wizard | "Set up the organization and get to the end of the wizard. On the HTTPS step, choose **Make a test certificate**. Pick the model already on the computer." | Where do they hesitate? Do they understand address, HTTPS and model? Do they know what "test certificate" means? |
 | 15–22 min | Add a member | "Add a member called Alex with this email, and get the invite link ready to send." | Do they find **People**? Do they understand "Make invite link" vs "Email it"? |
-| 22–32 min | Member chat | "Now pretend you are Alex. Open the invite link in a private window, set a password, and ask the AI one question about your organization." | Do they find the link? Is the password rule clear? Can they send and read the answer? |
+| 22–32 min | Member chat | "Now pretend you are Alex. Open the invite link in a private window, set a password, and ask the AI one question about your organization." | Do they find the link? Is the password rule clear? Do they read the notice? Do they save the backup code, and do they understand what happens if they lose it? Can they send and read the answer? |
 | 32–37 min | Receipt and status | "Find out where that answer came from. Then find out whether everything is working." | Can they find and understand the receipt line? Do they read System status correctly? |
 | 37–42 min | Help and stop | "Use this sheet to find what to do if you are out of credit." / "Show me where the backups are." | Do they use the quick-start sheet? Do they know who to ask? |
 | 42–45 min | Debrief | Questions below. | Their words, not yours. |

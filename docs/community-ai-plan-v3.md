@@ -1,5 +1,7 @@
 # **Phase and LUCID: Fit with Fork Commons**
 
+> **History.** This is the plan of December 2, 2026. The product has changed since (for example, TownCompute does not use LiteLLM). For what it does today, read the [README](../README.md), the [manual](manual/README.md) and the [changelog](../CHANGELOG.md).
+
 Dec 2, 2026 · @Scott Converse
 
 ## **Short version**
