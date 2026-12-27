@@ -598,6 +598,11 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
           </span>
         </header>
 
+        <main className="chat-content">
+        {/* The empty and the failed chat have their own visible heading. */}
+        {messages.length > 0 ? (
+          <h1 className="sr-only">{t('chat.conversation')}</h1>
+        ) : null}
         {personChanged ? (
           <p className="notice notice-warn" role="alert">
             {t('error.signed_in_changed')}
@@ -799,6 +804,7 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
             {error}
           </p>
         ) : null}
+        </main>
         <footer className="chat-footer">
           <a href={TOWNCOMPUTE_SOURCE} rel="noreferrer noopener">
             {t('chat.source')}
