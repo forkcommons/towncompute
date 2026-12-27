@@ -70,7 +70,10 @@ try {
             'data\updates\Setup-1.exe', 'run\service.pid')) { New-File (Join-Path $root $name) }
     foreach ($name in @('models\theirs.gguf', 'models\sub\deep.gguf', 'backups\theirs.dump', 'logs\theirs.log',
             'data\updates\theirs.exe', 'data\updates\sub\theirs.txt', 'data\setup\theirs.json', 'run\theirs.pid',
-            'pgdata\theirs')) { New-File (Join-Path $root $name) $other }
+            'pgdata\theirs', 'lucid\theirs.toml')) { New-File (Join-Path $root $name) $other }
+    # Made by them as a whole: the folder and what is in it.
+    New-File (Join-Path $root 'searxng\settings.yml') $other
+    Set-Owner (Join-Path $root 'searxng') $other
     Set-Owner (Join-Path $root 'models\sub') $other
     Set-Owner (Join-Path $root 'data\updates\sub') $other
     New-File (Join-Path $root 'pgdata\base\1') $script:SidNetworkService
@@ -96,6 +99,10 @@ try {
     $left = @('data\updates\theirs.exe', 'data\updates\sub\theirs.txt', 'data\setup\theirs.json', 'run\theirs.pid',
         'logs\link' | Where-Object { Test-Path (Join-Path $root $_) })
     Check 'their files in our own folders and their links are gone' ($left.Count -eq 0) ($left -join '; ')
+    $used = @('lucid\theirs.toml', 'searxng' | Where-Object { Test-Path (Join-Path $root $_) })
+    $aside = @(Get-ChildItem -LiteralPath (Join-Path $root 'set-aside') -Recurse -File -Force | ForEach-Object { $_.Name })
+    Check 'their settings are set aside, not used' ($used.Count -eq 0 -and
+        (($aside | ForEach-Object { $_ -replace '^[0-9a-f]{8}-', '' } | Sort-Object) -join ',') -eq 'settings.yml,theirs.toml') (($used + $aside) -join '; ')
     $canaryAfter = (Get-Acl $canary).Sddl + (Get-Acl (Join-Path $canary 'keep.txt')).Sddl
     Check 'what a link points at is not touched' ($canaryAfter -ceq $canaryBefore) "$canaryBefore / $canaryAfter"
     Check 'the database service keeps its right' ((Get-Sids (Join-Path $root 'pgdata\theirs')) -contains 'S-1-5-20')
@@ -105,6 +112,14 @@ try {
 
     $again = (Protect-DataFolder -Root $root -Installed) -join "`n"
     Check 'a second run corrects nothing' ($again -match '\(0 older items corrected\)') $again
+
+    # A database folder of somebody else, for example on a helper.
+    $root = Join-Path $tmp 'helper'
+    New-File (Join-Path $root 'config\hub.env')
+    New-File (Join-Path $root 'pgdata\PG_VERSION') $other
+    Set-Owner (Join-Path $root 'pgdata') $other
+    Protect-DataFolder -Root $root -Installed | Out-Null
+    Check 'a database of somebody else is set aside' (-not (Test-Path (Join-Path $root 'pgdata')))
 
     # --- A folder that was there before the first install -------------------
     foreach ($case in @(

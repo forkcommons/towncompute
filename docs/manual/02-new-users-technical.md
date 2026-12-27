@@ -435,7 +435,8 @@ these rights on every install and update:
 
 - Files of other accounts become the property of Administrators and stay where
   they are. In `data\updates`, `data\setup` and `run`, which only TownCompute
-  fills, they are deleted. Links made by other accounts are removed; what they
+  fills, they are deleted. In `lucid` and `searxng`, and for a `pgdata` folder
+  of another account, they are moved to `set-aside`. Links made by other accounts are removed; what they
   point at is not touched.
 - If another account made the folder before the first install, the installer
   renames it to `TownCompute.set-aside-<date>` and starts with a new folder.

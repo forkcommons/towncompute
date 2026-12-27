@@ -10,7 +10,9 @@
 #     existed) become the property of Administrators and lose their own rights.
 #     Links of somebody else are removed; what they point at is not touched.
 #     In the folders that only TownCompute itself fills (data\updates,
-#     data\setup, run) files of somebody else are deleted.
+#     data\setup, run) files of somebody else are deleted. Somebody else's files
+#     in lucid and searxng, and a pgdata folder of somebody else, would be used
+#     as our own settings and data: they are moved to the folder set-aside.
 #   * A folder that somebody else made before TownCompute was ever installed is
 #     renamed, never used and never deleted.
 #
@@ -131,6 +133,8 @@ function Protect-DataFolder {
     $trusted += Get-InstallingUserSids (Join-Path $Root 'config') $trusted
     $pgData = (Join-Path $Root 'pgdata') + '\'
     $onlyOurs = @('data\updates', 'data\setup', 'run' | ForEach-Object { (Join-Path $Root $_) + '\' })
+    $settings = @('lucid', 'searxng' | ForEach-Object { (Join-Path $Root $_) + '\' })
+    $asideDir = Join-Path $Root 'set-aside'
     $ignoreCase = [StringComparison]::OrdinalIgnoreCase
     $changed = 0
     $failed = @()
@@ -164,6 +168,15 @@ function Protect-DataFolder {
                         }
                         Write-Output "TownCompute: removed $item (not made by TownCompute)"
                         continue
+                    }
+                    if ("$item\" -eq $pgData -or
+                        ($settings | Where-Object { "$item\".StartsWith($_, $ignoreCase) })) {
+                        [void][IO.Directory]::CreateDirectory($asideDir)
+                        $place = Join-Path $asideDir ('{0}-{1}' -f [guid]::NewGuid().ToString('N').Substring(0, 8),
+                            [IO.Path]::GetFileName($item))
+                        [IO.Directory]::Move($item, $place)
+                        Write-Output "TownCompute: moved $item to $place (not made by TownCompute)"
+                        $item = $place
                     }
                 }
                 if ($isFolder -and -not $isLink) { $folders.Push($item) }
