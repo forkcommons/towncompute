@@ -139,7 +139,9 @@ function Invoke-Sql([string]$Sql, [string]$What) {
 $previousPassword = $env:PGPASSWORD
 if ($password) { $env:PGPASSWORD = $password }
 try {
-    if ($dbName -notmatch '^[A-Za-z0-9_]+$') { throw "the database name $dbName cannot be used" }
+    # The name goes into SQL without quotes: Windows PowerShell drops double
+    # quotes inside an argument. The installer always uses a plain name.
+    if ($dbName -cnotmatch '^[a-z_][a-z0-9_]*$') { throw "the database name $dbName cannot be used" }
 
     Write-Step 'update-rollback: stopping TownCompute'
     if (-not (Test-Path -LiteralPath $PrepScript)) {
@@ -166,9 +168,9 @@ try {
         '-p', "$dbPort", '-U', $user, '-d', $restoredName, $BackupFile) 'pg_restore'
 
     Write-Step ("update-rollback: the restore worked; putting it in the place of {0}" -f $dbName)
-    Invoke-Sql "ALTER DATABASE `"$dbName`" RENAME TO $newerName" 'setting the newer database aside'
+    Invoke-Sql "ALTER DATABASE $dbName RENAME TO $newerName" 'setting the newer database aside'
     $swapped = $true
-    Invoke-Sql "ALTER DATABASE $restoredName RENAME TO `"$dbName`"" 'putting the restored database in place'
+    Invoke-Sql "ALTER DATABASE $restoredName RENAME TO $dbName" 'putting the restored database in place'
     $created = $false
 
     Write-Step ("update-rollback: installing the previous version from {0}" -f $InstallerPath)
@@ -197,10 +199,10 @@ catch {
             Start-Service -Name $ServiceName
             (Get-Service -Name $ServiceName).WaitForStatus('Running', '00:01:00')
             if (-not $created) {
-                Invoke-Sql "ALTER DATABASE `"$dbName`" RENAME TO $restoredName" 'taking the restored database out'
+                Invoke-Sql "ALTER DATABASE $dbName RENAME TO $restoredName" 'taking the restored database out'
                 $created = $true
             }
-            Invoke-Sql "ALTER DATABASE $newerName RENAME TO `"$dbName`"" 'putting the newer database back'
+            Invoke-Sql "ALTER DATABASE $newerName RENAME TO $dbName" 'putting the newer database back'
         }
         if ($created) { Invoke-Sql "DROP DATABASE $restoredName" 'deleting the restored copy' }
         Write-Step 'update-rollback: the database is as it was before going back'
