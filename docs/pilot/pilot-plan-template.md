@@ -45,8 +45,8 @@ ____________________________________________________________________________
 - Who looks after it: ______________________________
 - Is it backed up or protected by your normal IT rules? ______________________
 - The address members will type: ______________________________
-- Will it use HTTPS? own certificate / test certificate / not now
-  (circle one)
+- Will it use HTTPS? test certificate / own certificate / automatic
+  certificate (Let's Encrypt) / not now (circle one)
 
 ## 4. Dates and milestones
 
@@ -91,11 +91,12 @@ Put the same contact details on the printed quick-start sheets.
 ## 7. Allowance and cost
 
 - Monthly allowance per person: $________
-- Mode: just report / enforce limits (circle one)
+- Mode: **Only tell me** / **Stop at the limit** (circle one)
 - Credit added at the start, if any: $________
 - Who may add credit: ______________________________
 - Who pays for a backup AI provider, if you add one: ________________________
-- Monthly spending cap for the pilot: $________
+- Monthly spending limit for a backup AI provider: $________ (set it in the
+  provider's own account; the dashboard has no field for it)
 
 ## 8. Pause or stop
 
@@ -116,8 +117,9 @@ Decide this before you start, so nobody has to improvise.
    [records worksheet](records-worksheet.md). Choices include:
    - keep it, and keep taking nightly backups;
    - keep it but turn off nightly backups and delete old backup files;
-   - delete the chat history and the member accounts (a technical operator does
-     this; the dashboard has no button for it);
+   - delete each person's chat history (an admin uses **People**, then
+     **Actions**, then **Delete chat history**). The dashboard cannot delete the
+     accounts themselves; **Remove** only takes away sign-in;
    - uninstall TownCompute, keeping the data folder for a later reinstall.
 4. Write down who did each step and when.
 

@@ -13,7 +13,6 @@ function providerRow(page: Page, text: string) {
 
 test('backup_provider_add_edit_with_paste: defaults, paste, save, reload, keep values on error', async ({
   page,
-  context,
 }) => {
   const consoleErrors: string[] = []
   // The deliberate 500 below is expected; everything else must be clean.
@@ -47,13 +46,21 @@ test('backup_provider_add_edit_with_paste: defaults, paste, save, reload, keep v
 
   await page.locator('#provider-label').fill(NAME)
 
-  // Paste a fake key with a real paste event (not typing).
-  await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
-    origin: new URL(page.url()).origin,
-  })
-  await page.evaluate((key) => navigator.clipboard.writeText(key), FAKE_KEY)
+  // Paste a fake key with a real paste event (not typing). The key is copied
+  // with the keyboard from a field made for it: not every browser lets a test
+  // write to the clipboard, and on a Mac the paste key is not Control.
+  await page.evaluate((key) => {
+    const source = document.createElement('input')
+    source.id = 'copy-source'
+    source.value = key
+    document.querySelector('[role="dialog"]')!.append(source)
+    source.focus()
+    source.select()
+  }, FAKE_KEY)
+  await page.keyboard.press('ControlOrMeta+C')
+  await page.evaluate(() => document.getElementById('copy-source')!.remove())
   await page.getByTestId('provider-key').click()
-  await page.keyboard.press('Control+V')
+  await page.keyboard.press('ControlOrMeta+V')
   await expect(page.getByTestId('provider-key')).toHaveValue(FAKE_KEY)
 
   await page.locator('#provider-enabled').check()

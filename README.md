@@ -61,7 +61,7 @@ only small models; 20 GB of free disk is advised.
 
 | Member chat | Staff dashboard | System status |
 | --- | --- | --- |
-| ![Member chat page with a streamed answer and the "Answered on" receipt line](docs/img/chat.png) | ![Staff dashboard People screen with staff, guests and members and their status](docs/img/people.png) | ![Staff System status screen checking the database, AI, email, disk, backups and HTTPS](docs/img/status.png) |
+| ![Member chat page with a streamed answer and the "Answered on" receipt line](docs/img/chat.png) | ![Staff dashboard People screen with members and staff and their status](docs/img/people.png) | ![Staff System status screen checking the database, AI, email, disk, backups and HTTPS](docs/img/status.png) |
 
 ## Who it is for
 

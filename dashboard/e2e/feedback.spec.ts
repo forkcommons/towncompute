@@ -58,8 +58,14 @@ async function acceptMember(
     .getByRole('button', { name: /Create my account|Crear mi cuenta/ })
     .click()
   await expect(page).toHaveURL(/\/(chat|welcome)$/)
-  // A notice set up by an earlier spec comes first.
-  if (page.url().endsWith('/welcome')) {
+  // A notice set up by an earlier spec comes first. The app can move from /chat
+  // to the notice a moment later, so wait for what the page shows, not its URL.
+  const notice = page.getByRole('button', { name: /^(I agree|Acepto)$/ })
+  const chat = page
+    .locator('#chat-input')
+    .or(page.getByTestId('chat-backup-code'))
+  await expect(notice.or(chat).first()).toBeVisible({ timeout: 20_000 })
+  if (await notice.isVisible()) {
     await acceptNotice(page)
   } else {
     await passChatLock(page)
