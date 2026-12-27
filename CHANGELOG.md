@@ -11,6 +11,15 @@ All notable changes to TownCompute are recorded here. The format follows
 
 ### Changed
 
+- **The AI could disappear after a restart.** A model that you downloaded in the
+  setup wizard or on **Your computers** worked until TownCompute started again,
+  and then the AI stopped. TownCompute now keeps the downloaded file, so the
+  model is there after every restart. The file uses disk space next to the AI
+  engine's own copy. **If this happened to you:** after the update, open
+  **Your computers** and download the model once more.
+- **Windows without Microsoft's C++ runtime:** the AI could not start there, and
+  every chat said "The AI is busy". The installer now brings these files for the
+  AI too. If you see this on 0.1.13 or older, update to 0.1.14.
 - **New AI engine versions.** LUCID moves from a base of v0.3.1 to v0.3.10
   (commit `d0f55b8`), and llama.cpp from b12994 to b13526. Helpers and hubs with
   0.1.13 and 0.1.14 work together, so you do not have to update all computers at
@@ -33,9 +42,6 @@ All notable changes to TownCompute are recorded here. The format follows
   the engine could answer "too large" instead of "busy, try again".
 - **A helper that works for another computer says so** and no longer fails the
   load.
-- **Windows without Microsoft's C++ runtime:** the AI could not start there, and
-  every chat said "The AI is busy". The installer now brings these files for the
-  AI too. If you see this on 0.1.13 or older, update to 0.1.14.
 - **Going back** to the version before (Windows, **Settings > Updates**) puts the
   database backup in a new database first. If a step fails, your current database
   stays as it is and TownCompute starts again.

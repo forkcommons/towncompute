@@ -963,14 +963,12 @@ impl LucidAdmin {
         state: &AppState,
         starter: &StarterModel,
     ) -> Result<(), String> {
-        // LUCID already has its own copy, so there is nothing to download and
-        // no source file to keep.
+        // LUCID already has the model, so there is nothing to download.
         if self.model_listed_locally(state, &starter.name).await {
             self.set_progress(|progress| progress.bytes_done = starter.size_bytes);
             return Ok(());
         }
 
-        let our_folder = self.model_dir.is_some();
         let dir = self.model_dir(state).await.ok_or_else(|| {
             "I could not find the folder where this computer keeps AI models. \
                  Add a model folder in Your computers and try again."
@@ -987,23 +985,15 @@ impl LucidAdmin {
             Ok(_) => false,
             Err(_) => false,
         };
-        let mut we_wrote_it = false;
         if !already_there {
             self.download_file(state, starter, &target).await?;
-            we_wrote_it = true;
         }
         self.set_progress(|progress| progress.bytes_done = starter.size_bytes);
         self.import_local(state, &starter.name).await?;
-        // LUCID has made its own copy, so our downloaded GGUF would only be a
-        // second copy of the same model. Remove it only after LUCID lists the
-        // model as available locally, and only when it is a file we wrote into
-        // our own download folder (never one in an Ollama/LM Studio folder or
-        // a folder the admin chose).
-        if we_wrote_it && our_folder && self.model_listed_locally(state, &starter.name).await {
-            if let Err(error) = tokio::fs::remove_file(&target).await {
-                tracing::warn!(%error, path = %target.display(), "could not remove the downloaded model copy");
-            }
-        }
+        // The downloaded file stays. LUCID finds its models again at each start
+        // by reading this folder; the copy it made is not in its own list on
+        // disk after this kind of import, so without the file the model is
+        // gone after the next restart.
         Ok(())
     }
 
