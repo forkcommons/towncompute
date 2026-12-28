@@ -11,7 +11,7 @@
 #     Links of somebody else are removed; what they point at is not touched.
 #     In the folders that only TownCompute itself fills (data\updates,
 #     data\setup, run) files of somebody else are deleted. Somebody else's files
-#     in lucid and searxng, and a pgdata folder of somebody else, would be used
+#     in lucid, engine and searxng, and a pgdata folder of somebody else, would be used
 #     as our own settings and data: they are moved to the folder set-aside.
 #   * A folder that somebody else made before TownCompute was ever installed is
 #     renamed, never used and never deleted.
@@ -164,10 +164,10 @@ function Protect-DataFolder {
     $trusted += Get-InstallingUserSids (Join-Path $Root 'config') $trusted
     $pgData = (Join-Path $Root 'pgdata') + '\'
     $onlyOurs = @('data\updates', 'data\setup', 'run' | ForEach-Object { (Join-Path $Root $_) + '\' })
-    $settings = @('lucid', 'searxng' | ForEach-Object { (Join-Path $Root $_) + '\' })
+    $settings = @('lucid', 'engine', 'searxng' | ForEach-Object { (Join-Path $Root $_) + '\' })
     # Where SYSTEM runs files from or takes settings from. Not run or logs: the
     # hub writes there, and a file it cannot open would stop every start.
-    $noOpen = @('data\updates', 'data\setup', 'lucid', 'searxng' | ForEach-Object { (Join-Path $Root $_) + '\' })
+    $noOpen = @('data\updates', 'data\setup', 'lucid', 'engine', 'searxng' | ForEach-Object { (Join-Path $Root $_) + '\' })
     $asideDir = Join-Path $Root 'set-aside'
     $ignoreCase = [StringComparison]::OrdinalIgnoreCase
     $changed = 0

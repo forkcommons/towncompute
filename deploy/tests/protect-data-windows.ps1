@@ -88,6 +88,8 @@ try {
     # Made by them as a whole: the folder and what is in it.
     New-File (Join-Path $root 'searxng\settings.yml') $other
     Set-Owner (Join-Path $root 'searxng') $other
+    New-File (Join-Path $root 'engine\state.json') $other
+    Set-Owner (Join-Path $root 'engine') $other
     Set-Owner (Join-Path $root 'models\sub') $other
     Set-Owner (Join-Path $root 'data\updates\sub') $other
     New-File (Join-Path $root 'pgdata\base\1') $script:SidNetworkService
@@ -113,10 +115,10 @@ try {
     $left = @('data\updates\theirs.exe', 'data\updates\sub\theirs.txt', 'data\setup\theirs.json', 'run\theirs.pid',
         'logs\link' | Where-Object { Test-Path (Join-Path $root $_) })
     Check 'their files in our own folders and their links are gone' ($left.Count -eq 0) ($left -join '; ')
-    $used = @('lucid\theirs.toml', 'searxng' | Where-Object { Test-Path (Join-Path $root $_) })
+    $used = @('lucid\theirs.toml', 'searxng', 'engine' | Where-Object { Test-Path (Join-Path $root $_) })
     $aside = @(Get-ChildItem -LiteralPath (Join-Path $root 'set-aside') -Recurse -File -Force | ForEach-Object { $_.Name })
     Check 'their settings are set aside, not used' ($used.Count -eq 0 -and
-        (($aside | ForEach-Object { $_ -replace '^[0-9a-f]{8}-', '' } | Sort-Object) -join ',') -eq 'settings.yml,theirs.toml') (($used + $aside) -join '; ')
+        (($aside | ForEach-Object { $_ -replace '^[0-9a-f]{8}-', '' } | Sort-Object) -join ',') -eq 'settings.yml,state.json,theirs.toml') (($used + $aside) -join '; ')
     $canaryAfter = (Get-Acl $canary).Sddl + (Get-Acl (Join-Path $canary 'keep.txt')).Sddl
     Check 'what a link points at is not touched' ($canaryAfter -ceq $canaryBefore) "$canaryBefore / $canaryAfter"
     Check 'the database service keeps its right' ((Get-Sids (Join-Path $root 'pgdata\theirs')) -contains 'S-1-5-20')
