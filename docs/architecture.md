@@ -740,7 +740,7 @@ pause by staff also stops this computer's own answers; and when no computer has
 the model, or the question is too long, the service tries a backup provider.
 
 A helper signs each answer with its link key, and the hub checks the signature.
-The chat then says that the receipt was verified.
+The chat then says that the receipt was verified. An answer from a helper with a wrong or missing signature is an error.
 
 Not built in the own engine: a model split over several computers, joining a
 second group, and a relay for computers on other networks.
