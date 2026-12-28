@@ -9,9 +9,11 @@
 
 set -eu
 
-ENV_FILE=/etc/towncompute/hub.env
+# The two paths are overridable so the join logic can be tested without an
+# install; the defaults are the installed locations.
+ENV_FILE=${TOWNCOMPUTE_ENV_FILE:-/etc/towncompute/hub.env}
 UNIT_NAME=towncompute-lucid.service
-DROP_IN_DIR=/etc/systemd/system/$UNIT_NAME.d
+DROP_IN_DIR=${TOWNCOMPUTE_DROP_IN_DIR:-/etc/systemd/system/$UNIT_NAME.d}
 DROP_IN=$DROP_IN_DIR/bootstrap.conf
 
 usage() {
@@ -153,12 +155,28 @@ if [ -f "$DROP_IN" ]; then
     cp "$DROP_IN" "$OLD_DROP_IN"
     DROP_IN_EXISTED=1
 fi
+restore_drop_in() {
+    if [ "$DROP_IN_EXISTED" = 1 ]; then
+        cp "$OLD_DROP_IN" "$DROP_IN"
+    else
+        rm -f "$DROP_IN"
+    fi
+}
+# A failed join leaves this computer as it was: the settings, and LUCID started
+# again without the address of a hub it did not join.
+DROP_IN_CHANGED=0
+BODY_FILE=""
 restore_on_failure() {
     status=$?
-    if [ "$status" -ne 0 ] && [ "$ENV_CHANGED" = 1 ]; then
-        cp "$ENV_BACKUP" "$ENV_FILE"
+    if [ "$status" -ne 0 ]; then
+        if [ "$ENV_CHANGED" = 1 ]; then cp "$ENV_BACKUP" "$ENV_FILE"; fi
+        if [ "$DROP_IN_CHANGED" = 1 ]; then
+            restore_drop_in
+            systemctl daemon-reload || true
+            systemctl restart "$UNIT_NAME" || true
+        fi
     fi
-    rm -f "$OLD_DROP_IN" "$ENV_BACKUP"
+    rm -f "$OLD_DROP_IN" "$ENV_BACKUP" ${BODY_FILE:+"$BODY_FILE"}
     exit "$status"
 }
 trap restore_on_failure EXIT
@@ -169,16 +187,10 @@ mkdir -p "$DROP_IN_DIR"
     echo 'ExecStart='
     printf 'ExecStart=%s%s\n' "$EXEC_LINE" "$BOOTSTRAP_FLAGS"
 } >"$DROP_IN"
+DROP_IN_CHANGED=1
 
 systemctl daemon-reload
 if ! systemctl restart "$UNIT_NAME"; then
-    if [ "$DROP_IN_EXISTED" = 1 ]; then
-        cp "$OLD_DROP_IN" "$DROP_IN"
-    else
-        rm -f "$DROP_IN"
-    fi
-    systemctl daemon-reload || true
-    systemctl start "$UNIT_NAME" || true
     die "LUCID did not restart. See 'systemctl status $UNIT_NAME'."
 fi
 
@@ -211,7 +223,6 @@ lucid_get() {
 
 # --- Enroll, and re-send once if a restart put it back to idle --------------
 BODY_FILE=$(mktemp)
-trap 'rm -f "$BODY_FILE" "$OLD_DROP_IN"' EXIT
 ESCAPED_INVITATION=$(printf '%s' "$INVITATION" | sed 's/\\/\\\\/g; s/"/\\"/g')
 HTTP=$(lucid_post /enroll "{\"invitation\":\"$ESCAPED_INVITATION\"}" || true)
 [ -n "$HTTP" ] || HTTP=000

@@ -7,6 +7,11 @@ All notable changes to TownCompute are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Linux: a join that fails leaves the computer as it was.** With a wrong or
+  used join code, the hub's address stayed saved.
+
 ## [0.1.15] - 2026-12-27
 
 ### Security

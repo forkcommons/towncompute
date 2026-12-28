@@ -138,6 +138,7 @@ jobs:
           sh deploy/tests/apply-role.test.sh
           sh deploy/tests/role-wiring.test.sh
           sh deploy/tests/engine-choice.test.sh
+          sh deploy/tests/join-restore-linux.sh
           sh deploy/tests/linux-postinst-wait.test.sh
       - name: Role switch (Windows script)
         if: runner.os == 'Windows'
