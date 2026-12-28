@@ -394,9 +394,7 @@ no switch to press, and searching costs nothing extra.
   After that, answers come without search until the minute is over.
 - The hub does the searching itself, with a search server that runs on the hub.
   The searches go out to the internet from your hub's address, as short phrases
-  taken from the question. The member's name is not sent. Web search is not
-  switched off by [Local-only mode](#local-only-mode); with that mode on, answers
-  come without search.
+  taken from the question. The member's name is not sent. [Local-only mode](#local-only-mode) turns web search off.
 - Web search works on the chat page when your organization keeps chat history,
   which is the default today. Apps that use a tool key do not get it.
 
