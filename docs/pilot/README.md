@@ -59,3 +59,5 @@ Do not promise these during a pilot (see also the
 - [Questions and answers](../manual/03-faq.md)
 - [Architecture](../architecture.md)
 - [Community AI plan v3](../community-ai-plan-v3.md)
+
+Decide who runs the service and who has a say with the [governance kit](../governance/README.md).

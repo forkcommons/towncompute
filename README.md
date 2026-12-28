@@ -5,6 +5,9 @@ library, co-op, nonprofit or school can give its members a private chat page
 without sending their words to a big AI company. Local machines answer first;
 paid backup providers answer only when they cannot.
 
+**Your people. Your computers. Your AI. Your rules.** You do not have to be a town: any group with a shared
+purpose can run a hub. The [governance kit](docs/governance/README.md) helps you decide who has a say.
+
 > **Built on LUCID.** TownCompute grew out of [LUCID](https://phasebased.net/),
 > Michael Sitarzewski's free, open-source app for private AI on your own
 > computers ([source on GitHub](https://github.com/msitarzewski/phase)). LUCID

@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TownCompute — Community AI your organization runs itself</title>
-<meta name="description" content="TownCompute is a community AI hub any organization can run: a familiar chat page for members, AI on your own machines, fair monthly allowances, a private account for each person and receipts you can check.">
+<title>TownCompute: run your organization's own AI utility</title>
+<meta name="description" content="Open-source software for sharing AI across a school, business group, library, co-op, club, town or any other organization, on computers you control and under your own rules.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="TownCompute — Community AI your organization runs itself">
-<meta property="og:description" content="A familiar chat page for members. AI running on your own machines. Fair allowances, a private account for each person and receipts you can check.">
+<meta property="og:title" content="TownCompute: run your organization's own AI utility">
+<meta property="og:description" content="Open-source software for sharing AI across a school, business group, library, co-op, club, town or any other organization, on computers you control and under your own rules.">
 <meta property="og:image" content="https://forkcommons.github.io/towncompute/assets/og.png">
 <meta property="og:url" content="https://forkcommons.github.io/towncompute/">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="TownCompute — Community AI your organization runs itself">
-<meta name="twitter:description" content="A familiar chat page for members. AI running on your own machines. Fair allowances, a private account for each person and receipts you can check.">
+<meta name="twitter:title" content="TownCompute: run your organization's own AI utility">
+<meta name="twitter:description" content="Open-source software for sharing AI across a school, business group, library, co-op, club, town or any other organization, on computers you control and under your own rules.">
 <meta name="twitter:image" content="assets/og.png">
 <meta name="theme-color" content="#d9dcd3" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#13261d" media="(prefers-color-scheme: dark)">
@@ -34,6 +34,7 @@
       <a href="#download">Download</a>
       <a href="#who">Who it's for</a>
       <a href="#how">How it works</a>
+      <a href="governance.html">Governance</a>
       <a href="#features">Features</a>
       <a href="#security">Security</a>
       <a href="#faq">FAQ</a>
@@ -48,8 +49,8 @@
     <div class="wrap hero-grid">
       <div>
         <div class="plate green hero-plate">
-          <h1>AI that runs on your organization's own computers.</h1>
-          <p class="hero-sub">TownCompute gives your members a familiar chat page, and keeps the AI on hardware you own. Fair monthly allowances, a private account for each person, and a receipt on every answer. Version 0.1.15 is the latest release, with installers for Windows, Linux and Mac.</p>
+          <h1>Run your organization's own AI utility.</h1>
+          <p class="hero-sub"><strong>Your people. Your computers. Your AI. Your rules.</strong> TownCompute is open-source software for sharing AI across your school, business group, library, co-op, club, town or any other organization. Start with the computers you control, give your people a private place to use AI, and set the rules for access, privacy and costs. Version 0.1.15 is the latest release, for Windows, Linux and Mac.</p>
         </div>
         <div class="arrows">
           <a class="arrow" href="https://github.com/forkcommons/towncompute/releases/download/v0.1.15/TownCompute-Setup-0.1.15.exe">
@@ -162,38 +163,69 @@
   <section class="section" id="who">
     <div class="wrap">
       <header class="section-head">
-        <h2 class="blade plate green">Built for organizations that answer to their members</h2>
-        <p class="section-sub">Any group that wants shared AI without handing its data to a vendor can run TownCompute on hardware it already has.</p>
+        <h2 class="blade plate green">A community is any group with a shared purpose</h2>
+        <p class="section-sub">The name comes from our community roots. You do not have to be a town. An existing organization keeps its own board and policies.</p>
       </header>
       <ul class="blades" role="list">
         <li class="plate green blade-item">
           <div class="blade-top">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V9l5-4v16"/><path d="M10 21V5l9 5v11"/><path d="M13 11h.01M16 12h.01M13 15h.01M16 16h.01"/></svg>
-            <h3>Towns and cities</h3>
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M8 7h8M8 11h6"/></svg>
+            <h3>Schools and colleges</h3>
           </div>
-          <p>Give people a plain-language AI they can reach from the library or a community page, with public oversight of the cost.</p>
+          <p>A shared place for teachers, students and staff to prepare lessons, study and research, with the rules your school approves.</p>
         </li>
         <li class="plate green blade-item">
           <div class="blade-top">
-            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M8 7h8M8 11h6"/></svg>
-            <h3>Libraries</h3>
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V9l5-4v16"/><path d="M10 21V5l9 5v11"/><path d="M13 11h.01M16 12h.01M13 15h.01M16 16h.01"/></svg>
+            <h3>Libraries, towns and public agencies</h3>
           </div>
-          <p>Offer a research helper and writing partner to patrons, with guest passes for people who do not have an account yet.</p>
+          <p>Offer plain-language help, research and translation to patrons, residents and staff, with guest passes for visitors.</p>
+        </li>
+        <li class="plate green blade-item">
+          <div class="blade-top">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V9l5-4v16"/><path d="M10 21V5l9 5v11"/><path d="M13 11h.01M16 12h.01M13 15h.01M16 16h.01"/></svg>
+            <h3>Business districts and chambers</h3>
+          </div>
+          <p>Give member businesses one shared service for marketing, customer messages, translation and grant applications, paid for together.</p>
         </li>
         <li class="plate green blade-item">
           <div class="blade-top">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M15 15.2c3 .3 5 2.2 5 4.8"/></svg>
-            <h3>Co-ops</h3>
+            <h3>Co-ops and associations</h3>
           </div>
-          <p>Pool the machines members already have, share the cost by rule, and let the membership see where every request went.</p>
+          <p>Members pool computers and money, decide the rules together and see where the answers ran.</p>
         </li>
         <li class="plate green blade-item">
           <div class="blade-top">
             <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.2-7-9.5A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 2.5C19 15.8 12 20 12 20z"/></svg>
-            <h3>Nonprofits</h3>
+            <h3>Nonprofits, public media and newsrooms</h3>
           </div>
-          <p>Stretch a modest budget with fair caps per person, and fall back to a backup provider only when your own machines are busy.</p>
+          <p>Stretch a modest budget for drafting, research and reporting, with a fair cap for each person.</p>
         </li>
+        <li class="plate green blade-item">
+          <div class="blade-top">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M15 15.2c3 .3 5 2.2 5 4.8"/></svg>
+            <h3>Clubs, makerspaces and small groups</h3>
+          </div>
+          <p>Learn, build and experiment on your own equipment. Keep the rules as short as your group likes.</p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section" id="rules">
+    <div class="wrap">
+      <header class="section-head">
+        <h2 class="blade plate green">The people who use it can help run it</h2>
+        <p class="section-sub">Your organization decides how. These five values are a good place to start.</p>
+      </header>
+      <ul class="cards-three" role="list">
+        <li class="plate green involved-card"><h3>Participation</h3><p>The service answers to the people who use it. Give them a real say in its rules.</p></li>
+        <li class="plate green involved-card"><h3>Experimentation</h3><p>Try things, learn together and welcome every level of skill.</p></li>
+        <li class="plate green involved-card"><h3>Sustainability</h3><p>Reuse the computers you have, watch the power use and plan how to pay.</p></li>
+        <li class="plate green involved-card"><h3>Trustworthiness</h3><p>Keep the service dependable and protect each other's privacy.</p></li>
+        <li class="plate green involved-card"><h3>Transparency</h3><p>Show people the costs, the rules, the changes and the limits.</p></li>
+        <li class="plate green involved-card"><h3>Choose your form</h3><p>Start a co-op, use your institution's policies, or agree on one page. <a href="governance.html">See the six options</a>.</p></li>
       </ul>
     </div>
   </section>
@@ -364,6 +396,7 @@
         <ul class="facts" role="list">
           <li class="plate blue fact"><p><strong>Chat requests stay on your machines</strong> by default. A backup provider only sees a request when your own machines cannot answer and staff have enabled that provider. Web search is the one other way out: when a question needs current facts, short search phrases go to public search engines from your hub's own address. It is automatic and makes at most 30 searches a minute. Local-only mode turns it off.</p></li>
           <li class="plate blue fact"><p><strong>Chat history stays on your computer.</strong> Members' saved chats are locked with a key only the member holds. Staff cannot read them, export them or get them from a backup made after they were locked. While the AI answers, your organization's computer reads the question. Staff chats are not locked. You choose how long chats are kept.</p></li>
+          <li class="plate blue fact"><p><strong>One hub serves one organization.</strong> Staff of a hub see its whole list of people and their usage. Groups that need walls between them should each run their own hub.</p></li>
           <li class="plate blue fact"><p><strong>Secrets are protected.</strong> Optional tool keys are stored as a one-way hash and shown once. Provider keys and email passwords are sealed with AES-256-GCM. Members sign in with a password; staff can add two-step sign-in, with lockout after repeated failures and a staff activity log.</p></li>
           <li class="plate blue fact"><p><strong>Routed answers carry a signed receipt</strong> from the machine that answered, so you can check that an answer came from where it claims. Local answers record where they ran.</p></li>
           <li class="plate blue fact"><p><strong>Installers are signed.</strong> The Windows installer is signed by Scott Converse (Authenticode); the Mac package is Developer ID signed and notarized by Apple. Every release file has a checksum in SHA256SUMS.txt.</p></li>
@@ -371,8 +404,8 @@
         </ul>
       </div>
       <aside class="plate brown quote-card" aria-label="Design credit">
-        <p>“Designed with ideas from the Inference Cooperative's member portal.”</p>
-        <p class="quote-attr">A note on where the design came from</p>
+        <p>Our member portal and governance ideas learn from the <a href="https://inference.coop/">Inference Cooperative</a>.</p>
+        <p class="quote-attr">TownCompute is a separate project</p>
       </aside>
     </div>
   </section>
@@ -432,6 +465,42 @@
       </header>
       <div class="faq">
         <details>
+          <summary>Do I need to be a city or a co-op?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <p>No. A school, library, business group, nonprofit, club or informal group can run it.</p>
+        </details>
+        <details>
+          <summary>Must everyone pay dues?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <p>No. You can offer it free, pay from a budget, find sponsors or charge dues. The software takes no payments.</p>
+        </details>
+        <details>
+          <summary>Does TownCompute or Fork Commons own our installation?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <p>No. You run it on equipment you choose, and you set its rules.</p>
+        </details>
+        <details>
+          <summary>Can we use our own board and policies?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <p>Yes. Most organizations can adopt a short service policy and keep their structure.</p>
+        </details>
+        <details>
+          <summary>Do we need a cloud service?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <p>No. Local-only mode turns off backup providers and web search. You still need a connection to download the installer, models and updates.</p>
+        </details>
+        <details>
+          <summary>Can a school or a business district run it?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <p>Yes. First decide who may use it and have the right people review privacy, records, spending and, for schools, student safety. The software does not make you compliant. Start with the <a href="https://github.com/forkcommons/towncompute/blob/main/docs/governance/README.md">decision guide</a>.</p>
+        </details>
+        <details>
+          <summary>Can several businesses keep their information separate?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <p>Each account has its own chats. Staff of one hub still see every account and its usage. If businesses need separate staff or records, run a hub for each.</p>
+        </details>
+        <details>
+          <summary>Can two hubs share computers?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <p>Computers can join a hub as helpers through LUCID. Separate hubs do not yet share accounts, billing or rules. Groups can cooperate by written agreement.</p>
+        </details>
+        <details>
+          <summary>Who pays for the computers and the backup provider?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <p>Your organization decides. The <a href="https://github.com/forkcommons/towncompute/blob/main/docs/governance/cost-sharing.md">cost worksheet</a> helps you compare.</p>
+        </details>
+        <details>
           <summary>I only want AI for my family and a few friends. Is TownCompute right for me?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
           <p>Probably not. Start with <a href="https://phasebased.net/">LUCID</a>, the free app TownCompute is built on. Everyone installs it and joins a private circle with a link. TownCompute is for one organization whose members should only open a web page, with staff deciding who gets in.</p>
         </details>
@@ -465,7 +534,7 @@
         </details>
         <details>
           <summary>What does it cost?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
-          <p>You pay for the machines and any backup provider you choose, plus a fair per-person allowance you set. We are not publishing prices while the project is in pilot. Ask in a <a href="https://github.com/forkcommons/towncompute/issues">GitHub issue</a>.</p>
+          <p>The software is free. You pay for the machines, power, people and any backup provider you choose. A monthly allowance for each person keeps use fair. We are not publishing prices while the project is in pilot. Ask in a <a href="https://github.com/forkcommons/towncompute/issues">GitHub issue</a>.</p>
         </details>
         <details>
           <summary>What license is it under?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
@@ -529,7 +598,7 @@
       <div class="footer-grid">
         <div>
           <a class="brand" href="#top">TownCompute</a>
-          <p class="footer-note"><a href="https://forkcommons.org/core.html#components" style="color:inherit;text-decoration:underline">A Fork Commons project</a>. Community AI your organization runs itself. <span class="ver">v0.1.15</span></p>
+          <p class="footer-note"><a href="https://forkcommons.org/core.html#components" style="color:inherit;text-decoration:underline">A Fork Commons project</a>. Your people. Your computers. Your AI. Your rules. <span class="ver">v0.1.15</span></p>
         </div>
         <nav aria-label="Footer: product">
           <h2 class="footer-h">Product</h2>
@@ -538,6 +607,7 @@
             <li><a href="#how">How it works</a></li>
             <li><a href="#features">Features</a></li>
             <li><a href="#security">Security and privacy</a></li>
+            <li><a href="governance.html">Governance</a></li>
             <li><a href="#faq">FAQ</a></li>
           </ul>
         </nav>
