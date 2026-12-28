@@ -1,6 +1,6 @@
 # TownCompute
 
-TownCompute is a community AI utility hub that any organization can run. A town,
+TownCompute is a community AI utility hub that any organization can run. [A Fork Commons project](https://forkcommons.org/core.html#components). A town,
 library, co-op, nonprofit or school can give its members a private chat page
 without sending their words to a big AI company. Local machines answer first;
 paid backup providers answer only when they cannot.
