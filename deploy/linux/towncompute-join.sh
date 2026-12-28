@@ -110,9 +110,50 @@ fi
 # --- Save the hub's addresses and restart LUCID with them -------------------
 # Keep the old environment file too: if the join fails, the next LUCID start
 # must not hunt a hub this computer never joined.
+ENV_CHANGED=0
+ENV_BACKUP=""
+TMP_ENV=""
+# Keep the old drop-in (if any) so a failed restart puts LUCID back as it was.
+OLD_DROP_IN=$(mktemp)
+DROP_IN_EXISTED=0
+if [ -f "$DROP_IN" ]; then
+    cp "$DROP_IN" "$OLD_DROP_IN"
+    DROP_IN_EXISTED=1
+fi
+restore_drop_in() {
+    if [ "$DROP_IN_EXISTED" = 1 ]; then
+        cp "$OLD_DROP_IN" "$DROP_IN"
+    else
+        rm -f "$DROP_IN"
+    fi
+}
+# A failed join leaves this computer as it was: the settings, and LUCID started
+# again without the address of a hub it did not join.
+DROP_IN_CHANGED=0
+BODY_FILE=""
+restore_on_failure() {
+    status=$?
+    # One step that fails must not stop the others.
+    set +e
+    if [ "$status" -ne 0 ]; then
+        if [ "$ENV_CHANGED" = 1 ]; then cp "$ENV_BACKUP" "$ENV_FILE"; fi
+        if [ "$DROP_IN_CHANGED" = 1 ]; then
+            restore_drop_in
+            systemctl daemon-reload || true
+            systemctl restart "$UNIT_NAME" || true
+        fi
+    fi
+    rm -f ${OLD_DROP_IN:+"$OLD_DROP_IN"} ${ENV_BACKUP:+"$ENV_BACKUP"} ${TMP_ENV:+"$TMP_ENV"} ${BODY_FILE:+"$BODY_FILE"}
+    exit "$status"
+}
+trap restore_on_failure EXIT
+# dash runs the EXIT trap after a signal only when the signal is trapped too.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 ENV_BACKUP=$(mktemp)
 cp "$ENV_FILE" "$ENV_BACKUP"
-ENV_CHANGED=0
 TMP_ENV=$(mktemp)
 awk -v k=LUCIDD_BOOTSTRAP_PEERS -v v="$BOOTSTRAP" '
     BEGIN { done = 0 }
@@ -120,8 +161,8 @@ awk -v k=LUCIDD_BOOTSTRAP_PEERS -v v="$BOOTSTRAP" '
     { print }
     END { if (!done) print k "=" v }
 ' "$ENV_FILE" >"$TMP_ENV"
-cat "$TMP_ENV" >"$ENV_FILE"
 ENV_CHANGED=1
+cat "$TMP_ENV" >"$ENV_FILE"
 rm -f "$TMP_ENV"
 
 # Save the hub's web address too, for the helper's update agent. It is always
@@ -148,46 +189,13 @@ if [ -n "$SAVED_HUB_URL" ]; then
     rm -f "$TMP_ENV"
 fi
 
-# Keep the old drop-in (if any) so a failed restart puts LUCID back as it was.
-OLD_DROP_IN=$(mktemp)
-DROP_IN_EXISTED=0
-if [ -f "$DROP_IN" ]; then
-    cp "$DROP_IN" "$OLD_DROP_IN"
-    DROP_IN_EXISTED=1
-fi
-restore_drop_in() {
-    if [ "$DROP_IN_EXISTED" = 1 ]; then
-        cp "$OLD_DROP_IN" "$DROP_IN"
-    else
-        rm -f "$DROP_IN"
-    fi
-}
-# A failed join leaves this computer as it was: the settings, and LUCID started
-# again without the address of a hub it did not join.
-DROP_IN_CHANGED=0
-BODY_FILE=""
-restore_on_failure() {
-    status=$?
-    if [ "$status" -ne 0 ]; then
-        if [ "$ENV_CHANGED" = 1 ]; then cp "$ENV_BACKUP" "$ENV_FILE"; fi
-        if [ "$DROP_IN_CHANGED" = 1 ]; then
-            restore_drop_in
-            systemctl daemon-reload || true
-            systemctl restart "$UNIT_NAME" || true
-        fi
-    fi
-    rm -f "$OLD_DROP_IN" "$ENV_BACKUP" ${BODY_FILE:+"$BODY_FILE"}
-    exit "$status"
-}
-trap restore_on_failure EXIT
-
 mkdir -p "$DROP_IN_DIR"
+DROP_IN_CHANGED=1
 {
     echo '[Service]'
     echo 'ExecStart='
     printf 'ExecStart=%s%s\n' "$EXEC_LINE" "$BOOTSTRAP_FLAGS"
 } >"$DROP_IN"
-DROP_IN_CHANGED=1
 
 systemctl daemon-reload
 if ! systemctl restart "$UNIT_NAME"; then
@@ -276,6 +284,9 @@ while [ $i -lt 60 ]; do
     sleep 2
 done
 [ "$joined" = 1 ] || die "the hub did not accept this computer. Ask the hub for a new code."
+# The hub has accepted this computer: nothing is undone from here on.
+ENV_CHANGED=0
+DROP_IN_CHANGED=0
 
 # --- Trust both ways: make our invitation and let the hub enroll back -------
 HELPER_INVITATION=""
