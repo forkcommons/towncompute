@@ -30,6 +30,11 @@ const QUIET: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 55 });
 /// would keep a program busy that hangs, and the proof would never come.
 const HOLD: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 3 * 60 });
 
+/// As with LUCID: a model that nobody used for this long frees its memory, and
+/// no more than this many are loaded. `keep_loaded` models are not counted out.
+const IDLE_UNLOAD: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 * 60 });
+const MOST_LOADED: usize = 3;
+
 /// What llama.cpp says about a file that it can never load. Other failures,
 /// such as too little memory, can pass, so they do not count.
 /// They count only in a line with `error loading model`: a bad picture file
@@ -231,6 +236,24 @@ impl Runner {
         }))
     }
 
+    /// Stop the models that nobody used for a long time.
+    pub fn unload_idle(&self) {
+        let mut inner = lock(&self.inner);
+        let old: Vec<String> = inner
+            .loaded
+            .iter()
+            .filter(|(_, l)| l.active == 0 && !l.keep && l.last_used.elapsed() >= IDLE_UNLOAD)
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in old {
+            if let Some(loaded) = inner.loaded.remove(&name) {
+                tracing::info!(model = %name, "nobody used this model; its memory is free now");
+                loaded.stop.notify_one();
+                inner.leaving.push(loaded.stage);
+            }
+        }
+    }
+
     /// Take a seat, loading the model first when there is room for it.
     pub fn admit(self: &Arc<Self>, model: &Model) -> Admit {
         self.try_admit(model, true)
@@ -289,7 +312,8 @@ impl Runner {
             .fold(Memory::default(), |sum, l| sum.plus(l.need));
         let mut stop = Vec::new();
         for (_, name) in idle {
-            if used.plus(model.need).fits_in(budget) || !may_push {
+            let room = inner.loaded.len() - stop.len() < MOST_LOADED;
+            if (room && used.plus(model.need).fits_in(budget)) || !may_push {
                 break;
             }
             let need = inner.loaded[&name].need;
@@ -300,7 +324,8 @@ impl Runner {
         // A model that is bigger than the shared budget (its own rule allowed
         // it) may run alone.
         let alone = used == Memory::default();
-        if !alone && !used.plus(model.need).fits_in(budget) {
+        let too_many = inner.loaded.len() - stop.len() >= MOST_LOADED;
+        if too_many || (!alone && !used.plus(model.need).fits_in(budget)) {
             // One turn, then the others get one: a renewed turn on every try
             // would shut out the users of the running model.
             let had_turn = inner

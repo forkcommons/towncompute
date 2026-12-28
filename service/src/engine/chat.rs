@@ -5,6 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, HeaderMap, HeaderValue, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -13,10 +15,12 @@ use axum::{Json, Router};
 use futures_util::StreamExt;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use tokio::time::{timeout, Instant};
 
 use super::link::{self, Offer, Pick, Place, Report};
 use super::models::{self, Model};
+use super::receipt;
 use super::runner::{Admit, Seat};
 use super::Engine;
 
@@ -33,6 +37,9 @@ const NEXT_WORD: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 })
 const WHOLE: Duration = Duration::from_secs(15 * 60);
 pub const MAX_QUESTION: usize = 32 * 1024 * 1024;
 const MAX_ANSWER: usize = 32 * 1024 * 1024;
+/// Tokens in one answer: without a wish, and at most.
+const DEFAULT_ANSWER: u64 = 4096;
+const MOST_ANSWER: u64 = 16384;
 
 static WAITING: AtomicUsize = AtomicUsize::new(0);
 
@@ -103,6 +110,18 @@ fn read_question(body: &[u8]) -> Result<Question, Response> {
     // llama.cpp must not reuse text between people, also not on request.
     object.insert("cache_prompt".into(), json!(false));
     object.remove("id_slot");
+    // As with LUCID: the model answers without thinking first. Thinking costs
+    // time and can use up a short answer before its first word.
+    object.insert(
+        "chat_template_kwargs".into(),
+        json!({"enable_thinking": false}),
+    );
+    // As with LUCID: an answer has a length limit.
+    let asked = object.remove("max_completion_tokens");
+    let asked = asked.or_else(|| object.remove("max_tokens"));
+    let most = asked.and_then(|most| most.as_u64());
+    let most = most.unwrap_or(DEFAULT_ANSWER).clamp(1, MOST_ANSWER);
+    object.insert("max_tokens".into(), json!(most));
     Ok(Question {
         model,
         streaming,
@@ -140,6 +159,10 @@ pub async fn ask(State(engine): State<Arc<Engine>>, headers: HeaderMap, body: By
     // "Broken" and not "nobody has it": so the service tries a backup provider.
     let unreadable = found.as_ref().is_some_and(|model| model.unreadable);
     let here = found.filter(|model| model.fits);
+    // As with LUCID: "stop" also stops this computer's own answers.
+    if here.is_some() && engine.saved.get().manual_pause {
+        return problem(StatusCode::SERVICE_UNAVAILABLE, "this computer is paused");
+    }
     let give_up = Instant::now() + WAIT_FOR_PLACE;
     let mut tried_here = here.is_none();
     let mut tried: Vec<String> = Vec::new();
@@ -198,7 +221,11 @@ pub async fn ask(State(engine): State<Arc<Engine>>, headers: HeaderMap, body: By
         if !full {
             let nobody_has_it = here.is_none() && tried.is_empty() && !unreadable;
             return if nobody_has_it {
-                problem(StatusCode::NOT_FOUND, "no computer has this AI model")
+                // "503" as with LUCID: the service then tries a backup provider.
+                problem(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "no computer has this AI model",
+                )
             } else {
                 problem(StatusCode::BAD_GATEWAY, "no computer could answer")
             };
@@ -299,7 +326,8 @@ async fn answer_there(mut place: Place, question: &Question) -> Result<Response,
     } else {
         WHOLE
     };
-    let facts = Facts::new(question.body.len(), &question.model);
+    let mut facts = Facts::new(question.body.len(), &question.model);
+    facts.signer = Some((place.cert.clone(), question.body.clone()));
     guard(
         answer.map(Body::new),
         question,
@@ -337,6 +365,8 @@ async fn guard<P: Held>(
     if status.is_server_error() {
         return Err(Failure::Broken(format!("status {status}")));
     }
+    let signature = answer.headers().get(receipt::HEADER);
+    let signature = signature.and_then(|s| s.to_str().ok()).map(str::to_string);
     let mut out = Response::builder().status(status);
     if let Some(kind) = answer.headers().get(header::CONTENT_TYPE) {
         out = out.header(header::CONTENT_TYPE, kind);
@@ -433,12 +463,31 @@ async fn guard<P: Held>(
         place.sign_of_life();
         drop(place);
         let whole = match &mut facts {
-            Some(facts) => facts.whole(whole),
+            Some(facts) => {
+                if status.is_success() {
+                    let (verified, commitment) = facts.receipt(&whole, signature.as_deref());
+                    out = out.header("x-lucid-receipt-verified", verified);
+                    if let Some(commitment) = commitment {
+                        out = out.header("x-phase-receipt", STANDARD.encode(commitment));
+                    }
+                }
+                facts.whole(whole)
+            }
             None => whole,
         };
+        // llama.cpp says "400" for a question that is too long. LUCID says
+        // "500", and the service then tries a backup provider.
+        if status == StatusCode::BAD_REQUEST && too_long(&whole) {
+            out = out.status(StatusCode::INTERNAL_SERVER_ERROR);
+        }
         out.body(Body::from(whole))
     };
     built.map_err(|error| Failure::Broken(error.to_string()))
+}
+
+fn too_long(body: &[u8]) -> bool {
+    let json: Value = serde_json::from_slice(body).unwrap_or_default();
+    json["error"]["type"] == "exceed_context_size_error"
 }
 
 /// The end of the wait for the next step of a stream.
@@ -460,6 +509,10 @@ struct Facts {
     answered: usize,
     /// A line that has not ended yet.
     line: Vec<u8>,
+    /// The helper's key and the question it was sent.
+    signer: Option<(Arc<Vec<u8>>, Bytes)>,
+    /// Of the answer as the helper sent it.
+    hash: Sha256,
 }
 
 impl Facts {
@@ -469,6 +522,30 @@ impl Facts {
             model: model.to_string(),
             answered: 0,
             line: Vec::new(),
+            signer: None,
+            hash: Sha256::new(),
+        }
+    }
+
+    /// As LUCID names it: "true", "false" or "unverifiable" (nothing signed).
+    fn receipt(&self, whole: &[u8], signature: Option<&str>) -> (&'static str, Option<[u8; 32]>) {
+        let hash = Sha256::new_with_prefix(whole);
+        self.check_receipt(&hash, signature)
+    }
+
+    fn check_receipt(
+        &self,
+        hash: &Sha256,
+        signature: Option<&str>,
+    ) -> (&'static str, Option<[u8; 32]>) {
+        let (Some((cert, question)), Some(signature)) = (&self.signer, signature) else {
+            return ("unverifiable", None);
+        };
+        let commitment = receipt::commitment(question, hash);
+        if receipt::verify(cert, &commitment, signature) {
+            ("true", Some(commitment))
+        } else {
+            ("false", None)
         }
     }
 
@@ -498,6 +575,13 @@ impl Facts {
     /// JSON here is not JSON there.
     fn one(&mut self, line: &[u8]) -> Vec<u8> {
         let text = String::from_utf8_lossy(line);
+        if let Some(signature) = text.strip_prefix(receipt::LINE) {
+            // In its place, the line the service reads.
+            let (verified, _) = self.check_receipt(&self.hash, Some(signature));
+            let chunk = json!({"choices": [], "x_lucid_receipt_verified": verified});
+            return format!("data: {chunk}\n\n").into_bytes();
+        }
+        self.hash.update(line);
         let json = text
             .trim()
             .strip_prefix("data:")
@@ -637,13 +721,103 @@ async fn link_chat(State(engine): State<Arc<Engine>>, body: Bytes) -> Response {
         Admit::Busy => return busy(),
     };
     match answer_here(seat, &question, false).await {
-        Ok(answer) => answer,
+        Ok(answer) => signed(engine, body, question.streaming, answer).await,
         Err(Failure::Busy) => busy(),
         Err(Failure::Slow) => problem(StatusCode::GATEWAY_TIMEOUT, "the answer took too long"),
         Err(Failure::Broken(why)) => {
             tracing::warn!(model = %question.model, "no answer for the hub: {why}");
             problem(StatusCode::BAD_GATEWAY, "the AI model did not answer")
         }
+    }
+}
+
+/// The answer for the hub, with this computer's signature.
+async fn signed(
+    engine: Arc<Engine>,
+    question: Bytes,
+    streaming: bool,
+    answer: Response,
+) -> Response {
+    if !answer.status().is_success() {
+        return answer;
+    }
+    let (mut parts, body) = answer.into_parts();
+    if !streaming {
+        // Already whole in memory, and no longer than `MAX_ANSWER`.
+        let Ok(whole) = body.collect().await.map(|all| all.to_bytes()) else {
+            return problem(StatusCode::BAD_GATEWAY, "the AI model did not answer");
+        };
+        let commitment = receipt::commitment(&question, &Sha256::new_with_prefix(&whole));
+        let signature = engine.identity.sign(&commitment);
+        if let Some(value) = signature.and_then(|s| HeaderValue::from_str(&s).ok()) {
+            parts.headers.insert(receipt::HEADER, value);
+        }
+        return Response::from_parts(parts, Body::from(whole));
+    }
+    let signer = Signer {
+        engine,
+        question,
+        hash: Sha256::new(),
+        line: Vec::new(),
+    };
+    let pieces = futures_util::stream::unfold(
+        Some((body.into_data_stream(), signer)),
+        |state| async move {
+            let (mut pieces, mut signer) = state?;
+            match pieces.next().await {
+                Some(Ok(piece)) => {
+                    let out = signer.pass(&piece);
+                    Some((Ok(out), Some((pieces, signer))))
+                }
+                Some(Err(error)) => Some((Err(error), None)),
+                None => Some((Ok(signer.rest()), None)),
+            }
+        },
+    );
+    Response::from_parts(parts, Body::from_stream(pieces))
+}
+
+/// Passes whole lines of a stream on, and signs before the end mark.
+struct Signer {
+    engine: Arc<Engine>,
+    question: Bytes,
+    hash: Sha256,
+    line: Vec<u8>,
+}
+
+impl Signer {
+    fn pass(&mut self, piece: &[u8]) -> Bytes {
+        self.line.extend_from_slice(piece);
+        let Some(end) = self.line.iter().rposition(|byte| *byte == b'\n') else {
+            return Bytes::new();
+        };
+        let later = self.line.split_off(end + 1);
+        let lines = std::mem::replace(&mut self.line, later);
+        let mut out = Vec::with_capacity(lines.len());
+        for line in lines.split_inclusive(|byte| *byte == b'\n') {
+            self.one(line, &mut out);
+        }
+        out.into()
+    }
+
+    fn rest(&mut self) -> Bytes {
+        let line = std::mem::take(&mut self.line);
+        let mut out = Vec::new();
+        self.one(&line, &mut out);
+        out.into()
+    }
+
+    fn one(&mut self, line: &[u8], out: &mut Vec<u8>) {
+        if line.trim_ascii_end() == b"data: [DONE]" {
+            let commitment = receipt::commitment(&self.question, &self.hash);
+            if let Some(signature) = self.engine.identity.sign(&commitment) {
+                out.extend_from_slice(receipt::LINE.as_bytes());
+                out.extend_from_slice(signature.as_bytes());
+                out.push(b'\n');
+            }
+        }
+        self.hash.update(line);
+        out.extend_from_slice(line);
     }
 }
 

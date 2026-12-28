@@ -127,6 +127,11 @@ impl Identity {
         Ok(identity)
     }
 
+    /// Sign what this computer answered.
+    pub fn sign(&self, commitment: &[u8; 32]) -> Option<String> {
+        super::receipt::sign(&self.key(), commitment)
+    }
+
     fn key(&self) -> PrivateKeyDer<'static> {
         PrivatePkcs8KeyDer::from(self.key.clone()).into()
     }
@@ -406,6 +411,8 @@ pub struct Offer {
 
 struct Helper {
     serial: usize,
+    /// Its key, to check what it signs.
+    cert: Arc<Vec<u8>>,
     sender: SendRequest<Body>,
     report: Report,
     /// Questions now running there, per model.
@@ -424,8 +431,18 @@ pub struct Helpers {
 }
 
 /// A place at a helper. Dropping it frees the place.
+/// Busy count there, then what a place needs.
+type Best = (
+    usize,
+    Arc<AtomicUsize>,
+    String,
+    SendRequest<Body>,
+    Arc<Vec<u8>>,
+);
+
 pub struct Place {
     pub id: String,
+    pub cert: Arc<Vec<u8>>,
     pub sender: SendRequest<Body>,
     busy: Arc<AtomicUsize>,
     engine: Arc<Engine>,
@@ -490,7 +507,7 @@ impl Helpers {
     pub fn pick(&self, engine: &Arc<Engine>, model: &str, tried: &[String]) -> Pick {
         let mut linked = lock(&self.linked);
         let mut found = Pick::Nobody;
-        let mut best: Option<(usize, Arc<AtomicUsize>, String, SendRequest<Body>)> = None;
+        let mut best: Option<Best> = None;
         for (id, helper) in linked.iter_mut() {
             if tried.contains(id) || helper.report.paused.is_some() || helper.sender.is_closed() {
                 continue;
@@ -505,7 +522,8 @@ impl Helpers {
             let count = busy.load(Ordering::SeqCst);
             let free = count < offer.slots && all < JOBS && helper.rest_until <= Instant::now();
             if free && best.as_ref().is_none_or(|(least, ..)| count < *least) {
-                best = Some((count, busy.clone(), id.clone(), helper.sender.clone()));
+                let (cert, sender) = (helper.cert.clone(), helper.sender.clone());
+                best = Some((count, busy.clone(), id.clone(), sender, cert));
             }
         }
         // A helper that dials again is away for a moment: wait for it.
@@ -515,11 +533,12 @@ impl Helpers {
         }
         match best {
             None => found,
-            Some((_, busy, id, sender)) => {
+            Some((_, busy, id, sender, cert)) => {
                 // Still under the lock, so nobody else takes this place.
                 busy.fetch_add(1, Ordering::SeqCst);
                 Pick::Go(Place {
                     id,
+                    cert,
                     sender,
                     busy,
                     engine: engine.clone(),
@@ -701,6 +720,9 @@ async fn run_link(
     serial: usize,
     tls: tokio_rustls::server::TlsStream<TcpStream>,
 ) -> Result<String> {
+    let cert = tls.get_ref().1.peer_certificates();
+    let cert = cert.and_then(|certs| certs.first()).context("no key")?;
+    let cert = Arc::new(cert.to_vec());
     let (mut sender, link) = hyper::client::conn::http2::Builder::new(TokioExecutor::new())
         .timer(TokioTimer::new())
         .keep_alive_interval(PING)
@@ -727,6 +749,7 @@ async fn run_link(
                         let helper = Helper {
                             serial,
                             sender: sender.clone(),
+                            cert: cert.clone(),
                             report,
                             busy: HashMap::new(),
                             rest_until: Instant::now(),

@@ -18,6 +18,7 @@ mod api;
 mod chat;
 mod gguf;
 mod link;
+mod receipt;
 mod models;
 mod policy;
 mod runner;

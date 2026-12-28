@@ -1,5 +1,6 @@
 //! When this computer stops helping others: pause, battery and heat. Its own
-//! questions always run.
+//! questions still run on battery or when hot. A pause by staff stops them too,
+//! as with LUCID.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -67,6 +68,7 @@ pub async fn watch(engine: Arc<Engine>) {
             .reduce(f32::max);
         let battery = on_battery().await;
         let limit = engine.saved.get().thermal_limit_c;
+        engine.runner.unload_idle();
         {
             let mut readings = lock(&engine.policy.0);
             *readings = next(*readings, limit, battery, hot);

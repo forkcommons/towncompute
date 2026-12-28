@@ -145,6 +145,10 @@ class H(BaseHTTPRequestHandler):
         if text == 'hang all': HANGS = True
         while HANGS: time.sleep(30)
         if text == 'pid': text = str(os.getpid())
+        if text == 'asked': text = '%s %s' % (q['max_tokens'], q['chat_template_kwargs']['enable_thinking'])
+        if text == 'too long':
+            b = json.dumps({'error': {'type': 'exceed_context_size_error'}}).encode()
+            self.send_response(400); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b); return
         if text == 'die first ' + name: os._exit(1)
         if text == 'hang first': time.sleep(30)
         if not q.get('stream'):
@@ -292,6 +296,13 @@ server.serve_forever()
         }
     }
 
+    /// The line a helper's streamed answer has before its end mark.
+    const RECEIPT: &str = "data: {\"choices\":[],\"x_lucid_receipt_verified\":\"true\"}\n\n";
+
+    fn from_helper(text: &str) -> String {
+        whole(text).replace("data: [DONE]", &format!("{RECEIPT}data: [DONE]"))
+    }
+
     fn whole(text: &str) -> String {
         let lines: String = (0..10).map(|i| format!("data: {text}-{i}\n\n")).collect();
         lines + "data: [DONE]\n\n"
@@ -303,7 +314,7 @@ server.serve_forever()
         let helper = pc(false, &[("big", 1)]).await;
         helper.join(&hub).await;
         // Not offered yet, so the hub does not see it.
-        assert_eq!(hub.ask("big", "hi").await.0, 404);
+        assert_eq!(hub.ask("big", "hi").await.0, 503);
         helper.offer("big").await;
         until("offer seen", || async {
             hub.get("/models").await.to_string().contains("big")
@@ -311,7 +322,7 @@ server.serve_forever()
         .await;
 
         let answer = hub.ask("big:latest", "hi").await;
-        assert_eq!(answer, (200, "peer".into(), whole("hi")));
+        assert_eq!(answer, (200, "peer".into(), from_helper("hi")));
         assert_eq!(
             hub.ask("small", "yo").await,
             (200, "local".into(), whole("yo"))
@@ -328,7 +339,7 @@ server.serve_forever()
 
         let private = hub.question("big", "secret", true);
         let private = private.header(crate::local_only::HEADER, "1").send().await;
-        assert_eq!(private.unwrap().status().as_u16(), 404);
+        assert_eq!(private.unwrap().status().as_u16(), 503);
 
         // What the service and the scripts read.
         let cluster = hub.get("/cluster").await;
@@ -351,7 +362,75 @@ server.serve_forever()
                 .all(|r| r.paused.is_some())
         })
         .await;
-        assert_eq!(hub.ask("big", "hi").await.0, 404);
+        assert_eq!(hub.ask("big", "hi").await.0, 503);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_question_is_asked_as_lucid_asks_it() {
+        let pc = pc(true, &[("m", 1)]).await;
+        let ask = |text: &str, more: Value| {
+            let mut body = json!({"model": "m", "messages": [{"role": "user", "content": text}]});
+            body.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            pc.post("/v1/chat/completions", body)
+        };
+        // No thinking, and a length limit: without a wish, and at most.
+        assert_eq!(ask("asked", json!({})).await.1["text"], "m:4096 False");
+        let wish = json!({"max_tokens": 9_000_000});
+        assert_eq!(ask("asked", wish).await.1["text"], "m:16384 False");
+        let wish = json!({"max_completion_tokens": 7});
+        assert_eq!(ask("asked", wish).await.1["text"], "m:7 False");
+        // A question that is too long counts as a failure, so the service
+        // tries a backup provider.
+        assert_eq!(ask("too long", json!({})).await.0, 500);
+        // "Stop" also stops this computer's own answers.
+        pc.post("/api/lucid/settings", json!({"manual_pause": true}))
+            .await;
+        assert_eq!(pc.ask("m", "hi").await.0, 503);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_model_that_nobody_uses_frees_its_memory() {
+        let pc = pc(true, &[("a", 1), ("b", 1), ("c", 1), ("d", 1)]).await;
+        for name in ["a", "b", "c", "d"] {
+            assert_eq!(pc.ask(name, "hi").await.0, 200);
+        }
+        assert_eq!(pc.engine.runner.status().len(), 3);
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        pc.engine.runner.unload_idle();
+        assert!(pc.engine.runner.status().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_from_a_helper_has_a_checked_receipt() {
+        let hub = pc(true, &[]).await;
+        let helper = pc(false, &[("big", 1)]).await;
+        let invitation = hub.invitation().await;
+        helper
+            .post("/api/lucid/enroll", json!({ "invitation": invitation }))
+            .await;
+        helper
+            .post(
+                "/api/lucid/provide",
+                json!({"model_name": "big", "enable": true, "confirm_permission": true}),
+            )
+            .await;
+        until("offered", || async {
+            !hub.engine.helpers.reports().is_empty() && hub.ask("big", "hi").await.0 == 200
+        })
+        .await;
+
+        let whole = hub.question("big", "one piece", false).send().await.unwrap();
+        assert_eq!(whole.headers()["x-lucid-receipt-verified"], "true");
+        assert!(whole.headers().contains_key("x-phase-receipt"));
+
+        let (code, via, text) = hub.ask("big", "hi").await;
+        assert_eq!((code, via.as_str()), (200, "peer"));
+        let verified = r#"data: {"choices":[],"x_lucid_receipt_verified":"true"}"#;
+        assert!(text.contains(verified), "{text}");
+        assert!(!text.contains("tc-receipt"), "{text}");
+        assert!(text.trim_end().ends_with("data: [DONE]"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -521,7 +600,12 @@ server.serve_forever()
 
         // Two at once: one runs here, one at the helper.
         let (a, b) = tokio::join!(hub.ask("m", "slow a"), hub.ask("m", "slow b"));
-        assert_eq!((a.2, b.2), (whole("slow a"), whole("slow b")));
+        // One of the two came from the helper, with its receipt.
+        let plain = |text: String| text.replace(RECEIPT, "");
+        assert_eq!(
+            (plain(a.2), plain(b.2)),
+            (whole("slow a"), whole("slow b"))
+        );
         let mut via = [a.1, b.1];
         via.sort();
         assert_eq!(via, ["local", "peer"]);
@@ -629,7 +713,7 @@ server.serve_forever()
             hub.engine.helpers.links().0 == 0 && hub.engine.helpers.reports().is_empty()
         })
         .await;
-        assert_eq!(hub.ask("m", "hi").await.0, 404);
+        assert_eq!(hub.ask("m", "hi").await.0, 503);
         until("told", || async { helper.state().await == "idle" }).await;
         let status = helper.get("/status").await;
         let message = status["enrollment"]["message"].as_str().unwrap();
@@ -731,8 +815,8 @@ server.serve_forever()
         std::fs::write(hub.root.join("node.toml"), settings).unwrap();
         assert_eq!(hub.ask("keep", "hi").await.0, 200);
         let start = Instant::now();
-        assert_eq!(hub.ask("big", "hi").await.0, 404);
-        assert_eq!(hub.ask("late", "hi").await.0, 404);
+        assert_eq!(hub.ask("big", "hi").await.0, 503);
+        assert_eq!(hub.ask("late", "hi").await.0, 503);
         assert!(start.elapsed() < Duration::from_secs(5), "it waited");
         assert_eq!(hub.ask("small", "hi").await.0, 200);
         assert_eq!(hub.ask("keep", "hi").await.0, 200);
@@ -767,7 +851,7 @@ server.serve_forever()
         assert!(usable("strange").await);
         assert_eq!(hub.ask("strange", "hi").await.0, 502);
         until("refused", || async { !usable("strange").await }).await;
-        // Not 404: with 404 the service would not try a backup provider.
+        // 502 and not "nobody has it": the service tries a backup provider.
         assert_eq!(hub.ask("strange", "hi").await.0, 502);
         let offer = json!({"model_name": "strange", "enable": true, "confirm_permission": true});
         let (code, why) = hub.post("/api/lucid/provide", offer).await;
@@ -916,7 +1000,7 @@ server.serve_forever()
             .map(|m| m.0)
             .collect();
         assert_eq!(loaded, ["b"]);
-        assert_eq!(hub.ask("huge", "x").await.0, 404);
+        assert_eq!(hub.ask("huge", "x").await.0, 503);
         let models = hub.get("/models").await;
         let huge = models["models"].as_array().unwrap().iter();
         let huge = huge.clone().find(|m| m["name"] == "huge").unwrap();

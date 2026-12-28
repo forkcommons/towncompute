@@ -731,9 +731,19 @@ address in the same network needs no new code.
 
 A model with `keep_loaded` is never stopped for another one. A model that has
 no room beside it is not offered. A model program that hangs is started again.
+At most 3 models are loaded, and a model that nobody used for 10 minutes frees
+its memory (not one with `keep_loaded`).
 
-Not built in the own engine: a model split over several computers, signed
-receipts, joining a second group, and a relay for computers on other networks.
+As with LUCID: a model answers without "thinking" first; an answer has 4096
+tokens unless the question asks for more or less, and never more than 16384; a
+pause by staff also stops this computer's own answers; and when no computer has
+the model, or the question is too long, the service tries a backup provider.
+
+A helper signs each answer with its link key, and the hub checks the signature.
+The chat then says that the receipt was verified.
+
+Not built in the own engine: a model split over several computers, joining a
+second group, and a relay for computers on other networks.
 
 Limits: a picture must be inside the question (a web link to a picture is
 refused), one answer can take at most 15 minutes, and a helper takes at most 4
