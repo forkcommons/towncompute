@@ -34,6 +34,8 @@ Set-StrictMode -Version Latest
 
 # Keeps LUCID's node.toml settings on an upgrade; updates only the runtime keys.
 . (Join-Path $PSScriptRoot 'node-toml.ps1')
+# Keeps the data folder for SYSTEM and Administrators.
+. (Join-Path $PSScriptRoot 'protect-data.ps1')
 
 # The installer passes "%~dp0.."; keep the stored path clean (no .. segments).
 $InstallDir = (Resolve-Path -LiteralPath $InstallDir).Path
@@ -201,6 +203,12 @@ function Read-EnvFile([string]$Path) {
     return $values
 }
 
+# Before anything in the data folder is read or written. The boot task shows that
+# TownCompute is installed here; only an administrator can make one for SYSTEM.
+$bootTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
+Protect-DataFolder -Root $Root `
+    -Installed:($null -ne $bootTask -and $bootTask.Principal.UserId -in @('SYSTEM', 'S-1-5-18'))
+
 $existing = Read-EnvFile $EnvFile
 # The join command saves the hub's addresses here. A re-configure must keep
 # them, or the helper loses the hub it already joined.
@@ -362,6 +370,13 @@ if ($Mode -eq 'hub') {
     }
 
     # --- Postgres cluster ---------------------------------------------------
+    # The NetworkService account runs the Postgres service; it must own the data.
+    # initdb drops its administrator rights, so it needs the user's own right here.
+    icacls $PgData /grant '*S-1-5-20:(OI)(CI)F' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'could not grant the Postgres service access to its data directory' }
+    icacls $PgData /grant "*$($CurrentUserSid):(OI)(CI)F" | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'could not grant this account access to the Postgres data directory' }
+
     if (Test-Path (Join-Path $PgData 'PG_VERSION')) {
         # A re-install usually keeps the saved port. If another program took it
         # and a new port was picked, move the existing cluster to that port.
@@ -401,11 +416,6 @@ if ($Mode -eq 'hub') {
             "password_encryption = 'scram-sha-256'"
         )
     }
-
-    # The NetworkService account runs the Postgres service; it must own the data.
-    icacls $PgData /grant '*S-1-5-20:(OI)(CI)F' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'could not grant the Postgres service access to its data directory' }
-    icacls $PgData /grant "*$($CurrentUserSid):(OI)(CI)F" | Out-Null
 
     $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if (-not $service) {

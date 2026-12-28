@@ -8,6 +8,7 @@ import type {
   BackupRow,
   BackupSettings,
   ChatDetail,
+  ChatKeyView,
   ChatSummary,
   CreatedGuest,
   DailyMetric,
@@ -41,6 +42,8 @@ import type {
   RecordsLogRow,
   RecordsPreview,
   RecordsSettings,
+  PasswordLocked,
+  RecoveryLocked,
   SetupStatus,
   SetupWizardState,
   ShareBase,
@@ -344,6 +347,48 @@ export const api = {
       method: 'POST',
     }),
 
+  /** This person's chat lock: the public key and the two locked copies. */
+  chatKey: () => request<ChatKeyView>('/me/chat-key'),
+
+  /** Store a new lock. The hub locks every older saved chat with it. */
+  createChatKey: (input: {
+    public_key: string
+    password?: string
+    password_locked?: PasswordLocked
+    recovery_locked?: RecoveryLocked
+  }) =>
+    request<{ ok: boolean }>('/me/chat-key', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  checkOwnPassword: (password: string) =>
+    request<{ ok: boolean }>('/me/chat-key/password', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+
+  /** After a password reset: replace the copy the old password locked. */
+  relockChatKey: (input: {
+    password: string
+    public_key: string
+    password_locked: PasswordLocked
+    /** Only when the hub has no code copy yet. */
+    recovery_locked?: RecoveryLocked
+  }) =>
+    request<{ ok: boolean }>('/me/chat-key/password', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }),
+
+  /** Delete the locked chats and the lock for good. The hub refuses when its
+   * lock is no longer the one this page showed. */
+  startOverChatKey: (input: { public_key: string; password?: string }) =>
+    request<void>('/me/chat-key/start-over', {
+      method: 'POST',
+      body: JSON.stringify({ confirm: true, ...input }),
+    }),
+
   chats: () => request<ChatSummary[]>('/me/chats'),
 
   createChat: () =>
@@ -598,7 +643,7 @@ export const api = {
 
   /** Is this one-time invite or reset link still usable? */
   checkToken: (token: string, kind: 'staff' | 'member' | 'reset') =>
-    request<{ valid: boolean }>('/auth/check-token', {
+    request<{ valid: boolean; email?: string; has_lock?: boolean }>('/auth/check-token', {
       method: 'POST',
       body: JSON.stringify({ token, kind }),
     }),
@@ -635,6 +680,14 @@ export const api = {
         }),
       },
     ),
+
+  /** Delete the unlocked chats of people who can no longer sign in. `chats` is
+   * the number the page showed; the hub refuses when it changed. */
+  deleteUnlockedChats: (chats: number) =>
+    request<{ deleted_chats: number }>('/admin/records/unlocked-chats/delete', {
+      method: 'POST',
+      body: JSON.stringify({ chats, confirm: true }),
+    }),
 
   recordsLog: (action?: RecordsAction) =>
     request<RecordsLogRow[]>(
@@ -816,6 +869,10 @@ export const api = {
       regenerate?: boolean
       web_search?: boolean
       lang?: 'en' | 'es'
+      /** Locked chats: the earlier messages, which the hub cannot read. */
+      history?: { role: 'user' | 'assistant'; content: string }[]
+      /** Locked chats: the hub refuses when this is not the key it has. */
+      public_key?: string
     },
     signal?: AbortSignal,
   ) =>

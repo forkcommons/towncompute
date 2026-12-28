@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Browser, type Page } from '@playwright/test'
+import { acceptNotice } from './helpers'
 import { screens } from './screens'
 
 const SCREENS = screens('extras/screens')
@@ -99,8 +100,7 @@ test('member_accepts_notice_then_chats', async ({ page, browser }) => {
 
   // Agreeing opens the chat page, and a real answer arrives.
   await memberPage.setViewportSize({ width: 1440, height: 900 })
-  await memberPage.getByRole('button', { name: 'I agree' }).click()
-  await expect(memberPage).toHaveURL(/\/chat$/)
+  await acceptNotice(memberPage)
   await expect(
     memberPage.getByRole('heading', { name: 'Ask anything' }),
   ).toBeVisible()
@@ -138,8 +138,7 @@ test('member_chat_in_spanish', async ({ page, browser }) => {
     [],
   )
 
-  await spanish.getByRole('button', { name: 'Acepto' }).click()
-  await expect(spanish).toHaveURL(/\/chat$/)
+  await acceptNotice(spanish)
   await expect(
     spanish.getByRole('heading', { name: 'Pregunta lo que quieras' }),
   ).toBeVisible()
@@ -203,8 +202,7 @@ test('staff_resends_and_cancels_invite', async ({ page, browser }) => {
 
   // The new link works and the waiting row leaves the list.
   const memberPage = await acceptInvite(browser, newLink, 'Resend Member')
-  await memberPage.getByRole('button', { name: 'I agree' }).click()
-  await expect(memberPage).toHaveURL(/\/chat$/)
+  await acceptNotice(memberPage)
   await memberPage.context().close()
   await page.reload()
   await expect(

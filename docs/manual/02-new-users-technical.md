@@ -4,28 +4,28 @@ This guide is for the person who installs, configures, backs up and repairs
 TownCompute. It assumes you are comfortable with a terminal, environment
 variables, Postgres and HTTP.
 
-It describes the code in this repository on Dec 11 2026 (release 0.1.11).
+It describes the code in this repository on Dec 27 2026 (release 0.1.15).
 Where a part is not built, it says so.
 
-## Download TownCompute 0.1.11
+## Download TownCompute 0.1.15
 
-Version 0.1.11 is the latest release. (0.1.2 was the first public release.)
+Version 0.1.15 is the latest release. (0.1.2 was the first public release.)
 Everything is on the
-[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.11).
+[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.15).
 Pick the file for the computer that will run the hub (or help it):
 
 | Computer | File | Notes |
 | --- | --- | --- |
-| Windows 10 or 11, 64-bit | [TownCompute-Setup-0.1.11.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/TownCompute-Setup-0.1.11.exe) | Signed by Scott Converse (Authenticode). See [Windows installer](#windows-installer). |
-| Ubuntu 24.04 or Debian 12, x86-64 | [towncompute_0.1.11_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/towncompute_0.1.11_amd64.deb) | See [Linux package](#linux-package-deb). |
-| macOS, Apple silicon | [TownCompute-0.1.11-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/TownCompute-0.1.11-arm64.pkg) | Developer ID signed and notarized by Apple. See [macOS package](#macos-package-pkg). |
-| any | [SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/SHA256SUMS.txt) | Check your download before you install it. |
+| Windows 10 or 11, 64-bit | [TownCompute-Setup-0.1.15.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.15/TownCompute-Setup-0.1.15.exe) | Signed by Scott Converse (Authenticode). See [Windows installer](#windows-installer). |
+| Ubuntu 24.04 or Debian 12, x86-64 | [towncompute_0.1.15_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.15/towncompute_0.1.15_amd64.deb) | See [Linux package](#linux-package-deb). |
+| macOS, Apple silicon | [TownCompute-0.1.15-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.15/TownCompute-0.1.15-arm64.pkg) | Developer ID signed and notarized by Apple. See [macOS package](#macos-package-pkg). |
+| any | [SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.15/SHA256SUMS.txt) | Check your download before you install it. |
 
 Check the checksum with `sha256sum -c SHA256SUMS.txt --ignore-missing` (Linux),
 `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` (macOS), or compare the
-output of `Get-FileHash .\TownCompute-Setup-0.1.11.exe` with the matching line
-(Windows). The [release notes](../releases/v0.1.11.md) and the
-[CHANGELOG](../../CHANGELOG.md) list what is in 0.1.11 and its known limits.
+output of `Get-FileHash .\TownCompute-Setup-0.1.15.exe` with the matching line
+(Windows). The [release notes](../releases/v0.1.15.md) and the
+[CHANGELOG](../../CHANGELOG.md) list what is in 0.1.15 and its known limits.
 
 The installers are built by `deploy\windows\build.ps1`,
 `deploy/linux/build-deb.sh` and `deploy/macos/build-pkg.sh`. Everything below
@@ -248,7 +248,7 @@ them in the configure log (`%ProgramData%\TownCompute-configure.log`) instead.
 The dashboard shows the hub's check on **Your computers**, under **This
 computer**, as **Installer hardware check**.
 
-Run the check by hand again (it only reads):
+Run the check by hand again (it only reads; on Windows, as administrator):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File "C:\Program Files\TownCompute\scripts\hardware-check.ps1" `
@@ -351,9 +351,9 @@ computer has not joined a hub.
 ## Windows installer
 
 `deploy\windows\build.ps1` builds one `.exe` that installs the whole hub on a
-Windows computer. The release file, `TownCompute-Setup-0.1.11.exe`, is signed by
+Windows computer. The release file, `TownCompute-Setup-0.1.15.exe`, is signed by
 Scott Converse (Authenticode); download it from the
-[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.11).
+[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.15).
 It installs PostgreSQL, the TownCompute service with the built dashboard,
 and LUCID with its llama.cpp runtime. No Python, Node or Prisma is
 installed for you to manage; the web search server brings its own private
@@ -371,7 +371,7 @@ nothing. For a silent install pass the mode and, for a
 helper, the join code:
 
 ```
-TownCompute-Setup-0.1.11.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MODE=helper /JOIN="tcjoin1...."
+TownCompute-Setup-0.1.15.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MODE=helper /JOIN="tcjoin1...."
 ```
 
 A fresh install defaults to hub; a repair install without `/MODE` keeps the
@@ -391,8 +391,8 @@ powershell -ExecutionPolicy Bypass -File deploy\windows\build.ps1
 LUCID and llama.cpp are not built locally. `build.ps1` reads
 `deploy\third-party.lock` and downloads the Windows archive from the pinned
 `https://github.com/forkcommons/towncompute-third-party` release (tag
-`deps-76a2d48-llama-b12994-2`: LUCID commit `76a2d48`, llama.cpp release
-`b12994`). The archive is cached in `C:\dev\tc-build\cache` and its SHA-256 is
+`deps-d0f55b8-llama-b13526`: LUCID commit `d0f55b8`, llama.cpp release
+`b13526`). The archive is cached in `C:\dev\tc-build\cache` and its SHA-256 is
 checked against the lock before it is used.
 
 A local build writes `C:\dev\tc-build\win3\out\TownCompute-Setup-<version>-unsigned.exe`
@@ -428,6 +428,26 @@ them:
 | `%ProgramData%\TownCompute\run\` | Process id files kept by the supervisor. |
 | `%ProgramData%\TownCompute\config\hub.env` | Secrets and settings; readable only by SYSTEM, Administrators and the installing user. |
 
+Only SYSTEM and Administrators can read or change `%ProgramData%\TownCompute`.
+Two folders in it have more: `pgdata` is also open to the Postgres service
+account, and `pgdata` and `config` to the installing user. The installer sets
+these rights on every install and update:
+
+- Files of other accounts become the property of Administrators and stay where
+  they are. In `data\updates`, `data\setup` and `run`, which only TownCompute
+  fills, they are deleted. In `lucid` and `searxng`, and for a `pgdata` folder
+  of another account, they are moved to `set-aside`. Links made by other accounts are removed; what they
+  point at is not touched.
+- If another account made the folder before the first install, the installer
+  renames it to `TownCompute.set-aside-<date>` and starts with a new folder.
+- The configure log (`%ProgramData%\TownCompute-configure.log`) says what was
+  corrected.
+
+To look at a file there, for example a log, open your editor or PowerShell as
+administrator. If you keep the data or the models on another drive with a link,
+set the rights of a linked `models` folder there yourself; the installer only
+follows a link of the whole `TownCompute` folder.
+
 ### Services, task and ports
 
 The installer registers PostgreSQL as the Windows service `TownComputePostgres`
@@ -455,6 +475,9 @@ Start Menu shortcut and the installer's final link run
 with `/setup` appended while setup is not complete.
 
 ### Start, stop and status
+
+Use PowerShell opened with **Run as administrator**. This also holds for
+`models`, `get-model` and `offer`.
 
 ```powershell
 powershell -File "C:\Program Files\TownCompute\scripts\hubctl.ps1" status
@@ -488,14 +511,14 @@ group, the Add/Remove Programs entry and the program folder.
 
 `deploy/linux/build-deb.sh` builds one `.deb` for Ubuntu 24.04 and Debian 12
 from parts that are already built. The release file is
-`towncompute_0.1.11_amd64.deb` on the
-[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.11);
+`towncompute_0.1.15_amd64.deb` on the
+[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.15);
 it is built and tested in CI. It
 packages the TownCompute service, the dashboard, and the pinned `lucidd` and
 llama.cpp `llama-server` runtime from
 `https://github.com/forkcommons/towncompute-third-party` (release
-`deps-76a2d48-llama-b12994-2`: LUCID commit `76a2d48`, llama.cpp release
-`b12994`). The archive's SHA-256 is checked against `deploy/third-party.lock`.
+`deps-d0f55b8-llama-b13526`: LUCID commit `d0f55b8`, llama.cpp release
+`b13526`). The archive's SHA-256 is checked against `deploy/third-party.lock`.
 The package uses the distribution's PostgreSQL instead of bundling one.
 
 ```sh
@@ -516,7 +539,7 @@ so that it also starts on Debian 12, and tested on Ubuntu 24.04; the pinned LUCI
 ### Install
 
 ```sh
-sudo apt-get install -y ./towncompute_0.1.11_amd64.deb
+sudo apt-get install -y ./towncompute_0.1.15_amd64.deb
 ```
 
 `Recommends:` installs `postgresql` and `postgresql-client`, and a default
@@ -526,7 +549,7 @@ packages:
 
 ```sh
 sudo TOWNCOMPUTE_INSTALL_MODE=helper apt-get install -y --no-install-recommends \
-  ./towncompute_0.1.11_amd64.deb
+  ./towncompute_0.1.15_amd64.deb
 ```
 
 You can also choose the role after a plain install, in the browser. A fresh
@@ -671,7 +694,7 @@ run by launchd instead of systemd, and bundles PostgreSQL 17.6 as the Windows
 installer does (a private cluster on 127.0.0.1, started by the launchd job
 `org.towncompute.postgres`).
 
-The release package, `TownCompute-0.1.11-arm64.pkg`, is Developer ID signed and
+The release package, `TownCompute-0.1.15-arm64.pkg`, is Developer ID signed and
 notarized by Apple, so Gatekeeper accepts it. The `.pkg` that
 `build-pkg.sh` builds from this repository is unsigned and not notarized; it is
 the input to a separate public workflow,
@@ -700,7 +723,7 @@ for web search (SearXNG under `/usr/local/towncompute/searxng`).
 Nothing else needs to be installed first; the package carries PostgreSQL:
 
 ```sh
-sudo installer -pkg TownCompute-0.1.11-arm64.pkg -target /
+sudo installer -pkg TownCompute-0.1.15-arm64.pkg -target /
 ```
 
 The post-install script creates the hidden user `_towncompute`, writes
@@ -720,7 +743,7 @@ installer does not forward the caller's environment):
 
 ```sh
 printf '%s\n' helper | sudo tee /var/tmp/towncompute-install-mode
-sudo installer -pkg TownCompute-0.1.11-arm64.pkg -target /
+sudo installer -pkg TownCompute-0.1.15-arm64.pkg -target /
 ```
 
 The post-install script then runs `towncompute-configure --mode helper`, loads
@@ -837,8 +860,10 @@ Staff use the first-run setup page, then invite staff from **Staff**. Staff can
 invite a member from **People**; the invite link is valid for 7 days and the
 member sets a password on it. An invite (member or staff) or a staff reset
 accepted for an email that already belongs to a person resets that person's
-password, hard-deletes their chats and messages, ends their old sessions, and
-writes an `invite_reset` line to `records_log`. Guests redeem a guest invite
+password, hard-deletes their chats that are not locked, ends their old
+sessions, and writes an `invite_reset` line to `records_log` with the number of
+chats deleted and kept. Locked chats and the chat key stay: the new password does
+not open them, the person's backup code does. Guests redeem a guest invite
 and are signed in with a 200-credit, 60-day window.
 
 ### Two-step sign-in, lockout and the staff activity log
@@ -1354,11 +1379,18 @@ Admins update from the dashboard: **Settings > Updates**.
   records the backup (marked "Before update to X") plus the older verified
   installer in `org_settings` (`previous_version`, `previous_installer`,
   `previous_installer_sha256`, `pre_update_backup_id`). The updates folder
-  keeps exactly two installers: the new one and the previous one. Going back
+  keeps exactly two installers: the new one and the previous one. The
+  button is normally not offered after the first update from the page, because
+  it needs an older verified download in the updates folder. Going back
   asks for confirmation because chats and other changes made since the backup
   are lost. A scheduled task runs `scripts\update-rollback.ps1`, which stops
-  the hub, starts Postgres, restores the backup with `pg_restore` and then
-  runs the previous installer silently. The restore must finish before the
+  the hub, starts Postgres, restores the backup with `pg_restore` into a new
+  database, puts that in the place of the live one and then runs the previous
+  installer silently. When a step fails, the live database is put back and the
+  hub starts again on the current version; `logs\update-rollback.log` says why.
+  If the previous installer stopped halfway, program files can be missing: run
+  the installer of the newer version again. Its data is still there.
+  A backup folder must be set, or there is no backup to go back to. The restore must finish before the
   older service starts: an older version cannot read a database that newer
   migrations changed, which is why the pre-update backup is required. Without
   a previous installer or a usable backup the button refuses and changes
@@ -1499,6 +1531,37 @@ The code default is `127.0.0.1:8080`; the dashboard dev proxy expects 8090. Set
 - **Two-step secrets** are encrypted with the same AES-256-GCM key as provider
   keys. Recovery codes and sign-in challenges are stored as SHA-256 hashes only.
   A used TOTP step is remembered so a code cannot be replayed in its window.
+- **Saved chats of members and guests** are sealed with a libsodium sealed box
+  (X25519, XSalsa20-Poly1305) before they are written: `chats.title`,
+  `chat_messages.content` and `chat_messages.sources`, marked `sealed`. The
+  browser makes the key pair. The service stores the public key and the private
+  key in two locked copies (`chat_keys`): one under a key made from the password
+  (Argon2id, 64 MiB, 3 passes) and one under a 140-bit backup code. Counts
+  and dates are not hidden. Staff chats are plain and exportable. Chats a person
+  wrote before joining the staff (`chats.before_staff`) stay private: they are
+  never exported and never continued.
+- **The open private key** is in the browser's local storage while a person is
+  signed in. It is deleted at sign-out, when the session has ended, and when
+  another person signs in. A guest's only key, of which the service has no locked
+  copy, is deleted at the guest's own sign-out, or when another person signs in
+  over the guest's live session and confirms the warning. It stays when the
+  session has already ended, because the guest may have a password by then. The
+  service returns the locked chats only to that guest's own session.
+- **Chats that no sign-in will lock** belong to removed members and to guests whose
+  access ended. `GET /admin/records/settings` counts them apart, and
+  `POST /admin/records/unlocked-chats/delete` deletes them after a confirmation
+  and logs `delete_unlocked`. A person who starts over is logged as `start_over`.
+- **The page sends the earlier messages** of a locked chat with each question
+  (`history`, up to 256 KB), because the service cannot read them. The service
+  reads the question and that history while the AI answers and writes neither to
+  its log.
+- **When old chats are locked** (a member's or guest's first chat page after the
+  update), the change is one transaction, followed by a `VACUUM` of both tables.
+  PostgreSQL can keep old rows on disk until it reuses the space, and backups
+  made earlier still have the plain text until they age out.
+- **What the lock does not cover:** changed hub software, or a database changed on
+  purpose while a member uses the hub, can capture new chats. A copy of the
+  database lets someone try to guess a weak password.
 - **Wrong-password counters** live in Postgres (`login_failures`,
   `login_lockouts`), so a restart does not clear them. Locking never answers
   differently for a real and a made-up email address.

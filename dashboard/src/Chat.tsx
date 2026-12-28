@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { api, streamError } from './api'
+import { answeredByText } from './answeredBy'
+import { api, ApiError, streamError, UnauthorizedError } from './api'
 import { useAuth } from './auth'
+import type { ChatKeyState } from './ChatKeyGate'
+import { historyFor, openMessages, openTitles } from './chatLock'
 import { ChatMarkdown } from './ChatMarkdown'
+import { useLeave } from './lockWarnings'
 import { money, showsBalance } from './format'
 import { ReportProblem } from './ReportProblem'
 import {
@@ -129,25 +132,16 @@ function storedToUi(message: StoredMessage): UIMessage {
     role: message.role,
     content: message.content,
     receipt,
-    sources: message.sources ?? undefined,
+    sources: Array.isArray(message.sources) ? message.sources : undefined,
   }
 }
 
 /** The small receipt line under an answer, with details on click. */
 function Receipt({ receipt }: { receipt: ChatReceipt }) {
   const { t } = useT()
-  let line: string
-  if (receipt.providerKind === 'lucid' || receipt.providerKind === 'strata') {
-    line =
-      receipt.routedVia === 'peer' || receipt.routedVia === 'coop'
-        ? t('chat.answeredPeer')
-        : t('chat.answeredLocal')
-  } else {
-    line = t('chat.answeredBackup', { name: receipt.servedBy })
-  }
   return (
     <details className="receipt">
-      <summary>{line}</summary>
+      <summary>{answeredByText(t, receipt)}</summary>
       <dl className="receipt-details">
         <div>
           <dt>{t('chat.receipt')}</dt>
@@ -164,11 +158,11 @@ function Receipt({ receipt }: { receipt: ChatReceipt }) {
   )
 }
 
-export function Chat() {
-  const { me, setup, signOut } = useAuth()
+export function Chat({ lock }: { lock: ChatKeyState }) {
+  const { me, setup, expire, refresh, personChanged } = useAuth()
+  const leaving = useLeave()
   const { lang, t } = useT()
   const touch = useTouchKeyboard()
-  const navigate = useNavigate()
   const [summary, setSummary] = useState<MeSummary | null>(null)
   const showHttpsWarning = insecureConnection()
   const [chats, setChats] = useState<ChatSummary[]>([])
@@ -185,11 +179,22 @@ export function Chat() {
   const [error, setError] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [loadingChat, setLoadingChat] = useState(false)
+  // The active chat did not open. Its place must not look like a new chat.
+  const [openFailed, setOpenFailed] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
   const draftRef = useRef<HTMLTextAreaElement>(null)
   const logRef = useRef<HTMLDivElement>(null)
 
   const keepHistory = summary?.keep_chat_history ?? true
+  const isStaff = me?.role === 'staff'
+  const chatKey = lock.key
+  // A staff member can read a chat locked before they joined the staff, but
+  // not add to it: staff chats stay readable to the organization.
+  const readOnly =
+    isStaff &&
+    chats.some(
+      (chat) => chat.id === activeId && (chat.sealed || chat.before_staff),
+    )
 
   useEffect(() => {
     let live = true
@@ -214,20 +219,25 @@ export function Chat() {
     setChatListState('loading')
     api
       .chats()
+      .then((rows) => openTitles(rows, chatKey))
       .then((rows) => {
         if (!live) return
         setChats(rows)
         setChatListState('ready')
       })
-      .catch(() => {
+      .catch((cause: unknown) => {
         if (!live) return
+        if (cause instanceof UnauthorizedError) {
+          expire()
+          return
+        }
         setChatListState('failed')
         setError(t('chat.loadError'))
       })
     return () => {
       live = false
     }
-  }, [summary?.keep_chat_history, t])
+  }, [summary?.keep_chat_history, t, chatKey, expire])
 
   useEffect(() => {
     logRef.current?.scrollTo?.({ top: logRef.current.scrollHeight })
@@ -239,21 +249,31 @@ export function Chat() {
       setActiveId(id)
       setMenuOpen(false)
       setLoadingChat(true)
+      setOpenFailed(false)
       setError(null)
       try {
         const detail = await api.chat(id)
-        setMessages(detail.messages.map(storedToUi))
-      } catch {
+        setMessages((await openMessages(detail, chatKey)).map(storedToUi))
+      } catch (cause) {
         setMessages([])
-        setError(t('chat.openError'))
+        if (cause instanceof UnauthorizedError) expire()
+        else setOpenFailed(true)
       } finally {
         setLoadingChat(false)
       }
     },
-    [keepHistory, t],
+    [keepHistory, chatKey, expire],
   )
 
+  /** Someone else may have signed in on this browser in another tab. Ask the
+   * hub who it is; another person gets their own page. */
+  function checkPerson(status: number, code: string | null) {
+    if (status === 404 || code === 'signed_in_changed' || code === 'chat_key_changed')
+      void refresh()
+  }
+
   function newChat() {
+    setOpenFailed(false)
     setMessages([])
     setDraft('')
     setError(null)
@@ -270,7 +290,10 @@ export function Chat() {
         setActiveId(chat.id)
         draftRef.current?.focus()
       })
-      .catch(() => setError(t('chat.newChatError')))
+      .catch((cause: unknown) => {
+        if (cause instanceof UnauthorizedError) expire()
+        else setError(serviceErrorText(t, cause, 'chat.newChatError'))
+      })
   }
 
   function stop() {
@@ -278,7 +301,7 @@ export function Chat() {
   }
 
   async function send(content: string, regenerate = false) {
-    if (busy) return
+    if (busy || readOnly || openFailed) return
     setError(null)
     let chatId = activeId
     if (keepHistory && (!chatId || chatId.startsWith('new-'))) {
@@ -287,8 +310,9 @@ export function Chat() {
         chatId = created.id
         setChats((current) => [created, ...current])
         setActiveId(created.id)
-      } catch {
-        setError(t('chat.newChatError'))
+      } catch (cause) {
+        if (cause instanceof UnauthorizedError) expire()
+        else setError(serviceErrorText(t, cause, 'chat.newChatError'))
         return
       }
     }
@@ -322,11 +346,23 @@ export function Chat() {
     try {
       let response: Response
       if (keepHistory) {
+        // The hub cannot read a locked chat, so the page opens what is saved
+        // now and sends it along. Reading it fresh keeps it right after a
+        // failed or stopped answer and when a second tab is open.
+        const locked = chatKey && !isStaff
+          ? {
+              public_key: chatKey.publicKey,
+              history: historyFor(
+                await openMessages(await api.chat(chatId), chatKey),
+                regenerate,
+              ),
+            }
+          : {}
         response = await api.sendMessage(
           chatId,
           regenerate
-            ? { content: '', regenerate: true, lang }
-            : { content: question, lang },
+            ? { content: '', regenerate: true, lang, ...locked }
+            : { content: question, lang, ...locked },
           controller.signal,
         )
       } else {
@@ -342,6 +378,10 @@ export function Chat() {
           controller.signal,
         )
       }
+      if (response.status === 401) {
+        expire()
+        return
+      }
       if (!response.ok) {
         setMessages((current) =>
           current.filter((message) => message.id !== assistantId),
@@ -349,6 +389,7 @@ export function Chat() {
         {
           const refused = await streamError(response)
           setError(chatErrorText(t, lang, refused, setup?.org_name ?? ''))
+          checkPerson(response.status, refused.code)
         }
         return
       }
@@ -411,7 +452,9 @@ export function Chat() {
             (message) => message.id !== assistantId || message.content !== '',
           ),
         )
-        setError(serviceErrorText(t, cause, 'chat.genericError'))
+        if (cause instanceof UnauthorizedError) expire()
+        else setError(serviceErrorText(t, cause, 'chat.genericError'))
+        if (cause instanceof ApiError) checkPerson(cause.status, cause.code)
       }
     } finally {
       clearTimeout(waitTimer)
@@ -421,6 +464,7 @@ export function Chat() {
       if (keepHistory && streamed) {
         api
           .chats()
+          .then((rows) => openTitles(rows, chatKey))
           .then(setChats)
           .catch(() => undefined)
       }
@@ -497,7 +541,13 @@ export function Chat() {
                 aria-current={chat.id === activeId ? 'page' : undefined}
                 onClick={() => void openChat(chat.id)}
               >
-                {chat.title === 'New chat' ? t('chat.newChat') : chat.title}
+                {chat.unreadable
+                  ? t('chat.unreadable')
+                  : chat.sealed && !chatKey
+                  ? t('chat.lockedTitle')
+                  : chat.title === 'New chat'
+                    ? t('chat.newChat')
+                    : chat.title}
               </button>
             ))
           )}
@@ -541,14 +591,23 @@ export function Chat() {
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => {
-                void signOut().then(() => navigate('/signin', { replace: true }))
-              }}
+              onClick={() => leaving.leave()}
             >
               {t('chat.signOut')}
             </button>
           </span>
         </header>
+
+        <main className="chat-content">
+        {/* The empty and the failed chat have their own visible heading. */}
+        {messages.length > 0 ? (
+          <h1 className="sr-only">{t('chat.conversation')}</h1>
+        ) : null}
+        {personChanged ? (
+          <p className="notice notice-warn" role="alert">
+            {t('error.signed_in_changed')}
+          </p>
+        ) : null}
 
         {showHttpsWarning ? (
           <p
@@ -556,6 +615,21 @@ export function Chat() {
             role="status"
           >
             {t('chat.insecureConnection')}
+          </p>
+        ) : null}
+
+        {isStaff && keepHistory ? (
+          <p className="notice chat-staff-note" data-testid="staff-chat-note">
+            {t('chat.staffNote')}
+            {chats.some((chat) => chat.sealed) ? ` ${t('chat.staffOld')}` : null}
+            {lock.canUnlock ? (
+              <>
+                {' '}
+                <button type="button" className="btn-link" onClick={lock.unlock}>
+                  {t('chat.staffUnlock')}
+                </button>
+              </>
+            ) : null}
           </p>
         ) : null}
 
@@ -568,10 +642,32 @@ export function Chat() {
           ref={logRef}
         >
           {loadingChat ? <p className="loading">{t('chat.opening')}</p> : null}
-          {!loadingChat && messages.length === 0 ? (
+          {openFailed ? (
+            <div className="chat-empty" role="alert">
+              <h1>{t('chat.openError')}</h1>
+              <p className="muted">
+                {lock.canUnlock ? t('chat.openErrorLocked') : t('chat.openErrorBody')}
+              </p>
+              {activeId && !lock.canUnlock ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void openChat(activeId)}
+                >
+                  {t('common.tryAgain')}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {!loadingChat && !openFailed && messages.length === 0 ? (
             <div className="chat-empty">
               <h1>{t('chat.emptyTitle')}</h1>
               <p className="muted">{t('chat.emptyBody')}</p>
+              {chatKey && !isStaff ? (
+                <p className="muted small" data-testid="chat-lock-note">
+                  {t('lock.promise')}
+                </p>
+              ) : null}
             </div>
           ) : null}
           {messages.map((message) => (
@@ -605,7 +701,7 @@ export function Chat() {
                       type="button"
                       className="btn-link"
                       onClick={() => void send('', true)}
-                      disabled={busy}
+                      disabled={busy || readOnly}
                     >
                       {t('chat.regenerate')}
                     </button>
@@ -677,6 +773,7 @@ export function Chat() {
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
+            disabled={readOnly || openFailed}
             aria-describedby="chat-input-help"
           />
           <span id="chat-input-help" className="sr-only">
@@ -691,18 +788,23 @@ export function Chat() {
               <button
                 type="submit"
                 className="btn btn-primary"
-                disabled={!draft.trim()}
+                disabled={!draft.trim() || readOnly || openFailed}
               >
                 {t('chat.send')}
               </button>
             )}
           </div>
         </form>
+        {readOnly ? (
+          <p className="muted small chat-error">{t('error.chat_read_only')}</p>
+        ) : null}
+        {leaving.view}
         {error ? (
           <p className="form-error chat-error" role="alert">
             {error}
           </p>
         ) : null}
+        </main>
         <footer className="chat-footer">
           <a href={TOWNCOMPUTE_SOURCE} rel="noreferrer noopener">
             {t('chat.source')}

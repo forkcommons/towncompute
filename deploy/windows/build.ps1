@@ -33,7 +33,7 @@ $Stage = Join-Path $BuildRoot 'stage'
 $OutDir = Join-Path $BuildRoot 'out'
 $Work = Join-Path $BuildRoot 'work'
 $TargetDir = Join-Path $BuildRoot 'target'
-$Version = '0.1.11'
+$Version = '0.1.15'
 $InstallerName = "TownCompute-Setup-$Version-unsigned"
 
 New-Item -ItemType Directory -Force $OutDir, $Work, $TargetDir | Out-Null
@@ -373,6 +373,20 @@ $CudaRuntimeDir = Join-Path $DepsDir 'runtime-cuda'
 if (Test-Path $CudaRuntimeDir) {
     New-Item -ItemType Directory -Force (Join-Path $LucidOut 'runtime-cuda') | Out-Null
     Copy-Item (Join-Path $CudaRuntimeDir '*') (Join-Path $LucidOut 'runtime-cuda') -Recurse -Force
+}
+# LUCID starts llama-server with an empty environment and only System32 on the
+# PATH, so the Visual C++ runtime beside PostgreSQL is not found there. Without
+# it a clean Windows machine refuses to start the AI (0xc0000135).
+foreach ($runtimeDir in @('runtime', 'runtime-cuda')) {
+    $target = Join-Path $LucidOut $runtimeDir
+    if (-not (Test-Path $target)) { continue }
+    foreach ($dll in $RuntimeDlls) {
+        $source = Join-Path $PgBinDir $dll
+        if (Test-Path $source) { Copy-Item $source (Join-Path $target $dll) -Force }
+    }
+    foreach ($dll in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') {
+        if (-not (Test-Path (Join-Path $target $dll))) { throw "$dll is missing from lucid\$runtimeDir" }
+    }
 }
 # Provenance for the installed build (LUCID commit, llama.cpp release).
 Copy-Item (Join-Path $DepsDir 'SOURCE.txt') (Join-Path $LucidOut 'SOURCE.txt') -Force

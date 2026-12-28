@@ -46,6 +46,14 @@ describe('i18n dictionary', () => {
       'ai_not_configured',
       'ai_error',
       'local_only',
+      'wrong_password',
+      'chat_key_required',
+      'chat_key_exists',
+      'chat_key_changed',
+      'chat_read_only',
+      'signed_in_changed',
+      'chat_too_long',
+      'chat_lock_failed',
     ]
     for (const code of codes) {
       expect(en[`error.${code}` as keyof typeof en], `en error.${code}`).toBeTruthy()

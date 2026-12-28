@@ -15,22 +15,23 @@ Each keeps its own license; the license of TownCompute does not replace them.
 
 | Part | Version | License | How it is used |
 | --- | --- | --- | --- |
-| LUCID (`lucidd`) | upstream v0.3.1 plus the Fork Commons fixes re-applied on top (branch `towncompute/reconcile-v0.3.1`): catalog refresh fixes, overflow to helpers when busy, Windows split helpers (ggml-rpc-server without /bin/sh), correct GPU count and GPU choice on Windows, model re-announce on peer connect, withheld-model routing fixes, pooling of models too big for one computer, per-model launch profiles with parallel slots, llama.cpp b12994 with a Windows CUDA flavor, remote job limits | AGPL-3.0-or-later (LUCID library crates: Apache-2.0) | Built from commit 76a2d48718bd and published by https://github.com/forkcommons/towncompute-third-party in release `deps-76a2d48-llama-b12994-2`. Every installer downloads that archive and checks its SHA-256. No LUCID source is copied into this repository. Source of the exact modified version shipped: https://github.com/scottconverse/phase/tree/towncompute-pin-76a2d48 (commit 76a2d48718bd3cac78e053330a5e2f7dc06d990a). Upstream: https://github.com/msitarzewski/phase |
-| llama.cpp runtime (`llama-server`, `ggml-rpc-server` and their DLLs) | release b12994 | MIT | Republished by https://github.com/forkcommons/towncompute-third-party in the same release, from the upstream ggml-org/llama.cpp b12994 archives; each installer checks the SHA-256 before use. Bundled beside LUCID in the Windows installer and in the Linux and macOS packages. |
+| LUCID (`lucidd`) | upstream v0.3.10 plus the Fork Commons changes on top (branch `towncompute/reconcile-v0.3.10`): overflow to helpers when busy, per-model launch profiles with parallel slots, a memory check for mixture-of-experts models, routing of models too big for one computer, GPU choice on Windows, remote job limits, llama.cpp b13526 with a Windows CUDA flavor. Earlier Fork Commons fixes (Windows split helpers, Windows GPU count, model re-announce on peer connect) are now part of upstream | AGPL-3.0-or-later (LUCID library crates: Apache-2.0) | Built from commit d0f55b863494 and published by https://github.com/forkcommons/towncompute-third-party in release `deps-d0f55b8-llama-b13526`. Every installer downloads that archive and checks its SHA-256. No LUCID source is copied into this repository. Source of the exact modified version shipped: https://github.com/scottconverse/phase/tree/towncompute-pin-d0f55b8 (commit d0f55b8634940ab4f545b7c8f635b28dcca46c56). Upstream: https://github.com/msitarzewski/phase |
+| llama.cpp runtime (`llama-server`, `ggml-rpc-server` and their DLLs) | release b13526 | MIT | Republished by https://github.com/forkcommons/towncompute-third-party in the same release, from the upstream ggml-org/llama.cpp b13526 archives; each installer checks the SHA-256 before use. Bundled beside LUCID in the Windows installer and in the Linux and macOS packages. |
 | LLVM OpenMP runtime | bundled with llama.cpp | Apache-2.0 WITH LLVM-exception | Shipped DLLs beside the llama.cpp runtime in the Windows installer, with its license text in `licenses\`. |
 | PostgreSQL | 17.6 (Windows and macOS); distribution package on Linux | PostgreSQL License | Bundled in the Windows installer and the macOS `.pkg` (EnterpriseDB binaries; the macOS copy is thinned to arm64 and keeps no pgAdmin, Stack Builder or PL/Perl, PL/Python or PL/Tcl parts). The Linux `.deb` depends on the distribution's `postgresql` package and does not bundle PostgreSQL. |
 | SearXNG | commit 41017942909eb759cf3f0ed820d7b8001582ef0a (2026.12.6+4101794) | AGPL-3.0-or-later | Bundled in the Windows installer, the Linux `.deb` and the macOS `.pkg` as the hub's private web search server on loopback. Source of the exact version shipped: https://github.com/searxng/searxng/commit/41017942909eb759cf3f0ed820d7b8001582ef0a . On Windows we change `searx/valkeydb.py` with the shipped patch `deploy/searxng/valkeydb-pwd.patch` so it runs there (Windows has no `pwd` module). The full AGPL text is in the package's `SEARXNG.txt`. |
 | CPython | 3.12.16 (python-build-standalone release 20261208) | PSF-2.0 | Bundled beside SearXNG in the Windows installer, the Linux `.deb` and the macOS `.pkg`; only that server uses it. Full text in the package's `PYTHON.txt`. |
 
-Rust crate dependencies (TownCompute service, `service/Cargo.toml`): 389
+Rust crate dependencies (TownCompute service, `service/Cargo.toml`): 380
 packages, all under permissive licenses. Summary of the `license` fields from
 `cargo metadata`: MIT, Apache-2.0, MIT OR Apache-2.0, Unicode-3.0, ISC, Zlib,
-BSD-2-Clause, BSD-3-Clause, CDLA-Permissive-2.0, Apache-2.0 WITH LLVM-exception,
+BSD-1-Clause, BSD-2-Clause, BSD-3-Clause, CDLA-Permissive-2.0, Apache-2.0 WITH LLVM-exception,
 Unlicense, and combinations of these. BSL-1.0 where listed is the Boost Software
 License (permissive), not the Business Source License.
 
 npm dependencies (staff dashboard, `dashboard/package.json`): MIT, Apache-2.0,
-ISC, BSD-3-Clause, and MPL-2.0 (axe-core, @axe-core/playwright, lightningcss).
+ISC (including libsodium, libsodium-wrappers-sumo), BSD-3-Clause, and MPL-2.0
+(axe-core, @axe-core/playwright, lightningcss).
 MPL-2.0 is compatible with AGPL-3.0 under MPL-2.0 section 3.3.
 
 No dependency in either scan carries a license that is incompatible with

@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      libsodium-wrappers-sumo:
+        specifier: ^0.9.0
+        version: 0.9.0
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -625,6 +628,12 @@ packages:
   is-plain-obj@4.1.0:
     resolution: {integrity: sha512-+Pgi+vMuUNkJyExiMBt5IlFoMyKnr5zhJ4Uspz58WOhBF5QoIZkFyNHIbBAtHwzVAgk5RtndVNsDRN61/mmDqg==}
     engines: {node: '>=12'}
+
+  libsodium-sumo@0.9.0:
+    resolution: {integrity: sha512-8Q/TK6ICIeYXlB5PjUeRQSblkw8CyhKSwnf+v1+SvlVnbgJ+uALCmDGsQPOZ+yLRALrXaMCEYVum4cjxleutbQ==}
+
+  libsodium-wrappers-sumo@0.9.0:
+    resolution: {integrity: sha512-xeJwU3fkt24Fk6PvRv/nQxuxROjdZRr7PgA0P9n1XXpgKlwxjrF0m5ykjtlWAO4GiDi1FRw9oSqOKPatowRHFQ==}
 
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
@@ -1468,6 +1477,12 @@ snapshots:
   is-hexadecimal@2.0.1: {}
 
   is-plain-obj@4.1.0: {}
+
+  libsodium-sumo@0.9.0: {}
+
+  libsodium-wrappers-sumo@0.9.0:
+    dependencies:
+      libsodium-sumo: 0.9.0
 
   lightningcss-android-arm64@1.33.0:
     optional: true

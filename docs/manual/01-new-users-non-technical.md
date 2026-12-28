@@ -12,23 +12,23 @@ and [What members see](#what-members-see).
 If you will install or repair the parts, read the
 [technical guide](02-new-users-technical.md) instead.
 
-## Where to download TownCompute 0.1.11
+## Where to download TownCompute 0.1.15
 
-Version 0.1.11 is the latest release. (0.1.2 was the first public release.)
+Version 0.1.15 is the latest release. (0.1.2 was the first public release.)
 Whoever sets up your computer downloads one file from the
-[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.11).
+[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.15).
 Which file to pick depends on the computer:
 
 | The computer is... | Download this file |
 | --- | --- |
-| A Windows 10 or 11 PC (64-bit) | [TownCompute-Setup-0.1.11.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/TownCompute-Setup-0.1.11.exe) |
-| A Linux computer running Ubuntu 24.04 or Debian 12 | [towncompute_0.1.11_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/towncompute_0.1.11_amd64.deb) |
-| A Mac with an Apple silicon chip (M1 or newer) | [TownCompute-0.1.11-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/TownCompute-0.1.11-arm64.pkg) |
+| A Windows 10 or 11 PC (64-bit) | [TownCompute-Setup-0.1.15.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.15/TownCompute-Setup-0.1.15.exe) |
+| A Linux computer running Ubuntu 24.04 or Debian 12 | [towncompute_0.1.15_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.15/towncompute_0.1.15_amd64.deb) |
+| A Mac with an Apple silicon chip (M1 or newer) | [TownCompute-0.1.15-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.15/TownCompute-0.1.15-arm64.pkg) |
 
 If you are not sure, a Windows PC is the simplest start. There is also a
-[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.11/SHA256SUMS.txt) file on the release page; your technical
+[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.15/SHA256SUMS.txt) file on the release page; your technical
 helper uses it to check that the download is the real one. The
-[release notes](../releases/v0.1.11.md) say what is in this version and what it
+[release notes](../releases/v0.1.15.md) say what is in this version and what it
 cannot do yet.
 
 ## What TownCompute does
@@ -83,8 +83,8 @@ the **Take the tour** link at the bottom of the staff menu.
 
 ## Installing on Windows
 
-Download `TownCompute-Setup-0.1.11.exe` from the release page (see
-[Where to download](#where-to-download-towncompute-019)). It is signed by Scott
+Download `TownCompute-Setup-0.1.15.exe` from the release page (see
+[Where to download](#where-to-download-towncompute-0112)). It is signed by Scott
 Converse, so Windows shows the publisher's name. On the computer that will run
 the hub, double-click it. Windows asks for permission; allow it. The installer asks whether this computer is the **Main hub** or a
 **Helper** (see [Adding another computer](#adding-another-computer)). A main
@@ -109,7 +109,8 @@ inside TownCompute, not by hand.
 
 The program lives in `C:\Program Files\TownCompute`. Your organization's data,
 settings and logs live in `C:\ProgramData\TownCompute`; they stay there if you
-uninstall and reinstall. The Start Menu has **TownCompute** shortcuts to open
+uninstall and reinstall. Only administrators of the computer can open that
+folder. The Start Menu has **TownCompute** shortcuts to open
 the dashboard, start the hub and stop the hub. Starting or stopping the hub
 affects everyone using it, so ask the person who looks after the computer.
 
@@ -119,7 +120,7 @@ organization's data. Answer **No** to keep the data for a later reinstall.
 
 ## Installing on Linux
 
-Someone technical downloads `towncompute_0.1.11_amd64.deb` from the release page
+Someone technical downloads `towncompute_0.1.15_amd64.deb` from the release page
 (Ubuntu 24.04 or Debian 12, x86-64) and installs it on the computer that will
 run the hub. It sets up everything the same way the
 Windows installer does: the database, the TownCompute service and the local AI
@@ -129,7 +130,7 @@ place if you remove and reinstall; it is removed only if the package is purged.
 
 ## Installing on a Mac
 
-Someone technical downloads `TownCompute-0.1.11-arm64.pkg` from the release page
+Someone technical downloads `TownCompute-0.1.15-arm64.pkg` from the release page
 (Macs with an Apple silicon chip only). Apple has checked and notarized the
 package, so the Mac opens it without a warning. The package carries its own
 database program (PostgreSQL), so nothing else needs to be installed first.
@@ -170,6 +171,9 @@ the circle:
 
 - Windows: `hubctl.ps1 get-model`
 - Linux or macOS: `sudo towncompute-get-model`
+
+On Windows, the commands in this section need PowerShell opened with **Run as
+administrator**.
 
 To choose another model from the list, add its name, for example
 `hubctl.ps1 get-model granite4.2-3b` or
@@ -262,19 +266,32 @@ terms**. Read it and click **I agree**. It is shown once, and again whenever
 staff save a new version. Until you agree, the chat is closed. You can sign out
 instead if you do not agree.
 
+If your organization keeps chat history, members then see a **backup code**,
+once. Write it down or print it, and keep it in a safe place. **If you forget your
+password and do not have this code, your old chats are gone forever. No
+exceptions. Staff cannot get them back. Nobody can.** Tick the box to confirm,
+then click **Continue**. Guests have no backup code; the page tells them that
+their chats live only in that browser and end with the 8-hour sign-in. See
+[Your chats are locked](#your-chats-are-locked).
+
 Every member page works in **English and Spanish**. Use the **English / Español**
 switch on the sign-in page, the notice page or the chat page. Your choice is
 remembered in that browser. If you have not chosen, a Spanish-language browser
 starts in Spanish.
 
 Your session lasts 8 hours. Use **Sign out** in the top-right corner when you
-finish, especially on a shared computer.
+finish, especially on a shared computer. If you are a guest, your chats are lost
+when you sign out or when the 8 hours end; the page warns you first.
 
 If you forget your password, use **Forgot your password?** on the sign-in page.
 When email is set up, a one-time reset link arrives by email and works for one
-hour. When email is not set up, the dashboard has no direct reset button for a
+hour. After a reset, the next sign-in asks for your backup code, because the
+new password does not open your old chats. When email is not set up, the
+dashboard has no direct reset button for a
 member. An admin can make a member invite for the member's email instead; when
-the member accepts it, it resets their password and deletes their saved chats.
+the member accepts it, it resets their password. Their locked chats stay: the next
+sign-in asks for the backup code and opens them. Chats that are not locked yet
+are deleted.
 Set up email before the pilot, or decide with staff what to do if someone forgets
 a password.
 
@@ -341,7 +358,9 @@ left. On a phone, the list is behind the **Chats** button.
   shows how much credit you have left this month. Otherwise no balance is shown,
   because a balance without an allowance would only be confusing.
 - If your organization keeps chat history, your chats are listed when you come
-  back. If not, they last only while the browser tab is open.
+  back, and they are saved locked. See
+  [Your chats are locked](#your-chats-are-locked). If not, they last only while
+  the browser tab is open.
 - When a question needs current facts, the hub may search the web first. Under
   the answer you then see "Searched the web for:" and a **Sources** list. See
   [Web search](#web-search).
@@ -444,13 +463,21 @@ and remove them.
    set up.
 
 The link works once and lasts 7 days. The member chooses a name and a password,
-reads the privacy notice and agrees, then lands on the chat page. There is only
-one way to add someone; the old "Add person" and "Make key" buttons are gone.
+reads the privacy notice and agrees, saves a backup code when chat history is
+kept, then lands on the chat page. There is only one way to add someone; the old "Add person" and "Make key" buttons are gone.
 
 If you enter the email of a member who already exists, the screen warns you
 before you make the link. When that member accepts the link, their password is
-reset, their saved chats and messages are deleted, and their old sessions end.
-The action is written in the records log as **Invite password reset**.
+reset and their old sessions end. Locked chats stay, and the member needs the
+backup code to open them; whoever made the link cannot read them. Chats that are
+not locked yet are deleted, so that a new password never opens them. The action is
+written in the records log as **Invite password reset**, with how many chats were
+deleted and how many were kept.
+
+A guest who accepts such a link keeps the guest chats, when they open the link in
+the browser they used as a guest. They then have a password and get a backup code.
+They are still a guest: the sign-in and the password end with the 60-day guest
+window, and after that a new invite plus the backup code opens the chats again.
 
 **Waiting to join** appears above the table while any invite is sent but not
 accepted yet. It lists the name, email, when the invite was sent, when it
@@ -479,7 +506,8 @@ chat again immediately.
 2. Confirm that you want to remove them.
 
 They can no longer sign in and their tool keys stop working. Their chats and
-usage history are kept, so a records request can still be answered. An admin can
+usage history are kept. The text of a member's chats stays locked (see
+[Records](#records)). An admin can
 delete the chats separately under **Actions > Delete chat history**. Removed
 people are hidden from the list; tick **Show removed** to see them.
 
@@ -710,13 +738,15 @@ This screen lists the people who can sign in to the dashboard.
 No email is sent. The link works once and expires in 7 days. The person opens
 it, chooses a name and password, and joins. If you enter the email of someone
 who already has an account, the screen warns you before you make the link:
-accepting it resets their password and deletes their saved chats.
+accepting it resets their password. Staff chats, and any chat that is not locked,
+are deleted. A member's locked chats stay; the person can still read them on the
+chat page with the backup code, but not add to them.
 
 **To reset a staff password:**
 
 1. Find the person and click **Reset password**.
 2. Read the warning: this resets the person's password and deletes their saved
-   chats. Click **Make reset link**.
+   staff chats and any chat that is not locked. Click **Make reset link**.
 3. Copy the one-time link and send it to them.
 4. They open the link and choose a new password.
 
@@ -889,6 +919,8 @@ organization's billing records.
 | Setting | Meaning |
 | --- | --- |
 | Keep chat history | On by default. When off, new chats are not stored at all. Turning it off deletes existing chats when you save, after a confirmation. |
+| Chat locks | One line says how many people still have chats that are not locked yet. They are locked the next time that person signs in and opens the chat page. |
+| Chats nobody will lock | Shown only when there are any: how many people can no longer sign in (removed members, and guests whose access ended) but still have chats without a lock, and how many chats. **Delete these chats** deletes them for good after a confirmation and writes a line in the records log. Check legal holds and open records requests first. TownCompute never deletes them by itself. |
 | Delete chats older than (days) | Empty keeps chats until a person deletes them. A number means the service deletes chats older than that many days. Minimum 1 day. |
 
 The service checks the rule once an hour and deletes old chats in small batches.
@@ -902,9 +934,18 @@ button, in the dashboard or in the service.
 
 **Export records** and **Delete chat history** are on the **People** screen,
 under **Actions** for a person. Both are for admins and both ask for a reason,
-such as a request number. The export makes a ZIP with `chats.json` (every chat
-and message), `usage.csv` (usage receipts), `person.json` (the profile, without
-password data) and `README.txt` (what it is, when, by whom and why). Deleting
+such as a request number. The export makes a ZIP with `chats.json`, `usage.csv` (usage receipts), `person.json` (the profile, without
+password data) and `README.txt` (what it is, when, by whom and why). What
+`chats.json` has depends on the person:
+
+- **Staff:** every chat and message in full. The staff chat page says "Your
+  organization can read and export these chats."
+- **Members and guests:** how many chats and messages there are, their dates, and
+  a plain line that says why the text is not there.
+- **A member who joined the staff:** the older chats stay locked and are listed
+  without text; new chats are exported in full.
+
+Deleting
 chat history removes the person's chats and messages but keeps usage receipts.
 Every export and deletion is written in the records log.
 
@@ -977,10 +1018,13 @@ that it follows the hub by itself.
 from this screen. Before the update installs, TownCompute keeps the previous
 installer and takes a database backup. Going back asks you to confirm first,
 because the database goes back to that backup: chats and other changes made
-since the update are lost. The older version cannot read a database that the
-newer version changed, so the backup is restored before the older version
-starts. On Linux and macOS the screen says going back is only available on
-Windows for now.
+since the update are lost. It needs a backup folder: choose one in **Settings**
+before you update. The button is normally not offered after the first
+update from this screen, because it needs an older installer that TownCompute
+downloaded itself. The older version cannot read a database that the newer
+version changed, so the backup is restored before the older version starts. On
+Linux and macOS the screen says going back is only available on Windows for
+now.
 
 **Support** is also at the bottom of Settings. **Download support bundle** makes
 one file for whoever helps you run TownCompute. It has the version, the AI
@@ -1000,9 +1044,11 @@ The member does not choose a model or see a key. The service uses that member's
 account and allowance.
 
 - **Invite link:** a one-time link, valid for 7 days. The member chooses a name
-  and password and goes straight to the chat.
-- **Guest code:** a one-time code for a visitor, who enters a name and email and
-  goes straight to the chat.
+  and password, agrees to the privacy notice, saves a backup code when chat
+  history is kept, and lands on the chat.
+- **Guest code:** a one-time code for a visitor, who enters a name and email,
+  agrees to the privacy notice, reads that guest chats live only in that browser,
+  and lands on the chat.
 - **Your chat page:** the page is part of the same TownCompute app as the
   dashboard. The member does not see the dashboard screens.
 - **Where answers run:** under each answer is a line such as "Answered on: this
@@ -1010,8 +1056,8 @@ account and allowance.
 - **Web search:** the hub may search the web for a question that needs current
   facts and show a **Sources** list under the answer. See [Web search](#web-search).
 - **History:** if the organization keeps chat history, earlier chats are listed
-  when the member returns. History is on by default today; there is no dashboard
-  switch for it yet.
+  when the member returns. History is on by default. An admin can turn it off or
+  set how long chats are kept in **Settings > Records** (see [Records](#records)).
 - **Help:** members use **Forgot your password?** on the sign-in page, ask a
   staff member, or click **Report a problem** at the bottom of the chat page.
 - **Language:** every member page works in English and Spanish. The choice is
@@ -1020,6 +1066,57 @@ account and allowance.
   clicks **I agree**. Staff edit the text on **Settings**.
 
 Library-card sign-in is planned, not built.
+
+### Your chats are locked
+
+Your saved chats are locked with a key only you hold. Staff cannot read them,
+export them or get them from a backup made after they were locked. While the AI
+answers, the organization's computer reads your question.
+
+- **Your password opens your chats.** Signing in on another computer or phone is
+  enough. If a page asks for your password once more, it needs it to open the
+  lock.
+- **Your backup code is the spare key.** It is shown once. You need it after a
+  password reset. Enter it, and your chats open with the new password from then
+  on. If you close or reload the page before you confirm the code, the page
+  shows a new code next time. Use the new one.
+- **No password and no code means the old chats are gone forever.** No
+  exceptions. Staff cannot get them back. Nobody can. Click **I do not have the
+  code**, then **Start over**, then **Delete all my old chats forever**. You then
+  get a new code, and the old one does not work any more.
+- **A new invite for the same email address** sets a new password. Your locked
+  chats stay, and you need your backup code to open them.
+- **Guests have no password and no code.** Their chats open only in the browser
+  they joined with. When a guest signs out, clears the browser or the 8-hour
+  sign-in ends, those chats are gone forever, unless the guest gets a member
+  invite and still has the key in that browser. The key leaves the browser when
+  the guest signs out, clears the browser, or saves a backup code and the sign-in
+  ends. If another person signs in on that browser while the guest is signed in,
+  the page warns first and then deletes the key. If the guest's sign-in has
+  already ended, the key stays: it opens nothing without the guest's own sign-in.
+- **A guest who gets a member invite** opens it in the same browser, chooses a
+  password and gets a backup code. The guest chats stay. The sign-in still ends
+  with the 60-day guest window; then a new invite and the backup code are needed.
+- **Staff chats are not locked.** They are work records, and the organization can
+  read and export them.
+- **Chats from before this feature** are locked the first time you open the chat
+  page after the update.
+- If the page says **Something does not match**, nothing was sent. Do what the
+  page says before you use the chat.
+
+**What the lock does not do:**
+
+- The organization's computer reads each question while the AI answers it, and a
+  backup provider or helper computer that answers reads it too.
+- It does not hide how many chats you have or their dates.
+- Database backups made before your chats were locked still hold the old text
+  until those backups are deleted under the backup setting.
+- The database can hold old text on its disk for a while after the chats are
+  locked, until it reuses that space.
+- Someone who changes the hub's software, or changes its database on purpose
+  while you use it, can capture new chats.
+- Someone with a copy of the database can try to guess a weak password. Choose a
+  long one.
 
 ## Common questions
 
@@ -1058,11 +1155,11 @@ Each staff member can make one invite every 30 days. The code works for 30 days.
 After redeeming it, the guest gets up to $2.00 (200 credits) for 60 days.
 
 **Is there an installer?**
-Yes. Version 0.1.11 has a signed `TownCompute-Setup-0.1.11.exe` for Windows 10 and
-11, a `towncompute_0.1.11_amd64.deb` package for Ubuntu and Debian, and a
-`TownCompute-0.1.11-arm64.pkg` for Macs with Apple silicon, signed and notarized
+Yes. Version 0.1.15 has a signed `TownCompute-Setup-0.1.15.exe` for Windows 10 and
+11, a `towncompute_0.1.15_amd64.deb` package for Ubuntu and Debian, and a
+`TownCompute-0.1.15-arm64.pkg` for Macs with Apple silicon, signed and notarized
 by Apple. Each installs the database, the service and LUCID. Download them from
-the [release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.11).
+the [release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.15).
 
 ## Glossary
 

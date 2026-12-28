@@ -367,3 +367,56 @@ fn revert_is_admin_only() {
         pool.close().await;
     });
 }
+
+async fn get_updates(addr: SocketAddr, cookie: &str) -> Value {
+    let response = Client::new()
+        .get(format!("http://{addr}/admin/updates"))
+        .header(reqwest::header::COOKIE, cookie)
+        .send()
+        .await
+        .expect("GET /admin/updates");
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.expect("json")
+}
+
+async fn save_check(pool: &PgPool, state: &str, latest: Option<&str>, message: &str) {
+    sqlx::query(
+        "UPDATE org_settings SET update_last_checked_at = now(), update_last_state = $1, \
+             update_latest_version = $2, update_last_message = $3 WHERE id",
+    )
+    .bind(state)
+    .bind(latest)
+    .bind(message)
+    .execute(pool)
+    .await
+    .expect("save check");
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn status_after_an_update_no_longer_offers_the_running_version() {
+    common::runtime().block_on(async {
+        let (addr, pool, _data_dir, cookie) = served_env().await;
+        let current = get_updates(addr, &cookie).await["current_version"]
+            .as_str()
+            .expect("current version")
+            .to_string();
+
+        // The check found this version, then the update installed it.
+        save_check(&pool, "available", Some(&current), "The new release").await;
+        let body = get_updates(addr, &cookie).await;
+        assert_eq!(body["state"], "up_to_date", "{body}");
+        assert_eq!(body["message"], Value::Null, "{body}");
+
+        // A newer release is still offered, and a failed check still shows.
+        save_check(&pool, "available", Some("999.0.0"), "The new release").await;
+        let body = get_updates(addr, &cookie).await;
+        assert_eq!(body["state"], "available", "{body}");
+        assert_eq!(body["latest_version"], "999.0.0", "{body}");
+        save_check(&pool, "error", None, "The release page did not answer.").await;
+        let body = get_updates(addr, &cookie).await;
+        assert_eq!(body["state"], "error", "{body}");
+        assert_eq!(body["message"], "The release page did not answer.");
+        pool.close().await;
+    });
+}

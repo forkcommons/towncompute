@@ -61,6 +61,16 @@ if ($Action -in @('start', 'stop', 'update-prep') -and -not (Test-Administrator)
     }
 }
 
+# The other commands print an answer, so they do not open a second window. They
+# need files in the data folder that only administrators can read. Only `url`
+# (the dashboard shortcut) works without.
+if ($Action -in @('status', 'join', 'models', 'get-model', 'offer') -and
+    $env:TOWNCOMPUTE_HUBCTL_LIB -ne '1' -and -not (Test-Administrator)) {
+    Write-Output "TownCompute needs administrator rights for this command: $Action"
+    Write-Output 'Right-click PowerShell, choose "Run as administrator", and run the command again.'
+    exit 1
+}
+
 $TaskName = 'TownComputeHub'
 $ServiceName = 'TownComputePostgres'
 $EnvFile = Join-Path $Root 'config\hub.env'

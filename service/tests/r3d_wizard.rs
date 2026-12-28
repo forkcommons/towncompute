@@ -416,9 +416,59 @@ async fn test_chat_returns_the_answer_and_receipt_fields() {
     assert_eq!(body["trust_label"], "verified-local");
     assert_eq!(body["receipt_verified"], "true");
     assert_eq!(body["phase_receipt"], "receipt-abc");
-    assert_eq!(
-        body["receipt_line"],
-        "Answered on: this organization's computers"
+    assert_eq!(body["provider_kind"], "lucid");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn test_chat_answered_by_a_backup_never_says_this_organization() {
+    let env = setup_env("backup").await;
+    let cookie = admin(&env).await;
+    sqlx::query("UPDATE org_settings SET lucid_base_url = $1 WHERE id")
+        .bind(common::closed_provider_url())
+        .execute(&env.pool)
+        .await
+        .expect("point lucid at a closed port");
+    let backup = fake_provider(Reply::Json {
+        status: 200,
+        body: json!({
+            "id": "chatcmpl-backup",
+            "model": "cloud-model",
+            "choices": [{
+                "index": 0,
+                "message": { "role": "assistant", "content": "Hello from the backup." },
+                "finish_reason": "stop"
+            }],
+            "usage": { "prompt_tokens": 10, "completion_tokens": 5 }
+        }),
+        headers: vec![],
+    })
+    .await;
+    sqlx::query(
+        "INSERT INTO overflow_providers \
+         (kind, label, base_url, model, enabled, priority, model_name) \
+         VALUES ('openai_compatible', 'Cloud helper', $1, 'cloud-model', true, 1, 'p-backup')",
+    )
+    .bind(backup.url())
+    .execute(&env.pool)
+    .await
+    .expect("insert backup provider");
+
+    let response = client()
+        .post(format!("http://{}/admin/setup/test-chat", env.addr))
+        .header(reqwest::header::COOKIE, &cookie)
+        .json(&json!({ "question": "Say hello." }))
+        .send()
+        .await
+        .expect("test chat");
+    assert_eq!(response.status(), 200, "test chat");
+    let body: Value = response.json().await.expect("json");
+    assert_eq!(body["answer"], "Hello from the backup.");
+    assert_eq!(body["served_by"], "Cloud helper");
+    assert_eq!(body["provider_kind"], "openai_compatible");
+    assert!(
+        !body.to_string().contains("this organization's computers"),
+        "a backup answer must not be called local: {body}"
     );
 }
 

@@ -478,6 +478,7 @@ async fn seed_member(env: &Env, pool: &PgPool) -> String {
     assert_eq!(accept.status(), 200, "accept member invite");
     let cookie = set_cookie(&accept);
     accept_notice(env, &cookie).await;
+    common::lock_chats(env.addr, &cookie, Some("member password")).await;
     cookie
 }
 
@@ -511,6 +512,7 @@ async fn send_message_in(
     if let Some(lang) = lang {
         body["lang"] = json!(lang);
     }
+    let body = common::page_body(env.addr, cookie, chat_id, body).await;
     client()
         .post(format!("http://{}/me/chats/{chat_id}/messages", env.addr))
         .header(reqwest::header::COOKIE, cookie)
@@ -617,9 +619,23 @@ async fn the_plan_searches_and_the_answer_gets_passages() {
     .await
     .expect("assistant sources row");
     let saved = saved.expect("sources saved on the answer");
+    let saved = saved.as_str().expect("the source list is locked");
+    let saved: Value =
+        serde_json::from_str(&common::open_text(&cookie, saved)).expect("sources json");
     // The flood-warning page matches none of the question's words, so the
     // re-rank drops it; only the river report stays.
     assert_eq!(saved.as_array().expect("sources array").len(), 1);
+    // Nothing the search showed or used is left in the database as text.
+    let page_url = env.pages.url("/page-a");
+    let words = [
+        "River report",
+        "rose two feet",
+        "river level",
+        "flood warning",
+        page_url.as_str(),
+    ];
+    let dump = common::plain_dump(&env.db_url);
+    assert_eq!(common::words_in_dump(&dump, &words), Vec::<String>::new());
 
     // A later turn gets no search block from the first turn (and here the plan
     // says not to search again).

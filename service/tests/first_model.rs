@@ -438,9 +438,10 @@ async fn a_new_hub_downloads_verifies_and_imports_its_first_model() {
     );
 
     let saved = env.model_dir.join("tiny-model.gguf");
-    assert!(
-        !saved.exists(),
-        "our downloaded copy is removed once LUCID lists the model as available locally"
+    assert_eq!(
+        std::fs::read(&saved).expect("the downloaded file stays"),
+        MODEL_BYTES,
+        "LUCID reads this folder at each start; without the file the model is gone after a restart"
     );
     assert!(!env.model_dir.join("tiny-model.gguf.part").exists());
 

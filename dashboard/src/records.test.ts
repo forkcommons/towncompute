@@ -3,6 +3,9 @@ import {
   actionLabel,
   deleteWarning,
   parseDays,
+  goneSummary,
+  goneWarning,
+  lockSummary,
   retentionSummary,
 } from './records'
 
@@ -22,6 +25,14 @@ describe('parseDays', () => {
     expect(parseDays('1.5')).toBe('invalid')
     expect(parseDays('-3')).toBe('invalid')
     expect(parseDays('thirty')).toBe('invalid')
+  })
+})
+
+describe('lockSummary', () => {
+  it('counts the people whose chats are not locked yet', () => {
+    expect(lockSummary(0)).not.toMatch(/still have|still has/)
+    expect(lockSummary(1)).toContain('1 person still has')
+    expect(lockSummary(12)).toContain('12 people still have')
   })
 })
 
@@ -56,5 +67,19 @@ describe('actionLabel', () => {
     expect(actionLabel('export')).toBe('Export')
     expect(actionLabel('delete_on_request')).toBe('Deleted on request')
     expect(actionLabel('invite_reset')).toBe('Invite password reset')
+    expect(actionLabel('start_over')).toBe('Person started over')
+    expect(actionLabel('delete_unlocked')).toBe('Unlocked chats deleted')
+  })
+})
+
+describe('goneSummary and goneWarning', () => {
+  it('names the people and chats, and says it cannot be undone', () => {
+    expect(goneSummary(0, 0)).toBeNull()
+    expect(goneSummary(1, 2)).toContain('1 person who can no longer sign in')
+    expect(goneSummary(2, 1)).toContain('still have 1 chat without a lock')
+    const warning = goneWarning(2, 3)
+    expect(warning).toContain('3 chats of 2 people')
+    expect(warning).toContain('cannot be undone')
+    expect(warning).toContain('legal hold')
   })
 })

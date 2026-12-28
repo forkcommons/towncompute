@@ -3,7 +3,7 @@
 // Windows Sandbox (and Windows 11 with Smart App Control) blocks the unsigned
 // setup engine Inno Setup extracts when it uses its setup loader. This launcher
 // is signed, carries a no-loader Inno installer as appended data, extracts it to
-// a local folder and runs it. A no-loader installer never extracts an unsigned
+// a private folder and runs it. A no-loader installer never extracts an unsigned
 // engine, so Code Integrity allows it.
 //
 // Payload format appended to this exe:
@@ -18,6 +18,8 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 
 static class Launcher
@@ -56,11 +58,7 @@ static class Launcher
                 long start = (fs.Length - scan) + marker - 8 - length;
                 if (start < 0) return 92;
 
-                string baseDir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                    "TownCompute", "installer-temp");
-                temp = Path.Combine(baseDir, Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(temp);
+                temp = CreatePrivateFolder();
                 payloadZip = Path.Combine(temp, "payload.zip");
                 fs.Seek(start, SeekOrigin.Begin);
                 using (FileStream output = File.Create(payloadZip))
@@ -122,6 +120,30 @@ static class Launcher
             }
             return 1;
         }
+    }
+
+    // The setup runs with administrator rights, so only SYSTEM and Administrators
+    // may use the folder it runs from. The rights are set in the step that makes
+    // the folder. It is not inside the data folder: that one does not exist yet
+    // on a new computer, and configure.ps1 sets its rights.
+    static string CreatePrivateFolder()
+    {
+        DirectorySecurity security = new DirectorySecurity();
+        security.SetAccessRuleProtection(true, false);
+        foreach (WellKnownSidType account in new WellKnownSidType[] {
+            WellKnownSidType.LocalSystemSid, WellKnownSidType.BuiltinAdministratorsSid })
+        {
+            security.AddAccessRule(new FileSystemAccessRule(
+                new SecurityIdentifier(account, null), FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None, AccessControlType.Allow));
+        }
+        string path = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "TownCompute-installer-" + Guid.NewGuid().ToString("N"));
+        if (Directory.Exists(path)) throw new IOException("the folder exists: " + path);
+        Directory.CreateDirectory(path, security);
+        return path;
     }
 
     static void ReadExactly(Stream input, byte[] buffer, int count)

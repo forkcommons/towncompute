@@ -16,19 +16,19 @@ No. A town, library, co-op, nonprofit or any other organization can run it. The
 product uses the word "organization" and calls non-staff people "members".
 
 **Is it finished?**
-Not fully. Version 0.1.11 is the latest release (0.1.2 was the first public one).
+Not fully. Version 0.1.15 is the latest release (0.1.2 was the first public one).
 The service, staff dashboard, member chat page, setup wizard, nightly backups
-and the installers work. Its [known limits](../../README.md#known-limits-in-0111)
+and the installers work. Its [known limits](../../README.md#known-limits-in-0115)
 are listed in the README, and the [pilot kit](../pilot/README.md) lists what is
 still coming.
 
 **Is there an installer?**
 Yes, for three systems, on the
-[v0.1.11 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.11):
-`TownCompute-Setup-0.1.11.exe` for Windows 10 and 11 (signed by Scott Converse;
+[v0.1.15 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.15):
+`TownCompute-Setup-0.1.15.exe` for Windows 10 and 11 (signed by Scott Converse;
 it installs PostgreSQL, the service, the dashboard, LUCID and the web search
-server), `towncompute_0.1.11_amd64.deb` for Ubuntu 24.04 and Debian 12 (x86-64),
-and `TownCompute-0.1.11-arm64.pkg` for Apple silicon Macs (Developer ID signed
+server), `towncompute_0.1.15_amd64.deb` for Ubuntu 24.04 and Debian 12 (x86-64),
+and `TownCompute-0.1.15-arm64.pkg` for Apple silicon Macs (Developer ID signed
 and notarized by Apple). `SHA256SUMS.txt` lets you check the download.
 
 **What license is it under?**
@@ -47,6 +47,20 @@ still need a model on the computer.
 **Do members sign in to the dashboard?**
 No. Members use the chat page. They sign in on the same page as staff and land on
 the chat page; only staff reach the dashboard.
+
+**Can staff read a member's chats?**
+Not the saved ones. They are locked with a key only the member holds. Staff
+cannot read them, export them or get them from a backup made after they were
+locked. While the AI answers, the organization's computer reads the question.
+Backups made before the chats were locked still hold the old text until they are
+deleted. Staff chats are not locked: the organization can read and export them.
+See [Your chats are locked](01-new-users-non-technical.md#your-chats-are-locked).
+
+**What if a member forgets the password?**
+A reset link sets a new password. The next sign-in then asks for the backup code
+the member saved. With the code, the old chats open. Without the password and
+without the code, the old chats are gone forever. No exceptions: staff cannot get
+them back, and nobody can. A new invite for the same email works the same way.
 
 **Can I see a member's password?**
 No. Passwords are stored as one-way hashes. You can send a reset link instead;
@@ -172,7 +186,8 @@ gets up to $2.00 (200 credits) for 60 days.
 **Where are the logs?**
 The service logs to standard output. In the dev setup the start script writes
 Postgres and LUCID logs to `C:\dev\phase-logs\s2gw`. The Windows installer writes
-logs under `C:\ProgramData\TownCompute\logs`, including the web search log;
+logs under `C:\ProgramData\TownCompute\logs`, including the web search log
+(only administrators can open that folder);
 Linux uses `journalctl`, and macOS uses `/Library/Logs/TownCompute`. See the
 technical guide.
 

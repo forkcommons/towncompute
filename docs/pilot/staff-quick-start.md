@@ -4,8 +4,8 @@ Print this page. Keep it near the computer that runs the hub.
 
 ## 1. Install (Windows)
 
-1. Get `TownCompute-Setup-0.1.2.exe` from the
-   [v0.1.2 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.2),
+1. Get `TownCompute-Setup-0.1.15.exe` from the
+   [v0.1.15 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.15),
    or from your technical contact. It is signed by Scott Converse. Check its
    SHA256 checksum against `SHA256SUMS.txt` before you run it.
 2. Double-click the file. Allow Windows to make changes.
@@ -25,7 +25,7 @@ The wizard has seven steps. You can stop after any step and sign in again later.
 | --- | --- |
 | 1. Organization and admin | Enter the organization name, your name, email and a password (at least 8 characters). Click **Create my account**. |
 | 2. Address | Type the address members will use, such as `ai.example.org`. TownCompute suggests this computer's names. |
-| 3. HTTPS | **I have a certificate**: enter the two file paths. **Make a test certificate**: fine for a trial; browsers warn. **Not now**: only this computer can be used. |
+| 3. HTTPS | **Make a test certificate**: fine for a trial; browsers warn. **I already have a certificate**: enter the two file paths. **Automatic certificate (Let's Encrypt)**: TownCompute gets and renews a trusted certificate for a public address. **Not now**: only this computer can be used. |
 | 4. AI model | Pick a model, or download one that fits this computer. Wait for the download to finish. |
 | 5. Test chat | Ask one question. You should see an answer and the line "Answered on: this organization's computers". |
 | 6. Members and email | Optional: **Add a member** and **Set up email**. You can do both later. |
@@ -48,7 +48,10 @@ technical contact.
 5. Click **Copy** and send the link yourself, or **Email it** if email is set up.
 
 The link works once and lasts 7 days. The member chooses a name and password,
-then lands on the chat page.
+saves a backup code, then lands on the chat page. Tell members to keep that
+code: after a password reset or a new invite, only the code opens their old chats.
+Guests have no code: their chats are gone forever when they sign out, clear the
+browser, or when their sign-in ends after 8 hours.
 
 To stop someone at once, open **Actions → Pause**. To let them back in, use
 **Restore**. **Remove** takes away their sign-in but keeps their chats and usage

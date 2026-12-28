@@ -295,6 +295,9 @@ pub async fn create_staff(
     password: &str,
 ) -> Result<Uuid, AuthError> {
     let password_hash = hash_password(password)?;
+    let mut tx = pool.begin().await?;
+    // The person's own earlier chats must not turn into staff records.
+    crate::chat_lock::mark_before_staff(&mut tx, email).await?;
     let person_id: Uuid = sqlx::query_scalar(
         "INSERT INTO people (display_name, email, role, staff_role) \
          VALUES ($1, $2, 'staff', 'admin') \
@@ -304,7 +307,7 @@ pub async fn create_staff(
     )
     .bind(display_name)
     .bind(email)
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await?;
 
     sqlx::query(
@@ -314,7 +317,7 @@ pub async fn create_staff(
     )
     .bind(person_id)
     .bind(password_hash)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
 
     // Staff can chat too, so they get an account like members do.
@@ -323,9 +326,10 @@ pub async fn create_staff(
          WHERE NOT EXISTS (SELECT 1 FROM accounts WHERE person_id = $1)",
     )
     .bind(person_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
 
+    tx.commit().await?;
     Ok(person_id)
 }
 

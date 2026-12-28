@@ -143,6 +143,24 @@ pub async fn source_url(pool: &PgPool) -> String {
         .unwrap_or_else(|| DEFAULT_RELEASES_URL.to_string())
 }
 
+/// The saved check, seen from the version that runs now. An update installed
+/// after that check makes a saved "available" untrue, so it becomes "up to
+/// date" and the message about that release goes away. Every other state, and
+/// an "available" that is still newer, stays as it was saved.
+fn saved_check_now(
+    state: Option<String>,
+    latest: Option<&str>,
+    message: Option<String>,
+    current: &str,
+) -> (String, Option<String>) {
+    let state = state.unwrap_or_else(|| STATE_NEVER.to_string());
+    let installed = latest.is_some_and(|latest| !is_newer(latest, current));
+    if state == STATE_AVAILABLE && installed {
+        return (STATE_UP_TO_DATE.to_string(), None);
+    }
+    (state, message)
+}
+
 /// `GET /admin/updates` (admin session): the saved setting and the last check.
 pub async fn status(
     State(state): State<AppState>,
@@ -178,17 +196,22 @@ pub async fn status(
             .as_deref()
             .map(|path| Path::new(path).is_file())
             .unwrap_or(false);
+    let current = current_version();
+    let (saved_state, message) = saved_check_now(
+        row.update_last_state,
+        row.update_latest_version.as_deref(),
+        row.update_last_message,
+        &current,
+    );
     Ok(Json(UpdateStatus {
         check_enabled: row.update_check_enabled,
-        current_version: current_version(),
+        current_version: current,
         source_url: source_url(&state.pool).await,
         last_checked_at: row.update_last_checked_at,
-        state: row
-            .update_last_state
-            .unwrap_or_else(|| STATE_NEVER.to_string()),
+        state: saved_state,
         latest_version: row.update_latest_version,
         notes_url: row.update_notes_url,
-        message: row.update_last_message,
+        message,
         previous_version: row.previous_version,
         can_go_back,
         rollback_supported: cfg!(windows),
@@ -1606,7 +1629,8 @@ pub fn outcome_json(outcome: &CheckOutcome) -> Value {
 mod tests {
     use super::{
         first_error_line, install_task_args, rollback_command_line, rollback_task_args,
-        task_started, task_status, version_for_file,
+        saved_check_now, task_started, task_status, version_for_file, STATE_AVAILABLE, STATE_ERROR,
+        STATE_NEVER, STATE_NO_RELEASES, STATE_UP_TO_DATE,
     };
     use std::path::Path;
 
@@ -1723,6 +1747,41 @@ mod tests {
         assert!(
             command.contains("/VERYSILENT"),
             "the silent flags must stay: {command}"
+        );
+    }
+
+    #[test]
+    fn a_saved_available_ends_when_that_version_runs() {
+        let check = |state: &str, latest: Option<&str>, current: &str| {
+            saved_check_now(Some(state.into()), latest, Some("words".into()), current)
+        };
+        let done = (STATE_UP_TO_DATE.to_string(), None);
+        let kept = |state: &str| (state.to_string(), Some("words".to_string()));
+
+        assert_eq!(check(STATE_AVAILABLE, Some("0.1.12"), "0.1.12"), done);
+        assert_eq!(check(STATE_AVAILABLE, Some("v0.1.12"), "0.1.12"), done);
+        // As text "0.1.9" is later than "0.1.12"; as a version it is older.
+        assert_eq!(check(STATE_AVAILABLE, Some("0.1.9"), "0.1.12"), done);
+        assert_eq!(
+            check(STATE_AVAILABLE, Some("0.1.12"), "0.1.9"),
+            kept(STATE_AVAILABLE)
+        );
+        // A test build of the same version is still older than the release.
+        assert_eq!(
+            check(STATE_AVAILABLE, Some("0.1.12"), "0.1.12-rc1"),
+            kept(STATE_AVAILABLE)
+        );
+        // Nothing to compare with, or not an "available": left as saved.
+        assert_eq!(
+            check(STATE_AVAILABLE, None, "0.1.12"),
+            kept(STATE_AVAILABLE)
+        );
+        for state in [STATE_ERROR, STATE_NO_RELEASES] {
+            assert_eq!(check(state, None, "0.1.12"), kept(state));
+        }
+        assert_eq!(
+            saved_check_now(None, None, None, "0.1.12"),
+            (STATE_NEVER.to_string(), None)
         );
     }
 

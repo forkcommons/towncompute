@@ -99,11 +99,37 @@ export async function freshStaff(
   return { page, email, password }
 }
 
-/** A member or guest lands on the welcome page and accepts the notice. */
-export async function acceptNotice(page: Page): Promise<void> {
+/**
+ * A member or guest lands on the welcome page and accepts the notice. A member
+ * then saves the backup code of their chat lock; this returns it.
+ */
+export async function acceptNotice(page: Page): Promise<string | null> {
   await expect(page).toHaveURL(/\/welcome$/)
-  await page.getByRole('button', { name: 'I agree' }).click()
+  await page.getByRole('button', { name: /^(I agree|Acepto)$/ }).click()
   await expect(page).toHaveURL(/\/chat$/)
+  return passChatLock(page)
+}
+
+/**
+ * Confirm the backup code (a member) or the warning (a guest) when the chat
+ * page shows one, and reach the chat.
+ */
+export async function passChatLock(page: Page): Promise<string | null> {
+  const shown = page.getByTestId('chat-backup-code')
+  const input = page.locator('#chat-input')
+  const guest = page.getByRole('button', { name: /^(I understand|Entiendo)$/ })
+  await expect(shown.or(input).or(guest)).toBeVisible({ timeout: 20_000 })
+  if (await guest.isVisible()) await guest.click()
+  let code: string | null = null
+  if (await shown.isVisible()) {
+    code = (await shown.innerText()).trim()
+    const next = page.getByRole('button', { name: /^(Continue|Continuar)$/ })
+    await expect(next).toBeDisabled()
+    await page.getByRole('checkbox').check()
+    await next.click()
+  }
+  await expect(input).toBeVisible({ timeout: 20_000 })
+  return code
 }
 
 export async function screenshot(

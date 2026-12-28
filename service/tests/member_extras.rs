@@ -251,7 +251,7 @@ async fn member_must_accept_the_notice_before_chatting() {
     let pool = pool(env).await;
     reset_org(env).await;
     let staff = seed_staff_with_role(env, &pool, "admin").await;
-    let (member, _person, _, _) = seed_member(env, &staff).await;
+    let (member, _person, _, password) = seed_member(env, &staff).await;
 
     // /me still works, so the welcome page can load.
     let me = client()
@@ -294,6 +294,7 @@ async fn member_must_accept_the_notice_before_chatting() {
     let working = chat(env, &member).await;
     assert_eq!(working.status(), 200, "chat works after accepting");
     let _ = working.text().await;
+    common::lock_chats(env.addr, &member, Some(&password)).await;
     assert_eq!(
         create_chat(env, &member).await.status(),
         201,

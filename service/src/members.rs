@@ -401,6 +401,12 @@ pub struct ForgotPasswordRequest {
     pub invite_base: Option<String>,
 }
 
+const BACKUP_CODE_WARNING: &str = "\
+    WARNING: You will need your backup code to open your old chats. \
+    Without it they are gone forever.\n\
+    ADVERTENCIA: Necesitarás tu código de respaldo para abrir tus chats anteriores. \
+    Sin él se pierden para siempre.\n\n";
+
 /// `POST /auth/forgot-password`: email a one-time reset link. The answer is the
 /// same whether or not the email belongs to anyone.
 pub async fn forgot_password(
@@ -459,8 +465,16 @@ pub async fn forgot_password(
     .bind(expires_at)
     .execute(&state.pool)
     .await?;
+    // Someone whose saved chats are locked needs the code after the reset.
+    let has_lock: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM chat_keys WHERE person_id = $1)")
+            .bind(person_id)
+            .fetch_one(&state.pool)
+            .await?;
+    let warning = if has_lock { BACKUP_CODE_WARNING } else { "" };
     let text = format!(
         "Someone asked to reset your password for this organization's AI chat.\n\n\
+         {warning}\
          Open this link to choose a new password:\n{base}/reset-password/{token}\n\n\
          The link works once and lasts 1 hour. If you did not ask, ignore this email.\n"
     );
@@ -605,7 +619,32 @@ pub async fn check_token(
         .fetch_one(&state.pool)
         .await
         .unwrap_or(false);
-    Ok(Json(serde_json::json!({ "valid": valid })))
+    if !valid || kind == "reset" {
+        return Ok(Json(serde_json::json!({ "valid": valid })));
+    }
+    // Whoever holds an invite link can use it, so the page may know whose it is
+    // and whether that person's old chats will need a backup code.
+    let table = if kind == "staff" {
+        "staff_invites"
+    } else {
+        "member_invites"
+    };
+    let invited: Option<(String, bool)> = sqlx::query_as(&format!(
+        "SELECT i.email, EXISTS (SELECT 1 FROM chat_keys k JOIN people p ON p.id = k.person_id \
+                                 WHERE lower(p.email) = lower(i.email) \
+                                   AND k.recovery_locked IS NOT NULL) \
+         FROM {table} i WHERE i.token_hash = $1"
+    ))
+    .bind(&hash)
+    .fetch_optional(&state.pool)
+    .await
+    .unwrap_or(None);
+    Ok(Json(match invited {
+        Some((email, has_lock)) => {
+            serde_json::json!({ "valid": true, "email": email, "has_lock": has_lock })
+        }
+        None => serde_json::json!({ "valid": true }),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -680,9 +719,10 @@ pub async fn accept_invite(
                 .execute(&mut *tx)
                 .await?;
             // Accepting an invite for an existing person resets their
-            // password. Delete their saved chats and messages for good and end
-            // their old sessions, so whoever made the invite cannot read them.
-            crate::records::wipe_person_chats_for_invite_reset(
+            // password. Delete their unlocked chats and end their old
+            // sessions, so whoever made the invite cannot read them. Locked
+            // chats stay: only the person's backup code opens them now.
+            crate::records::reset_person_chats_for_invite(
                 &mut tx,
                 person_id,
                 &display_name,

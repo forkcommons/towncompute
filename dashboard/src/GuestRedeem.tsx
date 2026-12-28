@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from './api'
 import { useAuth } from './auth'
+import { useGuestKeyWarning } from './lockWarnings'
 import { LanguageSwitch, serviceErrorText, useT } from './i18n'
 
 /** A guest opens their invite code, enters a name and email, and lands signed
@@ -12,6 +13,7 @@ export function GuestRedeem() {
   const { refresh, setup } = useAuth()
   const { t } = useT()
   const navigate = useNavigate()
+  const { guard, dialog } = useGuestKeyWarning()
   const org = setup?.org_name?.trim() || t('org.this')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -24,10 +26,13 @@ export function GuestRedeem() {
   const emailError = emailValid ? '' : t('guest.errEmail')
   const valid = name.trim() !== '' && emailValid && code !== ''
 
-  async function submit(event: FormEvent) {
+  function submit(event: FormEvent) {
     event.preventDefault()
     setTouched(true)
-    if (!valid || busy) return
+    if (valid && !busy) void guard(email, redeem)
+  }
+
+  async function redeem() {
     setBusy(true)
     setError(null)
     try {
@@ -49,7 +54,7 @@ export function GuestRedeem() {
     <main className="page guest-page">
       <div className="card guest-card">
         <h1>{t('guest.title', { org })}</h1>
-        <form className="stack" onSubmit={(event) => void submit(event)}>
+        <form className="stack" onSubmit={submit}>
           <LanguageSwitch />
           <p className="intro">{t('guest.intro')}</p>
           <div className="field">
@@ -95,6 +100,7 @@ export function GuestRedeem() {
             {busy ? t('guest.redeeming') : t('guest.redeem')}
           </button>
         </form>
+        {dialog}
       </div>
     </main>
   )

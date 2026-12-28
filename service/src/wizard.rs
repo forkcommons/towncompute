@@ -764,11 +764,11 @@ pub async fn test_chat(
         "answer": answer,
         "model": routed.model,
         "served_by": routed.served_by,
+        "provider_kind": routed.provider_kind,
         "routed_via": routed.routed_via,
         "trust_label": routed.trust_label,
         "receipt_verified": routed.receipt_verified,
         "phase_receipt": routed.phase_receipt,
-        "receipt_line": "Answered on: this organization's computers",
     })))
 }
 

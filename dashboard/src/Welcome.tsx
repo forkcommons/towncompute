@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, ApiError } from './api'
 import { useAuth } from './auth'
+import { useLeave } from './lockWarnings'
 import { ChatMarkdown } from './ChatMarkdown'
 import { LanguageSwitch, useT } from './i18n'
 import { useApiData } from './useApiData'
@@ -12,7 +13,8 @@ import { useApiData } from './useApiData'
  */
 export function Welcome() {
   const { lang, t } = useT()
-  const { refresh, signOut } = useAuth()
+  const { refresh } = useAuth()
+  const leaving = useLeave()
   const navigate = useNavigate()
   const load = useCallback(() => api.notice(), [])
   const { data, error, loading } = useApiData(load)
@@ -38,11 +40,6 @@ export function Welcome() {
     } finally {
       setBusy(false)
     }
-  }
-
-  async function leave() {
-    await signOut()
-    navigate('/signin', { replace: true })
   }
 
   return (
@@ -82,11 +79,12 @@ export function Welcome() {
           <button
             type="button"
             className="btn btn-secondary"
-            onClick={() => void leave()}
+            onClick={() => leaving.leave()}
           >
             {t('welcome.signOut')}
           </button>
         </div>
+        {leaving.view}
       </div>
     </main>
   )

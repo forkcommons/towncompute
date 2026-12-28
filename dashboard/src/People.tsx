@@ -106,8 +106,11 @@ function InviteMemberDrawer({
         </p>
         {existingMember ? (
           <p className="notice notice-warn" role="alert">
-            This resets the person&apos;s password. Their saved chats will be
-            deleted.
+            This resets the person&apos;s password. Their locked chats stay. A
+            member needs their backup code to open them. A guest without a
+            backup code must open this link in the same browser they chat in:
+            only that browser can open their chats. Saved chats that are not
+            locked yet will be deleted.
           </p>
         ) : null}
         <div className="field">
@@ -275,9 +278,11 @@ function ExportRecordsModal({
         onSubmit={(event) => void submit(event)}
       >
         <p className="muted small">
-          Makes a ZIP with this person&apos;s chats, usage receipts and profile,
-          for a public-records or other legal request. The export is written in
-          the records log with the reason you type.
+          Makes a ZIP with this person&apos;s usage receipts, profile and chats,
+          for a public-records or other legal request. Staff chats are included
+          in full. For members and guests the export has only how many chats
+          there are and their dates, not the text. The export is written in the
+          records log with the reason you type.
         </p>
         <div className="field">
           <label htmlFor="export-reason">
@@ -491,7 +496,7 @@ export function People() {
   const load = useCallback(() => api.people(showRemoved), [showRemoved])
   const { data, error, loading, reload } = useApiData(load)
   // The invite warning must also cover removed people: accepting an invite for
-  // their email still resets the password and deletes their chats.
+  // their email still resets the password and deletes their unlocked chats.
   const allPeople = useApiData(useCallback(() => api.people(true), []))
   const emailStatus = useApiData(useCallback(() => api.emailStatus(), []))
   const emailConfigured = emailStatus.data?.configured ?? false

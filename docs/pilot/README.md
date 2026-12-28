@@ -26,12 +26,12 @@ Use the documents in this order.
   you know what the product does today.
 - Read the [technical manual](../manual/02-new-users-technical.md) if you will
   install it yourself.
-- TownCompute 0.1.2 is the first public release. Your technical contact
+- TownCompute 0.1.15 is the latest release. Your technical contact
   downloads the file for your computer from the
-  [release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.2):
+  [release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.15):
   a signed Windows installer, a Linux `.deb` (Ubuntu 24.04 or Debian 12) or a
   signed, notarized macOS `.pkg` (Apple silicon). Read the
-  [release notes](../releases/v0.1.2.md), including the known limits.
+  [release notes](../releases/v0.1.15.md), including the known limits.
 - Some features are not in the product yet. They are listed at the end of this
   page.
 
@@ -45,14 +45,13 @@ choose these answers for you.
 ## Not in the product yet
 
 Do not promise these during a pilot (see also the
-[known limits of 0.1.2](../releases/v0.1.2.md#known-limits)):
+[known limits of 0.1.15](../../README.md#known-limits-in-0115)):
 
 - Automatic HTTPS certificates with a DNS provider other than Hostinger.
   Cloudflare is not supported yet; use the port 80 http-01 challenge or
   Hostinger DNS.
 - Library-card sign-in.
 - A big model split across Windows, Linux and Mac computers together.
-- Use on a real phone: the chat page was tested only in a phone-size browser.
 
 ## Related documents
 

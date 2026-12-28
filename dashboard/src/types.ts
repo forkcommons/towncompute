@@ -315,9 +315,45 @@ export interface MeSummary extends Me {
   web_search_available: boolean
 }
 
+/** The private key locked with a key made from the password. Base64 fields. */
+export interface PasswordLocked {
+  alg: string
+  ops: number
+  mem: number
+  salt: string
+  nonce: string
+  data: string
+}
+
+/** The private key locked with the backup code. */
+export interface RecoveryLocked {
+  alg: string
+  nonce: string
+  data: string
+}
+
+/** `GET /me/chat-key` */
+export interface ChatKeyView {
+  /** This person's chats are saved locked, so a key is needed. */
+  needed: boolean
+  /** False for a guest who never set a password: there is no backup code. */
+  has_password: boolean
+  public_key: string | null
+  password_locked: PasswordLocked | null
+  recovery_locked: RecoveryLocked | null
+  /** Saved chats that only this person's key opens. */
+  locked_chats: number
+}
+
 export interface ChatSummary {
   id: string
+  /** A sealed box when `sealed` is true. */
   title: string
+  sealed?: boolean
+  /** From before the person joined the staff: private and read-only. */
+  before_staff?: boolean
+  /** Set by the page when the title does not open with this key. */
+  unreadable?: boolean
   created_at: string
   updated_at: string
 }
@@ -325,7 +361,9 @@ export interface ChatSummary {
 export interface StoredMessage {
   id: string
   role: 'user' | 'assistant'
+  /** A sealed box when `sealed` is true. */
   content: string
+  sealed?: boolean
   created_at: string
   usage_receipt_id: string | null
   served_by: string | null
@@ -334,13 +372,17 @@ export interface StoredMessage {
   receipt_verified: string | null
   phase_receipt: string | null
   request_id: string | null
-  /** Web sources saved with this answer, when it used a search. */
-  sources?: {
-    n: number
-    title: string
-    url: string
-    snippet?: string
-  }[] | null
+  /** Web sources saved with this answer, when it used a search. One sealed
+   * string when `sealed` is true. */
+  sources?:
+    | {
+        n: number
+        title: string
+        url: string
+        snippet?: string
+      }[]
+    | string
+    | null
 }
 
 export interface ChatDetail extends ChatSummary {
@@ -746,6 +788,11 @@ export interface RecordsSettings {
   keep_chat_history: boolean
   /** Empty means chats are kept until someone deletes them. */
   retention_days: number | null
+  /** People whose saved chats are locked the next time they sign in. */
+  people_not_locked?: number
+  /** People with unlocked chats who can no longer sign in, and their chats. */
+  people_gone_not_locked?: number
+  chats_gone_not_locked?: number
 }
 
 /** `GET /admin/records/preview` */
@@ -759,6 +806,8 @@ export type RecordsAction =
   | 'export'
   | 'delete_on_request'
   | 'invite_reset'
+  | 'start_over'
+  | 'delete_unlocked'
 
 /** One line in the read-only records log. */
 export interface RecordsLogRow {
@@ -777,11 +826,11 @@ export interface TestChatResult {
   answer: string
   model: string
   served_by: string
+  provider_kind: string
   routed_via: string | null
   trust_label: string | null
   receipt_verified: string | null
   phase_receipt: string | null
-  receipt_line: string
 }
 
 export interface UpdateStatus {

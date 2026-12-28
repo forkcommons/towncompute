@@ -111,6 +111,31 @@ test('wizard_finish: model, test chat, quick-start sheet and done', async ({
 
   // Step 5: one real question through the router.
   await expectStep(page, 'Test chat')
+  await expect(
+    page.getByText('The line under the answer says who answered.'),
+  ).toBeVisible()
+
+  // An answer from a backup provider is named, never called local.
+  await page.route('**/admin/setup/test-chat', (route) =>
+    route.fulfill({
+      json: {
+        answer: 'Hello from the backup.',
+        model: 'cloud-model',
+        served_by: 'Cloud helper',
+        provider_kind: 'openai_compatible',
+        routed_via: null,
+        trust_label: null,
+        receipt_verified: null,
+        phase_receipt: null,
+      },
+    }),
+  )
+  await page.getByRole('button', { name: 'Send a test question' }).click()
+  await expect(page.getByTestId('wizard-answered-by')).toHaveText(
+    'Answered by: backup provider Cloud helper',
+  )
+  await page.unroute('**/admin/setup/test-chat')
+
   await page.getByRole('button', { name: 'Send a test question' }).click()
   await expect(
     page.getByText("Answered on: this organization's computers"),

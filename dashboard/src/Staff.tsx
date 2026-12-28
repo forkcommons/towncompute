@@ -79,8 +79,12 @@ function InviteStaffDrawer({
       <form id="invite-form" className="stack" onSubmit={(event) => void submit(event)}>
         {existingPerson ? (
           <p className="notice notice-warn" role="alert">
-            This resets the person&apos;s password. Their saved chats will be
-            deleted.
+            This resets the person&apos;s password. Their saved staff chats, and
+            any chat that is not locked, will be deleted. Locked chats from
+            before they joined the staff stay. A member needs their backup code
+            to open them. A guest without a backup code must open this link in
+            the same browser they chat in: only that browser can open their
+            chats.
           </p>
         ) : null}
         <div className="field">
@@ -391,9 +395,13 @@ export function Staff() {
             </>
           }
         >
-          <p>
-            This resets the person&apos;s password. Their saved chats will be
-            deleted.
+          <p role="alert">
+            This resets the person&apos;s password. Their saved staff chats, and
+            any chat that is not locked, will be deleted. Locked chats from
+            before they joined the staff stay. A member needs their backup code
+            to open them. A guest without a backup code must open this link in
+            the same browser they chat in: only that browser can open their
+            chats.
           </p>
         </Modal>
       ) : null}

@@ -381,10 +381,14 @@ async fn export_zip_has_the_four_files_and_is_logged() {
     );
 
     let chats = String::from_utf8(entry(&files, "chats.json").to_vec()).expect("utf8 chats");
+    // A member's chats are private: the export has their count and dates, and
+    // says why the text is missing. Staff chats are in `locked_chats.rs`.
     assert!(
-        chats.contains("the exported question"),
-        "chat text: {chats}"
+        !chats.contains("the exported question"),
+        "no chat text: {chats}"
     );
+    assert!(chats.contains("\"message_count\": 1"), "count: {chats}");
+    assert!(chats.contains("not in this export"), "note: {chats}");
     assert!(chats.contains("created_at"), "timestamps: {chats}");
     let usage = String::from_utf8(entry(&files, "usage.csv").to_vec()).expect("utf8 usage");
     assert!(

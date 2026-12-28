@@ -3,9 +3,131 @@
 All notable changes to TownCompute are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/). Release notes with download links:
-[docs/releases/v0.1.11.md](docs/releases/v0.1.11.md).
+[docs/releases/v0.1.15.md](docs/releases/v0.1.15.md).
 
 ## [Unreleased]
+
+## [0.1.15] - 2026-12-27
+
+### Security
+
+- **Windows: only administrators can use the data folder.** The installer now
+  gives `C:\ProgramData\TownCompute` to Windows itself and to administrators
+  only, on every install and update, and corrects older files in it.
+
+### Changed
+
+- **Windows: `hubctl.ps1` commands need PowerShell opened as administrator**
+  (`status`, `join`, `models`, `get-model`, `offer`). The Start Menu shortcuts
+  work as before.
+
+## [0.1.14] - 2026-12-27
+
+### Changed
+
+- **New AI engine versions.** LUCID moves from a base of v0.3.1 to v0.3.10
+  (commit `d0f55b8`), and llama.cpp from b12994 to b13526. Helpers and hubs with
+  0.1.13 and 0.1.14 work together, so you do not have to update all computers at
+  the same moment.
+
+### Fixed
+
+- **The AI could disappear after a restart.** A model that you downloaded in the
+  setup wizard or on **Your computers** worked until TownCompute started again,
+  and then the AI stopped. TownCompute now keeps the downloaded file, so the
+  model is there after every restart. The file uses disk space next to the AI
+  engine's own copy. **If this happened to you:** after the update, open
+  **Your computers** and download the model once more.
+- **Windows without Microsoft's C++ runtime:** the AI could not start there, and
+  every chat said "The AI is busy". The installer now brings these files for the
+  AI too. If you see this on 0.1.13 or older, update to 0.1.14.
+- **A big model comes back by itself.** When the first look at the graphics card
+  failed at start, a model with its own launch settings could stay hidden until
+  a restart. The engine now looks again.
+- **A model that is too big for one computer** is never offered to LUCID's
+  Public Pool. Only the computers in your group can answer for it. TownCompute
+  keeps the Public Pool off; this is a second guard.
+- **Launch settings always apply.** A model could start without them when the
+  engine was busy adding another model at that moment.
+- **A model that is approved only for this computer** can no longer be copied by
+  other computers in the group when sharing of model files is on. TownCompute
+  keeps that sharing off.
+- **"Busy" is said when it is busy.** When no helper could take a long question,
+  the engine could answer "too large" instead of "busy, try again".
+- **A helper that works for another computer says so** and no longer fails the
+  load.
+- **Going back** to the version before (Windows, **Settings > Updates**) puts the
+  database backup in a new database first. If a step fails, your current database
+  stays as it is and TownCompute starts again.
+- **An admin who has not finished the setup wizard** always lands in the wizard
+  after sign-in. In some browsers the Activity page opened instead.
+- **Screen readers** now find the main part and a heading on the chat page, and
+  the warning in **Staff > Reset password** is read aloud. That warning also
+  says what a guest without a backup code must do.
+
+## [0.1.13] - 2026-12-26
+
+### Security
+
+- **Members' and guests' saved chats are locked.** Titles, messages and web
+  sources are saved locked with a key only that person holds. Staff cannot read
+  them, export them or get them from a backup made after they were locked. While
+  the AI answers, the organization's computer reads the question. Staff chats
+  are not locked, and the staff chat page says so.
+
+### Added
+
+- **Backup code.** A member gets one code, shown once, and must confirm it is
+  saved before the first chat. After a password reset it opens the old chats.
+  Without the password and without the code, the old chats are gone forever.
+  Staff cannot get them back. The forgot-password page, the reset email and the
+  reset page say so too.
+- **Settings > Records** shows how many people still have chats that the next
+  sign-in will lock, and how many can no longer sign in. For the second group an
+  admin can delete those chats. The records log has two new actions for it:
+  **Unlocked chats deleted** and **Person started over**.
+
+### Changed
+
+- **Old chats are locked at the first visit after the update.** A member who is
+  already signed in enters the password once. Backups made before that still hold
+  the old text until they age out.
+- **Export records** has the full text of staff chats only. For members and
+  guests it has the number of chats and messages, their dates and a line that
+  says why there is no text.
+- **A new invite or a staff reset no longer deletes locked chats.** The person
+  signs in with the new password and opens the old chats with the backup code.
+  Whoever made the invite cannot read them. Chats without a lock are still
+  deleted, and the records log has both numbers.
+- **Guests lose their chats when they sign out**, clear the browser or when the
+  sign-in ends after 8 hours. The page warns them before the first chat, at
+  sign-out, and when another person signs in on that browser. A guest who gets a
+  member invite and opens it in the same browser keeps the chats and gets a
+  backup code.
+- **The standard privacy notice** describes the lock and the backup code. A
+  notice that staff have edited is not changed: check yours.
+
+### Fixed
+
+- **The setup wizard says who really answered the test question.** It always
+  said "this organization's computers", also when a backup provider answered. It
+  now names the backup provider, or says that a computer in your group answered,
+  like the chat page does.
+- **"Receipt verified" is said only when it is true.** An answer from a computer
+  in your group always said it, also when the receipt was not verified.
+- **The Updates page is right directly after an update.** It said that the
+  version it had just installed was still available, until the next check. The
+  "Update available" menu link now also goes away as soon as a check says "Up to
+  date", without a page reload. A page left open during an update on Windows, or
+  an update by hand, now shows the new version when TownCompute is back.
+
+## [0.1.12] - 2026-12-25
+
+### Security
+
+- **"Local only" stays on when the database does not answer.** A database error
+  counted as "off", so a question could go to a backup provider outside the
+  organization's computers. An error now counts as "on".
 
 ### Fixed
 

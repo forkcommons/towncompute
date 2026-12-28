@@ -13,6 +13,8 @@ import { Allowance } from './Allowance'
 import { api } from './api'
 import { useAuth } from './auth'
 import { Chat } from './Chat'
+import { useLeave } from './lockWarnings'
+import { ChatKeyGate } from './ChatKeyGate'
 import { LanguageSwitch, useT, type MessageKey } from './i18n'
 import { GuestRedeem } from './GuestRedeem'
 import { Guests } from './Guests'
@@ -133,7 +135,8 @@ function ReportsNavLink() {
 }
 
 function Layout() {
-  const { me, setup, signOut } = useAuth()
+  const { me, setup } = useAuth()
+  const leaving = useLeave()
   const { t } = useT()
   const admin = me?.staff_role === 'admin'
   const [menuOpen, setMenuOpen] = useState(false)
@@ -223,13 +226,14 @@ function Layout() {
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => void signOut()}
+              onClick={() => leaving.leave()}
             >
               {t('staff.signOut')}
             </button>
           </span>
         </header>
         <main className="page">
+          {leaving.view}
           <UpdateNotice />
           <SetupBanner />
           <Outlet />
@@ -242,6 +246,12 @@ function Layout() {
       />
     </div>
   )
+}
+
+/** The chat page, once the lock on this person's saved chats is open. */
+function LockedChat() {
+  const { me } = useAuth()
+  return <ChatKeyGate key={me?.id} page={Chat} />
 }
 
 function MachinesOnly() {
@@ -271,6 +281,29 @@ function RecordsOnly() {
   const { me } = useAuth()
   if (me?.staff_role !== 'admin') return <Navigate to="/activity" replace />
   return <RecordsLog />
+}
+
+/** The sign-in address once a staff member is signed in. It must agree with
+ * where the sign-in page sends them: both run, in no fixed order, and an admin
+ * with an unfinished setup wizard belongs in the wizard. */
+function SignedInHome() {
+  const { me } = useAuth()
+  const admin = me?.staff_role === 'admin'
+  const [to, setTo] = useState<string | null>(admin ? null : '/activity')
+  useEffect(() => {
+    if (!admin) return
+    let gone = false
+    void api
+      .setupWizard()
+      .catch(() => null)
+      .then((wizard) => {
+        if (!gone) setTo(wizard && !wizard.completed ? '/setup' : '/activity')
+      })
+    return () => {
+      gone = true
+    }
+  }, [admin])
+  return to ? <Navigate to={to} replace /> : null
 }
 
 export default function App() {
@@ -380,7 +413,7 @@ export default function App() {
     if (location.pathname === '/chat') {
       return (
         <Routes>
-          <Route path="/chat" element={<Chat />} />
+          <Route path="/chat" element={<LockedChat />} />
         </Routes>
       )
     }
@@ -396,7 +429,7 @@ export default function App() {
   return (
     <Routes>
       {/* Staff can chat too, from the Chat link in the sidebar. */}
-      <Route path="/chat" element={<Chat />} />
+      <Route path="/chat" element={<LockedChat />} />
       <Route element={<Layout />}>
         <Route path="/" element={<Navigate to="/activity" replace />} />
         <Route path="/activity" element={<Activity />} />
@@ -412,7 +445,7 @@ export default function App() {
         <Route path="/staff-activity" element={<StaffActivityOnly />} />
         <Route path="/settings" element={<SettingsOnly />} />
         <Route path="/records" element={<RecordsOnly />} />
-        <Route path="/signin" element={<Navigate to="/activity" replace />} />
+        <Route path="/signin" element={<SignedInHome />} />
         {/* Old addresses keep working. */}
         <Route path="/usage" element={<Navigate to="/activity" replace />} />
         <Route path="/keys" element={<Navigate to="/people" replace />} />
