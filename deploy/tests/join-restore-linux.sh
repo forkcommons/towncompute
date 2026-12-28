@@ -24,6 +24,11 @@ FAKE
 cat >"$tmp/bin/systemctl" <<'FAKE'
 #!/bin/sh
 [ "$1" = cat ] && echo 'ExecStart=/opt/towncompute/lucid/lucidd'
+# Keep what LUCID was first started with.
+if [ "$1" = restart ] && [ ! -f "$TRIED/drop.conf" ]; then
+    cp "$TOWNCOMPUTE_DROP_IN_DIR/bootstrap.conf" "$TRIED/drop.conf"
+    cp "$TOWNCOMPUTE_ENV_FILE" "$TRIED/hub.env.tried"
+fi
 exit 0
 FAKE
 chmod +x "$tmp/bin/curl" "$tmp/bin/systemctl"
@@ -34,7 +39,7 @@ json='{"invitation":"i","back_token":"b","hub_url":"https://192.168.0.2","bootst
 code=tcjoin1.$(printf '%s' "$json" | base64 | tr '+/' '-_' | tr -d '=\n')
 
 status=0
-PATH="$tmp/bin:$PATH" TOWNCOMPUTE_ENV_FILE="$tmp/hub.env" TOWNCOMPUTE_DROP_IN_DIR="$tmp/drop" \
+PATH="$tmp/bin:$PATH" TRIED="$tmp" TOWNCOMPUTE_ENV_FILE="$tmp/hub.env" TOWNCOMPUTE_DROP_IN_DIR="$tmp/drop" \
     sh "$script" "$code" >"$tmp/out" 2>&1 || status=$?
 
 failures=0
@@ -46,6 +51,8 @@ check() {
 }
 check "the join fails" 1 "$status"
 check "the hub refused it" yes "$(grep -q 'did not accept' "$tmp/out" && echo yes || echo no)"
+check "the hub address is used while it is tried" yes \
+    "$(grep -q -- '--bootstrap-peer /ip4/192.168.0.2/tcp/4002' "$tmp/drop.conf" && grep -q '^LUCIDD_BOOTSTRAP_PEERS=' "$tmp/hub.env.tried" 2>/dev/null && echo yes || echo no)"
 check "hub.env is as before" yes "$(cmp -s "$tmp/hub.env" "$tmp/before.env" && echo yes || echo no)"
 check "no extra start option is left" no "$([ -e "$tmp/drop/bootstrap.conf" ] && echo yes || echo no)"
 [ "$failures" = 0 ]

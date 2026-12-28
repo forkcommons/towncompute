@@ -508,8 +508,9 @@ else
     fail helper_join_invalid_plain_error "exit=$helper_join_rc output=$helper_join_out"
 fi
 
-# A well-formed tcjoin1 code must get past the decoder and make the unit start
-# LUCID with the hub's address, even when LUCID itself refuses the invitation.
+# A well-formed tcjoin1 code must get past the decoder. LUCID refuses this
+# invitation, and the failed join must leave no hub address behind.
+# (join-restore-linux.sh checks that the address is used while it is tried.)
 join_code=$(python3 - <<'PY'
 import base64, json
 payload = {
@@ -533,17 +534,17 @@ if printf '%s' "$helper_join_code_out" | grep -q 'not a TownCompute join code'; 
 else
     pass helper_join_code_decoded
 fi
-if grep -q -- '--bootstrap-peer /ip4/127.0.0.1/tcp/4002/p2p/12D3KooWFAKEHUB' \
+if grep -q -- '--bootstrap-peer' \
     /etc/systemd/system/towncompute-lucid.service.d/bootstrap.conf 2>/dev/null; then
-    pass helper_join_bootstrap_flag
+    fail helper_join_bootstrap_flag_undone "a failed join left the hub address in the unit"
 else
-    fail helper_join_bootstrap_flag "the unit does not start LUCID with the hub address"
+    pass helper_join_bootstrap_flag_undone
 fi
 if grep -q '^LUCIDD_BOOTSTRAP_PEERS=/ip4/127.0.0.1/tcp/4002/p2p/12D3KooWFAKEHUB' \
     /etc/towncompute/hub.env 2>/dev/null; then
-    pass helper_join_bootstrap_env
+    fail helper_join_bootstrap_env_undone "a failed join left the hub address in hub.env"
 else
-    fail helper_join_bootstrap_env "hub.env has no LUCIDD_BOOTSTRAP_PEERS"
+    pass helper_join_bootstrap_env_undone
 fi
 if wait_tcp "$LUCID_PORT"; then pass helper_join_lucid_back; else fail helper_join_lucid_back "LUCID did not come back after the join restart"; fi
 check_eq helper_kill_mode "$(systemctl show -p KillMode --value towncompute-lucid 2>&1)" control-group
