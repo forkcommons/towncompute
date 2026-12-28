@@ -922,9 +922,13 @@ pub async fn dial_hub(engine: Arc<Engine>) {
             && searched.is_none_or(|at| at.elapsed() > SEARCH_AGAIN);
         if search && !wait.is_zero() {
             searched = Some(Instant::now());
-            let own = crate::join_code::lan_ipv4s();
+            let places = neighbours(&crate::join_code::lan_ipv4s(), &hub);
+            tracing::info!(
+                places = places.len(),
+                "searching the local network for the hub"
+            );
             tokio::select! {
-                found = find_hub(&engine, &hub, neighbours(&own, &hub)) => {
+                found = find_hub(&engine, &hub, places) => {
                     if let Some(address) = found {
                         tracing::info!(%address, "the hub has a new address");
                         if let Err(error) = remember(&engine, &hub, &address) {
@@ -932,6 +936,7 @@ pub async fn dial_hub(engine: Arc<Engine>) {
                         }
                         continue;
                     }
+                    tracing::info!("the hub was not found on the local network");
                 }
                 () = engine.join.changed.notified() => continue,
             }
@@ -951,13 +956,24 @@ pub fn neighbours(own: &[String], hub: &HubRef) -> Vec<String> {
         return Vec::new();
     };
     let own: Vec<Ipv4Addr> = own.iter().filter_map(|a| a.parse().ok()).collect();
+    let network = |address: &Ipv4Addr| {
+        let [a, b, c, _] = address.octets();
+        [a, b, c]
+    };
     let mut networks: Vec<[u8; 3]> = Vec::new();
     for address in own.iter().filter(|address| address.is_private()) {
-        let [a, b, c, _] = address.octets();
-        if !networks.contains(&[a, b, c]) && networks.len() < 4 {
-            networks.push([a, b, c]);
+        if !networks.contains(&network(address)) {
+            networks.push(network(address));
         }
     }
+    // At most 16 are searched. A computer with containers or virtual machines has
+    // many, so the networks the hub was known on come first.
+    let known: Vec<[u8; 3]> = (hub.addresses.iter())
+        .filter_map(|a| a.rsplit_once(':')?.0.parse().ok())
+        .map(|a: Ipv4Addr| network(&a))
+        .collect();
+    networks.sort_by_key(|n| !known.contains(n));
+    networks.truncate(16);
     let all = networks
         .into_iter()
         .flat_map(|[a, b, c]| (1..=254).map(move |d| Ipv4Addr::new(a, b, c, d)));

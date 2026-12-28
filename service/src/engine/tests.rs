@@ -89,6 +89,26 @@ fn a_helper_searches_only_its_own_small_networks() {
     assert!(!places.contains(&"192.168.0.9:4010".to_string()));
 }
 
+#[test]
+fn the_hubs_network_is_searched_on_a_computer_with_many_networks() {
+    let hub = state::HubRef {
+        id: "x".into(),
+        addresses: vec!["100.64.0.5:4010".into(), "192.168.0.7:4010".into()],
+    };
+    let own = [
+        "172.17.0.1",
+        "172.18.0.1",
+        "172.19.0.1",
+        "172.20.0.1",
+        "172.21.0.1",
+        "192.168.0.9",
+    ]
+    .map(String::from);
+    let places = link::neighbours(&own, &hub);
+    assert_eq!(places.len(), 6 * 253);
+    assert!(places[0].starts_with("192.168.0."));
+}
+
 /// Tests with a pretend llama-server. It is a Python script, so these tests
 /// need Linux or a Mac. The real program is tested on the test computers.
 #[cfg(unix)]
