@@ -160,10 +160,11 @@ pub async fn ask(State(engine): State<Arc<Engine>>, headers: HeaderMap, body: By
     // "Broken" and not "nobody has it": so the service tries a backup provider.
     let unreadable = found.as_ref().is_some_and(|model| model.unreadable);
     let here = found.filter(|model| model.fits);
-    // As with LUCID: "stop" also stops this computer's own answers. A helper
-    // may still answer.
-    let paused = here.is_some() && engine.saved.get().manual_pause;
-    let here = here.filter(|_| !paused);
+    // As with LUCID: "stop" also stops this computer's own answers, and no
+    // helper is asked instead.
+    if here.is_some() && engine.saved.get().manual_pause {
+        return problem(StatusCode::SERVICE_UNAVAILABLE, "this computer is paused");
+    }
     let give_up = Instant::now() + WAIT_FOR_PLACE;
     let mut tried_here = here.is_none();
     let mut tried: Vec<String> = Vec::new();
@@ -220,9 +221,6 @@ pub async fn ask(State(engine): State<Arc<Engine>>, headers: HeaderMap, body: By
             return problem(StatusCode::GATEWAY_TIMEOUT, "the answer took too long");
         }
         if !full {
-            if paused && tried.is_empty() {
-                return problem(StatusCode::SERVICE_UNAVAILABLE, "this computer is paused");
-            }
             let nobody_has_it = here.is_none() && tried.is_empty() && !unreadable;
             return if nobody_has_it {
                 // "503" as with LUCID: the service then tries a backup provider.

@@ -731,7 +731,8 @@ address in the same network needs no new code.
 
 A model with `keep_loaded` is never stopped for another one. A model that has
 no room beside it is not offered. A model program that hangs is started again.
-At most 3 models are loaded, and a model that nobody used for 10 minutes frees
+When it loads a fourth model, it first stops an idle one (kept and busy models
+stay, so more than 3 can be loaded). A model that nobody used for 10 minutes frees
 its memory (not one with `keep_loaded`).
 
 As with LUCID: a model answers without "thinking" first; an answer has 4096
