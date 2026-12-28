@@ -324,8 +324,9 @@ impl Runner {
         // A model that is bigger than the shared budget (its own rule allowed
         // it) may run alone.
         let alone = used == Memory::default();
-        let too_many = inner.loaded.len() - stop.len() >= MOST_LOADED;
-        if too_many || (!alone && !used.plus(model.need).fits_in(budget)) {
+        // Over `MOST_LOADED` with nothing left to stop, it loads anyway, as
+        // with LUCID: kept or busy models must not shut out the others.
+        if !alone && !used.plus(model.need).fits_in(budget) {
             // One turn, then the others get one: a renewed turn on every try
             // would shut out the users of the running model.
             let had_turn = inner

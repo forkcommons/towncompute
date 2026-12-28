@@ -5,13 +5,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine as _;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{header, HeaderMap, HeaderValue, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use futures_util::StreamExt;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
@@ -117,9 +117,10 @@ fn read_question(body: &[u8]) -> Result<Question, Response> {
         json!({"enable_thinking": false}),
     );
     // As with LUCID: an answer has a length limit.
-    let asked = object.remove("max_completion_tokens");
-    let asked = asked.or_else(|| object.remove("max_tokens"));
-    let most = asked.and_then(|most| most.as_u64());
+    let new = object.remove("max_completion_tokens");
+    let old = object.remove("max_tokens");
+    let most = new.and_then(|most| most.as_u64());
+    let most = most.or_else(|| old.and_then(|most| most.as_u64()));
     let most = most.unwrap_or(DEFAULT_ANSWER).clamp(1, MOST_ANSWER);
     object.insert("max_tokens".into(), json!(most));
     Ok(Question {
@@ -159,10 +160,10 @@ pub async fn ask(State(engine): State<Arc<Engine>>, headers: HeaderMap, body: By
     // "Broken" and not "nobody has it": so the service tries a backup provider.
     let unreadable = found.as_ref().is_some_and(|model| model.unreadable);
     let here = found.filter(|model| model.fits);
-    // As with LUCID: "stop" also stops this computer's own answers.
-    if here.is_some() && engine.saved.get().manual_pause {
-        return problem(StatusCode::SERVICE_UNAVAILABLE, "this computer is paused");
-    }
+    // As with LUCID: "stop" also stops this computer's own answers. A helper
+    // may still answer.
+    let paused = here.is_some() && engine.saved.get().manual_pause;
+    let here = here.filter(|_| !paused);
     let give_up = Instant::now() + WAIT_FOR_PLACE;
     let mut tried_here = here.is_none();
     let mut tried: Vec<String> = Vec::new();
@@ -219,6 +220,9 @@ pub async fn ask(State(engine): State<Arc<Engine>>, headers: HeaderMap, body: By
             return problem(StatusCode::GATEWAY_TIMEOUT, "the answer took too long");
         }
         if !full {
+            if paused && tried.is_empty() {
+                return problem(StatusCode::SERVICE_UNAVAILABLE, "this computer is paused");
+            }
             let nobody_has_it = here.is_none() && tried.is_empty() && !unreadable;
             return if nobody_has_it {
                 // "503" as with LUCID: the service then tries a backup provider.
@@ -465,11 +469,13 @@ async fn guard<P: Held>(
         let whole = match &mut facts {
             Some(facts) => {
                 if status.is_success() {
-                    let (verified, commitment) = facts.receipt(&whole, signature.as_deref());
-                    out = out.header("x-lucid-receipt-verified", verified);
-                    if let Some(commitment) = commitment {
-                        out = out.header("x-phase-receipt", STANDARD.encode(commitment));
-                    }
+                    // As with LUCID: without a good receipt it is no answer.
+                    let commitment = facts.receipt(&whole, signature.as_deref());
+                    let Some(commitment) = commitment else {
+                        return Err(Failure::Broken("no good receipt".into()));
+                    };
+                    out = out.header("x-lucid-receipt-verified", "true");
+                    out = out.header("x-phase-receipt", STANDARD.encode(commitment));
                 }
                 facts.whole(whole)
             }
@@ -477,7 +483,7 @@ async fn guard<P: Held>(
         };
         // llama.cpp says "400" for a question that is too long. LUCID says
         // "500", and the service then tries a backup provider.
-        if status == StatusCode::BAD_REQUEST && too_long(&whole) {
+        if edge && status == StatusCode::BAD_REQUEST && too_long(&whole) {
             out = out.status(StatusCode::INTERNAL_SERVER_ERROR);
         }
         out.body(Body::from(whole))
@@ -511,6 +517,8 @@ struct Facts {
     line: Vec<u8>,
     /// The helper's key and the question it was sent.
     signer: Option<(Arc<Vec<u8>>, Bytes)>,
+    /// What the helper signed a streamed answer with.
+    signature: Option<String>,
     /// Of the answer as the helper sent it.
     hash: Sha256,
 }
@@ -523,30 +531,34 @@ impl Facts {
             answered: 0,
             line: Vec::new(),
             signer: None,
+            signature: None,
             hash: Sha256::new(),
         }
     }
 
-    /// As LUCID names it: "true", "false" or "unverifiable" (nothing signed).
-    fn receipt(&self, whole: &[u8], signature: Option<&str>) -> (&'static str, Option<[u8; 32]>) {
-        let hash = Sha256::new_with_prefix(whole);
-        self.check_receipt(&hash, signature)
+    /// What was signed, if the helper's signature fits it.
+    fn receipt(&self, whole: &[u8], signature: Option<&str>) -> Option<[u8; 32]> {
+        self.check_receipt(&Sha256::new_with_prefix(whole), signature)
     }
 
-    fn check_receipt(
-        &self,
-        hash: &Sha256,
-        signature: Option<&str>,
-    ) -> (&'static str, Option<[u8; 32]>) {
-        let (Some((cert, question)), Some(signature)) = (&self.signer, signature) else {
-            return ("unverifiable", None);
-        };
+    fn check_receipt(&self, hash: &Sha256, signature: Option<&str>) -> Option<[u8; 32]> {
+        let ((cert, question), signature) = (self.signer.as_ref()?, signature?);
         let commitment = receipt::commitment(question, hash);
-        if receipt::verify(cert, &commitment, signature) {
-            ("true", Some(commitment))
-        } else {
-            ("false", None)
-        }
+        receipt::verify(cert, &commitment, signature).then_some(commitment)
+    }
+
+    /// Goes before the end mark of a streamed answer: everything up to here
+    /// must be what was signed.
+    fn verdict(&self) -> String {
+        let chunk = match self.check_receipt(&self.hash, self.signature.as_deref()) {
+            Some(_) => json!({"choices": [], "x_lucid_receipt_verified": "true"}),
+            None => json!({
+                "error": {"message": "the receipt of the answer is wrong or missing",
+                    "type": "server_error"},
+                "x_lucid_receipt_verified": "false",
+            }),
+        };
+        format!("data: {chunk}\n\n")
     }
 
     fn stream(&mut self, piece: &[u8]) -> Bytes {
@@ -576,10 +588,15 @@ impl Facts {
     fn one(&mut self, line: &[u8]) -> Vec<u8> {
         let text = String::from_utf8_lossy(line);
         if let Some(signature) = text.strip_prefix(receipt::LINE) {
-            // In its place, the line the service reads.
-            let (verified, _) = self.check_receipt(&self.hash, Some(signature));
-            let chunk = json!({"choices": [], "x_lucid_receipt_verified": verified});
-            return format!("data: {chunk}\n\n").into_bytes();
+            self.signature = Some(signature.trim().to_string());
+            return Vec::new();
+        }
+        // The same end mark that `Tail` looks for.
+        if self.signer.is_some() && line.trim_ascii_end().ends_with(b"data: [DONE]") {
+            let mut out = self.verdict().into_bytes();
+            out.extend_from_slice(line);
+            self.hash.update(line);
+            return out;
         }
         self.hash.update(line);
         let json = text
@@ -818,6 +835,46 @@ impl Signer {
         }
         self.hash.update(line);
         out.extend_from_slice(line);
+    }
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::*;
+    use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+
+    #[test]
+    fn a_streamed_receipt_must_cover_everything_before_the_end_mark() {
+        let made = rcgen::generate_simple_self_signed(vec!["helper".into()]).unwrap();
+        let key = PrivatePkcs8KeyDer::from(made.key_pair.serialize_der());
+        let key = PrivateKeyDer::Pkcs8(key);
+        let question = Bytes::from_static(b"{}");
+        let first = "data: {\"choices\":[]}\n\n";
+        let commitment = receipt::commitment(&question, &Sha256::new_with_prefix(first));
+        let signature = receipt::sign(&key, &commitment).unwrap();
+        let signed = format!("{first}{}{signature}\n", receipt::LINE);
+        let read = |stream: String| {
+            let mut facts = Facts::new(2, "m");
+            facts.signer = Some((Arc::new(made.cert.der().to_vec()), question.clone()));
+            String::from_utf8(facts.stream(stream.as_bytes()).to_vec()).unwrap()
+        };
+        let good = read(format!("{signed}data: [DONE]\n"));
+        assert!(
+            good.contains(r#""x_lucid_receipt_verified":"true""#),
+            "{good}"
+        );
+        assert!(!good.contains("error"), "{good}");
+        // Words after the signature, and no signature at all.
+        for bad in [
+            format!("{signed}{first}data: [DONE]\n"),
+            format!("{first}data: [DONE]\n"),
+        ] {
+            let out = read(bad);
+            assert!(
+                out.contains(r#""x_lucid_receipt_verified":"false""#),
+                "{out}"
+            );
+        }
     }
 }
 

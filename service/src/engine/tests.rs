@@ -379,6 +379,8 @@ server.serve_forever()
         assert_eq!(ask("asked", json!({})).await.1["text"], "m:4096 False");
         let wish = json!({"max_tokens": 9_000_000});
         assert_eq!(ask("asked", wish).await.1["text"], "m:16384 False");
+        let wish = json!({"max_completion_tokens": null, "max_tokens": 7});
+        assert_eq!(ask("asked", wish).await.1["text"], "m:7 False");
         let wish = json!({"max_completion_tokens": 7});
         assert_eq!(ask("asked", wish).await.1["text"], "m:7 False");
         // A question that is too long counts as a failure, so the service
@@ -421,7 +423,11 @@ server.serve_forever()
         })
         .await;
 
-        let whole = hub.question("big", "one piece", false).send().await.unwrap();
+        let whole = hub
+            .question("big", "one piece", false)
+            .send()
+            .await
+            .unwrap();
         assert_eq!(whole.headers()["x-lucid-receipt-verified"], "true");
         assert!(whole.headers().contains_key("x-phase-receipt"));
 
@@ -602,10 +608,7 @@ server.serve_forever()
         let (a, b) = tokio::join!(hub.ask("m", "slow a"), hub.ask("m", "slow b"));
         // One of the two came from the helper, with its receipt.
         let plain = |text: String| text.replace(RECEIPT, "");
-        assert_eq!(
-            (plain(a.2), plain(b.2)),
-            (whole("slow a"), whole("slow b"))
-        );
+        assert_eq!((plain(a.2), plain(b.2)), (whole("slow a"), whole("slow b")));
         let mut via = [a.1, b.1];
         via.sort();
         assert_eq!(via, ["local", "peer"]);
