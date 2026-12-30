@@ -4,6 +4,7 @@
 #
 # Give the same -Root and -PgData as for start-gateway.ps1. -PgBin names the
 # folder that holds pg_ctl.exe when it is not on PATH or in a usual folder.
+[CmdletBinding()]
 param(
   [switch]$KeepPostgres,
   [string]$Root = (Join-Path $env:LOCALAPPDATA 'towncompute-dev'),

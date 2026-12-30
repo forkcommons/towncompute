@@ -999,7 +999,9 @@ The built files can be served by the service with `TOWNCOMPUTE_DASHBOARD_DIR`
 .\deploy\dev\stop-gateway.ps1 -KeepPostgres
 ```
 
-The start script is idempotent: a port already listening is left alone. It
+The start script is idempotent: a port already listening is left alone (so
+with an installed TownCompute on this computer, choose other ports with
+`-PgPort`, `-LucidPort` and `-P2pPort`). It
 keeps PID files under `<root>\run` and logs under `<root>\logs`. If
 PostgreSQL, `lucidd` or `llama-server` is not found, it says which one and how
 to name it (`-PgBin`, `-Lucidd`, `-LlamaServer`). The stop script also stops

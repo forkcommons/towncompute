@@ -150,13 +150,19 @@ and llama.cpp (`llama-server`) already installed.
    PowerShell, from the repo root (use the full path to `initdb.exe` if it is
    not on your `PATH`):
 
+   Put at least one `.gguf` model file in
+   `%LOCALAPPDATA%\towncompute-dev\models`; LUCID imports it when it starts.
+   `deploy/models.lock` lists the starter models and where to download them.
+
    ```powershell
    initdb -D "$env:LOCALAPPDATA\towncompute-dev\pgdata" -U postgres --auth=scram-sha-256 -W
    .\deploy\dev\start-gateway.ps1
    ```
 
    This starts Postgres on `127.0.0.1:5544` and LUCID on `127.0.0.1:11435`. A
-   port already listening is left alone. If a program is not found, the script
+   port already listening is left alone. If an installed TownCompute or another
+   program already uses one of these ports, give others with `-PgPort`,
+   `-LucidPort` and `-P2pPort`, and use the same numbers in `.env`. If a program is not found, the script
    says which one and how to name it. Then, once, create the role and databases
    as shown under
    [Postgres in the technical manual](docs/manual/02-new-users-technical.md#1-postgres).
@@ -194,7 +200,8 @@ and llama.cpp (`llama-server`) already installed.
    `/setup`, `/me`, `/v1`, `/feedback` and `/guest/redeem` to the service on
    port 8090, so the session cookie stays same-origin.
 
-6. **Stop the stack.**
+6. **Stop the stack.** Stop the service and the dashboard with Ctrl+C in their
+   terminals. Then stop LUCID:
 
    ```powershell
    .\deploy\dev\stop-gateway.ps1 -KeepPostgres

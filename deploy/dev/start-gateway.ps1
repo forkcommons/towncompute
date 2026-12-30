@@ -1,6 +1,8 @@
 # Starts the TownCompute developer stack, all hidden, and records PIDs:
 #   Postgres 127.0.0.1:5544
-#   lucidd   127.0.0.1:11435 (llama-cpp worker)
+#   lucidd   127.0.0.1:11435 (llama-cpp worker), peer port 4002
+# -PgPort, -LucidPort and -P2pPort choose other ports, for example when an
+# installed TownCompute already uses these.
 # Idempotent: anything already listening on its port is left alone.
 #
 # Tools are looked for on PATH and in the usual install folders. Name one
@@ -12,13 +14,17 @@
 # -Root holds the database (pgdata), models, logs, PID files and LUCID's
 # identity key. It defaults to %LOCALAPPDATA%\towncompute-dev. A .env file in
 # -Root is used if there is one, else the .env in the repository root.
+[CmdletBinding()]
 param(
   [string]$Root = (Join-Path $env:LOCALAPPDATA 'towncompute-dev'),
   [string]$PgBin,
   [string]$PgData,
   [string]$Lucidd,
   [string]$LlamaServer,
-  [string]$ModelDir
+  [string]$ModelDir,
+  [int]$PgPort = 5544,
+  [int]$LucidPort = 11435,
+  [int]$P2pPort = 4002
 )
 $ErrorActionPreference = 'Stop'
 $Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root)
@@ -48,8 +54,8 @@ function Find-Tool([string]$Exe, [string]$Given, [string[]]$Usual, [string]$Hint
 }
 
 # Look for everything before anything is started.
-$needPostgres = -not (Test-Listening 5544)
-$needLucidd = -not (Test-Listening 11435)
+$needPostgres = -not (Test-Listening $PgPort)
+$needLucidd = -not (Test-Listening $LucidPort)
 if ($needPostgres) {
   $given = if ($PgBin) { Join-Path $PgBin 'pg_ctl.exe' }
   $pgCtl = Find-Tool 'pg_ctl.exe' $given @(
@@ -82,16 +88,16 @@ if (Test-Path -LiteralPath $envFile) {
 
 # --- Postgres ---
 if (-not $needPostgres) {
-  Write-Output 'postgres: already listening on 127.0.0.1:5544'
+  Write-Output "postgres: already listening on 127.0.0.1:$PgPort"
 } else {
   $p = Start-Process -FilePath $pgCtl `
-    -ArgumentList '-D', "`"$PgData`"", '-l', "`"$(Join-Path $Log 'pg.log')`"", '-o', '"-p 5544"', 'start' `
+    -ArgumentList '-D', "`"$PgData`"", '-l', "`"$(Join-Path $Log 'pg.log')`"", '-o', "`"-p $PgPort`"", 'start' `
     -WindowStyle Hidden -PassThru
   $p.WaitForExit()
   if ($p.ExitCode -ne 0) { throw "pg_ctl start failed (exit $($p.ExitCode)); see $Log\pg.log" }
   $deadline = (Get-Date).AddSeconds(60)
-  while (-not (Test-Listening 5544) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
-  Write-Output 'postgres: started on 127.0.0.1:5544'
+  while (-not (Test-Listening $PgPort) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+  Write-Output "postgres: started on 127.0.0.1:$PgPort"
 }
 $postmaster = Join-Path $PgData 'postmaster.pid'
 if (Test-Path -LiteralPath $postmaster) {
@@ -100,22 +106,22 @@ if (Test-Path -LiteralPath $postmaster) {
 
 # --- lucidd (standalone, localhost only, no peer listeners beyond loopback) ---
 if (-not $needLucidd) {
-  Write-Output 'lucidd: already listening on 127.0.0.1:11435'
+  Write-Output "lucidd: already listening on 127.0.0.1:$LucidPort"
 } else {
-  $env:LUCIDD_PORT = '11435'
+  $env:LUCIDD_PORT = "$LucidPort"
   $p = Start-Process -FilePath $LucidExe -ArgumentList @(
     '--mode', 'worker', '--worker', 'llama-cpp',
     '--identity-path', "`"$(Join-Path $Root 'lucid\identity.key')`"",
     '--llama-server-binary', "`"$llama`"",
     '--model-dir', "`"$ModelDir`"",
-    '--listen-address', '/ip4/127.0.0.1/tcp/4002',
+    '--listen-address', "/ip4/127.0.0.1/tcp/$P2pPort",
     '--no-default-bootstrap'
   ) -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput (Join-Path $Log 'lucidd.out') `
     -RedirectStandardError (Join-Path $Log 'lucidd.err')
   Set-Content -Path (Join-Path $Run 'lucidd.pid') -Value $p.Id
   $deadline = (Get-Date).AddSeconds(120)
-  while (-not (Test-Listening 11435) -and -not $p.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
-  if (-not (Test-Listening 11435)) { throw "lucidd did not open 11435; see $Log\lucidd.err" }
-  Write-Output ("lucidd: started PID " + $p.Id + " on 127.0.0.1:11435")
+  while (-not (Test-Listening $LucidPort) -and -not $p.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+  if (-not (Test-Listening $LucidPort)) { throw "lucidd did not open $LucidPort; see $Log\lucidd.err" }
+  Write-Output ("lucidd: started PID " + $p.Id + " on 127.0.0.1:$LucidPort")
 }
