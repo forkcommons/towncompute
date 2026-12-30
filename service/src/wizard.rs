@@ -418,6 +418,17 @@ fn tls_dirs(data_dir: &Path) -> Vec<PathBuf> {
     }
 }
 
+/// A Windows path that does not start at a drive letter: a network share or a
+/// device. Other systems have no such prefixes.
+fn network_or_device(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    matches!(
+        path.components().next(),
+        Some(Component::Prefix(prefix))
+            if !matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    )
+}
+
 /// Resolve an admin-supplied path and refuse anything outside the allowed
 /// folders. The error is the same for "not found" and "not allowed", so it does
 /// not disclose whether a file exists (audit SEC-18).
@@ -428,7 +439,15 @@ fn allowed_tls_file(data_dir: &Path, raw: &str) -> Result<PathBuf, AppError> {
             "Choose the certificate file with its full path.".into(),
         ));
     }
-    let allowed: Vec<PathBuf> = tls_dirs(data_dir)
+    let dirs = tls_dirs(data_dir);
+    // Resolving a network or device path already makes Windows connect out or
+    // open the device, so only a share that is itself an allowed folder is read.
+    if network_or_device(&path) && !dirs.iter().any(|dir| path.starts_with(dir)) {
+        return Err(AppError::BadRequest(
+            "Choose a certificate file on this computer, not on a network share or device.".into(),
+        ));
+    }
+    let allowed: Vec<PathBuf> = dirs
         .iter()
         .filter_map(|dir| std::fs::canonicalize(dir).ok())
         .collect();
@@ -806,6 +825,27 @@ mod tls_path_tests {
         assert!(allowed_tls_file(&data, file.to_str().expect("path")).is_err());
         let _ = std::fs::remove_dir_all(&data);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn network_and_device_paths_are_refused_unopened() {
+        let data = temp_dir("network");
+        for raw in [
+            r"\\host.invalid\share\cert.pem",
+            "//host.invalid/share/cert.pem",
+            r"\\?\UNC\host.invalid\share\cert.pem",
+            r"\\.\NUL",
+        ] {
+            let error = allowed_tls_file(&data, raw).expect_err(raw).to_string();
+            assert!(error.contains("network share"), "{raw}: {error}");
+        }
+        // The long form of a path on this computer, as the check itself returns.
+        let file = data.join("cert.pem");
+        std::fs::write(&file, "pem").expect("write");
+        let long = std::fs::canonicalize(&file).expect("real path");
+        assert!(allowed_tls_file(&data, long.to_str().expect("path")).is_ok());
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]
