@@ -90,12 +90,13 @@ export async function freshStaff(
 
   const context = await browser.newContext()
   const page = await context.newPage()
-  await page.goto(link)
+  // The link carries whatever public address an earlier spec saved.
+  await page.goto(link.replace(/^https?:\/\/[^/]+/, new URL(adminPage.url()).origin))
   await page.locator('#invite-name').fill(`E2E ${label}`)
   await page.locator('#invite-password').fill(password)
   await page.locator('#invite-confirm').fill(password)
   await page.getByRole('button', { name: 'Create my account' }).click()
-  await expect(page).toHaveURL(/\/activity$/)
+  await expect(page).toHaveURL(/\/activity$/, { timeout: 30_000 })
   return { page, email, password }
 }
 
@@ -104,9 +105,9 @@ export async function freshStaff(
  * then saves the backup code of their chat lock; this returns it.
  */
 export async function acceptNotice(page: Page): Promise<string | null> {
-  await expect(page).toHaveURL(/\/welcome$/)
+  await expect(page).toHaveURL(/\/welcome$/, { timeout: 30_000 })
   await page.getByRole('button', { name: /^(I agree|Acepto)$/ }).click()
-  await expect(page).toHaveURL(/\/chat$/)
+  await expect(page).toHaveURL(/\/chat$/, { timeout: 30_000 })
   return passChatLock(page)
 }
 

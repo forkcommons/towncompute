@@ -41,12 +41,19 @@ describe('what the page shows after the request', () => {
     expect(roleView(null, 2).kind).toBe('working')
   })
 
-  it('shows the helper message when done, or when the hub page went away', () => {
+  it('shows the helper message only when the computer reports done', () => {
     expect(roleView({ state: 'done', message: 'x' }, 0)).toEqual({
       kind: 'done',
       text: HELPER_DONE_TEXT,
     })
-    expect(roleView(null, 3).kind).toBe('done')
+  })
+
+  it('keeps working, and says what to check, when the page lost contact', () => {
+    const view = roleView(null, 3)
+    expect(view.kind).toBe('working')
+    expect(view.text).toMatch(/lost contact/)
+    expect(view.text).toMatch(/Your computers/)
+    expect(roleView({ state: 'running', message: '' }, 30).kind).toBe('working')
   })
 
   it('shows an error from the computer as it is', () => {

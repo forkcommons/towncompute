@@ -19,6 +19,7 @@ import { LanguageSwitch, useT, type MessageKey } from './i18n'
 import { GuestRedeem } from './GuestRedeem'
 import { Guests } from './Guests'
 import { Machines } from './Machines'
+import { NoHttpsNotice } from './NoHttpsNotice'
 import { MemberAcceptInvite } from './MemberAcceptInvite'
 import { People } from './People'
 import { Providers } from './Providers'
@@ -137,14 +138,16 @@ function ReportsNavLink() {
 function Layout() {
   const { me, setup } = useAuth()
   const leaving = useLeave()
-  const { t } = useT()
+  const { t, lang } = useT()
   const admin = me?.staff_role === 'admin'
+  // Until two-step sign-in is set up every staff request is refused.
+  const locked = me?.two_step_required_setup === true
   const [menuOpen, setMenuOpen] = useState(false)
   const [tourStart, setTourStart] = useState(0)
 
   return (
     <div className={menuOpen ? 'app menu-open' : 'app'}>
-      <aside id="staff-sidebar" className="sidebar">
+      <aside id="staff-sidebar" className="sidebar" lang={lang}>
         <div className="brand">
           <small>TownCompute</small>
           {t('staff.dashboard')}
@@ -167,7 +170,7 @@ function Layout() {
               <div className="nav-group" key={group.title}>
                 <span className="nav-group-title">{t(group.title)}</span>
                 {items.map((item) =>
-                  item.to === '/reports' ? (
+                  item.to === '/reports' && !locked ? (
                     <ReportsNavLink key={item.to} />
                   ) : (
                     <NavLink key={item.to} to={item.to}>
@@ -189,14 +192,14 @@ function Layout() {
             href={TOWNCOMPUTE_SOURCE}
             rel="noreferrer noopener"
           >
-            Source code
+            {t('common.sourceCode')}
           </a>
           <a
             className="source-link"
             href={import.meta.env.VITE_LUCID_SOURCE_URL}
             rel="noreferrer noopener"
           >
-            LUCID source
+            {t('common.lucidSource')}
           </a>
           <button
             type="button"
@@ -209,13 +212,14 @@ function Layout() {
         </div>
       </aside>
       <div className="content">
-        <HealthBar />
+        {locked ? null : <HealthBar />}
         <header className="topbar">
           <button
             type="button"
             className="btn btn-secondary btn-sm menu-toggle"
             aria-expanded={menuOpen}
             aria-controls="staff-sidebar"
+            lang={lang}
             onClick={() => setMenuOpen((open) => !open)}
           >
             {t('staff.menu')}
@@ -226,6 +230,7 @@ function Layout() {
             <button
               type="button"
               className="btn btn-secondary btn-sm"
+              lang={lang}
               onClick={() => leaving.leave()}
             >
               {t('staff.signOut')}
@@ -234,16 +239,25 @@ function Layout() {
         </header>
         <main className="page">
           {leaving.view}
-          <UpdateNotice />
-          <SetupBanner />
+          <NoHttpsNotice admin={admin} />
+          {locked ? null : (
+            <>
+              <UpdateNotice />
+              <SetupBanner />
+            </>
+          )}
           <Outlet />
         </main>
       </div>
-      <Tour
-        key={tourStart}
-        userId={me?.id ?? 'staff'}
-        startSignal={tourStart}
-      />
+      {locked ? null : (
+        <div lang={lang}>
+          <Tour
+            key={tourStart}
+            userId={me?.id ?? 'staff'}
+            startSignal={tourStart}
+          />
+        </div>
+      )}
     </div>
   )
 }
@@ -309,6 +323,16 @@ function SignedInHome() {
 export default function App() {
   const { me, setup, ready } = useAuth()
   const location = useLocation()
+  const { t, lang } = useT()
+
+  // Staff pages are written in English; the sidebar, tour and member pages are
+  // in the chosen language. Screen readers go by this.
+  const englishPage =
+    (me?.role === 'staff' && location.pathname !== '/chat') ||
+    setup?.needs_setup === true
+  useEffect(() => {
+    document.documentElement.lang = englishPage ? 'en' : lang
+  }, [englishPage, lang])
 
   // The browser tab says whose pages these are: staff pages name the staff
   // dashboard, member pages name the organization's AI.
@@ -320,7 +344,7 @@ export default function App() {
   }, [me, setup])
 
   if (!ready || !setup) {
-    return <p className="loading">Checking session…</p>
+    return <p className="loading">{t('common.checkingSession')}</p>
   }
 
   // First run: every page sends the visitor to setup until an admin exists.
@@ -341,6 +365,9 @@ export default function App() {
     if (!me) return <Navigate to="/signin" replace />
     if (me.role !== 'staff' || me.staff_role !== 'admin') {
       return <Navigate to="/activity" replace />
+    }
+    if (me.two_step_required_setup) {
+      return <Navigate to="/security" replace />
     }
     return (
       <Routes>

@@ -1,4 +1,5 @@
 import { useCallback } from 'react'
+import { answerShares, ANSWER_LABELS } from './answeredShares'
 import { api } from './api'
 import { moneyWithCredits, when } from './format'
 import { PageHead, Empty } from './ui'
@@ -13,28 +14,41 @@ function answeredBy(row: UsageRow): string {
     row.served_by === 'lucid' ||
     row.served_by === 'strata'
   ) {
-    return row.x_lucid_routed_via === 'peer' || row.x_lucid_routed_via === 'coop'
-      ? 'another computer here'
-      : 'this computer'
+    const route = row.x_lucid_routed_via
+    if (route === 'trusted-circle-sharded') return 'several computers together'
+    return route === 'peer' || route === 'coop' ? 'another computer here' : 'this computer'
   }
   return row.served_by === 'overflow'
     ? 'backup service'
     : `backup service (${row.served_by})`
 }
 
-/** Split a day's served_by counts into a plain "answered by" sentence. */
+const SENT_THROUGH: Record<string, string> = {
+  local: 'this computer',
+  peer: 'another computer here',
+  coop: 'another computer here',
+  'trusted-circle-sharded': 'several computers together',
+}
+
+function yesNo(value: string | null): string {
+  if (value === 'true') return 'Yes'
+  if (value === 'false') return 'No'
+  return value ?? '—'
+}
+
+const SHARE_COLUMNS = ['here', 'peer', 'group', 'backup'] as const
+
+function heading(key: (typeof SHARE_COLUMNS)[number]): string {
+  return ANSWER_LABELS[key].replace(/^./, (first) => first.toUpperCase())
+}
+
+/** Split a day's counts into a plain "answered by" sentence. */
 function answeredByDay(metric: DailyMetric): string {
-  const total = Object.values(metric.served_by).reduce((sum, n) => sum + n, 0)
-  if (total === 0) return '—'
-  const lucid = (metric.served_by['lucid'] ?? 0) + (metric.served_by['strata'] ?? 0)
-  const peer = metric.served_by['overflow'] ?? 0
-  const backup = total - lucid - peer
-  const pct = (n: number) => Math.round((n / total) * 100)
-  const parts: string[] = []
-  if (lucid > 0) parts.push(`${pct(lucid)}% this computer`)
-  if (peer > 0) parts.push(`${pct(peer)}% another computer here`)
-  if (backup > 0) parts.push(`${pct(backup)}% backup service`)
-  return parts.join(', ')
+  const shares = answerShares(metric)
+  if (!shares) return '—'
+  return SHARE_COLUMNS.filter((key) => shares[key] !== null)
+    .map((key) => `${shares[key]} ${ANSWER_LABELS[key]}`)
+    .join(', ')
 }
 
 function dayLabel(day: string): string {
@@ -53,19 +67,11 @@ function DailyTotals({ metrics }: { metrics: DailyMetric[] }) {
   const { t } = useT()
   const factor = metrics[0]?.energy_factor_wh_per_1k ?? 0.525
   const source = metrics[0]?.energy_source_url
-  const shares = metrics.map((metric) => {
-    const total = Object.values(metric.served_by).reduce((sum, n) => sum + n, 0)
-    if (total === 0) return { lucid: '—', peer: '—', backup: '—' }
-    const lucid =
-      (metric.served_by['lucid'] ?? 0) + (metric.served_by['strata'] ?? 0)
-    const peer = metric.served_by['overflow'] ?? 0
-    const backup = total - lucid - peer
-    const pct = (n: number) => `${Math.round((n / total) * 100)}%`
-    return { lucid: pct(lucid), peer: pct(peer), backup: pct(backup) }
-  })
-  const lucidDash = allDash(shares.map((share) => share.lucid))
-  const peerDash = allDash(shares.map((share) => share.peer))
-  const backupDash = allDash(shares.map((share) => share.backup))
+  const shares = metrics.map(answerShares)
+  // Only the columns that hold something.
+  const columns = SHARE_COLUMNS.filter((key) =>
+    shares.some((share) => share !== null && share[key] !== null),
+  )
   const answeredValues = metrics.map(answeredByDay)
   const answeredDash = allDash(answeredValues)
 
@@ -122,9 +128,9 @@ function DailyTotals({ metrics }: { metrics: DailyMetric[] }) {
                     <th>Day</th>
                     <th>Tokens</th>
                     <th>Energy (est.)</th>
-                    {lucidDash ? null : <th>This computer</th>}
-                    {peerDash ? null : <th>Another computer here</th>}
-                    {backupDash ? null : <th>Backup service</th>}
+                    {columns.map((key) => (
+                      <th key={key}>{heading(key)}</th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
@@ -135,19 +141,11 @@ function DailyTotals({ metrics }: { metrics: DailyMetric[] }) {
                       <td data-label="Energy (est.)">
                         {metric.energy_wh_est.toFixed(2)} Wh
                       </td>
-                      {lucidDash ? null : (
-                        <td data-label="This computer">{shares[index].lucid}</td>
-                      )}
-                      {peerDash ? null : (
-                        <td data-label="Another computer here">
-                          {shares[index].peer}
+                      {columns.map((key) => (
+                        <td key={key} data-label={heading(key)}>
+                          {shares[index] ? (shares[index][key] ?? '0%') : '—'}
                         </td>
-                      )}
-                      {backupDash ? null : (
-                        <td data-label="Backup service">
-                          {shares[index].backup}
-                        </td>
-                      )}
+                      ))}
                     </tr>
                   ))}
                 </tbody>
@@ -261,13 +259,15 @@ export function Activity() {
                               {row.tokens_in} in / {row.tokens_out} out
                             </td>
                             <td data-label="Sent through">
-                              {row.x_lucid_routed_via ?? '—'}
+                              {row.x_lucid_routed_via
+                                ? (SENT_THROUGH[row.x_lucid_routed_via] ?? row.x_lucid_routed_via)
+                                : '—'}
                             </td>
                             <td data-label="Trust check">
                               {row.x_lucid_trust_label ?? '—'}
                             </td>
                             <td data-label="Receipt checked">
-                              {row.x_lucid_receipt_verified ?? '—'}
+                              {yesNo(row.x_lucid_receipt_verified)}
                             </td>
                             <td className="mono" data-label="Record">
                               {row.x_phase_receipt ?? '—'}

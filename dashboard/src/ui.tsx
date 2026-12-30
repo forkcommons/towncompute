@@ -1,6 +1,7 @@
 /* oxlint-disable react/only-export-components -- shared UI helpers live here */
 import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
+import { en, useT } from './i18n'
 
 export type Tone = 'ready' | 'warn' | 'off' | 'danger'
 
@@ -229,7 +230,15 @@ export function passwordStrength(password: string): Strength {
   return { score, label: labels[score], className: classes[score] }
 }
 
-export function PasswordStrength({ password }: { password: string }) {
+export function PasswordStrength({
+  password,
+  english = false,
+}: {
+  password: string
+  /** First setup is an English page whatever the browser's language is. */
+  english?: boolean
+}) {
+  const { t } = useT()
   const strength = passwordStrength(password)
   if (password.length === 0) return null
   return (
@@ -247,7 +256,9 @@ export function PasswordStrength({ password }: { password: string }) {
         aria-live="polite"
         data-testid="password-strength"
       >
-        Password strength: {strength.label}
+        {english
+          ? en['strength.label'].replace('{level}', en[`strength.${strength.score}`])
+          : t('strength.label', { level: t(`strength.${strength.score}`) })}
       </span>
     </div>
   )

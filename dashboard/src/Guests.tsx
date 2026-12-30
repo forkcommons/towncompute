@@ -4,6 +4,7 @@ import { moneyWithCredits, when } from './format'
 import { Empty, LoadError, Modal, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
 import type { CreatedGuest, GuestRow } from './types'
+import { copyText } from './clipboard'
 
 function statusPill(guest: GuestRow) {
   if (guest.status === 'expired') {
@@ -28,6 +29,7 @@ export function Guests() {
   const shareBase = useApiData(useCallback(() => api.shareBase(), []))
   const [created, setCreated] = useState<CreatedGuest | null>(null)
   const [copied, setCopied] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
 
@@ -41,6 +43,7 @@ export function Guests() {
     setActionError(null)
     try {
       setCopied(false)
+      setCopyFailed(false)
       setCreated(await api.createGuest())
       reload()
     } catch (cause) {
@@ -51,12 +54,9 @@ export function Guests() {
   }
 
   async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-    } catch {
-      setCopied(false)
-    }
+    const done = await copyText(text)
+    setCopied(done)
+    setCopyFailed(!done)
   }
 
   return (
@@ -174,6 +174,9 @@ export function Guests() {
             <span className="sr-only" role="status" aria-live="polite">
               {copied ? 'Link copied' : ''}
             </span>
+            {copyFailed ? (
+              <p className="form-error" role="alert">Could not copy. Select the link and copy it yourself.</p>
+            ) : null}
           </div>
         </Modal>
       ) : null}

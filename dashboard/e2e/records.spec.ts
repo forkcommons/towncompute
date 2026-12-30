@@ -88,7 +88,7 @@ test('admin_sets_retention', async ({ page }) => {
 
   await page.locator('#records-days').fill('30')
   await expect(page.getByTestId('records-summary')).toContainText(
-    'after 30 days',
+    'after 30 days with no new question',
   )
 
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -112,7 +112,7 @@ test('admin_sets_retention', async ({ page }) => {
   await page.reload()
   await expect(page.locator('#records-days')).toHaveValue('30')
   await expect(page.getByTestId('records-summary')).toContainText(
-    'after 30 days',
+    'after 30 days with no new question',
   )
 })
 

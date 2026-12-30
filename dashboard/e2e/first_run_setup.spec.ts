@@ -39,16 +39,14 @@ test('first_run_setup: a brand-new organization is sent to setup and creates an 
 
   await page.getByRole('button', { name: 'Create my account' }).click()
 
-  await expect(page).toHaveURL(/\/activity$/)
+  // The new admin goes straight on to the setup wizard.
+  await expect(page).toHaveURL(/\/setup$/)
+  await expect(page.getByRole('heading', { name: 'Address' })).toBeVisible()
+
+  await page.goto('/activity')
   await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible()
   await expect(page.locator('.topbar .org')).toHaveText(ADMIN.org)
   await expect(page.locator('.topbar .who')).toContainText(ADMIN.name)
-
-  // Once the admin exists, /setup is the setup wizard and resumes at the
-  // address step; the first-run form is closed.
-  await page.goto('/setup')
-  await expect(page).toHaveURL(/\/setup$/)
-  await expect(page.getByRole('heading', { name: 'Address' })).toBeVisible()
 
   // Save the session so the other specs start signed in.
   await page.context().storageState({ path: 'e2e/.auth/admin.json' })

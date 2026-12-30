@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api } from './api'
 import { joinCodeProblem, roleView } from './roleChoice'
+import { setupRefusal } from './setupRefusal'
 import type { RoleProgress } from './roleChoice'
 
 // Shown on the first-run page when "make this computer a helper" is chosen.
@@ -47,7 +48,10 @@ export function HelperRole() {
       await api.setupBecomeHelper(code.trim())
       setStarted(true)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not start. Try again.')
+      setError(
+        (await setupRefusal(cause)) ??
+          (cause instanceof Error ? cause.message : 'Could not start. Try again.'),
+      )
     } finally {
       setBusy(false)
     }

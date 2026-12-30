@@ -6,12 +6,15 @@ const SCREENS = screens('lucidint/screens')
 const REAL = process.env.TC_REAL_LUCID === '1'
 
 /**
+ * MANUAL ONLY: no automatic run includes this check, because it needs a real
+ * AI engine and names the models and graphics card of one test computer.
+ *
  * The one read-only check against the real AI engine. It only sends GET
  * requests (through the service's read routes); every button here is never
  * clicked. Run with TC_REAL_LUCID=1 and the service pointed at the real
  * control token file and LUCID on 11435.
  */
-test('machines_page_real_lucid', async ({ page }) => {
+test('machines_page_real_lucid (manual only: needs a real AI engine)', async ({ page }) => {
   test.skip(!REAL, 'set TC_REAL_LUCID=1 to run against the real AI service')
   test.setTimeout(120_000)
 

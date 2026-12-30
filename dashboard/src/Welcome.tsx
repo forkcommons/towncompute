@@ -51,7 +51,7 @@ export function Welcome() {
         </div>
         <p className="intro">{t('welcome.intro')}</p>
         {loading && !data ? <p className="muted">{t('common.loading')}</p> : null}
-        {error ? <p className="error-text" role="alert">{error}</p> : null}
+        {error ? <p className="error-text" role="alert">{t('error.unreachable')}</p> : null}
         {data ? (
           <div
             className="notice-body"
