@@ -183,9 +183,9 @@ pub async fn setup(
     headers: HeaderMap,
     Json(body): Json<SetupRequest>,
 ) -> Result<Response, AppError> {
-    let from = crate::lockout::request_ip(&headers, Some(peer.ip()), &state.trusted_proxies);
-    if !from.parse().is_ok_and(crate::role::peer_allowed) {
-        return Err(AppError::Forbidden);
+    let visitor = crate::lockout::request_ip(&headers, Some(peer.ip()), &state.trusted_proxies);
+    if !visitor.parse().is_ok_and(crate::role::peer_allowed) {
+        return Err(crate::lockout::local_refusal(&visitor));
     }
     let org_name = body.org_name.trim();
     let name = body.name.trim();

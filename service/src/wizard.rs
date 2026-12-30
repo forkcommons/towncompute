@@ -418,6 +418,44 @@ fn tls_dirs(data_dir: &Path) -> Vec<PathBuf> {
     }
 }
 
+/// A Windows path that does not start at a drive letter: a network share or a
+/// device. Other systems have no such prefixes.
+fn network_or_device(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    matches!(
+        path.components().next(),
+        Some(Component::Prefix(prefix))
+            if !matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    )
+}
+
+/// The server, share and folders of a share path, in lower case, the same for
+/// `\\server\share` and its long form `\\?\UNC\server\share`. `None` for any
+/// other path.
+fn share_parts(path: &Path) -> Option<Vec<String>> {
+    let text = path.to_string_lossy().replace('/', "\\").to_lowercase();
+    let rest = match text.strip_prefix(r"\\?\unc\") {
+        Some(rest) => rest,
+        None => text
+            .strip_prefix(r"\\")
+            .filter(|rest| !rest.starts_with(['?', '.']))?,
+    };
+    let parts: Vec<String> = rest
+        .split('\\')
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect();
+    (parts.len() >= 2).then_some(parts)
+}
+
+/// True when `path` is a share path at or below the share folder `dir`.
+fn on_share(path: &Path, dir: &Path) -> bool {
+    match (share_parts(path), share_parts(dir)) {
+        (Some(path), Some(dir)) => path.starts_with(&dir),
+        _ => false,
+    }
+}
+
 /// Resolve an admin-supplied path and refuse anything outside the allowed
 /// folders. The error is the same for "not found" and "not allowed", so it does
 /// not disclose whether a file exists (audit SEC-18).
@@ -428,10 +466,19 @@ fn allowed_tls_file(data_dir: &Path, raw: &str) -> Result<PathBuf, AppError> {
             "Choose the certificate file with its full path.".into(),
         ));
     }
-    let allowed: Vec<PathBuf> = tls_dirs(data_dir)
+    let dirs = tls_dirs(data_dir);
+    let allowed: Vec<PathBuf> = dirs
         .iter()
         .filter_map(|dir| std::fs::canonicalize(dir).ok())
         .collect();
+    // Resolving a network or device path already makes Windows connect out or
+    // open the device, so only a share that is itself an allowed folder is read.
+    // The resolved folders count too: they are what an earlier check returned.
+    if network_or_device(&path) && !dirs.iter().chain(&allowed).any(|dir| on_share(&path, dir)) {
+        return Err(AppError::BadRequest(
+            "Choose a certificate file on this computer, not on a network share or device.".into(),
+        ));
+    }
     let Ok(real) = std::fs::canonicalize(&path) else {
         return Err(AppError::BadRequest(
             "That certificate file cannot be read. Choose a file inside an allowed folder.".into(),
@@ -806,6 +853,82 @@ mod tls_path_tests {
         assert!(allowed_tls_file(&data, file.to_str().expect("path")).is_err());
         let _ = std::fs::remove_dir_all(&data);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn network_and_device_paths_are_refused_unopened() {
+        let data = temp_dir("network");
+        for raw in [
+            r"\\host.invalid\share\cert.pem",
+            "//host.invalid/share/cert.pem",
+            r"\\?\UNC\host.invalid\share\cert.pem",
+            r"\\.\NUL",
+        ] {
+            let error = allowed_tls_file(&data, raw).expect_err(raw).to_string();
+            assert!(error.contains("network share"), "{raw}: {error}");
+        }
+        // The long form of a path on this computer, as the check itself returns.
+        let file = data.join("cert.pem");
+        std::fs::write(&file, "pem").expect("write");
+        let long = std::fs::canonicalize(&file).expect("real path");
+        assert!(allowed_tls_file(&data, long.to_str().expect("path")).is_ok());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    /// A share on this computer stands in for a network share: the path the
+    /// check hands back is what the settings page sends when it saves.
+    #[cfg(windows)]
+    #[test]
+    fn a_certificate_on_an_allowed_share_passes_the_check_and_the_save() {
+        let data = temp_dir("share");
+        std::fs::write(data.join("cert.pem"), "pem").expect("write");
+        let local = data.to_str().expect("path");
+        let share = PathBuf::from(format!(r"\\localhost\{}${}", &local[..1], &local[2..]));
+        if std::fs::metadata(&share).is_err() {
+            eprintln!("skipped: this account cannot open {}", share.display());
+            return;
+        }
+        let file = share.join("cert.pem");
+        let checked = allowed_tls_file(&share, file.to_str().expect("path")).expect("check");
+        let saved = checked.to_str().expect("path");
+        assert!(saved.starts_with(r"\\?\UNC\"), "{saved}");
+        allowed_tls_file(&share, saved).expect("save what the check returned");
+        // The same share written with other letter case.
+        let shouted = saved.replace("localhost", "LOCALHOST");
+        allowed_tls_file(&share, &shouted).expect("server name without case");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn both_spellings_of_a_share_are_one_folder() {
+        let dir = Path::new(r"\\nas\certs");
+        for path in [
+            r"\\nas\certs\town.pem",
+            r"\\?\UNC\nas\certs\town.pem",
+            r"\\?\unc\NAS\Certs\town.pem",
+            "//Nas/certs/town.pem",
+        ] {
+            assert!(super::on_share(Path::new(path), dir), "{path}");
+            assert!(
+                super::on_share(
+                    dir.join("town.pem").as_path(),
+                    Path::new(r"\\?\UNC\NAS\CERTS")
+                ),
+                "long form as the allowed folder"
+            );
+        }
+        for path in [
+            r"\\other\certs\town.pem",
+            r"\\nas\certs2\town.pem",
+            r"\\?\UNC\nas\private\town.pem",
+            r"\\.\nas\certs",
+            r"\\?\C:\nas\certs",
+            r"C:\nas\certs\town.pem",
+            "/nas/certs/town.pem",
+        ] {
+            assert!(!super::on_share(Path::new(path), dir), "{path}");
+        }
     }
 
     #[test]

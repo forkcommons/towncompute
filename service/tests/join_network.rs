@@ -217,6 +217,7 @@ async fn make_invitation(env: &TestEnv, cookie: &str) -> Value {
 }
 
 #[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 fn join_code_carries_everything_the_helper_needs() {
     common::runtime().block_on(async {
         let _guard = TEST_LOCK.lock().await;
@@ -270,6 +271,7 @@ fn join_code_carries_everything_the_helper_needs() {
 }
 
 #[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 fn enroll_back_works_once_and_names_plain_errors() {
     common::runtime().block_on(async {
         let _guard = TEST_LOCK.lock().await;
@@ -338,6 +340,7 @@ fn enroll_back_works_once_and_names_plain_errors() {
 }
 
 #[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 fn restart_answers_plainly() {
     common::runtime().block_on(async {
         let _guard = TEST_LOCK.lock().await;
@@ -390,6 +393,7 @@ async fn busy_provider(State(busy): State<BusyState>) -> Response {
 }
 
 #[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 fn chat_waits_through_503_then_answers() {
     common::runtime().block_on(async {
         let _guard = TEST_LOCK.lock().await;

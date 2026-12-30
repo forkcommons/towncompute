@@ -121,8 +121,19 @@ pub async fn enabled(pool: &PgPool, person_id: Uuid) -> bool {
 
 /// True when an administrator requires two-step sign-in but this staff member
 /// has not turned it on yet.
+/// For display only; access is decided by [`setup_check`].
 pub async fn setup_required(pool: &PgPool, person_id: Uuid) -> bool {
-    require_two_step(pool).await.unwrap_or(false) && !enabled(pool, person_id).await
+    setup_check(pool, person_id).await.unwrap_or(false)
+}
+
+/// The same question, keeping a failed query apart from "no" so that access
+/// can be refused when the answer is not known.
+pub async fn setup_check(pool: &PgPool, person_id: Uuid) -> Result<bool, sqlx::Error> {
+    if !require_two_step(pool).await? {
+        return Ok(false);
+    }
+    let (enabled, _, _) = current_status(pool, person_id).await?;
+    Ok(!enabled)
 }
 
 #[derive(Debug, Serialize)]
