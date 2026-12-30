@@ -170,6 +170,15 @@ model already on the helper. Both computers must be on the same local network.
 TownCompute then lists the helper under **Your computers** with the models it
 offers. The code lasts 15 minutes and works once.
 
+When the hub uses HTTPS, the code also names the hub's certificate, so the new
+computer can check that it is talking to your hub. A join command may answer:
+"Joined, but the hub's certificate is not the one in this join code, so nothing
+was sent to it. Make a new code on the hub and join again." Do that: choose
+**Invite a computer** again, and run the join command on the helper with the new
+code (Windows: `hubctl.ps1 join`; Linux or macOS: `sudo towncompute-join`). The
+installer and the setup page do not show this message. If the hub does not show
+a new helper with its models, join it again the same way.
+
 ### Get a model on a helper
 
 A helper can download its own model; it does not need the hub's dashboard. The

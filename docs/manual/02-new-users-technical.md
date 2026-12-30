@@ -353,6 +353,23 @@ idle), then makes the helper's own invitation and calls the hub's
 LUCID's peer-to-peer port (TCP 4002) open on the local network. A hub whose
 `BIND_ADDR` is a loopback address makes no join code.
 
+With HTTPS, the code also carries the print of the certificate the hub serves
+(`hub_pin` and `hub_cert`), and the helper checks it before it calls
+`/helper/enroll-back`. A code without them has the certificate checked by the
+system. If the join command says "Joined, but the hub's certificate is not the
+one in this join code, so nothing was sent to it. Make a new code on the hub and
+join again.", make a new code and run the join command with it. With automatic
+HTTPS, a code made before the real certificate has arrived names the temporary
+one.
+
+One join runs at a time. On Linux and macOS, a second one stops with "another
+join is running on this computer" and names the lock folder
+(`/run/towncompute-join.lock`; macOS `/var/run/towncompute-join.lock`). Remove
+that folder only if no join is running. Windows leaves nothing on disk.
+
+On Windows the installer puts the Visual C++ runtime beside
+`towncompute-service.exe`, so a helper on a new PC can run its update task.
+
 In both modes LUCID's HTTP control API stays on `127.0.0.1`; only its
 peer-to-peer listener is on the LAN (`/ip4/0.0.0.0/tcp/4002`). Each installer
 writes LUCID's `node.toml` with the shipped `llama-server` path and SHA-256 and
