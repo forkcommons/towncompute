@@ -5,6 +5,7 @@ import { api } from './api'
 import { useAuth } from './auth'
 import { LockWarning } from './lockWarnings'
 import { LanguageSwitch, serviceErrorText, useT } from './i18n'
+import { LinkUnreachable } from './LinkUnreachable'
 import { PasswordStrength } from './ui'
 
 /** A person opens the one-hour reset link from their email and chooses a new
@@ -19,9 +20,10 @@ export function ResetPassword() {
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [link, setLink] = useState<'checking' | 'valid' | 'invalid'>(
+  const [link, setLink] = useState<'checking' | 'valid' | 'invalid' | 'unreachable'>(
     token ? 'checking' : 'invalid',
   )
+  const [attempt, setAttempt] = useState(0)
 
   const org = setup?.org_name?.trim() || t('org.this')
 
@@ -34,12 +36,12 @@ export function ResetPassword() {
         if (live) setLink(result.valid ? 'valid' : 'invalid')
       })
       .catch(() => {
-        if (live) setLink('invalid')
+        if (live) setLink('unreachable')
       })
     return () => {
       live = false
     }
-  }, [token])
+  }, [token, attempt])
 
   const errors = {
     password: password.length >= 8 ? '' : t('invite.errPassword'),
@@ -71,6 +73,17 @@ export function ResetPassword() {
           <p className="loading">{t('link.checking')}</p>
         </div>
       </main>
+    )
+  }
+
+  if (link === 'unreachable') {
+    return (
+      <LinkUnreachable
+        onRetry={() => {
+          setLink('checking')
+          setAttempt((count) => count + 1)
+        }}
+      />
     )
   }
 

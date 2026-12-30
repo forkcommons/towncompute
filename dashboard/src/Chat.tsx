@@ -5,6 +5,7 @@ import { api, ApiError, streamError, UnauthorizedError } from './api'
 import { useAuth } from './auth'
 import type { ChatKeyState } from './ChatKeyGate'
 import { historyFor, openMessages, openTitles } from './chatLock'
+import { copyText } from './clipboard'
 import { ChatMarkdown } from './ChatMarkdown'
 import { useLeave } from './lockWarnings'
 import { money, showsBalance } from './format'
@@ -300,6 +301,20 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
     abortRef.current?.abort()
   }
 
+  const [finishedId, setFinishedId] = useState('')
+  const [announcement, setAnnouncement] = useState('')
+  useEffect(() => {
+    if (!finishedId) return
+    // The words as shown, without the markdown marks or the copy buttons.
+    const body = logRef.current
+      ?.querySelector(`[data-message="${finishedId}"] .message-body`)
+      ?.cloneNode(true) as HTMLElement | undefined
+    body?.querySelectorAll('button').forEach((button) => button.remove())
+    // Reading the rendered answer back is reading an external system.
+    // oxlint-disable-next-line react/set-state-in-effect
+    setAnnouncement(body?.textContent?.trim() ?? '')
+  }, [finishedId])
+
   async function send(content: string, regenerate = false) {
     if (busy || readOnly || openFailed) return
     setError(null)
@@ -319,6 +334,7 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
     if (!chatId) return
 
     setBusy(true)
+    setAnnouncement('')
     const question = content.trim()
     const history = messages
     const assistantId = localId('answer')
@@ -457,6 +473,13 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
         if (cause instanceof ApiError) checkPerson(cause.status, cause.code)
       }
     } finally {
+      // Stop, an error or an empty answer leaves no "Thinking…" behind.
+      setMessages((current) =>
+        current.filter(
+          (message) => message.id !== assistantId || message.content !== '',
+        ),
+      )
+      setFinishedId(assistantId)
       clearTimeout(waitTimer)
       setWaiting(false)
       setBusy(false)
@@ -485,11 +508,8 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
   }
 
   async function copy(text: string) {
-    try {
-      await navigator.clipboard.writeText(text)
-    } catch {
-      // The text stays selectable when the clipboard is refused.
-    }
+    // When nothing can be copied the answer stays selectable on the page.
+    await copyText(text)
   }
 
   const lastAssistant = [...messages]
@@ -636,7 +656,7 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
         <div
           className="chat-log"
           role="log"
-          aria-live={busy ? 'off' : 'polite'}
+          aria-live="off"
           aria-busy={busy}
           aria-label={t('chat.conversation')}
           ref={logRef}
@@ -673,6 +693,7 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
           {messages.map((message) => (
             <article
               key={message.id}
+              data-message={message.id}
               className={`message message-${message.role}`}
               aria-label={message.role === 'user' ? t('chat.yourMessage') : t('chat.answer')}
             >
@@ -752,6 +773,11 @@ export function Chat({ lock }: { lock: ChatKeyState }) {
             </article>
           ))}
         </div>
+
+        {/* Screen readers hear the answer once, when it is complete. */}
+        <p className="sr-only" role="status" data-testid="chat-announce">
+          {announcement}
+        </p>
 
         {busy && waiting ? (
           <p className="muted small" role="status" data-testid="chat-waiting">

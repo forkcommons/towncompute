@@ -46,8 +46,8 @@ describe('retentionSummary', () => {
   })
 
   it('names the day limit', () => {
-    expect(retentionSummary(true, 1)).toContain('after 1 day.')
-    expect(retentionSummary(true, 30)).toContain('after 30 days.')
+    expect(retentionSummary(true, 1)).toContain('after 1 day with no new question.')
+    expect(retentionSummary(true, 30)).toContain('after 30 days with no new question.')
   })
 })
 
@@ -69,6 +69,7 @@ describe('actionLabel', () => {
     expect(actionLabel('invite_reset')).toBe('Invite password reset')
     expect(actionLabel('start_over')).toBe('Person started over')
     expect(actionLabel('delete_unlocked')).toBe('Unlocked chats deleted')
+    expect(actionLabel('staff_removed')).toBe('Staff member removed')
   })
 })
 

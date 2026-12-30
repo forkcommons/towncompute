@@ -5,13 +5,16 @@ import { api } from './api'
 import { bytes } from './format'
 import { useAuth } from './auth'
 import { useT } from './i18n'
-import { downloadPercent, sameModel, starterModels } from './models'
+import { DOWNLOAD_INTERRUPTED, downloadPercent, LOST_DOWNLOAD, sameModel, starterModels } from './models'
+import { RESTART_HOW, restartPending } from './restart'
 import {
   canLeaveModelStep,
   cleanHost,
   defaultPort,
   downloadEstimate,
   hostError,
+  httpsOn,
+  NO_HTTPS_WARNING,
   modelBlurb,
   quickStartUrl,
   recommendedModel,
@@ -85,7 +88,17 @@ export function SetupWizard() {
   const [keyPath, setKeyPath] = useState('')
   const [certInfo, setCertInfo] = useState<CertificateInfo | null>(null)
   const [generated, setGenerated] = useState(false)
-  const [tlsMessage, setTlsMessage] = useState<string | null>(null)
+  // A saved HTTPS choice takes effect at the next start. The hub compares the
+  // saved mode with the running one, so this survives a reload of the page.
+  const [restartNeeded, setRestartNeeded] = useState(false)
+  const readRestart = useCallback(async () => {
+    try {
+      const report = await api.health()
+      setRestartNeeded(restartPending(report))
+    } catch {
+      // Keep what is shown; the next save or step asks again.
+    }
+  }, [])
 
   // Step 4: the AI model.
   const [models, setModels] = useState<ModelsResponse | null>(null)
@@ -151,13 +164,52 @@ export function SetupWizard() {
   }, [step, loadModels])
 
   useEffect(() => {
+    // Reading the hub's health is an external fetch that lands in state.
+    // oxlint-disable-next-line react/set-state-in-effect
+    if (step >= 3) void readRestart()
+  }, [step, readRestart])
+
+  // A download may already be running: the page was reloaded, or left and
+  // opened again.
+  useEffect(() => {
+    if (step !== 4) return
+    let live = true
+    api
+      .downloadProgress()
+      .then((value) => {
+        if (!live || value.state !== 'downloading') return
+        setProgress(value)
+        setModelBusy(value.model ?? null)
+        setPolling(true)
+      })
+      .catch(() => {
+        // The model list on this step reports a hub that does not answer.
+      })
+    return () => {
+      live = false
+    }
+  }, [step])
+
+  useEffect(() => {
     if (!polling) return
+    let misses = 0
     const timer = setInterval(async () => {
       try {
         const value = await api.downloadProgress()
+        misses = 0
+        // `idle` here means the hub restarted and forgot the download.
+        if (value.state === 'idle') {
+          setPolling(false)
+          setModelBusy(null)
+          setProgress(null)
+          setError(DOWNLOAD_INTERRUPTED)
+          await loadModels()
+          return
+        }
         setProgress(value)
         if (value.state === 'done' || value.state === 'failed') {
           setPolling(false)
+          setModelBusy(null)
           const fresh = await loadModels()
           // A starter model that just arrived becomes the members' model.
           if (
@@ -175,7 +227,12 @@ export function SetupWizard() {
           }
         }
       } catch {
+        misses += 1
+        if (misses < 3) return
         setPolling(false)
+        setModelBusy(null)
+        setProgress(null)
+        setError(LOST_DOWNLOAD)
       }
     }, 2000)
     return () => clearInterval(timer)
@@ -254,10 +311,12 @@ export function SetupWizard() {
             key_path: keyPath.trim(),
           })
           setCertInfo(saved.certificate ?? null)
-          setTlsMessage(saved.message)
+          setSavedTlsMode('cert')
+          await readRestart()
         } else if (tlsChoice === 'none') {
-          const saved = await api.saveTls({ mode: 'none' })
-          setTlsMessage(saved.message)
+          await api.saveTls({ mode: 'none' })
+          setSavedTlsMode('none')
+          await readRestart()
         } else if (tlsChoice === 'acme') {
           // The Automatic certificate form saves the ACME settings itself.
         } else if (!generated) {
@@ -291,7 +350,8 @@ export function SetupWizard() {
     try {
       const saved = await api.saveTls({ mode: 'self_signed' })
       setCertInfo(saved.certificate ?? null)
-      setTlsMessage(saved.message)
+      setSavedTlsMode('self_signed')
+      await readRestart()
       setGenerated(true)
       setTlsChoice('self_signed')
     } catch (cause) {
@@ -331,6 +391,7 @@ export function SetupWizard() {
 
   const downloadModel = async (model: string) => {
     setModelBusy(model)
+    setProgress(null)
     setError(null)
     try {
       await api.downloadModel(model)
@@ -446,6 +507,13 @@ export function SetupWizard() {
             {WIZARD_STEPS[step - 1].title}
           </h1>
 
+          {restartNeeded && step >= 3 ? (
+            <div className="notice notice-warn quickstart-controls" role="status" data-testid="restart-needed">
+              <strong>HTTPS choice saved. A restart is needed.</strong>
+              <p>{RESTART_HOW}</p>
+            </div>
+          ) : null}
+
           {step === 1 ? (
             <div className="stack">
               <p>
@@ -549,7 +617,7 @@ export function SetupWizard() {
                       checked={tlsChoice === 'self_signed'}
                       onChange={() => setTlsChoice('self_signed')}
                     />
-                    Make a test certificate <strong>Recommended</strong>
+                    Make a test certificate
                   </span>
                   <span className="choice-note">
                     Works now; browsers show a warning the first time.
@@ -598,7 +666,7 @@ export function SetupWizard() {
                     Not now
                   </span>
                   <span className="choice-note">
-                    Only this computer can open the chat until you turn this on.
+                    Members can connect, but without encryption.
                   </span>
                 </label>
               </fieldset>
@@ -670,17 +738,19 @@ export function SetupWizard() {
               ) : null}
 
               {tlsChoice === 'acme' ? (
-                <AutomaticHttpsForm initialDomain={host} />
+                <AutomaticHttpsForm
+                  initialDomain={host}
+                  onSaved={() => void readRestart()}
+                />
               ) : null}
 
               {tlsChoice === 'none' ? (
                 <div className="notice notice-warn" role="alert">
-                  <strong>Only this computer can open the chat.</strong>
-                  <p>Members on other computers cannot connect until you turn HTTPS on.</p>
+                  <strong>No encryption.</strong>
+                  <p>{NO_HTTPS_WARNING}</p>
                 </div>
               ) : null}
 
-              {tlsMessage ? <p className="muted small">{tlsMessage}</p> : null}
             </div>
           ) : null}
 
@@ -693,7 +763,7 @@ export function SetupWizard() {
                   <strong>The AI service on this computer is not answering.</strong>
                   <p>
                     You can skip this step for now. <Link to="/machines">Open Your
-                    machines</Link> to check it.
+                    computers</Link> to check it.
                   </p>
                 </div>
               ) : null}
@@ -883,7 +953,7 @@ export function SetupWizard() {
                 <div className="notice notice-danger" role="alert">
                   <strong>{testError}</strong>
                   <p>
-                    <Link to="/machines">Open Your machines</Link> to check the AI
+                    <Link to="/machines">Open Your computers</Link> to check the AI
                     service.
                   </p>
                 </div>
@@ -939,6 +1009,13 @@ export function SetupWizard() {
               </div>
             ) : (
             <div className="stack">
+              {restartNeeded ||
+              (savedTlsMode && httpsOn(savedTlsMode) !== (window.location.protocol === 'https:')) ? (
+                <div className="notice notice-warn quickstart-controls" role="alert" data-testid="address-not-working">
+                  <strong>The address on this sheet does not work yet.</strong>
+                  <p>{RESTART_HOW} Then open the address before you hand out the sheet.</p>
+                </div>
+              ) : null}
               <p className="quickstart-intro">Print this sheet and give it to members.</p>
               <div className="quickstart" id="quickstart">
                 <h2>Using AI at {state.org_name}</h2>

@@ -86,6 +86,9 @@ function ProviderPanel({
   const [tested, setTested] = useState<OverflowTestResult | null>(null)
   const [testing, setTesting] = useState(false)
   const info = kindInfo(draft.kind)
+  // The test uses what is saved, so it waits for the changes to be saved.
+  const unsaved =
+    provider !== null && JSON.stringify(draft) !== JSON.stringify(draftFrom(provider))
   const hasStoredKey = provider?.key_set ?? false
   const showKeyField = !hasStoredKey || replaceKey
   const keyPresent =
@@ -411,7 +414,7 @@ function ProviderPanel({
             type="button"
             className="btn btn-secondary"
             onClick={() => void test()}
-            disabled={!provider || testing}
+            disabled={!provider || testing || unsaved}
           >
             {testing ? 'Testing…' : 'Test connection'}
           </button>
@@ -420,7 +423,10 @@ function ProviderPanel({
               Save this provider first, then test it here.
             </span>
           ) : null}
-          {tested ? (
+          {unsaved ? (
+            <span className="field-help">Save your changes first, then test.</span>
+          ) : null}
+          {tested && !unsaved ? (
             <span
               className={tested.ok ? 'muted small' : 'error-text'}
               data-testid="provider-test-result"

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { api } from './api'
+import { api, ApiError } from './api'
 import { useAuth } from './auth'
 import { LockWarning, useGuestKeyWarning } from './lockWarnings'
 import { LanguageSwitch, serviceErrorText, useT } from './i18n'
+import { LinkUnreachable } from './LinkUnreachable'
 import { PasswordStrength } from './ui'
 
 /** A member opens the link from their invite, picks a name and password, and
@@ -20,9 +21,10 @@ export function MemberAcceptInvite() {
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [link, setLink] = useState<'checking' | 'valid' | 'invalid'>(
+  const [link, setLink] = useState<'checking' | 'valid' | 'invalid' | 'unreachable'>(
     token ? 'checking' : 'invalid',
   )
+  const [attempt, setAttempt] = useState(0)
 
   // Who the link is for, and whether their old chats need a backup code.
   const [invited, setInvited] = useState<{ email?: string; has_lock?: boolean }>({})
@@ -41,12 +43,12 @@ export function MemberAcceptInvite() {
         setInvited(result)
       })
       .catch(() => {
-        if (live) setLink('invalid')
+        if (live) setLink('unreachable')
       })
     return () => {
       live = false
     }
-  }, [token])
+  }, [token, attempt])
 
   const errors = {
     name: name.trim() ? '' : t('invite.errName'),
@@ -69,7 +71,11 @@ export function MemberAcceptInvite() {
       await acceptMemberInvite(token, name.trim(), password)
       navigate('/chat', { replace: true })
     } catch (cause) {
-      setError(serviceErrorText(t, cause, 'invite.error'))
+      setError(
+        cause instanceof ApiError && cause.status === 409
+          ? t('invite.shutOut')
+          : serviceErrorText(t, cause, 'invite.error'),
+      )
     } finally {
       setBusy(false)
     }
@@ -83,6 +89,17 @@ export function MemberAcceptInvite() {
           <p className="loading">{t('link.checking')}</p>
         </div>
       </main>
+    )
+  }
+
+  if (link === 'unreachable') {
+    return (
+      <LinkUnreachable
+        onRetry={() => {
+          setLink('checking')
+          setAttempt((count) => count + 1)
+        }}
+      />
     )
   }
 

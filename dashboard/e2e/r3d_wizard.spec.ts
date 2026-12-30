@@ -64,9 +64,7 @@ test('wizard_full_path: the first three steps, ending on the AI model step', asy
   await page.getByRole('radio', { name: 'Make a test certificate' }).check()
   await page.getByRole('button', { name: 'Make a test certificate' }).click()
   await expect(page.getByText(/A test certificate now covers 127\.0\.0\.1/)).toBeVisible()
-  await expect(
-    page.getByText('Restart TownCompute to use the new settings.'),
-  ).toBeVisible()
+  await expect(page.getByTestId('restart-needed')).toContainText('A restart is needed')
   await noAxeProblems(page, 'step 3')
   await shot(page, 'wizard-step3-1440')
   await page.getByRole('button', { name: 'Continue' }).click()

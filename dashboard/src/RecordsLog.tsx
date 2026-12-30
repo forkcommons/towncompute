@@ -13,6 +13,7 @@ const ACTIONS: RecordsAction[] = [
   'invite_reset',
   'start_over',
   'delete_unlocked',
+  'staff_removed',
 ]
 
 /** Settings > Records > Records log. Read-only: there is no delete route. */

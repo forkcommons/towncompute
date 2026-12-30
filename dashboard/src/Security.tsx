@@ -7,6 +7,7 @@ import { groupSecret } from './securityHelpers'
 import { PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
 import type { TwoStepStart } from './types'
+import { copyText } from './clipboard'
 
 /** The staff member's own "Sign-in security" page: turn two-step sign-in on
  * with an authenticator app, or off again. */
@@ -74,12 +75,8 @@ export function Security() {
 
   async function copyCodes() {
     if (!recoveryCodes) return
-    try {
-      await navigator.clipboard.writeText(recoveryCodes.join('\n'))
-      setCopyNote('Copied')
-    } catch {
-      setCopyNote('Select the codes and copy them')
-    }
+    const done = await copyText(recoveryCodes.join('\n'))
+    setCopyNote(done ? 'Copied' : 'Could not copy. Select the codes and copy them yourself.')
   }
 
   function finish() {
@@ -141,8 +138,8 @@ export function Security() {
         intro="Two-step sign-in asks for a code from your phone as well as your password."
       />
 
-      {data.required ? (
-        <p className="notice notice-warn" role="alert">
+      {data.required || me?.two_step_required_setup ? (
+        <p className="notice notice-warn" role="alert" data-testid="must-enrol">
           Your organization requires two-step sign-in for everyone. You must set
           it up before you can use the dashboard.
         </p>

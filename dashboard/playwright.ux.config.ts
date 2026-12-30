@@ -82,8 +82,8 @@ export default defineConfig({
         // So the backup record is made by the real pg_dump, not an error.
         // Use the platform's path separator so this also runs on Linux CI.
         PATH: [
+          // Where pg_dump is, when it is not already on the PATH.
           process.env.TOWNCOMPUTE_PG_BIN_DIR,
-          'C:/Users/scott/scoop/apps/postgresql/current/bin',
           process.env.PATH,
         ]
           .filter(Boolean)

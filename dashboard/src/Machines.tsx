@@ -16,8 +16,9 @@ import { joinCodeFor, offersText, versionText } from './join'
 import { useApiData } from './useApiData'
 import { Modal, PageHead, Pill } from './ui'
 import { useT } from './i18n'
-import { downloadPercent, onDiskSource, starterModels } from './models'
+import { DOWNLOAD_INTERRUPTED, downloadPercent, LOST_DOWNLOAD, onDiskSource, starterModels } from './models'
 import { bigModels as bigModelRows, engineHelp, engineLine } from './strata'
+import { copyText } from './clipboard'
 import type {
   DownloadProgress,
   HardwareCheck,
@@ -165,7 +166,9 @@ export function Machines() {
   const lucidDisk = lucidDiskLabel(ok?.model_dirs?.[0] ?? ok?.this_machine?.disk_free_path)
   const settings = ok?.settings
   const cluster: LucidCluster | null = ok?.cluster ?? null
-  const progress = data?.progress
+  // What the poll below saw last; the page load is older than that.
+  const [live, setLive] = useState<DownloadProgress | null>(null)
+  const progress = live ?? data?.progress
   const strata = data?.strata ?? null
   // The installer's hardware check is read once; it does not change while the
   // page is open, so it stays out of the page's reload path.
@@ -231,8 +234,40 @@ export function Machines() {
     setDownStarting(model)
     void act(`download ${model}`, async () => {
       await api.downloadModel(model)
+      setLive({ state: 'downloading', model })
+    }).then((started) => {
+      // A refused download leaves nothing to wait for.
+      if (!started) setDownStarting(null)
     })
   }
+
+  const watching = progress?.state === 'downloading'
+  useEffect(() => {
+    if (!watching || !isAdmin) return
+    let misses = 0
+    const timer = setInterval(() => {
+      void api
+        .downloadProgress()
+        .then((value) => {
+          misses = 0
+          setLive(value)
+          if (value.state === 'idle') setMessage(DOWNLOAD_INTERRUPTED)
+          if (value.state !== 'downloading') {
+            setDownStarting(null)
+            reload()
+          }
+        })
+        .catch(() => {
+          misses += 1
+          if (misses < 3) return
+          clearInterval(timer)
+          setLive({ state: 'idle' })
+          setDownStarting(null)
+          setMessage(LOST_DOWNLOAD)
+        })
+    }, 2000)
+    return () => clearInterval(timer)
+  }, [watching, isAdmin, reload])
 
   const toggleProvide = (model: LucidModel) => {
     if (model.provided) {
@@ -450,7 +485,10 @@ export function Machines() {
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            onClick={() => reload()}
+            onClick={() => {
+              setLive(null)
+              reload()
+            }}
           >
             Refresh
           </button>
@@ -838,8 +876,13 @@ export function Machines() {
                     type="button"
                     className="btn btn-secondary btn-sm"
                     onClick={() => {
-                      void navigator.clipboard?.writeText(joinCodeFor(invitation))
-                      setMessage('Join code copied. The other computer joins with it.')
+                      void copyText(joinCodeFor(invitation)).then((done) =>
+                        setMessage(
+                          done
+                            ? 'Join code copied. The other computer joins with it.'
+                            : 'Could not copy. Select the code and copy it yourself.',
+                        ),
+                      )
                     }}
                   >
                     Copy
@@ -1213,12 +1256,12 @@ export function Machines() {
                           onClick={() =>
                             void act('rebalance', async () => {
                               await api.rebalanceCluster()
-                              return 'Parts repacked onto the best computers.'
+                              return 'The model parts were moved to the best computers.'
                             })
                           }
                           data-testid="rebalance"
                         >
-                          Repack parts
+                          Rearrange the model parts
                         </button>
                       </div>
                     ) : null}

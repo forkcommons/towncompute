@@ -1,5 +1,5 @@
 /* oxlint-disable react/only-export-components -- context module exports its hook */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 
 /**
@@ -12,6 +12,15 @@ export const en = {
   'language.label': 'Language',
   'common.loading': 'Loading…',
   'common.tryAgain': 'Try again',
+  'common.checkingSession': 'Checking session…',
+  'common.sourceCode': 'Source code',
+  'common.lucidSource': 'LUCID source',
+  'strength.label': 'Password strength: {level}',
+  'strength.0': 'Very weak',
+  'strength.1': 'Weak',
+  'strength.2': 'Fair',
+  'strength.3': 'Good',
+  'strength.4': 'Strong',
 
   'staff.dashboard': 'Staff dashboard',
   'staff.menu': 'Menu',
@@ -55,7 +64,8 @@ export const en = {
     'Enter your email and, if email is set up, we will send a reset link that works once for one hour.',
   'signin.forgotSend': 'Send a reset link',
   'signin.forgotSending': 'Sending…',
-  'signin.forgotNote': 'If that email is on file, a reset link has been sent.',
+  'signin.forgotNote':
+    'If that email is on file and email is set up, a reset link has been sent. If none arrives, ask a staff member.',
   'signin.foot':
     'No email set up? Ask a staff member of your organization to reset your password.',
   'signin.twoStepTitle': 'Enter your sign-in code',
@@ -305,9 +315,9 @@ export const en = {
   'models.failed': 'The download failed: {message}',
   'models.useFromOllama': 'Use from Ollama',
   'models.useFromLmStudio': 'Use from LM Studio',
-  'machines.allowedTitle': 'Models the circle may run here',
+  'machines.allowedTitle': 'Models your group may run here',
   'machines.allowedHelp':
-    'Tick a model to let other computers in your circle use it on this machine. Only share models you are allowed to share.',
+    'Tick a model to let other computers in your group use it on this machine. Only share models you are allowed to share.',
   'machines.allowedEmpty': 'No AI models are ready on this computer yet.',
 
   'code.copy': 'Copy',
@@ -359,6 +369,16 @@ export const en = {
   'error.chat_too_long': 'This chat is too long to continue. Start a new chat.',
   'error.chat_lock_failed': 'The chat could not be locked, so it was not saved.',
   'error.generic': 'Something went wrong. Please try again.',
+  'error.unreachable': 'TownCompute did not answer. Please try again in a moment.',
+  'invite.shutOut':
+    'This invite cannot be used because the account is paused or removed. Ask your organization\u2019s staff.',
+  'error.too_many_attempts': 'Too many attempts. Wait a few minutes and try again.',
+  'error.allowance_unavailable':
+    'We could not check your allowance just now. Please try again in a minute.',
+  'error.two_step_check_failed':
+    'We could not check two-step sign-in just now. Please try again in a minute.',
+  'error.proxy_visitor_unknown':
+    'TownCompute could not tell whether you are on the local network, because a trusted proxy did not say who you are. Open this page through the proxy’s address, or remove the TOWNCOMPUTE_TRUSTED_PROXIES setting for the first setup.',
   'activity.energyEstimate':
     'Estimate: {factor} Wh per 1,000 tokens of answer (a token is about three quarters of a word), from published measurements',
   'activity.energySource': 'Source of the energy figure',
@@ -396,6 +416,15 @@ export const es: Record<MessageKey, string> = {
   'language.label': 'Idioma',
   'common.loading': 'Cargando…',
   'common.tryAgain': 'Intentar de nuevo',
+  'common.checkingSession': 'Comprobando la sesión…',
+  'common.sourceCode': 'Código fuente',
+  'common.lucidSource': 'Código fuente de LUCID',
+  'strength.label': 'Seguridad de la contraseña: {level}',
+  'strength.0': 'Muy débil',
+  'strength.1': 'Débil',
+  'strength.2': 'Regular',
+  'strength.3': 'Buena',
+  'strength.4': 'Fuerte',
 
   'staff.dashboard': 'Panel del personal',
   'staff.menu': 'Menú',
@@ -440,7 +469,7 @@ export const es: Record<MessageKey, string> = {
   'signin.forgotSend': 'Enviar un enlace',
   'signin.forgotSending': 'Enviando…',
   'signin.forgotNote':
-    'Si ese correo está registrado, se ha enviado un enlace para restablecer la contraseña.',
+    'Si ese correo está registrado y el correo está configurado, se ha enviado un enlace para restablecer la contraseña. Si no llega ninguno, pide ayuda al personal.',
   'signin.foot':
     '¿No hay correo configurado? Pide a una persona del personal de tu organización que restablezca tu contraseña.',
   'signin.twoStepTitle': 'Escribe tu código de inicio de sesión',
@@ -694,9 +723,9 @@ export const es: Record<MessageKey, string> = {
   'models.failed': 'La descarga falló: {message}',
   'models.useFromOllama': 'Usar desde Ollama',
   'models.useFromLmStudio': 'Usar desde LM Studio',
-  'machines.allowedTitle': 'Modelos que el círculo puede usar aquí',
+  'machines.allowedTitle': 'Modelos que tu grupo puede usar aquí',
   'machines.allowedHelp':
-    'Marca un modelo para que otras computadoras de tu círculo lo usen en esta máquina. Comparte solo modelos que tengas permiso de compartir.',
+    'Marca un modelo para que otras computadoras de tu grupo lo usen en esta máquina. Comparte solo modelos que tengas permiso de compartir.',
   'machines.allowedEmpty': 'Todavía no hay modelos de IA listos en esta computadora.',
 
   'code.copy': 'Copiar',
@@ -753,6 +782,16 @@ export const es: Record<MessageKey, string> = {
     'Este chat es demasiado largo para continuar. Empieza un chat nuevo.',
   'error.chat_lock_failed': 'No se pudo bloquear el chat, así que no se guardó.',
   'error.generic': 'Algo salió mal. Inténtalo de nuevo.',
+  'error.unreachable': 'TownCompute no respondió. Inténtalo de nuevo en un momento.',
+  'invite.shutOut':
+    'No se puede usar esta invitación porque la cuenta está en pausa o fue eliminada. Pregunta al personal de tu organización.',
+  'error.too_many_attempts': 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.',
+  'error.allowance_unavailable':
+    'No pudimos revisar tu límite en este momento. Inténtalo de nuevo en un minuto.',
+  'error.two_step_check_failed':
+    'No pudimos revisar la verificación en dos pasos. Inténtalo de nuevo en un minuto.',
+  'error.proxy_visitor_unknown':
+    'TownCompute no pudo saber si estás en la red local, porque un proxy de confianza no dijo quién eres. Abre esta página con la dirección del proxy, o quita el ajuste TOWNCOMPUTE_TRUSTED_PROXIES durante la primera configuración.',
   'activity.energyEstimate':
     'Estimación: {factor} Wh por cada 1.000 tokens de respuesta (un token equivale a unas tres cuartas partes de una palabra), a partir de mediciones publicadas',
   'activity.energySource': 'Fuente de la cifra de energía',
@@ -816,7 +855,6 @@ const I18nContext = createContext<I18nValue | null>(null)
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(initialLanguage)
-  useDocumentLanguage(lang)
 
   const setLang = useCallback((next: Lang) => {
     setLangState(next)
@@ -907,11 +945,4 @@ export function LanguageSwitch({ className }: { className?: string }) {
       </button>
     </div>
   )
-}
-
-/** Set the page title in the chosen language when it is shown to a member. */
-export function useDocumentLanguage(lang: Lang) {
-  useEffect(() => {
-    document.documentElement.lang = lang
-  }, [lang])
 }

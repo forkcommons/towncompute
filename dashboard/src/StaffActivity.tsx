@@ -6,20 +6,53 @@ import { Empty, PageHead } from './ui'
 import { useApiData } from './useApiData'
 import type { AuditRow } from './types'
 
+/** Setting names as the Settings page says them. */
+const SETTING_NAMES: Record<string, string> = {
+  keep_chat_history: 'Keep chat history',
+  chat_retention_days: 'Days chats are kept',
+  tls_mode: 'HTTPS',
+  monthly_allowance_cents: 'Monthly allowance (cents)',
+  mode: 'Allowance mode',
+  reminder_at_pct: 'Remind at (percent used)',
+  grace_days: 'Grace period (days)',
+  update_check_enabled: 'Check for updates',
+  require_two_step: 'Staff must use two-step sign-in',
+  local_only: 'Local-only mode',
+  org_name: 'Organization name',
+}
+
+function settingName(key: string): string {
+  const words = key.replace(/_/g, ' ')
+  return SETTING_NAMES[key] ?? words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+function plain(key: string, value: unknown): string {
+  if (value === null || value === undefined || value === '') return 'not set'
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No'
+  if (key === 'tls_mode' && value === 'none') return 'off'
+  if (value === 'report_only') return 'Report only'
+  if (value === 'enforce') return 'Stop at the limit'
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
 function detailText(row: AuditRow): string {
   if (row.action === 'settings_changed') {
     const changes = (row.detail as { changes?: Record<string, { old: unknown; new: unknown }> })
       .changes
     if (changes) {
       return Object.entries(changes)
-        .map(([key, value]) => `${key}: ${String(value.old)} → ${String(value.new)}`)
+        .map(([key, value]) => `${settingName(key)}: ${plain(key, value.old)} → ${plain(key, value.new)}`)
         .join('; ')
     }
+  }
+  if (row.action === 'settings_changed' && typeof row.detail?.setting === 'string') {
+    const { setting, old, new: next } = row.detail as { setting: string; old: unknown; new: unknown }
+    return `${settingName(setting)}: ${plain(setting, old)} → ${plain(setting, next)}`
   }
   const entries = Object.entries(row.detail ?? {})
   if (entries.length === 0) return ''
   return entries
-    .map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
+    .map(([key, value]) => `${settingName(key)}: ${plain(key, value)}`)
     .join('; ')
 }
 
