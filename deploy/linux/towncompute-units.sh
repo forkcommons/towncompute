@@ -51,6 +51,12 @@ open_tcp_ports() {
     fi
 }
 
+# True when a distribution firewall is on, so opening a port makes a rule.
+tcp_firewall_active() {
+    { command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; } ||
+        { command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; }
+}
+
 # True when the distribution firewall already has a rule for the port.
 tcp_port_has_rule() {
     if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
@@ -77,7 +83,7 @@ sync_dashboard_ports() {
         return 0
     fi
     for wanted in "$@"; do
-        tcp_port_has_rule "$wanted" || noted=$(printf '%s\n' $noted "$wanted" | sort -u -n)
+        ! tcp_firewall_active || tcp_port_has_rule "$wanted" || noted=$(printf '%s\n' $noted "$wanted" | sort -u -n)
     done
     open_tcp_ports "$@"
     [ -z "$noted" ] || printf '%s\n' $noted >"$record"

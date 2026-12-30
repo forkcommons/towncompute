@@ -258,12 +258,19 @@ for os in linux macos; do
     dir=$tmp/$os
     printf '%s\n' 'PG_APP_PASSWORD=old' "PG_APP_PASSWORD=new$cr" >"$dir/hub.env"
     check "$os other saved values: last line, no CR" new "$(read_old 'existing PG_APP_PASSWORD')"
-    # The HTTPS port the wizard saved is opened too.
+    # A first install has no old file.
+    rm -f "$dir/hub.env"
+    check "$os first install: nothing saved, nothing said" '' "$(read_old 'existing PG_APP_PASSWORD' 2>&1)"
+    read_old : >/dev/null 2>&1
+    check "$os first install: goes on" 0 "$?"
+    # Linux opens the HTTPS port the wizard saved; macOS allows by program.
     printf '%s\n' 'BIND_ADDR=0.0.0.0:8090' >"$dir/hub.env"
-    check "$os saved HTTPS port" '8090 443 8443' \
-        "$(read_old 'SERVICE_PORT=8090 HTTPS_PORT=8443; hub_tcp_ports')"
-    check "$os HTTPS on 443 once" '8090 443' "$(read_old 'SERVICE_PORT=8090 HTTPS_PORT=443; hub_tcp_ports')"
-    check "$os no HTTPS yet" '8090 443' "$(read_old 'SERVICE_PORT=8090 HTTPS_PORT=; hub_tcp_ports')"
+    if [ "$os" = linux ]; then
+        check "$os saved HTTPS port" '8090 443 8443' \
+            "$(read_old 'SERVICE_PORT=8090 HTTPS_PORT=8443; hub_tcp_ports')"
+        check "$os HTTPS on 443 once" '8090 443' "$(read_old 'SERVICE_PORT=8090 HTTPS_PORT=443; hub_tcp_ports')"
+        check "$os no HTTPS yet" '8090 443' "$(read_old 'SERVICE_PORT=8090 HTTPS_PORT=; hub_tcp_ports')"
+    fi
 done
 
 # Linux: a line systemd would read on into the next one stops the run.

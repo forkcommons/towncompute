@@ -2231,6 +2231,15 @@ mod tests {
     }
 
     #[test]
+    fn the_state_query_asks_for_the_number() {
+        assert_eq!(
+            super::state_query("TownComputeUpdate"),
+            "$ErrorActionPreference = 'Stop'; $s = New-Object -ComObject Schedule.Service; \
+             $s.Connect(); [int]$s.GetFolder('\\').GetTask('TownComputeUpdate').State"
+        );
+    }
+
+    #[test]
     fn only_queued_and_running_count_as_started() {
         assert_eq!(task_state("4\r\n"), Some("4"));
         assert_eq!(task_state("Wird ausgef\u{fc}hrt"), None);

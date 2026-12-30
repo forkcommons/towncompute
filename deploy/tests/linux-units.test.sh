@@ -117,6 +117,16 @@ ufw delete allow 8443/tcp" "$(cat "$FIREWALL_LOG")"
 check "the note is gone" no "$([ -e "$tmp/ports" ] && echo yes || echo no)"
 rm -f "$FIREWALL_LOG.rules"
 
+# With no firewall on, nothing was made, so nothing is noted.
+mv "$tmp/bin/ufw" "$tmp/ufw.off"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/firewall-cmd"
+printf '#!/bin/sh\necho "Status: inactive"\n' >"$tmp/bin/ufw"
+chmod +x "$tmp/bin/firewall-cmd" "$tmp/bin/ufw"
+sync_dashboard_ports "$tmp/ports" 8090 8090 443
+check "no firewall, no note" no "$([ -e "$tmp/ports" ] && echo yes || echo no)"
+rm -f "$tmp/bin/firewall-cmd"
+mv "$tmp/ufw.off" "$tmp/bin/ufw"
+
 # --- firewalld --------------------------------------------------------------
 mkdir -p "$tmp/firewalld"
 cat >"$tmp/firewalld/firewall-cmd" <<'EOF'

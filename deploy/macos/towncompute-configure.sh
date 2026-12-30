@@ -216,10 +216,7 @@ hub_tcp_ports() {
     case "$BIND_HOST" in
     127.* | '[::1]') return 0 ;;
     esac
-    case "${HTTPS_PORT:-}" in
-    '' | 443 | "$SERVICE_PORT") echo "$SERVICE_PORT 443" ;;
-    *) echo "$SERVICE_PORT 443 $HTTPS_PORT" ;;
-    esac
+    echo "$SERVICE_PORT 443"
 }
 
 if [ -z "$MODE" ]; then
