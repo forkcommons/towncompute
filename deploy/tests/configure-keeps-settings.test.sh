@@ -47,9 +47,14 @@ configure() {
         SERVICE_PORT=8090 LUCID_PORT=11435 LUCID_P2P_PORT=4002 SEARXNG_PORT=18888
         LLAMA_RUNTIME_FLAVOR=cpu LLAMA_SERVER_BINARY=/l PG_SUPER_PASSWORD=su
         chown() { :; }
+        # As in the scripts: a failing command ends the run.
+        set -eu
         eval "$(reading "$1")"
         eval "$(writing "$1" "$2")"
-    ) >"$dir/out" 2>&1 || { echo "not ok - $1 $2 ended with $?: $(cat "$dir/out")"; failures=$((failures + 1)); }
+    ) >"$dir/out" 2>&1
+    # Not `( ) || ...`: that would switch set -e off inside.
+    status=$?
+    check "$os $2: the run ends well $(cat "$dir/out")" 0 "$status"
 }
 
 # What the service gets: systemd reads the line, launchd runs it as shell text.
