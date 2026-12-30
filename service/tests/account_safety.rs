@@ -1058,6 +1058,18 @@ fn an_answer_from_strata_on_another_computer_counts_as_another_computer() {
         probe.connect("192.0.2.1:9").unwrap();
         let lan = probe.local_addr().unwrap().ip().to_string();
         let engine = stub(Arc::new(AtomicUsize::new(0)), &lan).await;
+        // The macOS firewall, when on, holds back calls to an unsigned test
+        // program, also from this computer. Linux and Windows run this always.
+        let reached = reqwest::Client::new()
+            .get(&engine)
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await;
+        if cfg!(target_os = "macos") && reached.is_err() {
+            eprintln!("SKIPPED: the firewall of this Mac blocks the test program");
+            return;
+        }
+        reached.expect("the stand-in engine answers on the network address");
         sqlx::query(
             "UPDATE org_settings SET strata_enabled = true, strata_base_url = $1, \
              strata_models = '[\"big\"]' WHERE id",
