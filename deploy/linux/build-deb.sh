@@ -98,6 +98,8 @@ mkdir -p "$searxng_stage"
 searxng_prepare linux-x86_64 "$searxng_cache" "$searxng_stage"
 install -d -m 0755 "$pkgroot/opt/towncompute/searxng"
 cp -a "$searxng_stage/searxng/." "$pkgroot/opt/towncompute/searxng/"
+# CPython's _dbm module carries Berkeley DB. SearXNG does not use it.
+rm -f "$pkgroot"/opt/towncompute/searxng/python/lib/python*/lib-dynload/_dbm.*.so
 
 install -D -m 0755 "$service" "$pkgroot/opt/towncompute/service/towncompute-service"
 install -D -m 0755 "$lucidd" "$pkgroot/opt/towncompute/lucid/lucidd"
@@ -170,6 +172,11 @@ install -m 0644 "$searxng_stage/searxng/python/lib/python3.12/LICENSE.txt" "$lic
 # The texts of the code compiled into the service, LUCID and the dashboard.
 node "$repo_root/scripts/third-party-licenses.mjs" --system linux-x64 \
     --out "$license_dir/THIRD_PARTY_LICENSES.txt"
+
+# The package ships no Berkeley DB: its source duty is one we do not take on.
+if found=$(grep -rlaE --exclude-dir=licenses 'Berkeley DB [0-9]+\.[0-9]+\.[0-9]+' "$pkgroot"); then
+    die "Berkeley DB is inside: ${found//$pkgroot/}"
+fi
 
 installed_size=$(du -sk "$pkgroot" | awk '{print $1}')
 

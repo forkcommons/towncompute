@@ -30,8 +30,12 @@ and into LUCID, of the Rust standard library and of the dashboard's npm
 packages are in `THIRD_PARTY_LICENSES.txt`, written by each installer build
 into the `licenses` folder. The libraries inside the bundled PostgreSQL,
 CPython and Python packages, including the LGPL ones (GNU libiconv, libintl
-and libidn2) and Berkeley DB, are listed with their source addresses in
-`INNER-LIBRARIES.md` in the same folder.
+and libidn2), are listed with their source addresses in
+`INNER-LIBRARIES.md` in the same folder. The texts for the code inside the
+llama.cpp runtime and the Rust crates inside `pydantic_core` are in
+`VENDORED-TEXTS.txt`. The LGPL source is also on the release
+page, in `TownCompute-<version>-third-party-sources.tar.gz`. The Linux package
+leaves out CPython's `_dbm` module, so it carries no Berkeley DB.
 
 Rust crate dependencies (TownCompute service, `service/Cargo.toml`): 380
 packages, all under permissive licenses. Summary of the `license` fields from

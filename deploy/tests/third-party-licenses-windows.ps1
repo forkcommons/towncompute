@@ -81,6 +81,8 @@ $pinned = @(
     "PostgreSQL $([regex]::Match($build, 'postgresql-([0-9.]+)-1-windows').Groups[1].Value)"
     "lxml/$([regex]::Match($wheels, '(?m)^lxml==([0-9.]+)').Groups[1].Value)/"
     "curl_cffi/$([regex]::Match($wheels, '(?m)^curl_cffi==([0-9.]+)').Groups[1].Value)/"
+    "pydantic_core $([regex]::Match($wheels, '(?m)^pydantic_core==([0-9.]+)').Groups[1].Value)"
+    "build $([regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $root 'deploy\third-party.lock')), 'llama_build = "(b[0-9]+)"').Groups[1].Value)"
 )
 foreach ($name in $pinned) {
     if ($innerText.Contains($name)) { Ok "INNER-LIBRARIES.md is for $name" }

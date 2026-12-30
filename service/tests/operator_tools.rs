@@ -424,18 +424,22 @@ fn support_bundle_holds_the_listed_parts_and_no_secrets() {
         )
         .expect("write source");
         std::fs::create_dir_all(root.join("logs")).expect("logs dir");
+        // A Mac hub reads its logs from TOWNCOMPUTE_LOG_DIR, under fixed names.
+        let (service_log, lucid_log) = if cfg!(target_os = "macos") {
+            std::env::set_var("TOWNCOMPUTE_LOG_DIR", root.join("logs"));
+            ("service.log", "lucid.log")
+        } else {
+            ("service-20261205-120000.log", "lucid-20261205-120000.log")
+        };
         std::fs::write(
-            root.join("logs").join("service-20261205-120000.log"),
+            root.join("logs").join(service_log),
             "hello from the service, mail member@example.test\n",
         )
         .expect("write service log");
         std::fs::write(root.join("logs").join("supervisor.log"), "supervisor line\n")
             .expect("write supervisor log");
-        std::fs::write(
-            root.join("logs").join("lucid-20261205-120000.log"),
-            "lucid line\n",
-        )
-        .expect("write lucid log");
+        std::fs::write(root.join("logs").join(lucid_log), "lucid line\n")
+            .expect("write lucid log");
         // Automatic HTTPS keys: the bundle must never contain these.
         let acme_dir = env.data_dir.join("acme").join("production");
         std::fs::create_dir_all(&acme_dir).expect("acme dir");
