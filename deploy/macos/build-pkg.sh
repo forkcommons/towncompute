@@ -21,7 +21,9 @@
 # The version defaults to
 # the one in service/Cargo.toml. Writes TownCompute-<version>-arm64.pkg and
 # SHA256SUMS to --out. --provenance copies FILE into the payload as
-# BUILD-PROVENANCE.txt. The package is not signed or notarized.
+# BUILD-PROVENANCE.txt. The package is not signed or notarized. The licence
+# texts need cargo, node, git and pnpm, with `pnpm install` done in dashboard/
+# (scripts/third-party-licenses.mjs).
 
 set -euo pipefail
 
@@ -40,7 +42,7 @@ searxng_cache=$repo_root/build/searxng-cache
 postgres_cache=$repo_root/build/postgres-cache
 
 usage() {
-    sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() { echo "build-pkg: $*" >&2; exit 1; }
@@ -149,11 +151,13 @@ license_dir=$install_dir/licenses
 install -m 0644 "$repo_root/LICENSE" "$license_dir/LICENSE"
 install -m 0644 "$repo_root/NOTICE" "$license_dir/NOTICE"
 third_party=${licenses:-$repo_root/deploy/windows/licenses}
-if [ -d "$third_party" ]; then
-    cp -a "$third_party/." "$license_dir/"
-else
-    echo "build-pkg: warning: no third-party license directory at $third_party" >&2
-fi
+[ -d "$third_party" ] || die "no third-party license directory at $third_party"
+cp -a "$third_party/." "$license_dir/"
+install -m 0644 "$searxng_stage/searxng/src/LICENSE" "$license_dir/SEARXNG.txt"
+install -m 0644 "$searxng_stage/searxng/python/lib/python3.12/LICENSE.txt" "$license_dir/PYTHON.txt"
+# The texts of the code compiled into the service, LUCID and the dashboard.
+node "$repo_root/scripts/third-party-licenses.mjs" --system macos-arm64 \
+    --out "$license_dir/THIRD_PARTY_LICENSES.txt"
 
 mkdir -p "$out"
 chmod 0755 "$here/scripts/postinstall"

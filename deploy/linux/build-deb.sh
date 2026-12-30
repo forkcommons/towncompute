@@ -13,7 +13,9 @@
 # The service, dashboard, LUCID and llama.cpp runtime are paths the caller
 # produced. The one download is the bundled SearXNG web search server and its
 # own CPython, pinned in deploy/searxng/pins.env and cached in
-# build/searxng-cache (override with --searxng-cache). --llama-runtime is
+# build/searxng-cache (override with --searxng-cache). The licence texts need
+# cargo, node, git and pnpm, with `pnpm install` done in dashboard/
+# (scripts/third-party-licenses.mjs). --llama-runtime is
 # the CPU llama.cpp build and is installed as runtime-cpu/; the optional
 # --llama-runtime-vulkan build is installed as runtime-vulkan/. The version
 # defaults to the one in service/Cargo.toml. Writes the .deb and SHA256SUMS to
@@ -36,7 +38,7 @@ arch=amd64
 searxng_cache=$repo_root/build/searxng-cache
 
 usage() {
-    sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() { echo "build-deb: $*" >&2; exit 1; }
@@ -161,11 +163,13 @@ mkdir -p "$license_dir"
 install -m 0644 "$repo_root/LICENSE" "$license_dir/LICENSE"
 install -m 0644 "$repo_root/NOTICE" "$license_dir/NOTICE"
 third_party=${licenses:-$repo_root/deploy/windows/licenses}
-if [ -d "$third_party" ]; then
-    cp -a "$third_party/." "$license_dir/"
-else
-    echo "build-deb: warning: no third-party license directory at $third_party" >&2
-fi
+[ -d "$third_party" ] || die "no third-party license directory at $third_party"
+cp -a "$third_party/." "$license_dir/"
+install -m 0644 "$searxng_stage/searxng/src/LICENSE" "$license_dir/SEARXNG.txt"
+install -m 0644 "$searxng_stage/searxng/python/lib/python3.12/LICENSE.txt" "$license_dir/PYTHON.txt"
+# The texts of the code compiled into the service, LUCID and the dashboard.
+node "$repo_root/scripts/third-party-licenses.mjs" --system linux-x64 \
+    --out "$license_dir/THIRD_PARTY_LICENSES.txt"
 
 installed_size=$(du -sk "$pkgroot" | awk '{print $1}')
 
@@ -179,7 +183,7 @@ Depends: curl, openssl, libgomp1, libstdc++6, libgcc-s1, ca-certificates, libvul
 Recommends: postgresql, postgresql-client, mesa-vulkan-drivers
 Section: web
 Priority: optional
-Homepage: https://github.com/scottconverse/phase
+Homepage: https://github.com/forkcommons/towncompute
 Description: TownCompute community AI hub
  TownCompute serves a staff dashboard and a member chat page and routes
  chats to the local LUCID engine first. This package installs the

@@ -110,6 +110,15 @@ record postgresql_package "$(dpkg-query -W -f='${Version}' postgresql 2>/dev/nul
 record postgresql_cluster "$(pg_lsclusters -h 2>/dev/null | awk '{print $1 "/" $2 " " $4}' | head -n 1)"
 record installed_files "$(dpkg -L towncompute 2>/dev/null | wc -l)"
 
+# The licence texts NOTICE and THIRD-PARTY.md point at must be installed.
+for f in LICENSE NOTICE THIRD-PARTY.md THIRD_PARTY_LICENSES.txt INNER-LIBRARIES.md \
+    INNER-LIBRARIES-TEXTS.txt LGPL-2.1.txt LGPL-3.0.txt GPL-3.0.txt LLAMA-CPP-MIT.txt \
+    SEARXNG.txt PYTHON.txt; do
+    if [ -s "/opt/towncompute/licenses/$f" ]; then pass "license_$f"; else fail "license_$f" missing; fi
+done
+check_eq homepage "$(dpkg-query -W -f='${Homepage}' towncompute 2>/dev/null)" \
+    https://github.com/forkcommons/towncompute
+
 # --- Chosen ports -----------------------------------------------------------
 # Read the ports the installer picked with 11435 and 8090 already busy.
 read_ports

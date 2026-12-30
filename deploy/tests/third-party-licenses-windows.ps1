@@ -61,6 +61,45 @@ else { Not-Ok 'THIRD-PARTY.md names the CUDA runtime folder' 'no runtime-cuda' }
 if ($build.Contains('NVIDIA-CUDA-NOTICE.txt')) { Ok 'build.ps1 copies the NVIDIA CUDA notice' }
 else { Not-Ok 'build.ps1 copies the NVIDIA CUDA notice' 'no NVIDIA-CUDA-NOTICE.txt' }
 
+# Every package must carry the files NOTICE and the lists above point at.
+$deb = Get-Content -Raw -LiteralPath (Join-Path $root 'deploy\linux\build-deb.sh')
+$pkg = Get-Content -Raw -LiteralPath (Join-Path $root 'deploy\macos\build-pkg.sh')
+foreach ($script in @(@('build.ps1', $build), @('build-deb.sh', $deb), @('build-pkg.sh', $pkg))) {
+    foreach ($file in 'SEARXNG.txt', 'PYTHON.txt', 'THIRD_PARTY_LICENSES.txt') {
+        if ($script[1].Contains($file)) { Ok "$($script[0]) writes $file" }
+        else { Not-Ok "$($script[0]) writes $file" "no $file" }
+    }
+}
+
+# The list of inner libraries must be for the versions that are pinned.
+$inner = Join-Path $root 'deploy\windows\licenses\INNER-LIBRARIES.md'
+$innerText = if (Test-Path -LiteralPath $inner) { Get-Content -Raw -LiteralPath $inner } else { '' }
+$pins = Get-Content -Raw -LiteralPath (Join-Path $root 'deploy\searxng\pins.env')
+$wheels = Get-Content -Raw -LiteralPath (Join-Path $root 'deploy\searxng\requirements-windows-x64.lock')
+$pinned = @(
+    "CPython $([regex]::Match($pins, '(?m)^PYTHON_VERSION=([0-9.]+)').Groups[1].Value)"
+    "PostgreSQL $([regex]::Match($build, 'postgresql-([0-9.]+)-1-windows').Groups[1].Value)"
+    "lxml/$([regex]::Match($wheels, '(?m)^lxml==([0-9.]+)').Groups[1].Value)/"
+    "curl_cffi/$([regex]::Match($wheels, '(?m)^curl_cffi==([0-9.]+)').Groups[1].Value)/"
+)
+foreach ($name in $pinned) {
+    if ($innerText.Contains($name)) { Ok "INNER-LIBRARIES.md is for $name" }
+    else { Not-Ok "INNER-LIBRARIES.md is for $name" 'another version, or no file' }
+}
+
+# Each shipped proprietary runtime DLL is named in NOTICE and THIRD-PARTY.md,
+# and a missing LLVM licence stops the build.
+$notice = Get-Content -Raw -LiteralPath (Join-Path $root 'NOTICE')
+$dlls = [regex]::Matches([regex]::Match($build, '(?s)\$RuntimeDlls = @\((.*?)\)').Groups[1].Value, "'([^']+\.dll)'") |
+    ForEach-Object { $_.Groups[1].Value }
+foreach ($dll in @($dlls) + 'cudart64_13.dll') {
+    if ($notice.Contains($dll) -and $doc.Contains($dll)) { Ok "NOTICE and THIRD-PARTY.md name $dll" }
+    else { Not-Ok "NOTICE and THIRD-PARTY.md name $dll" 'missing' }
+}
+if ($build -match 'LICENSE-LLVM-OpenMP[^\r\n]*SilentlyContinue') {
+    Not-Ok 'a missing LLVM licence stops the build' 'the copy ignores errors'
+} else { Ok 'a missing LLVM licence stops the build' }
+
 if ($failures -ne 0) {
     Write-Output "$failures test(s) failed"
     exit 1

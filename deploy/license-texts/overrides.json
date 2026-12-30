@@ -1,0 +1,185 @@
+{
+ "_": "Texts for crates whose published package has no licence file. A crate that is not listed and has none fails the build.",
+ "crates": {
+  "asn1-rs-impl": {
+   "file": "asn1-rs.txt"
+  },
+  "base256emoji": {
+   "mit": "the base256emoji authors"
+  },
+  "const-str": {
+   "file": "const-str.txt"
+  },
+  "cranelift-assembler-x64": {
+   "file": "wasmtime.txt"
+  },
+  "cranelift-bitset": {
+   "file": "wasmtime.txt"
+  },
+  "futures-bounded": {
+   "mit": "the futures-bounded authors"
+  },
+  "fxhash": {
+   "mit": "cbreeden <github@u.breeden.cc>"
+  },
+  "fxprof-processed-profile": {
+   "file": "samply.txt"
+  },
+  "gloo-timers": {
+   "file": "gloo.txt"
+  },
+  "if-watch": {
+   "mit": "David Craven and Parity Technologies Limited"
+  },
+  "ittapi": {
+   "file": "ittapi.txt"
+  },
+  "libp2p": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-allow-block-list": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-autonat": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-connection-limits": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-core": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-dcutr": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-dns": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-identify": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-identity": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-kad": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-mdns": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-metrics": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-noise": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-ping": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-quic": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-relay": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-rendezvous": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-request-response": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-stream": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-swarm": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-swarm-derive": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-tcp": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-tls": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-upnp": {
+   "file": "rust-libp2p.txt"
+  },
+  "libp2p-yamux": {
+   "file": "rust-libp2p.txt"
+  },
+  "match-lookup": {
+   "mit": "mriise <me@mriise.net>"
+  },
+  "multistream-select": {
+   "file": "rust-libp2p.txt"
+  },
+  "prost-codec": {
+   "file": "rust-libp2p.txt"
+  },
+  "pulley-interpreter": {
+   "file": "wasmtime.txt"
+  },
+  "pulley-macros": {
+   "file": "wasmtime.txt"
+  },
+  "rw-stream-sink": {
+   "file": "rust-libp2p.txt"
+  },
+  "uint": {
+   "file": "parity-common.txt"
+  },
+  "wasm-encoder": {
+   "file": "wasm-tools.txt"
+  },
+  "wasmparser": {
+   "file": "wasm-tools.txt"
+  },
+  "wasmprinter": {
+   "file": "wasm-tools.txt"
+  },
+  "wasmtime-internal-asm-macros": {
+   "file": "wasmtime.txt"
+  },
+  "wasmtime-internal-component-macro": {
+   "file": "wasmtime.txt"
+  },
+  "wasmtime-internal-component-util": {
+   "file": "wasmtime.txt"
+  },
+  "wasmtime-internal-jit-debug": {
+   "file": "wasmtime.txt"
+  },
+  "wasmtime-internal-jit-icache-coherence": {
+   "file": "wasmtime.txt"
+  },
+  "wasmtime-internal-math": {
+   "file": "wasmtime.txt"
+  },
+  "wasmtime-internal-slab": {
+   "file": "wasmtime.txt"
+  },
+  "wasmtime-internal-versioned-export-macros": {
+   "file": "wasmtime.txt"
+  },
+  "wasmtime-internal-wit-bindgen": {
+   "file": "wasmtime.txt"
+  },
+  "wasmtime-wasi-io": {
+   "file": "wasmtime.txt"
+  },
+  "wast": {
+   "file": "wasm-tools.txt"
+  },
+  "wit-parser": {
+   "file": "wasm-tools.txt"
+  },
+  "yamux": {
+   "file": "yamux.txt"
+  },
+  "yasna": {
+   "file": "yasna.txt"
+  }
+ }
+}

@@ -67,9 +67,17 @@ out=$(sh "$configure" --mode helper --dry-run)
 check "a helper still plans the LUCID firewall entry" "present" \
     "$(contains '--add /usr/local/towncompute/lucid/lucidd' "$out")"
 
-# Without the tools: skip cleanly and change nothing.
-rm -f "$tmp/bin/pmset" "$tmp/bin/systemsetup" "$tmp/bin/socketfilterfw"
-out=$(sh "$configure" --dry-run)
+# Without the tools: skip cleanly and change nothing. A Mac has the real ones,
+# so removing the stand-ins does not make them missing: run a copy of the script
+# that looks for names and a path that do not exist.
+mkdir "$tmp/macos"
+cp "$here/../node-toml-update.sh" "$tmp/"
+sed -e 's/command -v pmset/command -v tc-no-pmset/' \
+    -e 's/command -v systemsetup/command -v tc-no-systemsetup/' \
+    -e 's/command -v socketfilterfw/command -v tc-no-socketfilterfw/' \
+    -e "s|/usr/libexec/ApplicationFirewall/socketfilterfw|$tmp/no-socketfilterfw|" \
+    "$configure" >"$tmp/macos/configure.sh"
+out=$(sh "$tmp/macos/configure.sh" --dry-run)
 check "missing pmset is a clean skip" "present" \
     "$(contains 'pmset is not available; leaving the sleep settings alone' "$out")"
 check "missing systemsetup is a clean skip" "present" \

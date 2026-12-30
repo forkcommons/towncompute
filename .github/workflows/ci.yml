@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   # A docs-only change must never start the full CI, but a docs-only pull
   # request still needs a status for its required checks. This job always
@@ -13,7 +16,7 @@ jobs:
     outputs:
       code: ${{ steps.changed.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - id: changed
@@ -38,8 +41,17 @@ jobs:
             fi
             echo "New branch; comparing with origin/$default at $base."
           fi
-          if git diff --name-only "$base" "$head" |
-            grep -qvE '(^|/)([^/]+\.(md|mdx|rst|docx|pdf)|LICENSE|NOTICE)$|^docs/|^website/'; then
+          # When the two commits cannot be compared (a force-pushed branch, for
+          # example), run everything.
+          if ! changed=$(git diff --name-only "$base" "$head"); then
+            echo "Cannot compare $base with $head; running the full CI."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The licence list in deploy/windows/licenses is installed and
+          # tested, so a change there is not docs only.
+          if grep -q '^deploy/windows/licenses/' <<<"$changed" ||
+            grep -qvE '(^|/)([^/]+\.(md|mdx|rst|docx|pdf)|LICENSE|NOTICE)$|^docs/|^website/' <<<"$changed"; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "Docs-only change; skipping the heavy jobs."
@@ -53,12 +65,12 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-10
       - name: Install cargo-audit
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
-          tool: cargo-audit
+          tool: cargo-audit@0.23.0
       - name: Rust advisories (service)
         working-directory: service
         run: |
@@ -76,10 +88,10 @@ jobs:
             exit 1
           fi
           echo "No HIGH or CRITICAL Rust advisories (any lower findings are listed above)."
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -105,7 +117,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Show the shell
         if: runner.os != 'Windows'
         run: sh --version 2>&1 | head -n 1 || true
@@ -113,34 +125,67 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: $PSVersionTable.PSVersion.ToString()
-      - name: Hardware check (Linux and macOS scripts)
-        if: runner.os != 'Windows'
-        run: sh deploy/tests/hardware-check-json.sh
-      - name: Hardware check (Windows script)
-        if: runner.os == 'Windows'
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File deploy/tests/hardware-check-windows.ps1
-      - name: Update prep (Windows script)
-        if: runner.os == 'Windows'
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File deploy/tests/update-prep-windows.ps1
-      - name: Data folder rights (Windows script)
-        if: runner.os == 'Windows'
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File deploy/tests/protect-data-windows.ps1
-      - name: Model tools (Linux and macOS)
-        if: runner.os != 'Windows'
-        run: sh deploy/tests/model-tools.test.sh
-      - name: Update root script (Linux and macOS)
+      - name: Every deploy test is run by a workflow
+        if: runner.os == 'Linux'
+        run: sh scripts/check-tests-wired.sh
+      - name: Deploy tests (Linux and macOS)
         if: runner.os != 'Windows'
         run: |
-          sh deploy/tests/apply-update.test.sh linux
-          sh deploy/tests/apply-update.test.sh macos
-          sh deploy/tests/helper-agent-wiring.test.sh
-          sh deploy/tests/macos-version-order.test.sh
-          sh deploy/tests/apply-role.test.sh
-          sh deploy/tests/role-wiring.test.sh
-          sh deploy/tests/linux-postinst-wait.test.sh
-      - name: Role switch (Windows script)
+          failed=0
+          run() { echo "== $*"; "$@" || { echo "::error::failed: $*"; failed=1; }; }
+          run sh deploy/tests/apply-role.test.sh
+          run sh deploy/tests/apply-update.test.sh linux
+          run sh deploy/tests/apply-update.test.sh macos
+          run sh deploy/tests/createdb-role.test.sh
+          run sh deploy/tests/hardware-check-json.sh
+          run sh deploy/tests/helper-agent-wiring.test.sh
+          run sh deploy/tests/join-code-macos.sh
+          run sh deploy/tests/linux-package-control.test.sh
+          run sh deploy/tests/linux-postinst-mode.test.sh
+          run sh deploy/tests/linux-postinst-wait.test.sh
+          run sh deploy/tests/linux-system-tuning.test.sh
+          run sh deploy/tests/linux-units.test.sh
+          run sh deploy/tests/macos-bootstrap-flags.test.sh
+          run sh deploy/tests/macos-port-pid-exe.test.sh
+          run sh deploy/tests/macos-postgres-choice.test.sh
+          run sh deploy/tests/macos-postinstall-mode.test.sh
+          run sh deploy/tests/macos-system-tuning.test.sh
+          run sh deploy/tests/macos-version-order.test.sh
+          run sh deploy/tests/model-tools.test.sh
+          run sh deploy/tests/node-toml-keep.test.sh
+          run sh deploy/tests/offer-wait.test.sh
+          run sh deploy/tests/role-wiring.test.sh
+          run bash deploy/tests/searxng-bundle-locks.test.sh
+          run sh deploy/tests/third-party-licenses-gen.test.sh
+          exit "$failed"
+      - name: Deploy tests (Windows PowerShell 5.1)
         if: runner.os == 'Windows'
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File deploy/tests/role-switch-windows.ps1
+        shell: bash
+        # searxng-bundle-windows says it skipped: CI does not build the
+        # installer, so there is no staged bundle to start.
+        run: |
+          failed=0
+          for t in \
+            deploy/tests/hardware-check-windows.ps1 \
+            deploy/tests/hub-host-supervisor.ps1 \
+            deploy/tests/hubctl-powershell.ps1 \
+            deploy/tests/llama-runtime-windows.ps1 \
+            deploy/tests/node-toml-keep-windows.ps1 \
+            deploy/tests/node-toml-read-windows.ps1 \
+            deploy/tests/protect-data-windows.ps1 \
+            deploy/tests/role-switch-windows.ps1 \
+            deploy/tests/searxng-bundle-windows.ps1 \
+            deploy/tests/searxng-supervisor-windows.ps1 \
+            deploy/tests/third-party-licenses-windows.ps1 \
+            deploy/tests/update-prep-windows.ps1 \
+            deploy/tests/update-rollback-windows.ps1 \
+            deploy/tests/windows-system-tuning.ps1
+          do
+            echo "== $t"
+            powershell -NoProfile -ExecutionPolicy Bypass -File "$t" ||
+              { echo "::error::failed: $t"; failed=1; }
+          done
+          exit "$failed"
       - name: Parse the Windows deploy scripts
         if: runner.os == 'Windows'
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-ps.ps1
@@ -171,8 +216,8 @@ jobs:
       TEST_DATABASE_URL: postgres://towncompute:towncompute_ci@127.0.0.1:5432/towncompute_test
       TOWNCOMPUTE_PG_BIN_DIR: /usr/lib/postgresql/18/bin
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-10
         with:
           components: rustfmt, clippy
       - name: Throwaway encryption key
@@ -188,16 +233,16 @@ jobs:
       - name: Format
         run: cargo fmt --check
       - name: Clippy
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --locked -- -D warnings
       - name: Test
-        run: cargo test
+        run: cargo test --locked
       - name: Test (database-backed)
         # The Pebble order test needs Docker and runs in the acme job below.
         # Almost all database coverage is #[ignore], so this one command is
         # the whole suite. Keep its output for the guard step below.
         run: |
           set -o pipefail
-          cargo test -- --ignored --skip http_01_order_against_pebble 2>&1 |
+          cargo test --locked -- --ignored --skip http_01_order_against_pebble 2>&1 |
             tee ignored-tests.log
       - name: Check the database-backed suite ran
         # A plain `cargo test` runs almost nothing, so a renamed or deleted
@@ -235,8 +280,8 @@ jobs:
       run:
         working-directory: service
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-10
       - name: Pebble test CA
         # Pinned to the commit that last changed the file, so the CA this job
         # trusts cannot move without this repository changing.
@@ -273,7 +318,15 @@ jobs:
           TOWNCOMPUTE_ACME_EXTRA_ROOT: ${{ runner.temp }}/pebble.minica.pem
           TOWNCOMPUTE_ACME_HTTP_PORT: '5002'
           TOWNCOMPUTE_ACME_TEST_DOMAIN: acme-test.example
-        run: cargo test --test acme http_01_order_against_pebble -- --ignored --exact
+        run: |
+          set -o pipefail
+          cargo test --locked --test acme http_01_order_against_pebble -- --ignored --exact 2>&1 |
+            tee acme.log
+          # A renamed test would otherwise run nothing and pass.
+          if ! grep -qE 'test result: ok\. 1 passed' acme.log; then
+            echo "::error::the Pebble order test did not run"
+            exit 1
+          fi
       - name: Pebble log on failure
         if: failure()
         run: docker logs pebble || true
@@ -286,11 +339,11 @@ jobs:
       run:
         working-directory: dashboard
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -338,8 +391,8 @@ jobs:
       TC_E2E_STUB_PORT: '8199'
       TC_E2E_DASHBOARD_URL: http://127.0.0.1:5176
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-10
       - name: Throwaway encryption key
         run: echo "TOWNCOMPUTE_KEY_ENC_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
       - name: Install PostgreSQL 18 client tools
@@ -350,10 +403,10 @@ jobs:
           sudo apt-get install -y postgresql-client-18
       - name: Show PostgreSQL client version
         run: '"$TOWNCOMPUTE_PG_BIN_DIR/pg_dump" --version'
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -372,7 +425,7 @@ jobs:
         run: pnpm exec playwright test --reporter=line,html
       - name: Upload the Playwright report on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: playwright-report
           path: |
@@ -413,8 +466,8 @@ jobs:
       TEST_DATABASE_URL: postgres://towncompute:towncompute_ci@127.0.0.1:5432/towncompute_test
       TOWNCOMPUTE_PG_BIN_DIR: /usr/lib/postgresql/18/bin
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-10
       - name: Throwaway encryption key
         run: echo "TOWNCOMPUTE_KEY_ENC_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
       - name: Install PostgreSQL 18 client tools
@@ -423,10 +476,10 @@ jobs:
           sudo apt-get install -y postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y postgresql-client-18
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: pnpm
@@ -446,7 +499,7 @@ jobs:
         run: pnpm exec playwright test -c playwright.ux.config.ts --reporter=line
       - name: Upload the UX screenshots on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ux-shots
           path: |
