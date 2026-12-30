@@ -1151,6 +1151,84 @@ fn a_notice_edited_in_one_language_is_left_alone_in_both() {
     });
 }
 
+const ONLY_ADMIN: &str = "only admin";
+
+async fn admins_left(pool: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM people WHERE staff_role = 'admin' AND status = 'active'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn email_of(pool: &PgPool, id: Uuid) -> String {
+    sqlx::query_scalar("SELECT email FROM people WHERE id = $1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn the_only_admin_is_not_invited_as_plain_staff() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (id, boss) = admin(&pool, addr).await;
+        let mine = json!({ "email": email_of(&pool, id).await, "role": "staff" });
+        let (status, body) = post(addr, "/admin/staff", &boss, mine).await;
+        assert_eq!(status, 409, "{body}");
+        assert!(
+            body["error"].as_str().unwrap().contains(ONLY_ADMIN),
+            "{body}"
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn accepting_plain_staff_invites_cannot_leave_no_admin() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (a, a_cookie) = admin(&pool, addr).await;
+        let (b, b_cookie) = admin(&pool, addr).await;
+        // While there are two admins each may step down, but not both.
+        let mut tokens = Vec::new();
+        for (id, cookie) in [(a, &a_cookie), (b, &b_cookie)] {
+            let mine = json!({ "email": email_of(&pool, id).await, "role": "staff" });
+            let (status, body) = post(addr, "/admin/staff", cookie, mine).await;
+            assert_eq!(status, 201, "{body}");
+            tokens.push(body["token"].as_str().unwrap().to_string());
+        }
+        let mut hold = pool.begin().await.unwrap();
+        sqlx::query("SELECT id FROM people FOR UPDATE")
+            .execute(&mut *hold)
+            .await
+            .unwrap();
+        let accepts: Vec<_> = tokens
+            .into_iter()
+            .map(|token| tokio::spawn(async move { accept_staff(addr, &token).await }))
+            .collect();
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        hold.commit().await.unwrap();
+        let mut answers = Vec::new();
+        for accept in accepts {
+            let (status, body, _) = accept.await.unwrap();
+            if status == 409 {
+                assert!(
+                    body["error"].as_str().unwrap().contains(ONLY_ADMIN),
+                    "{body}"
+                );
+            }
+            answers.push(status.as_u16());
+        }
+        answers.sort_unstable();
+        assert_eq!(admins_left(&pool).await, 1, "{answers:?}");
+        assert_eq!(answers, [200, 409]);
+    });
+}
+
 /// The migrations up to `last`, run into a new empty database.
 async fn database_at(last: i64) -> PgPool {
     dotenvy::dotenv().ok();

@@ -160,6 +160,22 @@ fn the_newest_backup_that_can_be_read_is_never_deleted() {
 
 #[test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_backup_that_was_cut_off_does_not_count_as_readable() {
+    run(async {
+        let (state, pool, folder) = env().await;
+        real_dumps(&state, &pool, &folder, &[OLD, NEWEST_GOOD]).await;
+        // The newest file starts well and stops half way.
+        let whole = std::fs::read(folder.join(NEWEST_GOOD)).unwrap();
+        std::fs::write(folder.join(NEWEST_GOOD), &whole[..whole.len() / 2]).unwrap();
+        record_good(&pool, NEWEST_GOOD).await;
+        backups::clean_old_backups(&pool).await.expect("clean up");
+        assert!(folder.join(OLD).exists(), "the only whole one is kept");
+        std::fs::remove_dir_all(&folder).ok();
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 fn left_over_check_databases_are_dropped_at_start() {
     run(async {
         let (state, pool, folder) = env().await;
