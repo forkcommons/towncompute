@@ -203,6 +203,19 @@ function Read-EnvFile([string]$Path) {
     return $values
 }
 
+# The settings an update copies from hub.env. The file is written as ASCII, so a
+# value with another letter stops the run here, before anything changes.
+function Assert-KeptValuesAscii([hashtable]$Values) {
+    foreach ($key in 'TOWNCOMPUTE_TRUSTED_PROXIES', 'TOWNCOMPUTE_TLS_DIRS', 'TLS_CERT_PATH',
+        'TLS_KEY_PATH', 'TOWNCOMPUTE_DEFAULT_MODEL', 'TOWNCOMPUTE_LOCAL_ONLY',
+        'TOWNCOMPUTE_SEARCH_PLAN_MODEL', 'TOWNCOMPUTE_RELEASES_URL', 'TOWNCOMPUTE_SEARCH_URL') {
+        if ([string]$Values[$key] -match '[^\x00-\x7F]') {
+            throw ("the setting $key in hub.env holds a letter outside plain ASCII, which an update " +
+                'cannot keep. Write its value with plain letters, then run the installer again.')
+        }
+    }
+}
+
 # Before anything in the data folder is read or written. The boot task shows that
 # TownCompute is installed here; only an administrator can make one for SYSTEM.
 $bootTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
@@ -213,6 +226,7 @@ Protect-DataFolder -Root $Root `
 . (Join-Path $PSScriptRoot 'dashboard-status.ps1')
 
 $existing = Read-EnvFile $EnvFile
+Assert-KeptValuesAscii $existing
 # The join command saves the hub's addresses here. A re-configure must keep
 # them, or the helper loses the hub it already joined.
 $ExistingBootstrapPeers = if ($existing.ContainsKey('LUCIDD_BOOTSTRAP_PEERS')) {

@@ -27,11 +27,23 @@ function Get-LocalName([string]$BindHost) {
     return $BindHost
 }
 
+# A connection to the first address of the name that answers; $null when none
+# does. New-Object TcpClient alone speaks IPv4 only.
+function Connect-Hub([string]$HostName, [int]$Port) {
+    foreach ($address in [Net.Dns]::GetHostAddresses($HostName.Trim('[', ']'))) {
+        $client = New-Object Net.Sockets.TcpClient($address.AddressFamily)
+        try { $client.Connect($address, $Port); return $client }
+        catch { $client.Close() }
+    }
+    return $null
+}
+
 # $true or $false; $null when no dashboard answers on the port.
 function Get-SetupNeeded([string]$Scheme, [int]$Port, [string]$HostName = 'localhost') {
-    $client = New-Object Net.Sockets.TcpClient
+    $client = $null
     try {
-        $client.Connect($HostName.Trim('[', ']'), $Port)
+        $client = Connect-Hub $HostName $Port
+        if (-not $client) { return $null }
         $stream = $client.GetStream()
         $stream.ReadTimeout = 5000
         $stream.WriteTimeout = 5000
@@ -48,5 +60,5 @@ function Get-SetupNeeded([string]$Scheme, [int]$Port, [string]$HostName = 'local
         return $null
     }
     catch { return $null }
-    finally { $client.Close() }
+    finally { if ($client) { $client.Close() } }
 }

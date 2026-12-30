@@ -772,6 +772,13 @@ impl Drop for UpdateGuard {
     }
 }
 
+const STARTED_HOLD: Duration = Duration::from_secs(15 * 60);
+
+async fn release_after(guard: UpdateGuard, time: Duration) {
+    tokio::time::sleep(time).await;
+    drop(guard);
+}
+
 /// Run an install or going back in its own task: a closed browser drops the
 /// request, and the work must not stop half way. The guard goes with the task.
 async fn to_the_end(
@@ -779,8 +786,13 @@ async fn to_the_end(
     work: impl std::future::Future<Output = Result<Json<InstallResult>, AppError>> + Send + 'static,
 ) -> Result<Json<InstallResult>, AppError> {
     tokio::spawn(async move {
-        let _guard = guard;
-        work.await
+        let result = work.await;
+        // "starting" means the installer will stop this program soon. Until it
+        // does, a second one must not start; if it never does, let go in time.
+        if matches!(&result, Ok(Json(done)) if done.state == "starting") {
+            tokio::spawn(release_after(guard, STARTED_HOLD));
+        }
+        result
     })
     .await
     .unwrap_or_else(|error| {
@@ -1174,67 +1186,98 @@ const START_WAIT: Duration = Duration::from_secs(15);
 /// How often to ask while waiting.
 const START_POLL: Duration = Duration::from_millis(500);
 
-/// The task state in one `schtasks /Query /FO CSV /NH` row: the last field,
-/// which is the Status column on Windows. `None` for empty, header, or
-/// garbled output that does not look like a task row.
-pub fn task_status(output: &str) -> Option<&str> {
-    let line = output.lines().find(|line| !line.trim().is_empty())?;
-    let fields: Vec<&str> = line
-        .split(',')
-        .map(|field| field.trim().trim_matches('"'))
-        .collect();
-    if fields.len() < 3 {
-        return None;
-    }
-    let status = fields.last()?.trim();
-    if status.is_empty() {
-        return None;
-    }
-    Some(status)
+/// Task Scheduler's state number from the query's output: 1 disabled,
+/// 2 queued, 3 ready, 4 running. A number, so it reads the same in every
+/// Windows language.
+pub fn task_state(output: &str) -> Option<&str> {
+    let text = output.trim();
+    (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())).then_some(text)
 }
 
-/// True once Task Scheduler reports the task doing something: "Running", or
-/// any status other than the idle "Ready" it shows before `/Run`.
-pub fn task_started(status: Option<&str>) -> bool {
-    match status {
-        Some(status) => !status.is_empty() && !status.eq_ignore_ascii_case("Ready"),
-        None => false,
-    }
+/// True once Task Scheduler has the task queued or running, not the idle state
+/// it shows before `/Run`.
+pub fn task_started(state: Option<&str>) -> bool {
+    matches!(state, Some("2" | "4"))
 }
+
+/// The PowerShell that prints a task's state number. `task_name` is one of the
+/// fixed names in this program.
+fn state_query(task_name: &str) -> String {
+    format!(
+        "$ErrorActionPreference = 'Stop'; $s = New-Object -ComObject Schedule.Service; \
+         $s.Connect(); [int]$s.GetFolder('\\').GetTask('{task_name}').State"
+    )
+}
+
+/// How long one Task Scheduler call may take.
+#[cfg_attr(any(test, feature = "test-no-tasks"), allow(dead_code))]
+const CALL_LIMIT: Duration = Duration::from_secs(30);
 
 /// Every Task Scheduler call goes through here. A test build never makes one:
 /// its updates and role changes would create real SYSTEM tasks on the computer
 /// that runs the tests, also (and most of all) when the code under test is
 /// wrong. It notes the call and answers as if it could not run.
 #[cfg(not(any(test, feature = "test-no-tasks")))]
-pub(crate) fn schtasks<S: AsRef<std::ffi::OsStr>>(
+fn run_tool<S: AsRef<std::ffi::OsStr>>(
+    program: &str,
     args: &[S],
 ) -> std::io::Result<std::process::Output> {
-    let mut command = std::process::Command::new("schtasks");
+    let mut command = std::process::Command::new(program);
     command.args(args);
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-    command.output()
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // no window
+    output_within(command, CALL_LIMIT)
 }
 
-#[cfg(all(windows, not(any(test, feature = "test-no-tasks"))))]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
 #[cfg(any(test, feature = "test-no-tasks"))]
-pub(crate) fn schtasks<S: AsRef<std::ffi::OsStr>>(
+fn run_tool<S: AsRef<std::ffi::OsStr>>(
+    program: &str,
     args: &[S],
 ) -> std::io::Result<std::process::Output> {
-    let line: Vec<_> = args
-        .iter()
-        .map(|arg| arg.as_ref().to_string_lossy())
-        .collect();
+    let mut line = program.to_string();
+    for arg in args {
+        line.push(' ');
+        line.push_str(&arg.as_ref().to_string_lossy());
+    }
     NOT_MADE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .push(line.join(" "));
+        .push(line);
     Err(std::io::Error::other(
         "a test build does not use Task Scheduler",
     ))
+}
+
+pub(crate) fn schtasks<S: AsRef<std::ffi::OsStr>>(
+    args: &[S],
+) -> std::io::Result<std::process::Output> {
+    run_tool("schtasks", args)
+}
+
+/// Like `Command::output`, but a program still running after `limit` is ended
+/// and the answer is `TimedOut`: nothing is known about what it did. The
+/// programs run here print a few lines, so their pipes cannot fill up.
+#[cfg_attr(any(test, feature = "test-no-tasks"), allow(dead_code))]
+fn output_within(
+    mut command: std::process::Command,
+    limit: Duration,
+) -> std::io::Result<std::process::Output> {
+    use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let deadline = std::time::Instant::now() + limit;
+    while child.try_wait()?.is_none() {
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.wait_with_output()
 }
 
 #[cfg(any(test, feature = "test-no-tasks"))]
@@ -1253,11 +1296,15 @@ pub(crate) fn wait_for_task_start(task_name: &str) -> bool {
     // persistent error does not flood the log.
     let mut logged_failure = false;
     let ask = || {
-        let query = schtasks(&["/Query", "/TN", task_name, "/FO", "CSV", "/NH"]);
+        let script = state_query(task_name);
+        let query = run_tool(
+            "powershell.exe",
+            &["-NoProfile", "-NonInteractive", "-Command", &script],
+        );
         match query {
             Ok(out) if out.status.success() => {
                 let text = String::from_utf8_lossy(&out.stdout);
-                return task_status(&text).map(str::to_string);
+                return task_state(&text).map(str::to_string);
             }
             Ok(out) => {
                 if !logged_failure {
@@ -1536,6 +1583,9 @@ async fn run_install(state: AppState) -> Result<Json<InstallResult>, AppError> {
                     }
                     Err(err) => {
                         tracing::warn!(action = "create", error = %err, "schtasks could not run");
+                        if err.kind() == std::io::ErrorKind::TimedOut {
+                            let _ = schtasks(&["/Delete", "/TN", "TownComputeUpdate", "/F"]);
+                        }
                         return Err(AppError::PlainBadRequest(
                             "Windows could not schedule the update. Open the downloaded file by hand."
                                 .into(),
@@ -1553,7 +1603,8 @@ async fn run_install(state: AppState) -> Result<Json<InstallResult>, AppError> {
                     }
                     Err(err) => {
                         tracing::warn!(action = "run", error = %err, "schtasks could not run");
-                        false
+                        // No answer in time says nothing either way: ask for the state.
+                        err.kind() == std::io::ErrorKind::TimedOut
                     }
                 };
                 // `/Run` only asks Task Scheduler to start the task. Wait until it
@@ -1800,6 +1851,9 @@ async fn run_revert(state: AppState) -> Result<Json<InstallResult>, AppError> {
             }
             Err(err) => {
                 tracing::warn!(action = "create rollback", error = %err, "schtasks could not run");
+                if err.kind() == std::io::ErrorKind::TimedOut {
+                    let _ = schtasks(&["/Delete", "/TN", "TownComputeRollback", "/F"]);
+                }
                 return Err(AppError::PlainBadRequest(
                     "Windows could not schedule going back.".into(),
                 ));
@@ -1816,7 +1870,8 @@ async fn run_revert(state: AppState) -> Result<Json<InstallResult>, AppError> {
             }
             Err(err) => {
                 tracing::warn!(action = "run rollback", error = %err, "schtasks could not run");
-                false
+                // No answer in time says nothing either way: ask for the state.
+                err.kind() == std::io::ErrorKind::TimedOut
             }
         };
         let running = start_ok && wait_for_task_start("TownComputeRollback");
@@ -1880,10 +1935,12 @@ pub fn outcome_json(outcome: &CheckOutcome) -> Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        first_error_line, install_task_args, poll_task_start, rollback_command_line,
-        rollback_task_args, saved_check_now, task_started, task_status, version_for_file,
-        STATE_AVAILABLE, STATE_ERROR, STATE_NEVER, STATE_NO_RELEASES, STATE_UP_TO_DATE,
+        first_error_line, install_task_args, output_within, poll_task_start, release_after,
+        rollback_command_line, rollback_task_args, saved_check_now, task_started, task_state,
+        to_the_end, version_for_file, InstallResult, UpdateGuard, STATE_AVAILABLE, STATE_ERROR,
+        STATE_NEVER, STATE_NO_RELEASES, STATE_UP_TO_DATE,
     };
+    use axum::Json;
     use std::path::Path;
     use std::time::Duration;
 
@@ -2140,9 +2197,6 @@ mod tests {
         assert_eq!(first_error_line("", ""), None);
     }
 
-    const RUNNING: &str = "\"TownComputeUpdate\",\"N/A\",\"Running\"\r\n";
-    const READY: &str = "\"TownComputeUpdate\",\"21/12/2026 14:05:00\",\"Ready\"\r\n";
-
     /// A new direct call would get past the test switch.
     #[test]
     fn only_one_place_runs_schtasks() {
@@ -2155,16 +2209,16 @@ mod tests {
         .iter()
         .map(|source| source.matches(direct).count())
         .sum();
-        assert_eq!(count, 1);
+        assert_eq!(count, 0);
     }
 
     #[test]
     fn a_task_that_stays_ready_did_not_start() {
         let none = Duration::ZERO;
-        assert!(!poll_task_start(|| Some("Ready".into()), none, none));
-        assert!(poll_task_start(|| Some("Running".into()), none, none));
+        assert!(!poll_task_start(|| Some("3".into()), none, none));
+        assert!(poll_task_start(|| Some("4".into()), none, none));
         // One answer is knowledge, also when the other questions fail.
-        let mut answers = vec![None, Some("Ready".to_string()), None].into_iter();
+        let mut answers = vec![None, Some("3".to_string()), None].into_iter();
         let ask = || answers.next().flatten();
         let wait = Duration::from_millis(30);
         assert!(!poll_task_start(ask, wait, Duration::from_millis(5)));
@@ -2177,36 +2231,55 @@ mod tests {
     }
 
     #[test]
-    fn running_output_means_started() {
-        assert_eq!(task_status(RUNNING), Some("Running"));
-        assert!(task_started(task_status(RUNNING)));
-    }
-
-    #[test]
-    fn ready_output_has_not_started() {
-        assert_eq!(task_status(READY), Some("Ready"));
-        assert!(!task_started(task_status(READY)));
-    }
-
-    #[test]
-    fn garbage_output_is_not_started() {
-        for output in [
-            "",
-            "\r\n",
-            "ERROR: The system cannot find the file specified.\r\n",
-            "\"TownComputeUpdate\"\r\n",
-            "\"TownComputeUpdate\",\"N/A\",\r\n",
-        ] {
-            assert!(
-                !task_started(task_status(output)),
-                "expected not started for {output:?}"
-            );
+    fn only_queued_and_running_count_as_started() {
+        assert_eq!(task_state("4\r\n"), Some("4"));
+        assert_eq!(task_state("Wird ausgef\u{fc}hrt"), None);
+        assert_eq!(task_state(""), None);
+        assert!(task_started(Some("2")) && task_started(Some("4")));
+        for idle in ["0", "1", "3"] {
+            assert!(!task_started(Some(idle)));
         }
-        assert_eq!(
-            task_status("ERROR: The system cannot find the file specified."),
-            None
-        );
-        assert_eq!(task_status(""), None);
+        assert!(!task_started(None));
+    }
+
+    #[test]
+    fn a_program_that_does_not_end_is_ended_after_the_limit() {
+        let mut command = std::process::Command::new(if cfg!(windows) { "ping" } else { "sleep" });
+        command.args(if cfg!(windows) {
+            vec!["-n", "30", "127.0.0.1"]
+        } else {
+            vec!["30"]
+        });
+        let began = std::time::Instant::now();
+        let error = output_within(command, Duration::from_millis(200)).expect_err("too slow");
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        assert!(began.elapsed() < Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn a_started_install_keeps_others_out() {
+        let answer = |state: &str| {
+            Json(InstallResult {
+                state: state.into(),
+                message: String::new(),
+                command: None,
+            })
+        };
+        let dir = std::env::temp_dir().join(format!("tc-guard-{}", uuid::Uuid::new_v4()));
+        let guard = UpdateGuard::take(&dir).expect("free");
+        let done = answer("starting");
+        assert!(to_the_end(guard, async move { Ok(done) }).await.is_ok());
+        assert!(UpdateGuard::take(&dir).is_err(), "still held");
+
+        let other = dir.join("other");
+        let guard = UpdateGuard::take(&other).expect("free");
+        let done = answer("command");
+        assert!(to_the_end(guard, async move { Ok(done) }).await.is_ok());
+        assert!(UpdateGuard::take(&other).is_ok(), "nothing was started");
+
+        let guard = UpdateGuard::take(&other).expect("free");
+        release_after(guard, Duration::from_millis(10)).await;
+        assert!(UpdateGuard::take(&other).is_ok(), "the time is up");
     }
 
     fn scratch(name: &str) -> std::path::PathBuf {

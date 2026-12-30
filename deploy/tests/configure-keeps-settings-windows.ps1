@@ -90,12 +90,20 @@ try {
     Invoke-Configure $helper
     foreach ($key in @($kept.Keys) + 'TOWNCOMPUTE_COOKIE_SECURE') { Check "helper: $key is hub only" 'unset' (Get-Written $key) }
 
-    # A known limit: hub.env is written as ASCII, so a letter such as an
-    # accented one in a kept path becomes '?'. The service reads the file as
-    # UTF-8 and the scripts as the ANSI code page; only ASCII suits both.
+    # hub.env is written as ASCII: the service reads it as UTF-8 and the scripts
+    # as the ANSI code page, and only ASCII suits both.
     Set-Content -Path $EnvFile -Encoding Default -Value 'TOWNCOMPUTE_MODE=hub', ('TOWNCOMPUTE_TLS_DIRS=D:\' + [char]0xE9)
-    Invoke-Configure $hub
-    Check 'the file stays plain ASCII' 0 @([System.IO.File]::ReadAllBytes($EnvFile) | Where-Object { $_ -gt 127 }).Count
+    $guard = $ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $args[0].Name -eq 'Assert-KeptValuesAscii' }, $true)
+    $said = 'no stop'
+    try {
+        . ([scriptblock]::Create($guard.Extent.Text))
+        Assert-KeptValuesAscii (Read-EnvFile $EnvFile)
+    }
+    catch { $said = $_.Exception.Message }
+    Check 'a letter ASCII cannot hold stops the run' $true ($said -match 'TOWNCOMPUTE_TLS_DIRS')
+    Check 'the message has no value' $false ($said -match 'D:')
+    Check 'it is called before anything is written' $true ($text -match '(?m)^Assert-KeptValuesAscii \$existing')
 
     Set-Content -Path $EnvFile -Value 'TOWNCOMPUTE_MODE=hub' -Encoding ASCII
     Invoke-Configure $hub

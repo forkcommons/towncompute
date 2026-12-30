@@ -80,8 +80,13 @@ random_hex() { openssl rand -hex "$1"; }
 random_b64() { openssl rand -base64 "$1" | tr -d '\n'; }
 
 existing() {
+    saved_line "$1" | sed 's/^[^=]*=//'
+}
+# The line that counts for a name, as NAME=value: the last one, without a CR.
+saved_line() {
     [ -f "$ENV_FILE" ] || return 0
-    sed -n "s/^$1=//p" "$ENV_FILE" | head -n 1
+    tr -d '\r' <"$ENV_FILE" |
+        sed -n "s/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}\($1=.*\)$/\2/p" | tail -n 1
 }
 
 # Saved by towncompute-join: the hub's addresses. A re-configure keeps them.
@@ -98,12 +103,6 @@ OFFER_MODELS=$(existing TOWNCOMPUTE_OFFER_MODELS)
 KEPT_HUB_SETTINGS="TOWNCOMPUTE_TRUSTED_PROXIES TOWNCOMPUTE_TLS_DIRS TLS_CERT_PATH
 TLS_KEY_PATH TOWNCOMPUTE_DEFAULT_MODEL TOWNCOMPUTE_LOCAL_ONLY
 TOWNCOMPUTE_SEARCH_PLAN_MODEL TOWNCOMPUTE_RELEASES_URL"
-# The line that counts for a name, as NAME=value: the last one, without a CR.
-saved_line() {
-    [ -f "$ENV_FILE" ] || return 0
-    tr -d '\r' <"$ENV_FILE" |
-        sed -n "s/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}\($1=.*\)$/\2/p" | tail -n 1
-}
 # The value the shell that starts the service gives a line's text, for the
 # simple forms: plain text, quotes, a backslash, a comment after it. Nothing is
 # run. Fails on anything else (a command, an expansion, an open quote).
@@ -217,7 +216,10 @@ hub_tcp_ports() {
     case "$BIND_HOST" in
     127.* | '[::1]') return 0 ;;
     esac
-    echo "$SERVICE_PORT 443"
+    case "${HTTPS_PORT:-}" in
+    '' | 443 | "$SERVICE_PORT") echo "$SERVICE_PORT 443" ;;
+    *) echo "$SERVICE_PORT 443 $HTTPS_PORT" ;;
+    esac
 }
 
 if [ -z "$MODE" ]; then
@@ -287,6 +289,14 @@ NETWORKTIME_PRIOR=off"
         # A hub that only this computer reaches gets no incoming rule.
         if [ "${MODE:-}" = hub ] && [ -z "$(hub_tcp_ports)" ]; then
             apps="$INSTALL_DIR/lucid/lucidd"
+        fi
+        # Such a hub may have had the service's rule from an earlier run.
+        if [ "${MODE:-}" = hub ] && [ -z "$(hub_tcp_ports)" ]; then
+            if [ "$DRY_RUN" = 1 ]; then
+                echo "towncompute: would run: $sfw --remove $INSTALL_DIR/service/towncompute-service"
+            else
+                "$sfw" --remove "$INSTALL_DIR/service/towncompute-service" >/dev/null 2>&1 || true
+            fi
         fi
         fw_apps=
         for app in $apps; do
