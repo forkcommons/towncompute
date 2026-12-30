@@ -746,27 +746,49 @@ async fn off_thread<T: Send + 'static>(
         .map_err(|_| AppError::PlainBadRequest("The update step stopped early. Try again.".into()))
 }
 
-/// One download at a time for one updates folder: two would write one file.
-struct DownloadGuard(PathBuf);
+/// One download, install or going back at a time: each of them changes the
+/// files and the "Go back" record the others work from.
+struct UpdateGuard(PathBuf);
 
-static DOWNLOADS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static BUSY_UPDATES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-impl DownloadGuard {
-    fn take(dir: &Path) -> Option<Self> {
-        let mut running = DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
+impl UpdateGuard {
+    fn take(dir: &Path) -> Result<Self, AppError> {
+        let mut running = BUSY_UPDATES.lock().unwrap_or_else(|e| e.into_inner());
         if running.iter().any(|busy| busy == dir) {
-            return None;
+            return Err(AppError::Conflict(
+                "TownCompute is already working on an update. Wait for it to finish.".into(),
+            ));
         }
         running.push(dir.to_path_buf());
-        Some(Self(dir.to_path_buf()))
+        Ok(Self(dir.to_path_buf()))
     }
 }
 
-impl Drop for DownloadGuard {
+impl Drop for UpdateGuard {
     fn drop(&mut self) {
-        let mut running = DOWNLOADS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut running = BUSY_UPDATES.lock().unwrap_or_else(|e| e.into_inner());
         running.retain(|busy| busy != &self.0);
     }
+}
+
+/// Run an install or going back in its own task: a closed browser drops the
+/// request, and the work must not stop half way. The guard goes with the task.
+async fn to_the_end(
+    guard: UpdateGuard,
+    work: impl std::future::Future<Output = Result<Json<InstallResult>, AppError>> + Send + 'static,
+) -> Result<Json<InstallResult>, AppError> {
+    tokio::spawn(async move {
+        let _guard = guard;
+        work.await
+    })
+    .await
+    .unwrap_or_else(|error| {
+        tracing::warn!(%error, "the update task ended unexpectedly");
+        Err(AppError::PlainBadRequest(
+            "TownCompute could not finish the update.".into(),
+        ))
+    })
 }
 
 async fn download_to(
@@ -853,6 +875,7 @@ pub async fn download(
     staff: StaffSession,
 ) -> Result<Json<DownloadResult>, AppError> {
     require_admin(&state.pool, &staff).await?;
+    let _guard = UpdateGuard::take(&updates_dir(&state.data_dir))?;
     let url = source_url(&state.pool).await;
     let release = fetch_latest(&state.http, &url)
         .await
@@ -885,9 +908,6 @@ pub async fn download(
     let dir = updates_dir(&state.data_dir);
     tokio::fs::create_dir_all(&dir).await.map_err(|_| {
         AppError::PlainBadRequest("TownCompute could not create the updates folder.".into())
-    })?;
-    let _running = DownloadGuard::take(&dir).ok_or_else(|| {
-        AppError::Conflict("A download is already running. Wait for it to finish.".into())
     })?;
     let final_path = dir.join(&file_name);
     let part_path = dir.join(format!("{file_name}.part"));
@@ -1185,20 +1205,17 @@ pub fn task_started(status: Option<&str>) -> bool {
 /// Ask Task Scheduler whether the update task has started. `/Run` only asks
 /// for the task to start, so poll until it shows a running status.
 pub(crate) fn wait_for_task_start(task_name: &str) -> bool {
-    let deadline = std::time::Instant::now() + START_WAIT;
     // The loop asks again every half second; log the first failure only so a
     // persistent error does not flood the log.
     let mut logged_failure = false;
-    loop {
+    let ask = || {
         let query = std::process::Command::new("schtasks")
             .args(["/Query", "/TN", task_name, "/FO", "CSV", "/NH"])
             .output();
         match query {
             Ok(out) if out.status.success() => {
                 let text = String::from_utf8_lossy(&out.stdout);
-                if task_started(task_status(&text)) {
-                    return true;
-                }
+                return task_status(&text).map(str::to_string);
             }
             Ok(out) => {
                 if !logged_failure {
@@ -1213,10 +1230,39 @@ pub(crate) fn wait_for_task_start(task_name: &str) -> bool {
                 }
             }
         }
-        if std::time::Instant::now() >= deadline {
-            return false;
+        None
+    };
+    poll_task_start(ask, START_WAIT, START_POLL)
+}
+
+/// `ask` gives the task's status, or nothing when Windows did not answer.
+///
+/// Callers ask only after Windows accepted `/Run`. If it then answers no status
+/// question at all, the task counts as started: that is all that is known, and
+/// the other guess loses more. Were the old "Go back" record put back after an
+/// update that did run, going back would skip a version and restore an older
+/// backup. The task is deleted as after a seen start: left in place, its timer
+/// would run the installer a second time a few minutes later.
+fn poll_task_start(
+    mut ask: impl FnMut() -> Option<String>,
+    wait: Duration,
+    poll: Duration,
+) -> bool {
+    let deadline = std::time::Instant::now() + wait;
+    let mut answered = false;
+    loop {
+        let status = ask();
+        answered |= status.is_some();
+        if task_started(status.as_deref()) {
+            return true;
         }
-        std::thread::sleep(START_POLL);
+        if std::time::Instant::now() >= deadline {
+            if !answered {
+                tracing::warn!("Windows accepted the start but gave no task status");
+            }
+            return !answered;
+        }
+        std::thread::sleep(poll);
     }
 }
 
@@ -1377,6 +1423,11 @@ pub async fn install(
     staff: StaffSession,
 ) -> Result<Json<InstallResult>, AppError> {
     require_admin(&state.pool, &staff).await?;
+    let guard = UpdateGuard::take(&updates_dir(&state.data_dir))?;
+    to_the_end(guard, run_install(state)).await
+}
+
+async fn run_install(state: AppState) -> Result<Json<InstallResult>, AppError> {
     let Some(path) = downloaded_installer(&state.data_dir) else {
         return Err(AppError::PlainBadRequest(
             "No update is downloaded yet. Press Download first.".into(),
@@ -1597,6 +1648,11 @@ pub async fn revert(
     staff: StaffSession,
 ) -> Result<Json<InstallResult>, AppError> {
     require_admin(&state.pool, &staff).await?;
+    let guard = UpdateGuard::take(&updates_dir(&state.data_dir))?;
+    to_the_end(guard, run_revert(state)).await
+}
+
+async fn run_revert(state: AppState) -> Result<Json<InstallResult>, AppError> {
     if !cfg!(windows) {
         return Err(AppError::PlainBadRequest(
             "Going back is only available on Windows for now.".into(),
@@ -1790,11 +1846,12 @@ pub fn outcome_json(outcome: &CheckOutcome) -> Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        first_error_line, install_task_args, rollback_command_line, rollback_task_args,
-        saved_check_now, task_started, task_status, version_for_file, STATE_AVAILABLE, STATE_ERROR,
-        STATE_NEVER, STATE_NO_RELEASES, STATE_UP_TO_DATE,
+        first_error_line, install_task_args, poll_task_start, rollback_command_line,
+        rollback_task_args, saved_check_now, task_started, task_status, version_for_file,
+        STATE_AVAILABLE, STATE_ERROR, STATE_NEVER, STATE_NO_RELEASES, STATE_UP_TO_DATE,
     };
     use std::path::Path;
+    use std::time::Duration;
 
     const LONG_INSTALL: &str = r"C:\Program Files\TownCompute";
     const LONG_INSTALLER: &str =
@@ -2051,6 +2108,24 @@ mod tests {
 
     const RUNNING: &str = "\"TownComputeUpdate\",\"N/A\",\"Running\"\r\n";
     const READY: &str = "\"TownComputeUpdate\",\"21/12/2026 14:05:00\",\"Ready\"\r\n";
+
+    #[test]
+    fn a_task_that_stays_ready_did_not_start() {
+        let none = Duration::ZERO;
+        assert!(!poll_task_start(|| Some("Ready".into()), none, none));
+        assert!(poll_task_start(|| Some("Running".into()), none, none));
+        // One answer is knowledge, also when the other questions fail.
+        let mut answers = vec![None, Some("Ready".to_string()), None].into_iter();
+        let ask = || answers.next().flatten();
+        let wait = Duration::from_millis(30);
+        assert!(!poll_task_start(ask, wait, Duration::from_millis(5)));
+    }
+
+    #[test]
+    fn a_start_that_cannot_be_asked_about_counts_as_started() {
+        // Windows accepted the start; only the status question fails.
+        assert!(poll_task_start(|| None, Duration::ZERO, Duration::ZERO));
+    }
 
     #[test]
     fn running_output_means_started() {

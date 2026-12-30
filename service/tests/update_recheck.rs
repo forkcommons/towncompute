@@ -11,25 +11,41 @@ use axum::http::StatusCode;
 use reqwest::Client;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::time::Duration;
 use towncompute_service::auth::create_staff;
 use towncompute_service::TlsChoice;
 
 const PASSWORD: &str = "correct horse battery staple";
 
 /// A `pg_dump` that changes the file named in TC_TEST_CHANGE, then fails, as a
-/// backup that takes long enough for the file to be swapped.
+/// backup that takes long enough for the file to be swapped. It takes that long
+/// until the test writes `<file>.go`.
 const STAND_IN: &str = r#"
 class P {
     static int Main() {
-        System.IO.File.AppendAllText(System.Environment.GetEnvironmentVariable("TC_TEST_CHANGE"), "x");
+        string file = System.Environment.GetEnvironmentVariable("TC_TEST_CHANGE");
+        System.IO.File.WriteAllText(file + ".holding", "");
+        for (int i = 0; i < 600 && !System.IO.File.Exists(file + ".go"); i++)
+            System.Threading.Thread.Sleep(100);
+        System.IO.File.AppendAllText(file, "x");
         return 1;
     }
 }
 "#;
 
+async fn wait_until(done: impl Fn() -> bool) {
+    for _ in 0..300 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("waited 30 seconds");
+}
+
 #[test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
-fn install_refuses_an_installer_changed_during_the_backup() {
+fn one_install_at_a_time_and_it_ends_when_the_browser_is_gone() {
     common::runtime().block_on(async {
         dotenvy::dotenv().ok();
         let root = std::env::temp_dir().join(format!("towncompute-recheck-{}", std::process::id()));
@@ -107,36 +123,70 @@ fn install_refuses_an_installer_changed_during_the_backup() {
             .expect("cookie pair")
             .to_string();
 
-        let response = Client::new()
-            .post(format!("http://{addr}/admin/updates/install"))
-            .header(reqwest::header::COOKIE, cookie)
-            .send()
+        let ask = |action: &str| {
+            Client::new()
+                .post(format!("http://{addr}/admin/updates/{action}"))
+                .header(reqwest::header::COOKIE, cookie.clone())
+                .timeout(Duration::from_secs(20))
+                .send()
+        };
+        let saved = |pool: sqlx::PgPool| async move {
+            sqlx::query_as::<_, (Option<String>, Option<String>, Option<String>, String)>(
+                "SELECT previous_version, previous_installer, previous_installer_sha256, \
+                 updated_at::text FROM org_settings WHERE id",
+            )
+            .fetch_one(&pool)
             .await
-            .expect("install");
+            .expect("go back")
+        };
+        let at_start = saved(pool.clone()).await.3;
 
-        let status = response.status();
-        let body: Value = response.json().await.unwrap_or(Value::Null);
+        let first = tokio::spawn(ask("install"));
+        let holding = updates.join(format!("{name}.holding"));
+        wait_until(|| holding.is_file()).await;
+
+        // While the first one is in its backup, nothing else may start.
+        for action in ["install", "revert", "download"] {
+            let response = ask(action).await.expect("second request");
+            let status = response.status();
+            let body: Value = response.json().await.unwrap_or(Value::Null);
+            assert_eq!(status, StatusCode::CONFLICT, "{action}: {body}");
+            let said = body["error"].as_str().unwrap_or_default();
+            assert!(said.contains("already working on an update"), "{body}");
+        }
+
+        // The browser is closed; the install still runs to its end.
+        first.abort();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        std::fs::write(updates.join(format!("{name}.go")), "").expect("go");
+
+        // It ends by refusing the changed file and putting "Go back" as it was.
+        let mut after = saved(pool.clone()).await;
+        for _ in 0..200 {
+            if after.3 != at_start && after.0.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            after = saved(pool.clone()).await;
+        }
+        assert_ne!(after.3, at_start, "the install stopped half way");
+        assert_eq!(
+            (after.0.as_deref(), after.1.as_deref(), after.2.as_deref()),
+            (Some("0.1.1"), Some("kept.exe"), Some("abc"))
+        );
         assert_eq!(
             std::fs::read(&installer).expect("read"),
             b"installerx",
-            "the backup ran"
+            "the backup ran once"
         );
+
+        // The next request is free to try, and is refused for the file.
+        let response = ask("install").await.expect("third request");
+        let status = response.status();
+        let body: Value = response.json().await.unwrap_or(Value::Null);
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         let said = body["error"].as_str().unwrap_or_default();
         assert!(said.contains("no longer matches its checksum"), "{body}");
-        // The update never started, so "Go back" is as it was.
-        let kept: (Option<String>, Option<String>, Option<String>) = sqlx::query_as(
-            "SELECT previous_version, previous_installer, previous_installer_sha256 \
-             FROM org_settings WHERE id",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("go back");
-        let before = ("0.1.1", "kept.exe", "abc");
-        assert_eq!(
-            (kept.0.as_deref(), kept.1.as_deref(), kept.2.as_deref()),
-            (Some(before.0), Some(before.1), Some(before.2))
-        );
         pool.close().await;
         let _ = std::fs::remove_dir_all(&root);
     });
