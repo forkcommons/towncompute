@@ -227,8 +227,10 @@ test('copy: a refused copy says so instead of claiming success', async ({ page }
   await page.addInitScript(() => {
     document.execCommand = () => false
   })
-  await page.route('**/admin/lucid/invite', (route) =>
-    route.fulfill(json({ coordinator_address: 'a', token: 'b', expires_at: null, invitation: {} })),
+  await page.route('**/admin/lucid/invitations', (route) =>
+    route.fulfill(
+      json({ invitation: 'b', join_code: 'tcjoin1.example', expires_at: '2026-03-02T10:15:00Z', grant_expires_at: '2026-04-02T10:00:00Z' }),
+    ),
   )
   await page.goto('/machines')
   await page.getByRole('button', { name: /Invite a computer/ }).click()
@@ -956,6 +958,13 @@ test('first setup in a Spanish browser is one language', async ({ browser }) => 
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   await shot(page, 'setup-spanish-browser')
   await context.close()
+})
+
+test('settings: the backups screen says which old copies are deleted', async ({ page }) => {
+  await page.goto('/settings')
+  const section = page.getByRole('region', { name: 'Backups' })
+  await expect(section).toContainText('Files this hub did not make are never deleted.')
+  await expect(section).toContainText('newest copy that can be read is always kept')
 })
 
 test('settings: HTTPS that is already off is not offered to turn off', async ({ page }) => {

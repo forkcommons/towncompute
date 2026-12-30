@@ -837,7 +837,10 @@ function BackupsBody({
         <h2 id="backups-heading">Backups</h2>
         <p className="muted small">
           A copy of the database is made every night into the folder you choose.
-          Old copies are deleted after the number of days you set.
+          Once a day, copies this hub made that are older than the number of days
+          you set are deleted. The newest copy that can be read is always kept.
+          Files this hub did not make are never deleted. System status says if old
+          copies are not being cleaned up.
         </p>
         {!initial.folder ? (
           <p className="muted small">
