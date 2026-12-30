@@ -373,6 +373,8 @@ export const en = {
   'error.too_many_attempts': 'Too many attempts. Wait a few minutes and try again.',
   'error.allowance_unavailable':
     'We could not check your allowance just now. Please try again in a minute.',
+  'error.two_step_check_failed':
+    'We could not check two-step sign-in just now. Please try again in a minute.',
   'activity.energyEstimate':
     'Estimate: {factor} Wh per 1,000 tokens of answer (a token is about three quarters of a word), from published measurements',
   'activity.energySource': 'Source of the energy figure',
@@ -780,6 +782,8 @@ export const es: Record<MessageKey, string> = {
   'error.too_many_attempts': 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.',
   'error.allowance_unavailable':
     'No pudimos revisar su límite en este momento. Intente de nuevo en un minuto.',
+  'error.two_step_check_failed':
+    'No pudimos revisar la verificación en dos pasos. Intente de nuevo en un minuto.',
   'activity.energyEstimate':
     'Estimación: {factor} Wh por cada 1.000 tokens de respuesta (un token equivale a unas tres cuartas partes de una palabra), a partir de mediciones publicadas',
   'activity.energySource': 'Fuente de la cifra de energía',

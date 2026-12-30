@@ -555,6 +555,18 @@ test('two_step_required: turning the rule on moves an admin there at once', asyn
   await expect(page).toHaveURL(/\/security$/)
 })
 
+test('two_step_check_failed: says try again and does not send staff to enrolment', async ({
+  page,
+}) => {
+  const text = 'We could not check two-step sign-in just now. Please try again in a minute.'
+  await page.route('**/admin/staff', (route) =>
+    route.fulfill({ ...json({ error: text, code: 'two_step_check_failed' }), status: 503 }),
+  )
+  await page.goto('/staff')
+  await expect(page.getByText(text)).toBeVisible()
+  await expect(page).toHaveURL(/\/staff$/)
+})
+
 test('helper_setup: a lost page is not called Helper ready', async ({ page }) => {
   await signedOut(page)
   await page.route('**/setup/status', (route) => route.fulfill(json({ needs_setup: true, org_name: '' })))

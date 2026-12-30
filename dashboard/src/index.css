@@ -2368,3 +2368,8 @@ td.actions .btn + .btn {
 .auth-card h1:focus {
   outline: none;
 }
+
+/* Long file paths wrap instead of widening a phone screen. */
+.notice code {
+  overflow-wrap: anywhere;
+}
