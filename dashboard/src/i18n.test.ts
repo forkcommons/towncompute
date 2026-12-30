@@ -31,6 +31,11 @@ describe('i18n dictionary', () => {
     expect(es['chat.balanceHelp']).toContain('1 crédito = 1 centavo')
   })
 
+  it('says in both languages that a guest has too many questions open', () => {
+    expect(en).toHaveProperty(['error.guest_busy'], 'Wait until your other questions are answered, then ask again.')
+    expect(es).toHaveProperty(['error.guest_busy'], 'Espera a que se respondan tus otras preguntas y vuelve a preguntar.')
+  })
+
   it('has the waiting-for-a-slot text in both languages', () => {
     expect(en['chat.waitingForSlot']).toContain('Waiting')
     expect(es['chat.waitingForSlot']).toContain('Esperando')
@@ -42,6 +47,7 @@ describe('i18n dictionary', () => {
       'account_paused',
       'allowance_exceeded',
       'guest_limit',
+      'guest_busy',
       'ai_busy',
       'ai_not_configured',
       'ai_error',
@@ -63,6 +69,39 @@ describe('i18n dictionary', () => {
       expect(en[`error.${code}` as keyof typeof en], `en error.${code}`).toBeTruthy()
       expect(es[`error.${code}` as keyof typeof es], `es error.${code}`).toBeTruthy()
     }
+  })
+})
+
+describe('service error codes', () => {
+  const sources = import.meta.glob<string>('../../service/src/**/*.rs', {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+  })
+  // Staff screens (English only) show the service's own sentence for these,
+  // and the pages never send a request that gets confirm_required.
+  const shownAsSent = ['confirm_required', 'count_changed', 'download_busy', 'rebalance_not_available']
+  const patterns = [
+    /code: "([a-z0-9_]+)"/g,
+    /"code"\s*:\s*"([a-z0-9_]+)"/g,
+    /error_response_code\w*\(\s*[^,]+,\s*(?:"(?:[^"\\]|\\.)*"|[^,"]+),\s*"([a-z0-9_]+)"/g,
+  ]
+  const codes = new Set(
+    Object.values(sources).flatMap((source) =>
+      patterns.flatMap((pattern) => [...source.matchAll(pattern)].map((match) => match[1])),
+    ),
+  )
+
+  it('are all read from the service sources', () => {
+    expect(codes.size).toBeGreaterThan(20)
+    expect([...codes]).toContain('guest_busy')
+  })
+
+  it('each have a text in both languages', () => {
+    const without = [...codes]
+      .filter((code) => !shownAsSent.includes(code))
+      .filter((code) => !(`error.${code}` in en) || !(`error.${code}` in es))
+    expect(without.sort()).toEqual([])
   })
 })
 

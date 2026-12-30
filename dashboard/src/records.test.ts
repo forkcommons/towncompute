@@ -70,6 +70,7 @@ describe('actionLabel', () => {
     expect(actionLabel('start_over')).toBe('Person started over')
     expect(actionLabel('delete_unlocked')).toBe('Unlocked chats deleted')
     expect(actionLabel('staff_removed')).toBe('Staff member removed')
+    expect(actionLabel('member_removed')).toBe('Member removed')
   })
 })
 

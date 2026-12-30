@@ -1535,6 +1535,10 @@ tr.removed-row td {
 
 /* The stacked phone layout gives each row a card: colour all of it. */
 @media (max-width: 820px) {
+  table.responsive-table td.no-address {
+    display: none;
+  }
+
   table.responsive-table tr.removed-row {
     background: var(--color-surface-2);
   }

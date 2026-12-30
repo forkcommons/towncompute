@@ -1,7 +1,8 @@
 import { createHmac } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
-import { browserRequestHeaders, freshStaff } from './helpers'
+import { expect, test, type Browser, type Page } from '@playwright/test'
+import { acceptNotice, browserRequestHeaders, freshStaff } from './helpers'
 import { screens } from './screens'
 
 /**
@@ -196,8 +197,8 @@ test('a removed member is not offered a password reset', async ({ page, browser 
 })
 
 const SHUT_OUT = {
-  'en-US': 'This invite cannot be used because the account is paused or removed.',
-  'es-ES': 'No se puede usar esta invitación porque la cuenta está en pausa o fue eliminada.',
+  'en-US': 'This invite cannot be used because the account is paused. Ask your organization\u2019s staff.',
+  'es-ES': 'No se puede usar esta invitación porque la cuenta está en pausa. Pregunta al personal de tu organización.',
 }
 
 async function fill(page: Page, prefix: string, password: string) {
@@ -207,7 +208,7 @@ async function fill(page: Page, prefix: string, password: string) {
   await page.locator('button[type="submit"]').click()
 }
 
-test('an invite for a paused or removed member is refused and says why', async ({
+test('an invite for a paused member is refused and says why', async ({
   page,
   browser,
 }) => {
@@ -252,8 +253,169 @@ test('an invite for a paused or removed member is refused and says why', async (
   await expect(dialog.getByRole('alert')).toContainText('This person is paused.')
   await shot(page, 'people-invite-paused')
 
-  await post(page, `/admin/people/${id}/remove`, {})
-  await openLink('en-US', 'member-invite-removed-en')
+})
+
+/** A new person follows a member invite up to the empty chat page. */
+async function join(browser: Browser, url: string, name: string) {
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  await page.goto(url)
+  await page.locator('#member-invite-name').fill(name)
+  await page.locator('#member-invite-password').fill('member-password-123')
+  await page.locator('#member-invite-confirm').fill('member-password-123')
+  await page.getByRole('button', { name: 'Create my account' }).click()
+  await acceptNotice(page)
+  return { context, page }
+}
+
+async function ask(page: Page, question: string) {
+  await page.locator('#chat-input').fill(question)
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.locator('.message-assistant .markdown').last()).toBeVisible({ timeout: 30_000 })
+}
+
+async function chatsOf(page: Page): Promise<unknown[]> {
+  const response = await page.request.get('/me/chats')
+  expect(response.ok()).toBe(true)
+  const body = await response.json()
+  return Array.isArray(body) ? body : body.chats
+}
+
+test('a removed member is invited again and starts with a new, empty account', async ({
+  page,
+  browser,
+}) => {
+  const stamp = Date.now()
+  const email = `e2e-return-${stamp}@example.test`
+  const name = `E2E return ${stamp}`
+  await page.goto('/people')
+  const origin = new URL(page.url()).origin
+  const inviteUrl = async () =>
+    `${origin}/accept-member-invite/${(await post(page, '/admin/members/invite', { email })).token}`
+
+  const old = await join(browser, await inviteUrl(), name)
+  await ask(old.page, 'A question the old account asked')
+  expect(await chatsOf(old.page)).toHaveLength(1)
+  // A link made while the person was still there.
+  const oldLink = await inviteUrl()
+  await old.context.close()
+
+  await page.reload()
+  const rows = page.getByTestId('people-table').locator('tbody tr').filter({ hasText: name })
+  await rows.locator('summary').click()
+  await rows.getByRole('button', { name: 'Remove', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText(`${name} will be signed out and cannot sign in again with this account.`)
+  await expect(dialog).toContainText('The new account cannot see the old chats.')
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(rows).toHaveCount(0)
+
+  const dead = await browser.newContext()
+  const visitor = await dead.newPage()
+  await visitor.goto(oldLink)
+  await expect(visitor.getByRole('alert')).toContainText('This invite link has expired or was already used.')
+  await expect(visitor.locator('#member-invite-password')).toHaveCount(0)
+  await shot(visitor, 'member-old-link-after-removal')
+  await dead.close()
+
+  const again = await join(browser, await inviteUrl(), name)
+  expect(await chatsOf(again.page)).toHaveLength(0)
+  await expect(again.page.getByText('A question the old account asked')).toHaveCount(0)
+  await again.context.close()
+
+  await page.reload()
+  await expect(rows).toHaveCount(1)
+  await expect(rows).not.toHaveClass(/removed-row/)
+  await page.getByLabel('Show removed').check()
+  await expect(rows).toHaveCount(2)
+  const gone = rows.filter({ hasText: 'Old account, removed' })
+  await expect(gone).toContainText(`was ${email}`)
+  await expect(rows.filter({ hasNotText: 'Old account, removed' })).toContainText(email)
+
+  // The old account's records can still be taken out.
+  await gone.locator('summary').click()
+  const download = page.waitForEvent('download')
+  await gone.getByRole('button', { name: 'Export records' }).click()
+  await page.locator('#export-reason').fill('Records request')
+  await page.getByRole('dialog').getByRole('button', { name: 'Export records' }).click()
+  const file = readFileSync(await (await download).path())
+  expect(file.length).toBeGreaterThan(100)
+  const log = await (await page.request.get('/admin/records/log?action=member_removed')).json()
+  expect(log.some((entry: { person_name: string }) => entry.person_name === name)).toBe(true)
+  await page.goto('/records')
+  await expect(page.getByTestId('records-log-table')).toContainText('Member removed')
+  await page.goto('/staff-activity')
+  await expect(page.locator('tbody tr').filter({ hasText: name }).filter({ hasText: 'Member removed' })).toContainText(email)
+})
+
+test('a removed staff member is listed with the former address and can be invited again', async ({
+  page,
+  browser,
+}) => {
+  const stamp = Date.now()
+  const email = `e2e-staffreturn-${stamp}@example.test`
+  const name = `E2E staff return ${stamp}`
+  await page.goto('/people')
+  const origin = new URL(page.url()).origin
+  const accept = async () => {
+    const invite = await post(page, '/admin/staff', { email, role: 'staff' })
+    const context = await browser.newContext()
+    const visitor = await context.newPage()
+    await visitor.goto(`${origin}/accept-invite/${invite.token}`)
+    await visitor.locator('#invite-name').fill(name)
+    await visitor.locator('#invite-password').fill('staff-password-123')
+    await visitor.locator('#invite-confirm').fill('staff-password-123')
+    const answer = visitor.waitForResponse((response) => response.url().endsWith('/auth/accept-invite'))
+    await visitor.getByRole('button', { name: 'Create my account' }).click()
+    expect((await answer).ok()).toBe(true)
+    await context.close()
+  }
+  await accept()
+  const staff = await (await page.request.get('/admin/staff')).json()
+  const id = staff.find((person: { email: string }) => person.email === email).id
+  const removed = await page.request.delete(`/admin/staff/${id}`, { headers: browserRequestHeaders() })
+  expect(removed.ok(), `${removed.status()} ${await removed.text()}`).toBe(true)
+  await accept()
+
+  await page.reload()
+  const rows = page.getByTestId('people-table').locator('tbody tr').filter({ hasText: name })
+  await expect(rows).toHaveCount(1)
+  await page.getByLabel('Show removed').check()
+  await expect(rows).toHaveCount(2)
+  await expect(rows.filter({ hasText: 'Old account, removed' })).toContainText(`was ${email}`)
+  await shot(page, 'people-removed-and-new')
+})
+
+test('a guest who is given a member account becomes a member', async ({ page, browser }) => {
+  const stamp = Date.now()
+  const email = `e2e-guest-${stamp}@example.test`
+  const name = `E2E guest ${stamp}`
+  const inviter = await freshStaff(browser, page, 'guest-member')
+  const { code } = await post(inviter.page, '/admin/guests', {})
+  await inviter.page.context().close()
+  await page.goto('/people')
+  const origin = new URL(page.url()).origin
+  const context = await browser.newContext()
+  const guest = await context.newPage()
+  await guest.goto(`${origin}/guest/${code}`)
+  await guest.locator('#guest-name').fill(name)
+  await guest.locator('#guest-email').fill(email)
+  await guest.getByRole('button', { name: 'Start chatting' }).click()
+  await expect(guest).toHaveURL(/\/(welcome|chat)$/, { timeout: 30_000 })
+  await context.close()
+
+  const invite = await post(page, '/admin/members/invite', { email })
+  const member = await join(browser, `${origin}/accept-member-invite/${invite.token}`, name)
+  await ask(member.page, 'A question the new member asked')
+  await member.context.close()
+
+  await page.reload()
+  const rows = page.getByTestId('people-table').locator('tbody tr').filter({ hasText: name })
+  await expect(rows).toHaveCount(1)
+  await expect(rows).toContainText('Member')
+  await expect(rows).not.toContainText('Guest')
+  await page.goto('/guests')
+  await expect(page.locator('tbody tr').filter({ hasText: name })).not.toContainText('Active')
 })
 
 test('a saved HTTPS choice asks for the restart, also after a reload', async ({ page }) => {

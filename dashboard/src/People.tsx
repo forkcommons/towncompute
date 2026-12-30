@@ -200,12 +200,11 @@ function RemoveMemberModal({
       }
     >
       <p>
-        Remove {person.display_name}? They can no longer sign in. Their usage
-        history is kept.
-      </p>
-      <p>
-        You can invite the same email address again. They then start with a new,
-        empty account, and the old chats do not come back.
+        {person.display_name} will be signed out and cannot sign in again with
+        this account. Their chats and usage records are kept; your Records rule
+        still deletes old chats. You can invite the same email address again,
+        which makes a new, empty account. The new account cannot see the old
+        chats.
       </p>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
     </Modal>
@@ -835,7 +834,10 @@ export function People() {
                           ) : null}
                         </div>
                       </td>
-                      <td data-label="Email">
+                      <td
+                        data-label="Email"
+                        className={person.status === 'removed' && !person.former_email ? 'no-address' : undefined}
+                      >
                         {person.former_email ? `was ${person.former_email}` : (person.email ?? '—')}
                       </td>
                       <td data-label="Status">
