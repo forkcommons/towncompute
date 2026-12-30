@@ -35,6 +35,35 @@ fn local_routes_refuse_a_visitor_the_proxy_does_not_place_nearby() {
             (true, "/helper/report"),
         ];
 
+        // The refusal says why, and what to do about it.
+        for (post, path) in routes {
+            let url = format!("http://{addr}{path}");
+            let request = if post {
+                client.post(url).json(&json!({
+                    "join_code": "x", "peer_id": "abc", "version": "1.0.0", "os": "linux"
+                }))
+            } else {
+                client.get(url)
+            };
+            let response = request.send().await.expect("request");
+            assert_eq!(response.status().as_u16(), 403, "{path}");
+            let body: serde_json::Value = response.json().await.expect("json");
+            assert_eq!(body["code"], "proxy_visitor_unknown", "{path}: {body}");
+            let text = body["error"].as_str().unwrap_or_default();
+            assert!(text.contains("proxy's address"), "{path}: {text}");
+        }
+        // A visitor the proxy does name, and names as outside, is just refused.
+        let outside: serde_json::Value = client
+            .get(format!("http://{addr}/helper/target-version"))
+            .header("x-forwarded-for", "203.0.113.7")
+            .send()
+            .await
+            .expect("request")
+            .json()
+            .await
+            .expect("json");
+        assert_eq!(outside["error"], "forbidden", "{outside}");
+
         for (post, path) in routes {
             for forwarded in [
                 None,

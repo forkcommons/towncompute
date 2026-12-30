@@ -8,9 +8,11 @@
 
 use std::net::{IpAddr, SocketAddr};
 
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use chrono::{DateTime, Duration, Utc};
 use sqlx::PgPool;
+
+use crate::AppError;
 
 pub const ACCOUNT_LIMIT: i64 = 5;
 pub const IP_LIMIT: i64 = 20;
@@ -57,29 +59,53 @@ pub fn request_ip(headers: &HeaderMap, peer: Option<IpAddr>, trusted_proxies: &[
         .unwrap_or_else(|| "unknown".to_string())
 }
 
-/// The visitor a trusted proxy names. Each proxy adds the address it was
-/// reached from on the right, so this is the right-most address that is not one
-/// of our proxies; anything further left is whatever the visitor chose to send.
+/// The visitor a trusted proxy names, or `None` when its headers do not settle
+/// who that is.
+///
+/// A proxy that sets only `X-Real-IP` hands on whatever `X-Forwarded-For` the
+/// visitor sent, so when both name a visitor they have to agree. The last
+/// `X-Real-IP` line is the proxy's own.
 fn forwarded_visitor(headers: &HeaderMap, trusted: impl Fn(IpAddr) -> bool) -> Option<IpAddr> {
+    let real = headers
+        .get_all("x-real-ip")
+        .iter()
+        .next_back()
+        .map(|value| forwarded_address(&String::from_utf8_lossy(value.as_bytes())));
     let lines: Vec<_> = headers
         .get_all("x-forwarded-for")
         .iter()
         .map(|value| String::from_utf8_lossy(value.as_bytes()))
         .collect();
     if lines.is_empty() {
-        let value = headers.get("x-real-ip")?.to_str().ok()?;
-        return forwarded_address(value);
+        let address = real??;
+        return (!trusted(address) || address.is_loopback()).then_some(address);
     }
+    let visitor = listed_visitor(&lines, &trusted)?;
+    match real {
+        // Naming one of the proxies says nothing about the visitor.
+        Some(Some(address)) if trusted(address) => Some(visitor),
+        Some(address) => (address == Some(visitor)).then_some(visitor),
+        None => Some(visitor),
+    }
+}
+
+/// The visitor in `X-Forwarded-For`. Each proxy adds the address it was reached
+/// from on the right, so this is the right-most address that is not one of our
+/// proxies; anything further left is whatever the visitor chose to send.
+fn listed_visitor(lines: &[impl AsRef<str>], trusted: impl Fn(IpAddr) -> bool) -> Option<IpAddr> {
     let mut first = None;
-    for item in lines.iter().flat_map(|line| line.split(',')).rev() {
+    let mut on_this_computer = true;
+    for item in lines.iter().flat_map(|line| line.as_ref().split(',')).rev() {
         let address = forwarded_address(item)?;
         if !trusted(address) {
             return Some(address);
         }
+        on_this_computer &= address.is_loopback();
         first = Some(address);
     }
-    // Every hop is one of the proxies, so the first of them is who asked.
-    first
+    // Every hop is one of the proxies. An outer proxy that sends no header
+    // looks the same, so this counts only when all of them are on this computer.
+    first.filter(|_| on_this_computer)
 }
 
 /// One forwarded item: an address, with or without a port.
@@ -93,6 +119,23 @@ fn forwarded_address(item: &str) -> Option<IpAddr> {
         .ok()
         .or_else(|| item.parse::<SocketAddr>().ok().map(|socket| socket.ip()))
         .map(|address| address.to_canonical())
+}
+
+/// The refusal of a route for this computer and its local network, for the
+/// visitor [`request_ip`] named. When a trusted proxy did not say who the
+/// visitor is, the answer says why and what to do.
+pub fn local_refusal(visitor: &str) -> AppError {
+    if visitor != "unknown" {
+        return AppError::Forbidden;
+    }
+    AppError::Coded {
+        status: StatusCode::FORBIDDEN,
+        code: "proxy_visitor_unknown",
+        message: "TownCompute could not tell whether you are on the local network, because a \
+                  trusted proxy did not say who you are. Open this page through the proxy's \
+                  address, or remove the TOWNCOMPUTE_TRUSTED_PROXIES setting for the first setup."
+            .into(),
+    }
 }
 
 /// Count one request against `scope`/`key` and say whether it is allowed.
@@ -234,6 +277,7 @@ mod tests {
         headers.insert("x-real-ip", "10.0.0.9".parse().unwrap());
         assert_eq!(request_ip(&headers, None, &[]), "local");
         headers.insert("x-forwarded-for", "203.0.113.4, 10.0.0.1".parse().unwrap());
+        headers.insert("x-real-ip", "203.0.113.4".parse().unwrap());
 
         let proxy: std::net::IpAddr = "10.0.0.1".parse().unwrap();
         let visitor: std::net::IpAddr = "192.0.2.7".parse().unwrap();
@@ -241,6 +285,62 @@ mod tests {
         assert_eq!(request_ip(&headers, Some(visitor), &[proxy]), "192.0.2.7");
         // A configured proxy's header is honored.
         assert_eq!(request_ip(&headers, Some(proxy), &[proxy]), "203.0.113.4");
+    }
+
+    #[test]
+    fn request_ip_is_unknown_when_the_two_forwarding_headers_disagree() {
+        let proxy: IpAddr = "127.0.0.1".parse().unwrap();
+        let inner: IpAddr = "10.0.0.2".parse().unwrap();
+        let trusted = [proxy, inner];
+        let ask = |forwarded: &[&str], real: &[&str]| {
+            let mut headers = HeaderMap::new();
+            for value in forwarded {
+                headers.append("x-forwarded-for", value.parse().unwrap());
+            }
+            for value in real {
+                headers.append("x-real-ip", value.parse().unwrap());
+            }
+            request_ip(&headers, Some(proxy), &trusted)
+        };
+        // A proxy that sets only X-Real-IP hands on the visitor's own list.
+        assert_eq!(ask(&["192.168.1.5"], &["203.0.113.4"]), "unknown");
+        assert_eq!(ask(&["127.0.0.1"], &["203.0.113.4"]), "unknown");
+        // The visitor's own X-Real-IP line comes first, the proxy's last.
+        assert_eq!(
+            ask(&["192.168.1.5"], &["192.168.1.5", "203.0.113.4"]),
+            "unknown"
+        );
+        assert_eq!(ask(&[], &["192.168.1.5", "203.0.113.4"]), "203.0.113.4");
+        // nginx with both of its usual lines, and Caddy with the list alone.
+        assert_eq!(ask(&["203.0.113.4"], &["203.0.113.4"]), "203.0.113.4");
+        assert_eq!(
+            ask(&["1.2.3.4, 203.0.113.4"], &["203.0.113.4"]),
+            "203.0.113.4"
+        );
+        assert_eq!(ask(&["203.0.113.4"], &[]), "203.0.113.4");
+        // Behind a second trusted proxy, X-Real-IP names that proxy.
+        assert_eq!(
+            ask(&["203.0.113.4, 10.0.0.2"], &["10.0.0.2"]),
+            "203.0.113.4"
+        );
+    }
+
+    #[test]
+    fn request_ip_names_a_proxy_as_the_visitor_only_on_this_computer() {
+        let loopback: IpAddr = "127.0.0.1".parse().unwrap();
+        let other: IpAddr = "10.0.0.2".parse().unwrap();
+        let trusted = [loopback, other];
+        let ask = |name: &'static str, value: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, value.parse().unwrap());
+            request_ip(&headers, Some(loopback), &trusted)
+        };
+        for name in ["x-forwarded-for", "x-real-ip"] {
+            assert_eq!(ask(name, "127.0.0.1"), "127.0.0.1", "{name}");
+            // An outer proxy that sends no header leaves only its own address.
+            assert_eq!(ask(name, "10.0.0.2"), "unknown", "{name}");
+        }
+        assert_eq!(ask("x-forwarded-for", "10.0.0.2, 127.0.0.1"), "unknown");
     }
 
     #[test]
@@ -283,10 +383,7 @@ mod tests {
         assert_eq!(request_ip(&headers, Some(proxy), &trusted), "unknown");
         headers.insert("x-real-ip", "203.0.113.7:51234".parse().unwrap());
         assert_eq!(request_ip(&headers, Some(proxy), &trusted), "203.0.113.7");
-        // Every hop is one of the proxies: the first of them asked.
         headers.clear();
-        headers.insert("x-forwarded-for", "10.0.0.2".parse().unwrap());
-        assert_eq!(request_ip(&headers, Some(proxy), &trusted), "10.0.0.2");
         // IPv4 written as IPv6 is the same address, for the peer and the list.
         let mapped: std::net::IpAddr = "::ffff:10.0.0.1".parse().unwrap();
         headers.insert(
