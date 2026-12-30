@@ -1065,8 +1065,10 @@ function Invoke-OneJoin([string]$Code) {
             if ($seen.other) {
                 Write-Host "Joined, but the hub's certificate is not the one in this join code, so nothing was sent to it. Make a new code on the hub and join again."
             }
-            # After a join in both directions the code ends by itself.
-            elseif (-not $bothWays) {
+            elseif ($bothWays) {
+                Write-Host 'Joined. The hub could not be told to close this code, so it stays valid until it ends by itself. Do not share it.'
+            }
+            else {
                 Write-Host 'Joined, but the hub could not enroll back. The hub may not be able to use this computer yet.'
             }
         }

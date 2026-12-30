@@ -351,13 +351,12 @@ if [ "$BOTH_WAYS" = 1 ] || [ -n "$HELPER_INVITATION" ]; then
         -H 'content-type: application/json' \
         --data-binary "$BACK_BODY" \
         "${HUB_URL%/}/helper/enroll-back" 2>/dev/null) || BACK_EXIT=$?
-    case "$BACK_EXIT:$BACK_HTTP" in
-    *:2*) ;;
+    case "$BOTH_WAYS:$BACK_EXIT:$BACK_HTTP" in
+    *:*:2*) ;;
     # 90: the hub shows another certificate than the code names.
-    90:*) echo "Joined, but the hub's certificate is not the one in this join code, so nothing was sent to it. Make a new code on the hub and join again." >&2 ;;
-    # Joined in both directions all the same; the code ends by itself.
-    *) [ "$BOTH_WAYS" = 1 ] ||
-        echo "Joined, but the hub could not enroll back. The hub may not be able to use this computer yet." >&2 ;;
+    *:90:*) echo "Joined, but the hub's certificate is not the one in this join code, so nothing was sent to it. Make a new code on the hub and join again." >&2 ;;
+    1:*) echo "Joined. The hub could not be told to close this code, so it stays valid until it ends by itself. Do not share it." >&2 ;;
+    *) echo "Joined, but the hub could not enroll back. The hub may not be able to use this computer yet." >&2 ;;
     esac
 fi
 

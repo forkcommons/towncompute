@@ -36,7 +36,7 @@ case "$url" in
 */helper/enroll-back) echo "$all" >>"$FAKE_SENT"
     # 90: curl's "the server's key is not the pinned one".
     [ "${FAKE_OTHER_CERT:-}" != 1 ] || { printf '000'; exit 90; }
-    printf '200' ;;
+    printf '%s' "${FAKE_BACK:-200}" ;;
 */api/lucid/status)
     # One word of FAKE_STATES for each question, the last one from then on. The
     # hub is connected all the time, as the one computer the helper dials.
@@ -233,6 +233,12 @@ for os in linux macos; do
     elif ! grep -qF '"back_token":"tok","joined":true' "$FAKE_SENT"; then
         fail "$os: a join in both directions closes its code at the hub"
     fi
+    checks=$((checks + 1))
+    export FAKE_BACK=000
+    if ! join "$script" "$json" || ! grep -qF 'could not be told to close this code' "$dir/out"; then
+        fail "$os: a code that could not be closed is not silent"
+    fi
+    unset FAKE_BACK
     # Joined only when the hub approves, not when it is merely connected. A
     # join that a restart dropped is sent once more.
     checks=$((checks + 3))

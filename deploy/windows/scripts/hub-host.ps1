@@ -306,6 +306,8 @@ function Restart-Lucid {
     Add-Content -Path $SupervisorLog -Value ("[{0}] restarting lucidd by request" -f (Get-Date -Format o)) -ErrorAction SilentlyContinue
     if ($lucid -and -not $lucid.HasExited) { Stop-Process -Id $lucid.Id -Force -ErrorAction SilentlyContinue }
     Stop-Lucid
+    # A line that is gone from the file must not live on here.
+    Remove-Item Env:LUCIDD_BOOTSTRAP_PEERS -ErrorAction SilentlyContinue
     Import-EnvFile
     $script:lucid = Start-Lucid
 }

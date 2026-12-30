@@ -152,7 +152,25 @@ try {
     $got = @(Get-BootstrapArguments) -join ' '
     $want = "--bootstrap-peer `"$good`" --bootstrap-peer `"/dns4/hub.local/tcp/4002`""
     if ($got -cne $want) { Fail "hub-host passes only plain addresses: $got" }
-    Remove-Item Env:LUCIDD_BOOTSTRAP_PEERS -ErrorAction SilentlyContinue
+
+    # A line that a failed join took out of hub.env again is gone after the
+    # restart too. (hub-host.ps1 keeps running and only reads the file anew.)
+    $wanted = Get-ScriptFunctions (Join-Path $scripts 'hub-host.ps1') |
+        Where-Object { $_.Name -in @('Import-EnvFile', 'Restart-Lucid') }
+    foreach ($fn in $wanted) { . ([scriptblock]::Create($fn.Extent.Text)) }
+    function Stop-Lucid { }
+    function Start-Lucid { $script:startedWith = @(Get-BootstrapArguments) -join ' ' }
+    $lucid = $null
+    $RestartFlag = Join-Path $tmp 'restart.flag'
+    $EnvFile = $script:EnvFile
+    $env:LUCIDD_BOOTSTRAP_PEERS = $good
+    Set-Content -Path $EnvFile -Value 'TOWNCOMPUTE_MODE=helper' -Encoding ASCII
+    Restart-Lucid
+    if ($script:startedWith) { Fail "a restart forgets an address that is no longer in hub.env: $($script:startedWith)" }
+    Set-Content -Path $EnvFile -Value "LUCIDD_BOOTSTRAP_PEERS=$good" -Encoding ASCII
+    Restart-Lucid
+    if ($script:startedWith -cne "--bootstrap-peer `"$good`"") { Fail "a restart uses the saved address: $($script:startedWith)" }
+    Remove-Item Env:LUCIDD_BOOTSTRAP_PEERS, Env:TOWNCOMPUTE_MODE -ErrorAction SilentlyContinue
 }
 finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
