@@ -21,7 +21,7 @@ async fn env() -> (PgPool, SocketAddr, String) {
     let test_url = common::env_var("TEST_DATABASE_URL");
     let (_, url) = common::fresh_database(&test_url).await;
     let pool = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(4)
+        .max_connections(8)
         .connect(&url)
         .await
         .expect("test database");
@@ -486,10 +486,8 @@ fn a_removed_staff_members_address_can_be_added_as_a_member() {
         let (_, boss) = admin(&pool, addr).await;
         let (id, _) = plain_staff(&pool, addr, "desk@example.test").await;
         let path = format!("/admin/staff/{id}");
-        assert_eq!(
-            send(addr, Method::DELETE, &path, &boss, json!({})).await.0,
-            204
-        );
+        let gone = send(addr, Method::DELETE, &path, &boss, json!({})).await;
+        assert_eq!(gone.0, 204, "{}", gone.1);
         let (_, token) = member_invite(addr, &boss, "desk@example.test").await;
         assert_eq!(accept_member(addr, &token, PASSWORD).await, 200);
         assert_eq!(login(addr, "desk@example.test", PASSWORD).await.0, 200);
@@ -643,6 +641,318 @@ fn a_staff_invite_made_before_the_person_existed_cannot_set_their_password() {
             .await
             .unwrap();
         assert_eq!(role, "member");
+    });
+}
+
+/// A paused or removed member cannot be invited: the invite would delete their
+/// unlocked chats and they still could not sign in.
+async fn shut_out_member_is_not_invited(action: &str, words: &str) {
+    let (pool, addr, _) = env().await;
+    let (_, boss) = admin(&pool, addr).await;
+    let address = "kim@example.test";
+    let (_, first) = member_invite(addr, &boss, address).await;
+    assert_eq!(accept_member(addr, &first, PASSWORD).await, 200);
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM people WHERE email = $1")
+        .bind(address)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    seed_chat_and_receipt(&pool, id).await;
+    // Links made while the member was still active.
+    let (invite_id, link) = member_invite(addr, &boss, address).await;
+    let (status, staff_link, _) = send(
+        addr,
+        Method::POST,
+        "/admin/staff",
+        &boss,
+        json!({ "email": address }),
+    )
+    .await;
+    assert_eq!(status, 201, "{staff_link}");
+    let path = format!("/admin/people/{id}/{action}");
+    let (status, body, _) = send(addr, Method::POST, &path, &boss, json!({})).await;
+    assert_eq!(status, 200, "{body}");
+
+    let resend = format!("/admin/members/invites/{invite_id}/resend");
+    let mine = json!({ "token": link, "name": "Kim", "password": NEW_PASSWORD });
+    let theirs = json!({
+        "token": staff_link["token"], "name": "Kim", "password": NEW_PASSWORD
+    });
+    for (path, cookie, request) in [
+        ("/admin/members/invite", boss.as_str(), json!({ "email": address })),
+        (resend.as_str(), boss.as_str(), json!({})),
+        ("/admin/staff", boss.as_str(), json!({ "email": address })),
+        ("/auth/accept-member-invite", "", mine),
+        ("/auth/accept-invite", "", theirs),
+    ] {
+        let (status, body, _) = send(addr, Method::POST, path, cookie, request).await;
+        assert_eq!(status, 409, "{path}: {body}");
+        assert!(body["error"].as_str().unwrap().contains(words), "{body}");
+    }
+
+    let chats = "SELECT count(*) FROM chats WHERE person_id = $1";
+    assert_eq!(count(&pool, chats, id).await, 1, "nothing is deleted");
+    let role: String = sqlx::query_scalar("SELECT role FROM people WHERE id = $1")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(role, "member");
+    let used: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM member_invites WHERE used_at IS NOT NULL) \
+              + (SELECT count(*) FROM staff_invites WHERE used_at IS NOT NULL)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(used, 1, "only the first invite was used");
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn inviting_a_removed_member_is_refused_and_deletes_nothing() {
+    run(shut_out_member_is_not_invited(
+        "remove",
+        "was removed and cannot be invited again",
+    ));
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn inviting_a_paused_member_is_refused_and_deletes_nothing() {
+    run(shut_out_member_is_not_invited("suspend", "Restore them"));
+}
+
+async fn post(addr: SocketAddr, path: &str, cookie: &str, body: Value) -> (StatusCode, Value) {
+    let (status, body, _) = send(addr, Method::POST, path, cookie, body).await;
+    (status, body)
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn removing_a_staff_member_closes_what_they_made() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let (gone, theirs) = admin(&pool, addr).await;
+        let (desk, _) = plain_staff(&pool, addr, "desk@example.test").await;
+
+        let ask = json!({ "email": "friend@example.test", "role": "admin" });
+        let (_, staff_link) = post(addr, "/admin/staff", &theirs, ask).await;
+        let reset = format!("/admin/staff/{desk}/reset");
+        let (_, reset_link) = post(addr, &reset, &theirs, json!({})).await;
+        let (_, member_link) = member_invite(addr, &theirs, "new@example.test").await;
+        let (status, used) = post(addr, "/admin/guests", &theirs, json!({})).await;
+        assert_eq!(status, 200, "{used}");
+        let guest = |code: &Value, email: &str| {
+            json!({ "code": code, "name": "Gus", "email": email })
+        };
+        let first = guest(&used["code"], "gus@example.test");
+        assert_eq!(post(addr, "/guest/redeem", "", first).await.0, 200);
+        sqlx::query("UPDATE guests SET created_at = now() - interval '40 days'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (status, open) = post(addr, "/admin/guests", &theirs, json!({})).await;
+        assert_eq!(status, 200, "{open}");
+        sqlx::query(
+            "INSERT INTO tool_api_keys (person_id, key_hash, last4) VALUES ($1, 'k', 'abcd')",
+        )
+        .bind(gone)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO password_resets (person_id, token_hash, expires_at) \
+             VALUES ($1, '\\x01', now() + interval '1 hour')",
+        )
+        .bind(gone)
+        .execute(&pool)
+        .await
+        .unwrap();
+        towncompute_service::two_step::create_challenge(&pool, gone)
+            .await
+            .unwrap();
+        let kept: chrono::DateTime<chrono::Utc> =
+            sqlx::query_scalar("SELECT expires_at FROM guests WHERE redeemed_at IS NOT NULL")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+
+        let path = format!("/admin/staff/{gone}");
+        let (status, body, _) = send(addr, Method::DELETE, &path, &boss, json!({})).await;
+        assert_eq!(status, 204, "{body}");
+
+        for link in [&staff_link, &reset_link] {
+            let token = link["token"].as_str().unwrap();
+            assert_eq!(accept_staff(addr, token).await.0, 400, "{link}");
+        }
+        assert_eq!(accept_member(addr, &member_link, PASSWORD).await, 400);
+        let late = guest(&open["code"], "late@example.test");
+        assert_eq!(post(addr, "/guest/redeem", "", late).await.0, 400);
+        for table in ["tool_api_keys", "password_resets", "login_challenges"] {
+            let left = format!("SELECT count(*) FROM {table} WHERE person_id = $1");
+            assert_eq!(count(&pool, &left, gone).await, 0, "{table}");
+        }
+        let now_kept: chrono::DateTime<chrono::Utc> =
+            sqlx::query_scalar("SELECT expires_at FROM guests WHERE redeemed_at IS NOT NULL")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(kept, now_kept, "a guest who already joined keeps their access");
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_link_does_not_work_when_its_maker_may_no_longer_make_it() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (maker, theirs) = admin(&pool, addr).await;
+        let ask = |email: &str| json!({ "email": email, "role": "admin" });
+        let (_, demoted) = post(addr, "/admin/staff", &theirs, ask("one@example.test")).await;
+        let (_, unknown) = post(addr, "/admin/staff", &theirs, ask("two@example.test")).await;
+        let (_, plain) = member_invite(addr, &theirs, "three@example.test").await;
+        let (_, orphan) = member_invite(addr, &theirs, "four@example.test").await;
+        sqlx::query("UPDATE people SET staff_role = 'staff' WHERE id = $1")
+            .bind(maker)
+            .execute(&pool)
+            .await
+            .unwrap();
+        for table in ["staff_invites", "member_invites"] {
+            let email = if table == "staff_invites" {
+                "two@example.test"
+            } else {
+                "four@example.test"
+            };
+            sqlx::query(&format!(
+                "UPDATE {table} SET created_by = NULL WHERE email = $1"
+            ))
+            .bind(email)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        for link in [&demoted, &unknown] {
+            let token = link["token"].as_str().unwrap();
+            assert_eq!(accept_staff(addr, token).await.0, 400, "{link}");
+        }
+        assert_eq!(accept_member(addr, &orphan, PASSWORD).await, 400);
+        // Plain staff may invite a new member, so that link still works.
+        assert_eq!(accept_member(addr, &plain, PASSWORD).await, 200);
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_closed_link_is_closed_for_an_accept_that_had_already_started() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let (gone, theirs) = admin(&pool, addr).await;
+        post(addr, "/admin/staff", &theirs, json!({ "email": "a@example.test" })).await;
+        post(addr, "/admin/staff", &boss, json!({ "email": "desk@example.test" })).await;
+        let (_, other) =
+            post(addr, "/admin/staff", &boss, json!({ "email": "desk@example.test" })).await;
+        post(addr, "/admin/guests", &theirs, json!({})).await;
+
+        // An accept that began before anything was closed.
+        let mut early = pool.begin().await.unwrap();
+        sqlx::query("SELECT now()").execute(&mut *early).await.unwrap();
+
+        let token = other["token"].as_str().unwrap();
+        assert_eq!(accept_staff(addr, token).await.0, 200);
+        let path = format!("/admin/staff/{gone}");
+        let (status, body, _) = send(addr, Method::DELETE, &path, &boss, json!({})).await;
+        assert_eq!(status, 204, "{body}");
+
+        let open: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM staff_invites \
+                      WHERE used_at IS NULL AND expires_at > now()) \
+                  + (SELECT count(*) FROM guests WHERE expires_at > now())",
+        )
+        .fetch_one(&mut *early)
+        .await
+        .unwrap();
+        assert_eq!(open, 0);
+    });
+}
+
+/// Run two removals while the rows are held, so both are in flight together.
+async fn remove_together(
+    pool: &PgPool,
+    addr: SocketAddr,
+    first: (Uuid, String),
+    second: (Uuid, String),
+) -> Vec<u16> {
+    let mut hold = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM people WHERE id IN ($1, $2) FOR UPDATE")
+        .bind(first.0)
+        .bind(second.0)
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let spawn = |(id, cookie): (Uuid, String)| {
+        tokio::spawn(async move {
+            let path = format!("/admin/staff/{id}");
+            send(addr, Method::DELETE, &path, &cookie, json!({}))
+                .await
+                .0
+                .as_u16()
+        })
+    };
+    let one = spawn(first);
+    let two = spawn(second);
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    hold.commit().await.unwrap();
+    let mut answers = vec![one.await.unwrap(), two.await.unwrap()];
+    answers.sort_unstable();
+    answers
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn two_removals_of_one_person_at_once_remove_them_once() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let (id, _) = plain_staff(&pool, addr, "desk@example.test").await;
+        let pair = (id, boss.clone());
+        let answers = remove_together(&pool, addr, pair.clone(), pair).await;
+        assert_eq!(answers, [204, 404]);
+        let address: Option<String> =
+            sqlx::query_scalar("SELECT former_email FROM people WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(address.as_deref(), Some("desk@example.test"));
+        let lines = "SELECT count(*) FROM records_log WHERE person_id = $1";
+        assert_eq!(count(&pool, lines, id).await, 1);
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn two_admins_cannot_remove_each_other() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (a, a_cookie) = admin(&pool, addr).await;
+        let (b, b_cookie) = admin(&pool, addr).await;
+        let answers = remove_together(&pool, addr, (b, a_cookie), (a, b_cookie)).await;
+        let left: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM people WHERE staff_role = 'admin' AND status = 'active'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(left, 1, "{answers:?}");
+        assert!(
+            [400, 401, 403].contains(&answers[1]),
+            "the second is refused, not broken: {answers:?}"
+        );
+        assert_eq!(answers.iter().filter(|s| **s == 204).count(), 1, "{answers:?}");
     });
 }
 
