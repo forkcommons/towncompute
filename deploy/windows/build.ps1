@@ -488,9 +488,16 @@ Copy-Item $PythonLicense (Join-Path $LicOut 'PYTHON.txt') -Force
 # The change we make to SearXNG on Windows travels with it.
 Copy-Item (Join-Path $SearxngAssets 'valkeydb-pwd.patch') $LicOut -Force
 # The texts of the code compiled into the service, LUCID and the dashboard.
-& node (Join-Path $RepoRoot 'scripts\third-party-licenses.mjs') --system windows-x64 `
-    --out (Join-Path $LicOut 'THIRD_PARTY_LICENSES.txt')
-if ($LASTEXITCODE -ne 0) { throw 'third-party licence texts failed' }
+# cargo writes its progress to stderr, so lower the preference as for pnpm.
+$strict = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+    & node (Join-Path $RepoRoot 'scripts\third-party-licenses.mjs') --system windows-x64 `
+        --out (Join-Path $LicOut 'THIRD_PARTY_LICENSES.txt')
+    $licenseCode = $LASTEXITCODE
+}
+finally { $ErrorActionPreference = $strict }
+if ($licenseCode -ne 0) { throw 'third-party licence texts failed' }
 
 # --- C# launcher and uninstaller -------------------------------------------
 $Csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

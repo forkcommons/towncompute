@@ -40,23 +40,33 @@ const run = (cmd, argv, cwd) =>
 const read = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').trim()
 
 const LICENSE_NAME = /^(licen[sc]e|copying|copyright|notice|unlicense)/i
+// A file or folder that holds licence terms (a NOTICE or COPYRIGHT alone does not).
+const TERMS_NAME = /^(licen[sc]e|copying|unlicense)/i
 const SOURCE_FILE = /\.(rs|js|cjs|mjs|ts|py|c|h|json|toml)$/i
 const SKIP_DIRS = new Set(['target', 'node_modules', 'test', 'tests', 'benches', 'examples', '.git'])
 
-// Licence files of one package, including those of code it vendors.
-function licenseTexts(dir, depth = 0, inLicenseDir = false) {
+// The licence files in a package folder and below, as paths relative to it.
+function licenseFiles(dir, depth = 0, inLicenseDir = false) {
   const found = []
   for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-    const full = path.join(dir, entry.name)
     if (entry.isDirectory()) {
       if (depth < 3 && !SKIP_DIRS.has(entry.name)) {
-        found.push(...licenseTexts(full, depth + 1, LICENSE_NAME.test(entry.name)))
+        const below = licenseFiles(path.join(dir, entry.name), depth + 1, LICENSE_NAME.test(entry.name))
+        found.push(...below.map((file) => path.join(entry.name, file)))
       }
     } else if ((inLicenseDir || LICENSE_NAME.test(entry.name)) && !SOURCE_FILE.test(entry.name)) {
-      found.push(read(full))
+      found.push(entry.name)
     }
   }
-  return found.filter(Boolean)
+  return found
+}
+
+// The texts of one package and of the code it vendors. Empty when the package
+// has no licence of its own at its top level.
+function licenseTexts(dir) {
+  const files = licenseFiles(dir)
+  if (!files.some((file) => TERMS_NAME.test(file.split(path.sep)[0]))) return []
+  return files.map((file) => read(path.join(dir, file))).filter(Boolean)
 }
 
 const packages = []
@@ -92,10 +102,15 @@ function crates(manifest, rootName) {
   for (const p of [...seen].map((id) => byId.get(id)).filter((p) => p.source !== null)) {
     const dir = path.dirname(p.manifest_path)
     const texts = licenseTexts(dir)
-    if (p.license_file && texts.length === 0) texts.push(read(path.resolve(dir, p.license_file)))
     const override = overrides[p.name]
-    if (texts.length === 0 && override?.file) texts.push(read(path.join(textsDir, override.file)))
-    if (texts.length === 0 && override?.mit) texts.push(mitFor(override.mit))
+    if (texts.length === 0) {
+      const own = []
+      if (p.license_file) own.push(read(path.resolve(dir, p.license_file)))
+      else if (override?.file) own.push(read(path.join(textsDir, override.file)))
+      else if (override?.mit) own.push(mitFor(override.mit))
+      // With its own text found, the vendored ones go with it.
+      if (own.length) texts.push(...own, ...licenseFiles(dir).map((file) => read(path.join(dir, file))))
+    }
     add(`${p.name} ${p.version}`, p.license, p.repository, texts)
   }
 }
@@ -144,13 +159,24 @@ function lucid(work) {
 // the compiler, which is not shipped.
 function rustStd() {
   const dir = path.join(run('rustc', ['--print', 'sysroot']).trim(), 'share', 'doc', 'rust')
-  const wanted = ['COPYRIGHT-library.html', 'LICENSE-APACHE', 'LICENSE-MIT', 'licenses/Apache-2.0.txt', 'licenses/MIT.txt']
-  if (!fs.existsSync(path.join(dir, wanted[0]))) wanted[0] = 'COPYRIGHT'
-  const texts = wanted
-    .map((f) => path.join(dir, f))
-    .filter((f) => fs.existsSync(f))
-    .map((f) => (f.endsWith('.html') ? read(f).replace(/<[^>]*>/g, '').replace(/\n\s*\n+/g, '\n\n').trim() : read(f)))
-  add('Rust standard library', 'MIT OR Apache-2.0', 'https://github.com/rust-lang/rust', texts)
+  const has = (file) => fs.existsSync(path.join(dir, file))
+  const notice = ['COPYRIGHT-library.html', 'COPYRIGHT'].find(has)
+  const terms = ['LICENSE-APACHE', 'LICENSE-MIT', 'licenses/Apache-2.0.txt', 'licenses/MIT.txt'].filter(has)
+  const texts = notice && terms.length ? [notice, ...terms].map((f) => read(path.join(dir, f))) : []
+  if (notice?.endsWith('.html')) texts[0] = texts[0] && htmlText(texts[0])
+  add('Rust standard library', 'MIT OR Apache-2.0', 'https://github.com/rust-lang/rust', texts.filter(Boolean))
+}
+
+function htmlText(html) {
+  const entities = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }
+  return html
+    .replace(/<[^>]*>/g, '')
+    .replace(/&(#\d+|#x[0-9a-f]+|lt|gt|quot|apos|amp);/gi, (all, name) => {
+      if (name[0] !== '#') return entities[name.toLowerCase()]
+      return String.fromCodePoint(name[1] === 'x' ? parseInt(name.slice(2), 16) : Number(name.slice(1)))
+    })
+    .replace(/\n\s*\n+/g, '\n\n')
+    .trim()
 }
 
 function npm() {

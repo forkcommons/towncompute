@@ -18,6 +18,8 @@ fake=$work/repo
 mkdir -p "$fake/deploy/license-texts" "$fake/dashboard" "$fake/service" "$work/bin" \
     "$work/crates/dep" "$work/npm/pkg" "$work/sysroot/share/doc/rust/licenses" "$work/lucid"
 echo 'std MIT text' >"$work/sysroot/share/doc/rust/licenses/MIT.txt"
+std_copyright=$work/sysroot/share/doc/rust/COPYRIGHT-library.html
+echo '<p>std COPYRIGHT of the &#34;library&#34; &lt;team&gt;</p>' >"$std_copyright"
 echo 'DEP LICENCE TEXT' >"$work/crates/dep/LICENSE-MIT"
 echo 'NPM LICENCE TEXT' >"$work/npm/pkg/LICENSE"
 echo 'lucid root licence' >"$work/lucid/LICENSE"
@@ -57,7 +59,17 @@ for want in 'DEP LICENCE TEXT' 'NPM LICENCE TEXT' 'std MIT text' 'lucid root lic
     if grep -qF "$want" "$work/out.txt" 2>/dev/null; then ok "has $want"; else not_ok "has $want"; fi
 done
 
-for missing in "$work/crates/dep/LICENSE-MIT" "$work/npm/pkg/LICENSE"; do
+if grep -qF 'std COPYRIGHT of the "library" <team>' "$work/out.txt" 2>/dev/null; then
+    ok 'the standard library notice reads as text'
+else not_ok 'the standard library notice reads as text'; fi
+
+# The licence of a library a crate carries inside is not the crate's licence.
+mkdir -p "$work/crates/dep/vendor/x"
+echo 'VENDORED TEXT' >"$work/crates/dep/vendor/x/LICENSE"
+if gen && grep -qF 'VENDORED TEXT' "$work/out.txt"; then ok 'adds a vendored licence'
+else not_ok 'adds a vendored licence'; fi
+
+for missing in "$work/crates/dep/LICENSE-MIT" "$work/npm/pkg/LICENSE" "$std_copyright"; do
     mv "$missing" "$work/held"
     rm -f "$work/out.txt"
     if gen; then not_ok "fails without $(basename "$missing")"

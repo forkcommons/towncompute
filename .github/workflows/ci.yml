@@ -247,12 +247,14 @@ jobs:
       - name: Check the database-backed suite ran
         # A plain `cargo test` runs almost nothing, so a renamed or deleted
         # step above could silently drop the suite. Fail if the count falls.
+        # The suite had 265 tests here when this number was set; raise it as
+        # the suite grows.
         run: |
           passed=$(grep -oE '[0-9]+ passed' ignored-tests.log |
             awk '{ total += $1 } END { print total + 0 }')
           echo "database-backed tests passed: $passed"
-          if [ "$passed" -lt 150 ]; then
-            echo "::error::only $passed database-backed tests ran; expected at least 150"
+          if [ "$passed" -lt 255 ]; then
+            echo "::error::only $passed database-backed tests ran; expected at least 255"
             exit 1
           fi
 
