@@ -279,8 +279,7 @@ fn set_cookie(response: &reqwest::Response) -> String {
 
 /// Create the first admin through the real setup route and return its cookie.
 async fn admin(env: &TestEnv) -> String {
-    let response = client()
-        .post(format!("http://{}/setup", env.addr))
+    let response = common::from_here(client().post(format!("http://{}/setup", env.addr)))
         .json(&json!({
             "org_name": "Riverton",
             "name": "Robin Admin",

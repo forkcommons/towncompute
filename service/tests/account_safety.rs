@@ -45,8 +45,8 @@ async fn send(
     cookie: &str,
     body: Value,
 ) -> (StatusCode, Value, Option<String>) {
-    let response = reqwest::Client::new()
-        .request(method, format!("http://{addr}{path}"))
+    let request = reqwest::Client::new().request(method, format!("http://{addr}{path}"));
+    let response = common::from_here(request)
         .header(COOKIE, cookie)
         .json(&body)
         .send()
@@ -311,7 +311,8 @@ fn first_run_setup_answers_only_this_computer_and_the_local_network() {
             .unwrap();
         assert_eq!(staff, 0);
         assert_eq!(setup(Some("192.168.1.20")).await, 200, "from the LAN");
-        assert_eq!(setup(None).await, 409, "already done, from this computer");
+        assert_eq!(setup(None).await, 403, "the proxy did not say who");
+        assert_eq!(setup(Some("127.0.0.1")).await, 409, "already done");
     });
 }
 
