@@ -862,11 +862,16 @@ fn enroll_back_allowed() -> bool {
 #[serde(deny_unknown_fields)]
 pub struct EnrollBackRequest {
     pub back_token: String,
+    #[serde(default)]
     pub invitation: String,
+    /// The join already went both ways: only close the code and record it.
+    #[serde(default)]
+    pub joined: bool,
 }
 
 /// `POST /helper/enroll-back`: a helper asks this hub to enroll with the
-/// helper's own invitation, so the hub can use the helper's models.
+/// helper's own invitation, so the hub can use the helper's models. A helper
+/// whose join went both ways sends `joined` instead, which spends the code.
 ///
 /// No staff session: the single-use token from the join code is the whole
 /// proof, and the route is rate limited.
@@ -884,7 +889,7 @@ pub async fn enroll_back(
     }
     let token = body.back_token.trim();
     let invitation = body.invitation.trim();
-    if token.is_empty() || invitation.is_empty() {
+    if token.is_empty() || (invitation.is_empty() && !body.joined) {
         return Err(AppError::BadRequest(
             "This join request is missing its code.".into(),
         ));
@@ -903,6 +908,16 @@ pub async fn enroll_back(
         return Err(AppError::BadRequest(
             "This join code has expired or was already used. Ask the hub for a new one.".into(),
         ));
+    }
+
+    if body.joined {
+        sqlx::query(
+            "INSERT INTO lucid_actions (person_name, action, detail, outcome, message) \
+             VALUES ('A joining computer', 'enroll_back', NULL, 'ok', '')",
+        )
+        .execute(&state.pool)
+        .await?;
+        return Ok(Json(json!({ "ok": true })));
     }
 
     let result = match state

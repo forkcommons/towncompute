@@ -34,12 +34,15 @@ cat >"$tmp/bin/curl" <<'EOF'
 url=
 for arg in "$@"; do url=$arg; done
 case "$url" in
-*/api/lucid/status) printf '%s' '{"enrollment":{"state":"connected"}}' ;;
+*/api/lucid/status) printf '%s' '{"enrollment":{"state":"authorized"}}' ;;
 */api/lucid/models) printf '%s' '{"models":[]}' ;;
 *) printf '200' ;;
 esac
 EOF
 chmod +x "$tmp/bin/curl"
+# No invitation from this stand-in: ask once.
+TOWNCOMPUTE_INVITE_TRIES=1
+export TOWNCOMPUTE_INVITE_TRIES
 
 cat >"$tmp/bin/launchctl" <<'EOF'
 #!/bin/sh

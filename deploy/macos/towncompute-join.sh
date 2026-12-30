@@ -258,6 +258,8 @@ was_pending=0
 resent=0
 joined=0
 i=0
+# The enrollment's own state: the status also says "connected" as soon as any
+# computer is connected, also one that has not approved this join.
 while [ $i -lt 60 ]; do
     STATE=$(enrollment_state)
     case "$STATE" in
@@ -265,6 +267,7 @@ while [ $i -lt 60 ]; do
         joined=1
         break
         ;;
+    failed) break ;;
     pending) was_pending=1 ;;
     idle)
         if [ "$was_pending" = 1 ] && [ "$resent" = 0 ]; then
@@ -273,10 +276,6 @@ while [ $i -lt 60 ]; do
         fi
         ;;
     esac
-    if printf '%s' "$(lucid_get /status 2>/dev/null || true)" | grep -q '"state":"connected"'; then
-        joined=1
-        break
-    fi
     i=$((i + 1))
     sleep 2
 done
@@ -298,8 +297,13 @@ done
 if [ "$BOTH_WAYS" = 0 ] && [ -z "$HELPER_INVITATION" ]; then
     echo "Joined, but the hub cannot use this computer's models yet. Update the hub, or get a model on this computer. Then make a new code on the hub and join again." >&2
 fi
-if [ -n "$HELPER_INVITATION" ]; then
-    ESCAPED_HELPER=$(printf '%s' "$HELPER_INVITATION" | sed 's/\\/\\\\/g; s/"/\\"/g')
+if [ "$BOTH_WAYS" = 1 ] || [ -n "$HELPER_INVITATION" ]; then
+    # After a join in both directions this only closes the code at the hub.
+    BACK_BODY="{\"back_token\":\"$BACK_TOKEN\",\"joined\":true}"
+    if [ "$BOTH_WAYS" = 0 ]; then
+        ESCAPED_HELPER=$(printf '%s' "$HELPER_INVITATION" | sed 's/\\/\\\\/g; s/"/\\"/g')
+        BACK_BODY="{\"back_token\":\"$BACK_TOKEN\",\"invitation\":\"$ESCAPED_HELPER\"}"
+    fi
     # The hub's certificate is usually its own, so the join code says which one
     # it is. A code without that has the certificate checked by the system.
     TRUST=""
@@ -312,13 +316,15 @@ if [ -n "$HELPER_INVITATION" ]; then
     # shellcheck disable=SC2086 # two or three words; the pin has no spaces
     BACK_HTTP=$(curl -s $TRUST -o "$BODY_FILE" -w '%{http_code}' --max-time 60 \
         -H 'content-type: application/json' \
-        --data-binary "{\"back_token\":\"$BACK_TOKEN\",\"invitation\":\"$ESCAPED_HELPER\"}" \
+        --data-binary "$BACK_BODY" \
         "${HUB_URL%/}/helper/enroll-back" 2>/dev/null) || BACK_EXIT=$?
     case "$BACK_EXIT:$BACK_HTTP" in
     *:2*) ;;
     # 90: the hub shows another certificate than the code names.
     90:*) echo "Joined, but the hub's certificate is not the one in this join code, so nothing was sent to it. Make a new code on the hub and join again." >&2 ;;
-    *) echo "Joined, but the hub could not enroll back. The hub may not be able to use this computer yet." >&2 ;;
+    # Joined in both directions all the same; the code ends by itself.
+    *) [ "$BOTH_WAYS" = 1 ] ||
+        echo "Joined, but the hub could not enroll back. The hub may not be able to use this computer yet." >&2 ;;
     esac
 fi
 

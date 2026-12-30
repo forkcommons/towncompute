@@ -42,8 +42,10 @@ All notable changes to TownCompute are recorded here. The format follows
   accepted one now have that account in full and keep their password.
 - **A new helper can be used by the hub even when it had no model at the time it
   joined.** Before, the join said "Joined" and the hub could not use it. The hub
-  and the helper both need 0.2.0; with an older hub the join now waits for the
-  AI engine and says so when it does not work.
+  and the helper both need 0.2.0; with an older hub the join command now waits for
+  the AI engine and says so when it does not work.
+- **A join says "Joined" only when the hub has approved it.** On Windows a failed
+  join now puts the old settings back, as on Linux and macOS.
 - **A refused join code shows the reason** on Linux and macOS.
 - **A guest can have 3 questions being answered at once.**
 - **The records log shows member removals.** Administrators see the address a

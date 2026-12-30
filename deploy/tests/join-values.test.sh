@@ -37,7 +37,18 @@ case "$url" in
     # 90: curl's "the server's key is not the pinned one".
     [ "${FAKE_OTHER_CERT:-}" != 1 ] || { printf '000'; exit 90; }
     printf '200' ;;
-*/api/lucid/status) printf '%s' '{"enrollment":{"state":"connected"}}' ;;
+*/api/lucid/status)
+    # One word of FAKE_STATES for each question, the last one from then on. The
+    # hub is connected all the time, as the one computer the helper dials.
+    echo x >>"$FAKE_SENT.status"
+    n=$(wc -l <"$FAKE_SENT.status")
+    state=authorized
+    for word in ${FAKE_STATES:-authorized}; do
+        state=$word
+        n=$((n - 1))
+        [ "$n" -gt 0 ] || break
+    done
+    printf '{"state":"connected","enrollment":{"state":"%s"}}' "$state" ;;
 */api/lucid/models) printf '%s' '{"models":[]}' ;;
 */api/lucid/enroll) echo "$all" >>"$FAKE_SENT.enroll"
     printf '%s' "${FAKE_ENROLL_BODY-}" >"$out"
@@ -51,6 +62,7 @@ cat >"$tmp/bin/systemctl" <<'EOS'
 exit 0
 EOS
 printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/launchctl"
+cp "$tmp/bin/launchctl" "$tmp/bin/sleep"
 chmod +x "$tmp/bin/"*
 PATH="$tmp/bin:$PATH"
 FAKE_SENT=$tmp/sent
@@ -216,9 +228,29 @@ for os in linux macos; do
     export FAKE_MUTUAL=true FAKE_NO_MODEL=99
     if ! join "$script" "$json" || ! grep -qF '"accept_mutual":true' "$FAKE_SENT.enroll"; then
         fail "$os: the join accepts trust in both directions"
-    elif [ -s "$FAKE_SENT" ] || [ -s "$FAKE_SENT.asked" ] || grep -q 'cannot use' "$dir/out"; then
-        fail "$os: a join in both directions needs no second step"
+    elif [ -s "$FAKE_SENT.asked" ] || grep -q 'cannot use' "$dir/out"; then
+        fail "$os: a join in both directions needs no invitation of its own"
+    elif ! grep -qF '"back_token":"tok","joined":true' "$FAKE_SENT"; then
+        fail "$os: a join in both directions closes its code at the hub"
     fi
+    # Joined only when the hub approves, not when it is merely connected. A
+    # join that a restart dropped is sent once more.
+    checks=$((checks + 3))
+    for states in 'x pending' 'x pending failed'; do
+        rm -f "$FAKE_SENT" "$FAKE_SENT".*
+        export FAKE_STATES="$states"
+        if join "$script" "$json" || ! grep -qF 'the hub did not accept this computer' "$dir/out"; then
+            fail "$os: a hub that does not approve ($states) is no join"
+        elif ! cmp -s "$dir/hub.env" "$dir/hub.env.before"; then
+            fail "$os: a join without approval ($states) puts the settings back"
+        fi
+    done
+    rm -f "$FAKE_SENT" "$FAKE_SENT".*
+    export FAKE_STATES='x pending idle pending authorized'
+    if ! join "$script" "$json" || [ "$(grep -c accept_mutual "$FAKE_SENT.enroll")" != 2 ]; then
+        fail "$os: a dropped join is sent once more, in both directions"
+    fi
+    unset FAKE_STATES
     # An older hub: the second step waits for LUCID to load a model.
     rm -f "$FAKE_SENT" "$FAKE_SENT".*
     export FAKE_MUTUAL=false FAKE_NO_MODEL=1

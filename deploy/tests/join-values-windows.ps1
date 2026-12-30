@@ -79,15 +79,23 @@ try {
     Set-Content -Path $TokenFile -Value 'token' -Encoding ASCII
     $env:TOWNCOMPUTE_INVITE_TRIES = '2'
     function Restart-LucidForJoin { return $true }
-    function Get-LucidControl([string]$Path) { return [pscustomobject]@{ state = 'connected' } }
+    # One of $script:states for each question, the last one from then on. The
+    # hub is connected all the time, as the one computer the helper dials.
+    function Get-LucidControl([string]$Path) {
+        $now = $script:states[[Math]::Min($script:question++, $script:states.Count - 1)]
+        return [pscustomobject]@{ state = 'connected'; enrollment = [pscustomobject]@{ state = $now } }
+    }
+    # Every look at the clock is ten seconds later.
+    function Get-Date { $script:clock = $script:clock.AddSeconds(10); return $script:clock }
+    $script:clock = [datetime]'2026-01-01'
     function Enable-LocalModels { return @() }
     function Start-Sleep { }
     function Write-Host($Text) { $script:said += [string]$Text }
-    function Invoke-RestMethod { $script:back++ }
+    function Invoke-RestMethod($Uri, $Method, $ContentType, $Body, $TimeoutSec) { $script:back++; $script:sent = $Body }
     function Invoke-LucidControl([string]$Path, $Body) {
         switch ($Path) {
             '/invite/inspect' { return [pscustomobject]@{ valid = $true; mutual = $script:mutual } }
-            '/enroll' { $script:enrolled = $Body; return }
+            '/enroll' { $script:enrolled = $Body; $script:enrolls++; return }
             '/invitations' {
                 $script:asked++
                 if ($script:asked -le $script:refusals) { throw 'This node is not serving models.' }
@@ -97,9 +105,10 @@ try {
     }
     $plain = New-Code '{"invitation":"lucid://join/abc","bootstrap":["/ip4/10.0.0.5/tcp/4002"],"hub_url":"http://10.0.0.5:8090","back_token":"tok"}'
     foreach ($case in @(
-            @{ name = 'both directions, no model'; mutual = $true; refusals = 99; asked = 0; back = 0; silent = $true }
+            @{ name = 'both directions, no model'; mutual = $true; refusals = 99; asked = 0; back = 1; silent = $true }
             @{ name = 'older hub, model loads late'; mutual = $false; refusals = 1; asked = 2; back = 1; silent = $true }
             @{ name = 'older hub, no model'; mutual = $false; refusals = 99; asked = 2; back = 0; silent = $false })) {
+        $script:states = @('authorized'); $script:question = 0; $script:sent = ''
         $script:said = @(); $script:back = 0; $script:asked = 0; $script:enrolled = $null
         $script:mutual = $case.mutual; $script:refusals = $case.refusals
         $ok = Invoke-OneJoin $plain
@@ -109,6 +118,25 @@ try {
         if ($script:asked -ne $case.asked) { Fail "$($case.name): invitations asked for: $($script:asked)" }
         if ($script:back -ne $case.back) { Fail "$($case.name): hub asked back: $($script:back)" }
         if ($warned -eq $case.silent) { Fail "$($case.name): what is said: $($script:said -join ' ')" }
+        if ($case.mutual -and ($script:sent | ConvertFrom-Json).joined -ne $true) { Fail "$($case.name): closes its code at the hub" }
+    }
+
+    # Joined only when the hub approves, not when it is merely connected. A join
+    # that a restart dropped is sent once more.
+    $script:mutual = $true
+    foreach ($case in @(
+            @{ states = @('pending'); joined = $false; enrolls = 1 }
+            @{ states = @('pending', 'failed'); joined = $false; enrolls = 1 }
+            @{ states = @('pending', 'idle', 'pending', 'authorized'); joined = $true; enrolls = 2 })) {
+        $script:said = @(); $script:question = 0; $script:enrolls = 0; $script:states = $case.states
+        $before = 'KEEP=1|LUCIDD_BOOTSTRAP_PEERS=/ip4/10.0.0.9/tcp/4002'
+        Set-Content -Path $script:EnvFile -Value ($before -split '\|') -Encoding ASCII
+        $ok = Invoke-Join $plain
+        $label = $case.states -join ' '
+        if ($ok -ne $case.joined) { Fail "$label`: joined is $ok" }
+        if ($script:enrolls -ne $case.enrolls) { Fail "$label`: sent $($script:enrolls) time(s)" }
+        $kept = (Get-Content -Path $script:EnvFile) -join '|'
+        if (($kept -eq $before) -eq $case.joined) { Fail "$label`: settings afterwards: $kept" }
     }
     Remove-Item Env:TOWNCOMPUTE_INVITE_TRIES -ErrorAction SilentlyContinue
 

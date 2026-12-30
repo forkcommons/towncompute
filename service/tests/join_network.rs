@@ -341,6 +341,44 @@ fn enroll_back_works_once_and_names_plain_errors() {
 
 #[test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_join_in_both_directions_spends_its_code_and_is_recorded() {
+    common::runtime().block_on(async {
+        let _guard = TEST_LOCK.lock().await;
+        let env = test_env().await;
+        env.stub.enroll_bodies.lock().unwrap().clear();
+        let token = "both-ways-token";
+        let pool = pool(env).await;
+        sqlx::query("INSERT INTO helper_back_tokens (token_hash, expires_at) VALUES ($1, now() + interval '10 minutes')")
+            .bind(token_hash(token))
+            .execute(&pool)
+            .await
+            .expect("insert token");
+        let count = "SELECT count(*) FROM lucid_actions \
+                     WHERE person_name = 'A joining computer' AND outcome = 'ok'";
+        let before: i64 = sqlx::query_scalar(count).fetch_one(&pool).await.unwrap();
+        let send = |body: Value| {
+            client()
+                .post(format!("http://{}/helper/enroll-back", env.addr))
+                .json(&body)
+                .send()
+        };
+
+        let wrong = send(json!({ "back_token": "not-a-token", "joined": true }));
+        assert_eq!(wrong.await.expect("wrong token").status(), 400);
+        let done = send(json!({ "back_token": token, "joined": true }));
+        assert_eq!(done.await.expect("joined").status(), 200);
+        let after: i64 = sqlx::query_scalar(count).fetch_one(&pool).await.unwrap();
+        assert_eq!(after, before + 1);
+
+        // Somebody else with a copy of the code cannot use it any more.
+        let copy = send(json!({ "back_token": token, "invitation": "lucid://join/other" }));
+        assert_eq!(copy.await.expect("copy").status(), 400);
+        assert!(env.stub.enroll_bodies.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 fn restart_answers_plainly() {
     common::runtime().block_on(async {
         let _guard = TEST_LOCK.lock().await;

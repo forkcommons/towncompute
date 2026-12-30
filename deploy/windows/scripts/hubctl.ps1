@@ -604,8 +604,10 @@ function Wait-Joined($Enroll) {
             if ($status.enrollment -and $status.enrollment.state) {
                 $enrollmentState = [string]$status.enrollment.state
             }
+            # `state` is "connected" as soon as any computer is connected, also
+            # one that has not approved this join.
             if ($enrollmentState -in @('connected', 'authorized', 'enrolled')) { return $true }
-            if ($status.state -eq 'connected') { return $true }
+            if ($enrollmentState -eq 'failed') { return $false }
             if ($enrollmentState -eq 'pending') { $wasPending = $true }
             if ($wasPending -and $enrollmentState -eq 'idle' -and -not $resent) {
                 try { Invoke-LucidControl '/enroll' $Enroll | Out-Null } catch { }
@@ -941,7 +943,20 @@ function Invoke-Join([string]$Code) {
             Write-Host 'Could not join: another join is running on this computer. Wait for it to finish.'
             return $false
         }
-        return (Invoke-OneJoin $Code)
+        $before = @(Get-Content -Path $EnvFile -ErrorAction SilentlyContinue)
+        $joined = Invoke-OneJoin $Code
+        if (-not $joined -and $before.Count -and
+            (Compare-Object $before @(Get-Content -Path $EnvFile) -SyncWindow 0)) {
+            # A failed join leaves this computer as it was: the settings, and
+            # LUCID started again without the address of a hub it did not join.
+            Set-Content -Path $EnvFile -Value $before -Encoding ASCII
+            foreach ($key in 'LUCIDD_BOOTSTRAP_PEERS', 'TOWNCOMPUTE_HUB_URL') {
+                $line = $before | Where-Object { $_.StartsWith("$key=") } | Select-Object -First 1
+                Set-Item -Path ('env:' + $key) -Value $(if ($line) { $line.Substring($key.Length + 1) } else { '' })
+            }
+            [void](Restart-LucidForJoin)
+        }
+        return $joined
     }
     finally {
         if ($mine) { $one.ReleaseMutex() }
@@ -1021,10 +1036,12 @@ function Invoke-OneJoin([string]$Code) {
             Write-Host "Joined, but the hub cannot use this computer's models yet. Update the hub, or get a model on this computer. Then make a new code on the hub and join again."
         }
     }
-    if ($helperInvitation) {
+    if ($bothWays -or $helperInvitation) {
         $hubUrl = ([string]$join.hub_url).TrimEnd('/')
-        $body = @{ back_token = [string]$join.back_token; invitation = $helperInvitation } |
-            ConvertTo-Json -Compress
+        # After a join in both directions this only closes the code at the hub.
+        $back = @{ back_token = [string]$join.back_token }
+        if ($bothWays) { $back.joined = $true } else { $back.invitation = $helperInvitation }
+        $body = $back | ConvertTo-Json -Compress
         # The hub's certificate is usually its own, so the join code says which
         # one it is. A code without that has the certificate checked by Windows.
         $previous = [System.Net.ServicePointManager]::ServerCertificateValidationCallback
@@ -1048,7 +1065,8 @@ function Invoke-OneJoin([string]$Code) {
             if ($seen.other) {
                 Write-Host "Joined, but the hub's certificate is not the one in this join code, so nothing was sent to it. Make a new code on the hub and join again."
             }
-            else {
+            # After a join in both directions the code ends by itself.
+            elseif (-not $bothWays) {
                 Write-Host 'Joined, but the hub could not enroll back. The hub may not be able to use this computer yet.'
             }
         }
