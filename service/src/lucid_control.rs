@@ -827,7 +827,9 @@ pub async fn invitations(
         "invitations",
         None,
         "/invitations",
-        json!({ "ttl_seconds": ttl }),
+        // Offered in both directions: a helper that accepts lets this hub use
+        // its models in the same step, before it has a model of its own.
+        json!({ "ttl_seconds": ttl, "mutual": true }),
     )
     .await?;
     let join_code = build_join_code(&state, &session, ttl, &result).await?;

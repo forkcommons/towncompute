@@ -349,9 +349,12 @@ the hub's dashboard URL and a single-use back token. It lasts 15 minutes by
 default. The join command saves the addresses to `LUCIDD_BOOTSTRAP_PEERS` in
 `hub.env`, restarts LUCID with one `--bootstrap-peer` per address, enrolls,
 waits up to 120 s for approval (re-sending once if a restart drops it back to
-idle), then makes the helper's own invitation and calls the hub's
-`POST /helper/enroll-back` so the hub enrolls back too. Finally it calls
-`/api/lucid/provide` for every local model. Both computers need
+idle). The hub's invitation offers trust in both directions and the helper
+accepts it, so the hub can use the helper's models, also those it gets later.
+With a hub before 0.2.0 the helper instead makes its own invitation and calls the
+hub's `POST /helper/enroll-back`; LUCID makes that invitation only after it has
+loaded a model. Finally it calls `/api/lucid/provide` for every local model that
+fits. LUCID ends a join after 30 days; then join again with a new code. Both computers need
 LUCID's peer-to-peer port (TCP 4002) open on the local network. A hub whose
 `BIND_ADDR` is a loopback address makes no join code.
 

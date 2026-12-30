@@ -5,7 +5,8 @@
 #
 # The code carries the hub's network address, its peer id, a single-use back
 # token and an invitation. This script saves the address, restarts LUCID with
-# it, enrolls, asks the hub to enroll back, then offers this computer's models.
+# it, enrolls in both directions (an older hub is asked to enroll back), then
+# offers this computer's models.
 
 set -eu
 
@@ -226,7 +227,15 @@ lucid_get() {
 # --- Enroll, and re-send once if a restart put it back to idle --------------
 BODY_FILE=$(mktemp)
 ESCAPED_INVITATION=$(printf '%s' "$INVITATION" | sed 's/\\/\\\\/g; s/"/\\"/g')
-HTTP=$(lucid_post /enroll "{\"invitation\":\"$ESCAPED_INVITATION\"}" || true)
+# The hub offers trust in both directions, and this accepts it: the hub may use
+# this computer's models. A hub before 0.2.0 offers one direction only.
+ENROLL="{\"invitation\":\"$ESCAPED_INVITATION\",\"accept_mutual\":true}"
+BOTH_WAYS=0
+if [ "$(lucid_post /invite/inspect "{\"invitation\":\"$ESCAPED_INVITATION\"}" || true)" = 200 ] &&
+    grep -Eq '"mutual"[[:space:]]*:[[:space:]]*true' "$BODY_FILE"; then
+    BOTH_WAYS=1
+fi
+HTTP=$(lucid_post /enroll "$ENROLL" || true)
 [ -n "$HTTP" ] || HTTP=000
 case "$HTTP" in
 000) die "LUCID is not answering on this computer." ;;
@@ -259,7 +268,7 @@ while [ $i -lt 60 ]; do
     pending) was_pending=1 ;;
     idle)
         if [ "$was_pending" = 1 ] && [ "$resent" = 0 ]; then
-            lucid_post /enroll "{\"invitation\":\"$ESCAPED_INVITATION\"}" >/dev/null || true
+            lucid_post /enroll "$ENROLL" >/dev/null || true
             resent=1
         fi
         ;;
@@ -273,11 +282,21 @@ while [ $i -lt 60 ]; do
 done
 [ "$joined" = 1 ] || die "the hub did not accept this computer. Ask the hub for a new code."
 
-# --- Trust both ways: make our invitation and let the hub enroll back -------
+# --- An older hub: make our invitation and let the hub enroll back ----------
+# LUCID makes one only once it has loaded a model, which takes a while after a
+# restart.
 HELPER_INVITATION=""
-HTTP=$(lucid_post /invitations '{}' || true)
-if [ "$HTTP" = 201 ] || [ "$HTTP" = 200 ]; then
-    HELPER_INVITATION=$(sed -n 's/.*"invitation"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$BODY_FILE" | head -n 1)
+i=0
+while [ "$BOTH_WAYS" = 0 ] && [ -z "$HELPER_INVITATION" ] && [ $i -lt "${TOWNCOMPUTE_INVITE_TRIES:-30}" ]; do
+    [ $i -eq 0 ] || sleep 2
+    i=$((i + 1))
+    HTTP=$(lucid_post /invitations '{}' || true)
+    if [ "$HTTP" = 201 ] || [ "$HTTP" = 200 ]; then
+        HELPER_INVITATION=$(sed -n 's/.*"invitation"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$BODY_FILE" | head -n 1)
+    fi
+done
+if [ "$BOTH_WAYS" = 0 ] && [ -z "$HELPER_INVITATION" ]; then
+    echo "Joined, but the hub cannot use this computer's models yet. Update the hub, or get a model on this computer. Then make a new code on the hub and join again." >&2
 fi
 if [ -n "$HELPER_INVITATION" ]; then
     ESCAPED_HELPER=$(printf '%s' "$HELPER_INVITATION" | sed 's/\\/\\\\/g; s/"/\\"/g')

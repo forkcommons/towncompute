@@ -876,7 +876,7 @@ async fn invitation_and_join_forward_exactly() {
 
     assert_eq!(
         env.stub.posts_to("/api/lucid/invitations")[0].body,
-        json!({ "ttl_seconds": 900 })
+        json!({ "ttl_seconds": 900, "mutual": true })
     );
     assert_eq!(
         env.stub.posts_to("/api/lucid/enroll")[0].body,

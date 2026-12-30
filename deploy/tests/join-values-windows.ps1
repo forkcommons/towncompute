@@ -74,6 +74,44 @@ try {
         Fail 'Set-HubEnvValue saves a plain value'
     }
 
+    # The join itself, against a stand-in for LUCID.
+    $TokenFile = Join-Path $tmp 'token'
+    Set-Content -Path $TokenFile -Value 'token' -Encoding ASCII
+    $env:TOWNCOMPUTE_INVITE_TRIES = '2'
+    function Restart-LucidForJoin { return $true }
+    function Get-LucidControl([string]$Path) { return [pscustomobject]@{ state = 'connected' } }
+    function Enable-LocalModels { return @() }
+    function Start-Sleep { }
+    function Write-Host($Text) { $script:said += [string]$Text }
+    function Invoke-RestMethod { $script:back++ }
+    function Invoke-LucidControl([string]$Path, $Body) {
+        switch ($Path) {
+            '/invite/inspect' { return [pscustomobject]@{ valid = $true; mutual = $script:mutual } }
+            '/enroll' { $script:enrolled = $Body; return }
+            '/invitations' {
+                $script:asked++
+                if ($script:asked -le $script:refusals) { throw 'This node is not serving models.' }
+                return [pscustomobject]@{ invitation = 'lucid://join/mine' }
+            }
+        }
+    }
+    $plain = New-Code '{"invitation":"lucid://join/abc","bootstrap":["/ip4/10.0.0.5/tcp/4002"],"hub_url":"http://10.0.0.5:8090","back_token":"tok"}'
+    foreach ($case in @(
+            @{ name = 'both directions, no model'; mutual = $true; refusals = 99; asked = 0; back = 0; silent = $true }
+            @{ name = 'older hub, model loads late'; mutual = $false; refusals = 1; asked = 2; back = 1; silent = $true }
+            @{ name = 'older hub, no model'; mutual = $false; refusals = 99; asked = 2; back = 0; silent = $false })) {
+        $script:said = @(); $script:back = 0; $script:asked = 0; $script:enrolled = $null
+        $script:mutual = $case.mutual; $script:refusals = $case.refusals
+        $ok = Invoke-OneJoin $plain
+        $warned = [bool]($script:said -match "cannot use this computer's models yet")
+        if (-not $ok) { Fail "$($case.name): joined ($($script:said -join ' '))" }
+        if ($script:enrolled.accept_mutual -ne $true) { Fail "$($case.name): accepts trust in both directions" }
+        if ($script:asked -ne $case.asked) { Fail "$($case.name): invitations asked for: $($script:asked)" }
+        if ($script:back -ne $case.back) { Fail "$($case.name): hub asked back: $($script:back)" }
+        if ($warned -eq $case.silent) { Fail "$($case.name): what is said: $($script:said -join ' ')" }
+    }
+    Remove-Item Env:TOWNCOMPUTE_INVITE_TRIES -ErrorAction SilentlyContinue
+
     # hub-host.ps1 gives the engine no value that is not a plain address.
     $wanted = Get-ScriptFunctions (Join-Path $scripts 'hub-host.ps1') |
         Where-Object { $_.Name -in @('Get-BootstrapArguments', 'Test-BootstrapAddress') }

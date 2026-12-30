@@ -23,14 +23,23 @@ for arg in "$@"; do
     last=$arg url=$arg
 done
 case "$url" in
-*/api/lucid/invitations) printf '{"invitation":"mine"}' >"$out"; printf '201' ;;
+*/api/lucid/invitations)
+    # LUCID answers 409 until it has loaded a model.
+    echo x >>"$FAKE_SENT.asked"
+    if [ "$(wc -l <"$FAKE_SENT.asked")" -le "${FAKE_NO_MODEL:-0}" ]; then
+        printf '{"error":"This node is not serving models."}' >"$out"; printf '409'
+    else
+        printf '{"invitation":"mine"}' >"$out"; printf '201'
+    fi ;;
+*/api/lucid/invite/inspect)
+    printf '{"valid":true,"mutual":%s}' "${FAKE_MUTUAL:-false}" >"$out"; printf '200' ;;
 */helper/enroll-back) echo "$all" >>"$FAKE_SENT"
     # 90: curl's "the server's key is not the pinned one".
     [ "${FAKE_OTHER_CERT:-}" != 1 ] || { printf '000'; exit 90; }
     printf '200' ;;
 */api/lucid/status) printf '%s' '{"enrollment":{"state":"connected"}}' ;;
 */api/lucid/models) printf '%s' '{"models":[]}' ;;
-*/api/lucid/enroll)
+*/api/lucid/enroll) echo "$all" >>"$FAKE_SENT.enroll"
     printf '%s' "${FAKE_ENROLL_BODY-}" >"$out"
     printf '%s' "${FAKE_ENROLL:-200}" ;;
 *) printf '200' ;;
@@ -45,7 +54,8 @@ printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/launchctl"
 chmod +x "$tmp/bin/"*
 PATH="$tmp/bin:$PATH"
 FAKE_SENT=$tmp/sent
-export PATH FAKE_SENT
+TOWNCOMPUTE_INVITE_TRIES=2
+export PATH FAKE_SENT TOWNCOMPUTE_INVITE_TRIES
 
 good_hub='http://10.0.0.5:8090'
 good_bootstrap='/ip4/10.0.0.5/tcp/4002/p2p/12D3KooWHUB'
@@ -196,6 +206,33 @@ for os in linux macos; do
     elif ! grep -qF "another join is running" "$dir/out" || ! grep -qF "$dir/hub.env.joining" "$dir/out"; then
         fail "$os: a refused second join says why and names the folder"
     fi
+
+    # The hub offers trust in both directions: accepted in the join itself, also
+    # by a computer without a model.
+    json=$(printf '{"invitation":"%s","bootstrap":["%s"],"hub_url":"%s","back_token":"%s"}' \
+        "$good_invitation" "$good_bootstrap" "$good_hub" "$good_token")
+    checks=$((checks + 3))
+    rm -f "$FAKE_SENT" "$FAKE_SENT".*
+    export FAKE_MUTUAL=true FAKE_NO_MODEL=99
+    if ! join "$script" "$json" || ! grep -qF '"accept_mutual":true' "$FAKE_SENT.enroll"; then
+        fail "$os: the join accepts trust in both directions"
+    elif [ -s "$FAKE_SENT" ] || [ -s "$FAKE_SENT.asked" ] || grep -q 'cannot use' "$dir/out"; then
+        fail "$os: a join in both directions needs no second step"
+    fi
+    # An older hub: the second step waits for LUCID to load a model.
+    rm -f "$FAKE_SENT" "$FAKE_SENT".*
+    export FAKE_MUTUAL=false FAKE_NO_MODEL=1
+    if ! join "$script" "$json" || ! grep -qF 'enroll-back' "$FAKE_SENT"; then
+        fail "$os: the hub is asked back once LUCID has loaded a model"
+    fi
+    # An older hub and no model: not silent.
+    rm -f "$FAKE_SENT" "$FAKE_SENT".*
+    export FAKE_NO_MODEL=99
+    if ! join "$script" "$json" || ! grep -qF "the hub cannot use this computer's models yet" "$dir/out"; then
+        fail "$os: a join the hub cannot use is not silent"
+    fi
+    unset FAKE_MUTUAL FAKE_NO_MODEL
+    rm -f "$FAKE_SENT.asked"
 
     # A code that names the hub's certificate: that one and no other.
     pin='sha256//8a9SagiRJ0MokUynwCYcydZUN7qnb0fUbqrajHmlpjg='

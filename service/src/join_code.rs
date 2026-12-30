@@ -7,8 +7,8 @@
 //! - `bootstrap`: one multiaddress per LAN address of the hub, so LUCID dials
 //!   the hub directly instead of waiting for a local-network discovery,
 //! - `hub_url`: how the helper reaches the hub's dashboard service,
-//! - `back_token`: a single-use secret the helper presents when it asks the
-//!   hub to enroll back, so trust works both ways,
+//! - `back_token`: a single-use secret a helper before 0.2.0 presents when it
+//!   asks the hub to enroll back; newer ones trust both ways in the join itself,
 //! - `hub_pin` and `hub_cert`: with HTTPS, which certificate the hub serves. The
 //!   helper checks it before it sends `back_token`: the certificate is usually
 //!   the hub's own, so the system cannot check it.

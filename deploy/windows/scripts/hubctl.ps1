@@ -593,7 +593,7 @@ function Restart-LucidForJoin {
 
 # Wait until LUCID reports the join authorized. A restart drops a pending join
 # back to idle; re-send the enrollment once when that happens.
-function Wait-Joined([string]$Invitation) {
+function Wait-Joined($Enroll) {
     $deadline = (Get-Date).AddSeconds(120)
     $wasPending = $false
     $resent = $false
@@ -608,7 +608,7 @@ function Wait-Joined([string]$Invitation) {
             if ($status.state -eq 'connected') { return $true }
             if ($enrollmentState -eq 'pending') { $wasPending = $true }
             if ($wasPending -and $enrollmentState -eq 'idle' -and -not $resent) {
-                try { Invoke-LucidControl '/enroll' @{ invitation = $Invitation } | Out-Null } catch { }
+                try { Invoke-LucidControl '/enroll' $Enroll | Out-Null } catch { }
                 $resent = $true
             }
         }
@@ -949,6 +949,22 @@ function Invoke-Join([string]$Code) {
     }
 }
 
+# LUCID makes an invitation only once it has loaded a model, which takes a while
+# after a restart. TOWNCOMPUTE_INVITE_TRIES lets the tests shorten the wait.
+function Get-HelperInvitation {
+    $tries = 30
+    if ([string]$env:TOWNCOMPUTE_INVITE_TRIES -match '^[0-9]{1,3}\z') { $tries = [int]$env:TOWNCOMPUTE_INVITE_TRIES }
+    for ($i = 0; $i -lt $tries; $i++) {
+        if ($i -gt 0) { Start-Sleep -Seconds 2 }
+        try {
+            $made = Invoke-LucidControl '/invitations' @{}
+            if ($made -and $made.invitation) { return [string]$made.invitation }
+        }
+        catch { }
+    }
+    return $null
+}
+
 function Invoke-OneJoin([string]$Code) {
     $Code = ([string]$Code).Trim()
     if (-not $Code) {
@@ -977,25 +993,34 @@ function Invoke-OneJoin([string]$Code) {
         return $false
     }
 
+    # The hub offers trust in both directions, and this accepts it: the hub may
+    # use this computer's models. A hub before 0.2.0 offers one direction only.
+    $enroll = @{ invitation = [string]$join.invitation; accept_mutual = $true }
+    $bothWays = $false
     try {
-        Invoke-LucidControl '/enroll' @{ invitation = [string]$join.invitation } | Out-Null
+        $bothWays = (Invoke-LucidControl '/invite/inspect' @{ invitation = [string]$join.invitation }).mutual -eq $true
+    }
+    catch { }
+    try {
+        Invoke-LucidControl '/enroll' $enroll | Out-Null
     }
     catch {
         Write-Host ("Could not join: " + $_.Exception.Message)
         return $false
     }
-    if (-not (Wait-Joined ([string]$join.invitation))) {
+    if (-not (Wait-Joined $enroll)) {
         Write-Host 'Could not join: the hub did not accept this computer. Ask the hub for a new code.'
         return $false
     }
 
-    # Trust both ways: make our own invitation and let the hub enroll with it.
+    # An older hub: make our own invitation and let the hub enroll with it.
     $helperInvitation = $null
-    try {
-        $made = Invoke-LucidControl '/invitations' @{}
-        if ($made -and $made.invitation) { $helperInvitation = [string]$made.invitation }
+    if (-not $bothWays) {
+        $helperInvitation = Get-HelperInvitation
+        if (-not $helperInvitation) {
+            Write-Host "Joined, but the hub cannot use this computer's models yet. Update the hub, or get a model on this computer. Then make a new code on the hub and join again."
+        }
     }
-    catch { }
     if ($helperInvitation) {
         $hubUrl = ([string]$join.hub_url).TrimEnd('/')
         $body = @{ back_token = [string]$join.back_token; invitation = $helperInvitation } |
