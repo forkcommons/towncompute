@@ -717,15 +717,6 @@ async fn shut_out_member_is_not_invited(action: &str, words: &str) {
 
 #[test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
-fn inviting_a_removed_member_is_refused_and_deletes_nothing() {
-    run(shut_out_member_is_not_invited(
-        "remove",
-        "was removed and cannot be invited again",
-    ));
-}
-
-#[test]
-#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 fn inviting_a_paused_member_is_refused_and_deletes_nothing() {
     run(shut_out_member_is_not_invited("suspend", "Restore them"));
 }
@@ -1617,5 +1608,246 @@ fn a_guest_has_only_a_few_questions_in_the_air_at_once() {
                 assert_eq!(body["code"], "guest_busy");
             }
         }
+    });
+}
+
+const KIM: &str = "kim@example.test";
+
+async fn new_member(addr: SocketAddr, boss: &str, email: &str, password: &str) -> String {
+    let (_, link) = member_invite(addr, boss, email).await;
+    assert_eq!(accept_member(addr, &link, password).await, 200);
+    login(addr, email, password).await.1
+}
+
+async fn id_of(pool: &PgPool, email: &str) -> Uuid {
+    sqlx::query_scalar("SELECT id FROM people WHERE email = $1")
+        .bind(email)
+        .fetch_one(pool)
+        .await
+        .expect("person")
+}
+
+async fn remove_member(addr: SocketAddr, boss: &str, id: Uuid) {
+    let path = format!("/admin/people/{id}/remove");
+    let (status, body) = post(addr, &path, boss, json!({})).await;
+    assert_eq!(status, 200, "{body}");
+}
+
+async fn get(addr: SocketAddr, path: &str, cookie: &str) -> (StatusCode, Value) {
+    let (status, body, _) = send(addr, Method::GET, path, cookie, json!({})).await;
+    (status, body)
+}
+
+/// The People list's row for `id`, removed people included.
+async fn row_of(addr: SocketAddr, boss: &str, id: Uuid) -> Value {
+    let (status, rows) = get(addr, "/admin/people?include_removed=true", boss).await;
+    assert_eq!(status, 200, "{rows}");
+    rows.as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id.to_string().as_str())
+        .expect("listed")
+        .clone()
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_removed_members_address_starts_a_new_empty_account() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (boss_id, boss) = admin(&pool, addr).await;
+        let theirs = new_member(addr, &boss, KIM, PASSWORD).await;
+        let old = id_of(&pool, KIM).await;
+        seed_chat_and_receipt(&pool, old).await;
+        let chat: Uuid = sqlx::query_scalar("SELECT id FROM chats WHERE person_id = $1")
+            .bind(old)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        for statement in [
+            "INSERT INTO chat_keys (person_id, public_key, recovery_locked) \
+             VALUES ($1, decode(repeat('ab', 32), 'hex'), '{}')",
+            "INSERT INTO tool_api_keys (person_id, key_hash, last4) VALUES ($1, 'h', 'abcd')",
+            "INSERT INTO password_resets (person_id, token_hash, expires_at) \
+             VALUES ($1, 'h', now() + interval '1 hour')",
+        ] {
+            sqlx::query(statement)
+                .bind(old)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let (_, waiting) = member_invite(addr, &boss, KIM).await;
+
+        remove_member(addr, &boss, old).await;
+        // Every way in is gone.
+        assert_eq!(get(addr, "/me/chats", &theirs).await.0, 401);
+        assert_eq!(login(addr, KIM, PASSWORD).await.0, 401);
+        assert_eq!(accept_member(addr, &waiting, NEW_PASSWORD).await, 400);
+        for table in [
+            "member_credentials",
+            "sessions",
+            "tool_api_keys",
+            "password_resets",
+        ] {
+            let left = format!("SELECT count(*) FROM {table} WHERE person_id = $1");
+            assert_eq!(count(&pool, &left, old).await, 0, "{table}");
+        }
+
+        // An administrator can still tell who had which address.
+        let row = row_of(addr, &boss, old).await;
+        assert_eq!(
+            (&row["email"], &row["former_email"]),
+            (&Value::Null, &json!(KIM))
+        );
+        assert_eq!(
+            row_of(addr, &boss, boss_id).await["former_email"],
+            Value::Null
+        );
+        for said in [
+            "SELECT count(*) FROM records_log WHERE person_id = $1 \
+             AND action = 'member_removed' AND reason LIKE '%kim@example.test%'",
+            "SELECT count(*) FROM staff_audit_log WHERE target_id = $1 \
+             AND detail->>'address' = 'kim@example.test'",
+        ] {
+            assert_eq!(count(&pool, said, old).await, 1, "{said}");
+        }
+        // Removing them again keeps the address.
+        remove_member(addr, &boss, old).await;
+        assert_eq!(row_of(addr, &boss, old).await["former_email"], KIM);
+
+        let (_, link) = member_invite(addr, &boss, KIM).await;
+        let asked = post(
+            addr,
+            "/auth/check-token",
+            "",
+            json!({ "token": link, "kind": "member" }),
+        )
+        .await
+        .1;
+        assert_eq!(asked["has_lock"], false, "{asked}");
+        assert_eq!(accept_member(addr, &link, NEW_PASSWORD).await, 200);
+        let new = id_of(&pool, KIM).await;
+        assert_ne!(new, old);
+        let (status, mine) = login(addr, KIM, NEW_PASSWORD).await;
+        assert_eq!(status, 200);
+        sqlx::query(
+            "UPDATE people SET notice_accepted_version = \
+                 (SELECT member_notice_version FROM org_settings) WHERE id = $1",
+        )
+        .bind(new)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (status, chats) = get(addr, "/me/chats", &mine).await;
+        assert_eq!(status, 200, "{chats}");
+        assert!(!chats.to_string().contains("Water main"), "{chats}");
+        assert_eq!(get(addr, &format!("/me/chats/{chat}"), &mine).await.0, 404);
+        for (query, expected) in [
+            ("SELECT count(*) FROM chat_keys WHERE person_id = $1", 0),
+            ("SELECT count(*) FROM chats WHERE person_id = $1", 0),
+        ] {
+            assert_eq!(count(&pool, query, new).await, expected, "{query}");
+        }
+        for query in [
+            "SELECT count(*) FROM chats WHERE person_id = $1",
+            "SELECT count(*) FROM chat_keys WHERE person_id = $1",
+            "SELECT count(*) FROM usage_receipts u JOIN accounts a ON a.id = u.account_id \
+             WHERE a.person_id = $1",
+        ] {
+            assert_eq!(count(&pool, query, old).await, 1, "kept: {query}");
+        }
+
+        // "Add person" takes a removed address too.
+        remove_member(addr, &boss, new).await;
+        let add = json!({ "display_name": "Kim", "email": KIM });
+        let (status, body) = post(addr, "/admin/people", &boss, add).await;
+        assert_eq!(status, 201, "{body}");
+    });
+}
+
+/// name, email, former email, passwords, sessions, chats.
+type Person = (String, Option<String>, Option<String>, i64, i64, i64);
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn members_removed_before_this_version_free_their_address() {
+    common::runtime().block_on(async {
+        let pool = database_at(41).await;
+        for (name, email, status) in [
+            ("Old", "old@example.test", "removed"),
+            ("Upper", "Case@example.test", "removed"),
+            ("Lower", "case@example.test", "removed"),
+            ("Gone", "Live@example.test", "removed"),
+            ("Living", "live@example.test", "active"),
+            ("Paused", "paused@example.test", "suspended"),
+        ] {
+            sqlx::query(
+                "WITH p AS (INSERT INTO people (display_name, email, role, status) \
+                            VALUES ($1, $2, 'member', $3) RETURNING id), \
+                      a AS (INSERT INTO accounts (person_id, kind) SELECT id, 'member' FROM p), \
+                      c AS (INSERT INTO member_credentials (person_id, password_hash) \
+                            SELECT id, 'x' FROM p), \
+                      h AS (INSERT INTO chats (person_id, title) SELECT id, 'Kept' FROM p) \
+                 INSERT INTO sessions (person_id, token_hash, expires_at) \
+                 SELECT id, convert_to($2, 'UTF8'), now() + interval '1 day' FROM p",
+            )
+            .bind(name)
+            .bind(email)
+            .bind(status)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        for email in ["old@example.test", "live@example.test"] {
+            sqlx::query(
+                "INSERT INTO member_invites (token_hash, email, expires_at) \
+                 VALUES (convert_to($1, 'UTF8'), $1, now() + interval '1 day')",
+            )
+            .bind(email)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        let people: Vec<Person> = sqlx::query_as(
+            "SELECT p.display_name, p.email, p.former_email, \
+                    (SELECT count(*) FROM member_credentials c WHERE c.person_id = p.id), \
+                    (SELECT count(*) FROM sessions s WHERE s.person_id = p.id), \
+                    (SELECT count(*) FROM chats h WHERE h.person_id = p.id) \
+             FROM people p ORDER BY p.display_name",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let row = |name: &str, email: Option<&str>, former: Option<&str>, ways: i64| {
+            (
+                name.to_string(),
+                email.map(String::from),
+                former.map(String::from),
+                ways,
+                ways,
+                1,
+            )
+        };
+        assert_eq!(
+            people,
+            [
+                row("Gone", None, Some("Live@example.test"), 0),
+                row("Living", Some("live@example.test"), None, 1),
+                row("Lower", None, Some("case@example.test"), 0),
+                row("Old", None, Some("old@example.test"), 0),
+                row("Paused", Some("paused@example.test"), None, 1),
+                row("Upper", None, Some("Case@example.test"), 0),
+            ]
+        );
+        let open: Vec<String> = sqlx::query_scalar(
+            "SELECT email FROM member_invites WHERE cancelled_at IS NULL ORDER BY 1",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(open, ["live@example.test"]);
     });
 }

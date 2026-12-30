@@ -5,7 +5,38 @@ ALTER TABLE people ADD COLUMN former_email text;
 ALTER TABLE records_log DROP CONSTRAINT IF EXISTS records_log_action_check;
 ALTER TABLE records_log ADD CONSTRAINT records_log_action_check
     CHECK (action IN ('retention_delete', 'export', 'delete_on_request', 'invite_reset',
-                      'start_over', 'delete_unlocked', 'staff_removed'));
+                      'start_over', 'delete_unlocked', 'staff_removed',
+                      'member_removed'));
+
+-- People removed before this version still hold their address and may still
+-- have a password, a session or a key. Treat them like a removal made now:
+-- open links to the address close (unless somebody else uses it today), every
+-- way in ends, and the address moves aside. Chats and receipts stay.
+UPDATE member_invites SET cancelled_at = now()
+WHERE used_at IS NULL AND cancelled_at IS NULL
+  AND lower(email) IN (SELECT lower(email) FROM people
+                       WHERE status = 'removed' AND email IS NOT NULL)
+  AND lower(email) NOT IN (SELECT lower(email) FROM people
+                           WHERE status <> 'removed' AND email IS NOT NULL);
+UPDATE staff_invites SET expires_at = 'epoch'
+WHERE used_at IS NULL
+  AND lower(email) IN (SELECT lower(email) FROM people
+                       WHERE status = 'removed' AND email IS NOT NULL)
+  AND lower(email) NOT IN (SELECT lower(email) FROM people
+                           WHERE status <> 'removed' AND email IS NOT NULL);
+DELETE FROM sessions WHERE person_id IN (SELECT id FROM people WHERE status = 'removed');
+DELETE FROM member_credentials WHERE person_id IN (SELECT id FROM people WHERE status = 'removed');
+DELETE FROM staff_credentials WHERE person_id IN (SELECT id FROM people WHERE status = 'removed');
+DELETE FROM staff_two_step WHERE person_id IN (SELECT id FROM people WHERE status = 'removed');
+DELETE FROM staff_recovery_codes WHERE person_id IN (SELECT id FROM people WHERE status = 'removed');
+DELETE FROM login_challenges WHERE person_id IN (SELECT id FROM people WHERE status = 'removed');
+DELETE FROM password_resets WHERE person_id IN (SELECT id FROM people WHERE status = 'removed');
+DELETE FROM tool_api_keys WHERE person_id IN (SELECT id FROM people WHERE status = 'removed');
+UPDATE encrypted_keys SET revoked_at = now()
+WHERE revoked_at IS NULL AND account_id IN (
+    SELECT a.id FROM accounts a JOIN people p ON p.id = a.person_id WHERE p.status = 'removed');
+UPDATE people SET former_email = email, email = NULL
+WHERE status = 'removed' AND email IS NOT NULL;
 
 -- The default member notice now says where a question can go. Only the built-in
 -- default changes (matched exactly); an edited text is left alone. A changed

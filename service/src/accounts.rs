@@ -500,9 +500,6 @@ pub(crate) async fn refuse_shut_out<'e>(
         Some("suspended") => {
             "This person is paused. Restore them on the People screen first. Nothing was changed."
         }
-        Some("removed") => {
-            "This person was removed and cannot be invited again. Nothing was changed."
-        }
         _ => return Ok(()),
     };
     Err(AppError::Conflict(why.into()))
@@ -525,6 +522,48 @@ pub(crate) async fn maker_may<'e>(
     .bind(admin_only)
     .fetch_one(db)
     .await
+}
+
+/// What removing a person does, staff and members alike: the address moves
+/// aside, so that it can be used for a new, empty account; open links to it
+/// close; and every way in ends. Chats and receipts stay with the removed
+/// person. False when the person was removed already.
+pub(crate) async fn shut_for_good(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    person_id: Uuid,
+    email: Option<&str>,
+) -> Result<bool, sqlx::Error> {
+    let changed = sqlx::query(
+        "UPDATE people SET status = 'removed', former_email = email, email = NULL \
+         WHERE id = $1 AND status <> 'removed'",
+    )
+    .bind(person_id)
+    .execute(&mut **tx)
+    .await?;
+    if changed.rows_affected() == 0 {
+        return Ok(false);
+    }
+    if let Some(email) = email {
+        close_open_invites(tx, email, Uuid::nil()).await?;
+    }
+    for statement in [
+        "DELETE FROM sessions WHERE person_id = $1",
+        "DELETE FROM staff_credentials WHERE person_id = $1",
+        "DELETE FROM member_credentials WHERE person_id = $1",
+        "DELETE FROM staff_two_step WHERE person_id = $1",
+        "DELETE FROM staff_recovery_codes WHERE person_id = $1",
+        "DELETE FROM login_challenges WHERE person_id = $1",
+        "DELETE FROM password_resets WHERE person_id = $1",
+        "DELETE FROM tool_api_keys WHERE person_id = $1",
+        "UPDATE encrypted_keys SET revoked_at = now() WHERE revoked_at IS NULL \
+             AND account_id IN (SELECT id FROM accounts WHERE person_id = $1)",
+    ] {
+        sqlx::query(statement)
+            .bind(person_id)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(true)
 }
 
 /// A guest who is given a member or staff account stops being a guest: the
@@ -630,14 +669,7 @@ pub async fn remove(
             ));
         }
     }
-    let changed = sqlx::query(
-        "UPDATE people SET status = 'removed', former_email = email, email = NULL \
-         WHERE id = $1 AND status <> 'removed'",
-    )
-    .bind(id)
-    .execute(&mut *tx)
-    .await?;
-    if changed.rows_affected() == 0 {
+    if !shut_for_good(&mut tx, id, email.as_deref()).await? {
         return Err(AppError::PersonNotFound);
     }
     // What they made and nobody has used yet stops working with them. A guest
@@ -649,23 +681,6 @@ pub async fn remove(
          WHERE created_by = $1 AND used_at IS NULL AND cancelled_at IS NULL",
         "UPDATE guests SET expires_at = 'epoch' \
          WHERE invited_by = $1 AND redeemed_at IS NULL",
-    ] {
-        sqlx::query(statement).bind(id).execute(&mut *tx).await?;
-    }
-    if let Some(email) = email.as_deref() {
-        close_open_invites(&mut tx, email, Uuid::nil()).await?;
-    }
-    for statement in [
-        "DELETE FROM sessions WHERE person_id = $1",
-        "DELETE FROM staff_credentials WHERE person_id = $1",
-        "DELETE FROM member_credentials WHERE person_id = $1",
-        "DELETE FROM staff_two_step WHERE person_id = $1",
-        "DELETE FROM staff_recovery_codes WHERE person_id = $1",
-        "DELETE FROM login_challenges WHERE person_id = $1",
-        "DELETE FROM password_resets WHERE person_id = $1",
-        "DELETE FROM tool_api_keys WHERE person_id = $1",
-        "UPDATE encrypted_keys SET revoked_at = now() WHERE revoked_at IS NULL \
-             AND account_id IN (SELECT id FROM accounts WHERE person_id = $1)",
     ] {
         sqlx::query(statement).bind(id).execute(&mut *tx).await?;
     }
@@ -693,7 +708,7 @@ pub async fn remove(
         crate::audit::STAFF_REMOVED,
         Some(id),
         Some(&target_name),
-        serde_json::json!({}),
+        serde_json::json!({ "address": email }),
     )
     .await;
     Ok(axum::http::StatusCode::NO_CONTENT)

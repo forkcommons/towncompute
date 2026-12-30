@@ -31,6 +31,8 @@ pub struct PersonRow {
     pub id: Uuid,
     pub display_name: String,
     pub email: Option<String>,
+    /// The address a removed person had; null for everyone else.
+    pub former_email: Option<String>,
     pub role: String,
     pub staff_role: Option<String>,
     /// active | suspended | removed
@@ -58,7 +60,7 @@ pub async fn list_people(
     axum::extract::Query(query): axum::extract::Query<PeopleQuery>,
 ) -> Result<Json<Vec<PersonRow>>, AppError> {
     let rows = sqlx::query_as::<_, PersonRow>(
-        "SELECT p.id, p.display_name, p.email, p.role, p.staff_role, p.status, \
+        "SELECT p.id, p.display_name, p.email, p.former_email, p.role, p.staff_role, p.status, \
                 a.id AS account_id, \
                 (k.id IS NOT NULL) AS has_active_key, k.created_at AS key_created_at, \
                 (tk.id IS NOT NULL) AS has_tool_key, \
@@ -127,23 +129,57 @@ async fn set_member_status(
             .fetch_optional(&state.pool)
             .await?;
     let mut tx = state.pool.begin().await?;
-    sqlx::query("UPDATE people SET status = $2 WHERE id = $1")
-        .bind(person_id)
-        .bind(status)
+    // The lock that staff removal and accepting an invite take.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('staff-removal')::bigint)")
         .execute(&mut *tx)
         .await?;
+    let mut address = None;
     if status == "removed" {
-        // A removed member can no longer sign in and no key works. The
-        // person row, chats, usage rows and receipts stay for the records
-        // decision; only the ways in are deleted.
-        sqlx::query("DELETE FROM sessions WHERE person_id = $1")
-            .bind(person_id)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("DELETE FROM tool_api_keys WHERE person_id = $1")
-            .bind(person_id)
-            .execute(&mut *tx)
-            .await?;
+        let (role, email): (String, Option<String>) =
+            sqlx::query_as("SELECT role, email FROM people WHERE id = $1 FOR UPDATE")
+                .bind(person_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if role != "member" {
+            return Err(AppError::BadRequest(
+                "only members can be paused or removed here".into(),
+            ));
+        }
+        if !crate::accounts::shut_for_good(&mut tx, person_id, email.as_deref()).await? {
+            // Removed already: nothing to change and nothing new to record.
+            return Ok(Json(MemberStatusResponse {
+                id: person_id,
+                status: status.to_string(),
+            }));
+        }
+        let reason = match email.as_deref() {
+            Some(email) => format!("removed; address was {email}"),
+            None => "removed".into(),
+        };
+        sqlx::query(
+            "INSERT INTO records_log \
+             (action, person_id, person_name, staff_id, staff_name, reason, chat_count) \
+             VALUES ('member_removed', $1, $2, $3, $4, $5, \
+                     (SELECT count(*) FROM chats WHERE person_id = $1))",
+        )
+        .bind(person_id)
+        .bind(&display_name)
+        .bind(session.id)
+        .bind(&session.display_name)
+        .bind(&reason)
+        .execute(&mut *tx)
+        .await?;
+        address = email;
+    } else {
+        let changed =
+            sqlx::query("UPDATE people SET status = $2 WHERE id = $1 AND status <> 'removed'")
+                .bind(person_id)
+                .bind(status)
+                .execute(&mut *tx)
+                .await?;
+        if changed.rows_affected() == 0 {
+            return Err(AppError::Conflict("this person was removed".into()));
+        }
     }
     tx.commit().await?;
     let action = match status {
@@ -158,7 +194,10 @@ async fn set_member_status(
         action,
         Some(person_id),
         display_name.as_deref(),
-        serde_json::json!({ "status": status }),
+        match address {
+            Some(address) => serde_json::json!({ "status": status, "address": address }),
+            None => serde_json::json!({ "status": status }),
+        },
     )
     .await;
     Ok(Json(MemberStatusResponse {
@@ -274,6 +313,7 @@ pub async fn create_person(
             id: person_id,
             display_name: display_name.to_string(),
             email: Some(email),
+            former_email: None,
             role: "member".into(),
             staff_role: None,
             status: "active".into(),
