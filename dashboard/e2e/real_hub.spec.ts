@@ -111,7 +111,11 @@ test('removing a staff member: the dialog, the records log and the People page',
   const removed = page.locator('tbody tr').filter({ hasText: 'E2E gone' })
   await expect(removed).toContainText('Removed')
   await removed.locator('summary').click()
-  await expect(removed.getByRole('button', { name: 'Reset password' })).toHaveCount(0)
+  // The hub refuses these for removed staff, so none may be offered.
+  for (const name of ['Reset password', 'Restore', 'Remove', 'Pause']) {
+    await expect(removed.getByRole('button', { name, exact: true })).toHaveCount(0)
+  }
+  await expect(removed.getByRole('button', { name: 'Export records' })).toBeVisible()
   await shot(page, 'people-removed-staff')
   const results = await new AxeBuilder({ page }).analyze()
   expect(results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')).toEqual([])

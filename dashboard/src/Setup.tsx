@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ApiError } from './api'
 import { useAuth } from './auth'
+import { useT } from './i18n'
+import { setupRefusal } from './setupRefusal'
 import { PasswordStrength } from './ui'
 import { HelperRole } from './HelperRole'
 
@@ -66,6 +67,7 @@ export function Setup() {
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const { t } = useT()
   const [choice, setChoice] = useState<'hub' | 'helper'>('hub')
 
   const errors = {
@@ -93,13 +95,9 @@ export function Setup() {
       })
       navigate('/setup', { replace: true })
     } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 403) {
-        setError(
-          'Do the first setup on the main computer itself or from a computer on the same local network.',
-        )
-      } else {
-        setError(cause instanceof Error ? cause.message : 'Setup failed')
-      }
+      setError(
+        setupRefusal(cause, t) ?? (cause instanceof Error ? cause.message : 'Setup failed'),
+      )
     } finally {
       setBusy(false)
     }

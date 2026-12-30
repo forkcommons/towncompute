@@ -375,6 +375,8 @@ export const en = {
     'We could not check your allowance just now. Please try again in a minute.',
   'error.two_step_check_failed':
     'We could not check two-step sign-in just now. Please try again in a minute.',
+  'error.proxy_visitor_unknown':
+    'TownCompute could not tell whether you are on the local network, because a trusted proxy did not say who you are. Open this page through the proxy’s address, or remove the TOWNCOMPUTE_TRUSTED_PROXIES setting for the first setup.',
   'activity.energyEstimate':
     'Estimate: {factor} Wh per 1,000 tokens of answer (a token is about three quarters of a word), from published measurements',
   'activity.energySource': 'Source of the energy figure',
@@ -784,6 +786,8 @@ export const es: Record<MessageKey, string> = {
     'No pudimos revisar su límite en este momento. Intente de nuevo en un minuto.',
   'error.two_step_check_failed':
     'No pudimos revisar la verificación en dos pasos. Intente de nuevo en un minuto.',
+  'error.proxy_visitor_unknown':
+    'TownCompute no pudo saber si usted está en la red local, porque un proxy de confianza no dijo quién es usted. Abra esta página con la dirección del proxy, o quite el ajuste TOWNCOMPUTE_TRUSTED_PROXIES durante la primera configuración.',
   'activity.energyEstimate':
     'Estimación: {factor} Wh por cada 1.000 tokens de respuesta (un token equivale a unas tres cuartas partes de una palabra), a partir de mediciones publicadas',
   'activity.energySource': 'Fuente de la cifra de energía',

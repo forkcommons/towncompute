@@ -58,6 +58,7 @@ describe('i18n dictionary', () => {
       'two_step_setup_required',
       'allowance_unavailable',
       'two_step_check_failed',
+      'proxy_visitor_unknown',
     ]
     for (const code of codes) {
       expect(en[`error.${code}` as keyof typeof en], `en error.${code}`).toBeTruthy()

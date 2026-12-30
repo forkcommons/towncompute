@@ -49,6 +49,16 @@ async function signedOut(page: Page) {
   await page.context().clearCookies()
 }
 
+/** A member page in English and Spanish, then back to English. */
+async function shotBoth(page: Page, name: string) {
+  await axe(page, name)
+  await shot(page, `${name}-en`)
+  await page.getByRole('button', { name: 'Español' }).click()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'es')
+  await shot(page, `${name}-es`)
+  await page.getByRole('button', { name: 'English' }).click()
+}
+
 test('https_off: every staff page says so, and where to turn it on', async ({ page }) => {
   await page.goto('/activity')
   const notice = page.getByTestId('no-https')
@@ -146,6 +156,7 @@ test('wizard_download: a hub that stops answering does not freeze the step', asy
   await button.click()
   await expect(page.getByText(/stopped answering/)).toBeVisible({ timeout: 30_000 })
   await expect(button).toBeEnabled()
+  await shot(page, 'wizard-download-lost')
   await wizardAt(page, 2)
 })
 
@@ -159,6 +170,7 @@ test('machines_download: a refused download leaves the buttons usable', async ({
   await expect(page.getByTestId('lucid-message')).toContainText('No room')
   await expect(button).toBeEnabled()
   await expect(page.getByTestId('download-progress')).toHaveCount(0)
+  await shot(page, 'machines-download-refused')
 })
 
 test('machines_download: progress moves and finishes without Refresh', async ({ page }) => {
@@ -176,6 +188,8 @@ test('machines_download: progress moves and finishes without Refresh', async ({ 
   })
   await page.goto('/machines')
   await page.getByTestId('starter-models').getByRole('button', { name: 'Download' }).click()
+  await expect(page.getByTestId('download-progress')).toBeVisible()
+  await shot(page, 'machines-download-progress')
   await expect(page.getByText('The model is ready.')).toBeVisible({ timeout: 20_000 })
 })
 
@@ -292,6 +306,7 @@ for (const path of ['/accept-invite/x', '/accept-member-invite/x', '/reset-passw
     await page.goto(path)
     await expect(page.getByRole('alert')).toContainText('TownCompute did not answer')
     await expect(page.getByText(/expired/)).toHaveCount(0)
+    await shotBoth(page, `link-check${path.slice(0, -2).replace('/', '-')}`)
     await page.unroute('**/auth/check-token')
     await page.route('**/auth/check-token', (route) => route.fulfill(json({ valid: true })))
     await page.getByRole('button', { name: 'Try again' }).click()
@@ -325,6 +340,7 @@ test('guest: the too-many-tries answer is shown', async ({ page }) => {
   await page.locator('input[type="email"]').fill('gil@example.test')
   await page.getByRole('button', { name: 'Start chatting' }).click()
   await expect(page.getByRole('alert')).toContainText('Wait a few minutes')
+  await shotBoth(page, 'guest-too-many')
 })
 
 test('spanish: the password strength and the page language', async ({ page, browser }) => {
@@ -585,6 +601,129 @@ test('setup: a refused first setup says where to do it', async ({ page }) => {
   await page.getByRole('button', { name: /Create/ }).click()
   await expect(page.getByRole('alert')).toContainText('same local network')
   await expect(page.locator('#setup-org')).toBeEditable()
+  await shot(page, 'setup-refused')
+})
+
+test('welcome: a notice that cannot be loaded says so', async ({ page }) => {
+  await page.route('**/auth/me', async (route) => {
+    const response = await route.fetch()
+    const me = await response.json()
+    await route.fulfill(json({ ...me, role: 'member', staff_role: null, notice_required: true }))
+  })
+  await page.route('**/me/notice', (route) => route.abort())
+  await page.goto('/welcome')
+  await expect(page.getByRole('alert')).toContainText('TownCompute did not answer')
+  await shotBoth(page, 'welcome-no-answer')
+})
+
+const PROXY_REFUSAL = {
+  error: 'TownCompute could not tell whether you are on the local network.',
+  code: 'proxy_visitor_unknown',
+}
+
+async function freshHub(page: Page) {
+  await page.route('**/setup/status', (route) =>
+    route.fulfill(json({ needs_setup: true, org_name: null })),
+  )
+}
+
+async function createAdmin(page: Page) {
+  await page.locator('#setup-org').fill('Riverton')
+  await page.locator('#setup-name').fill('Sam')
+  await page.locator('#setup-email').fill('sam@example.test')
+  await page.locator('#setup-password').fill('password-123456')
+  await page.locator('#setup-confirm').fill('password-123456')
+  await page.getByRole('button', { name: 'Create my account' }).click()
+}
+
+for (const [locale, words] of [
+  ['en-US', 'a trusted proxy did not say who you are'],
+  ['es-ES', 'un proxy de confianza no dijo quién es usted'],
+]) {
+  test(`proxy refusal ${locale}: first setup and helper say why`, async ({ browser }) => {
+    const context = await browser.newContext({ locale })
+    const page = await context.newPage()
+    await freshHub(page)
+    await page.route('**/setup', (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      return route.fulfill({ ...json(PROXY_REFUSAL), status: 403 })
+    })
+    await page.route('**/setup/role', (route) =>
+      route.fulfill({ ...json(PROXY_REFUSAL), status: 403 }),
+    )
+    await page.goto('/setup')
+    await createAdmin(page)
+    await expect(page.getByRole('alert')).toContainText(words)
+    await shot(page, `setup-proxy-refused-${locale.slice(0, 2)}`)
+    await page.getByRole('radio', { name: /helper for an existing hub/ }).check()
+    await page.locator('#helper-code').fill('tcjoin1.abcdefghij')
+    await page.getByRole('button', { name: 'Make this computer a helper' }).click()
+    await expect(page.getByRole('alert')).toContainText(words)
+    await shot(page, `helper-proxy-refused-${locale.slice(0, 2)}`)
+    await context.close()
+  })
+}
+
+test('helper_setup: a join code the hub does not accept is said in its words', async ({ page }) => {
+  await signedOut(page)
+  await freshHub(page)
+  const text =
+    'That join code holds something TownCompute does not accept. Ask the hub for a new one.'
+  await page.route('**/setup/role', (route) =>
+    route.fulfill({ ...json({ error: text }), status: 400 }),
+  )
+  await page.goto('/setup')
+  await page.getByRole('radio', { name: /helper for an existing hub/ }).check()
+  await page.locator('#helper-code').fill('tcjoin1.abcdefghij')
+  await page.getByRole('button', { name: 'Make this computer a helper' }).click()
+  await expect(page.getByRole('alert')).toContainText(text)
+  await shot(page, 'helper-code-refused')
+})
+
+const UPDATE = {
+  check_enabled: true,
+  current_version: '0.2.0',
+  source_url: 'https://example.test',
+  last_checked_at: null,
+  state: 'available',
+  latest_version: '0.2.1',
+  notes_url: null,
+  message: null,
+  previous_version: null,
+  can_go_back: false,
+  rollback_supported: true,
+}
+
+test('updates: a failed setup step after an update stands out', async ({ page }) => {
+  const message =
+    'The last update copied its files, but its setup step failed, so parts of TownCompute may not work. Run the installer again on this computer. The reason is in TownCompute-configure.log in the ProgramData folder.'
+  await page.route('**/admin/updates', (route) =>
+    route.fulfill(
+      json({ ...UPDATE, install_progress: { state: 'failed', message, version: '' } }),
+    ),
+  )
+  await page.goto('/settings')
+  const progress = page.getByTestId('update-progress')
+  await expect(progress).toHaveText(message)
+  await expect(progress).toHaveAttribute('role', 'alert')
+  await progress.scrollIntoViewIfNeeded()
+  await axe(page, 'failed update')
+  await shot(page, 'update-setup-failed')
+})
+
+test('updates: the hub’s refusals of a download are shown', async ({ page }) => {
+  await page.route('**/admin/updates', (route) => route.fulfill(json(UPDATE)))
+  await page.route('**/admin/updates/download', (route) =>
+    route.fulfill({
+      ...json({ error: 'A download is already running. Wait for it to finish.' }),
+      status: 409,
+    }),
+  )
+  await page.goto('/settings')
+  await page.getByTestId('update-download').click()
+  await expect(page.getByRole('alert')).toContainText('already running')
+  await page.getByRole('alert').scrollIntoViewIfNeeded()
+  await shot(page, 'update-already-running')
 })
 
 test('helper_setup: a lost page is not called Helper ready', async ({ page }) => {
