@@ -52,8 +52,9 @@ the chat page; only staff reach the dashboard.
 Not the saved ones. They are locked with a key only the member holds. Staff
 cannot read them, export them or get them from a backup made after they were
 locked. While the AI answers, the computer that answers reads the question: the
-main computer, a helper computer, a backup service, or a computer of another
-organization whose group yours has joined.
+main computer, a helper computer, a backup service, a computer of another
+organization whose group yours has joined, or an extra AI server (Strata) on
+another computer.
 Backups made before the chats were locked still hold the old text until they are
 deleted. Staff chats are not locked: the organization can read and export them.
 See [Your chats are locked](01-new-users-non-technical.md#your-chats-are-locked).
@@ -173,8 +174,8 @@ OpenAI-compatible servers do not.
 Yes. The chat and its messages are deleted from the database and left out of
 records exports. Two things are kept on purpose: the usage receipt (the
 organization's billing record) and any nightly database backup taken before
-the delete, until that backup is deleted. TownCompute deletes backups older than
-your **Keep backups for** setting once a day. It always keeps the newest backup
+the delete, until that backup is deleted. Once a day TownCompute deletes the
+backups it made that are older than your **Keep backups for** setting. It always keeps the newest backup
 that can be read, and any newer one, and it does not touch a folder you no
 longer use.
 

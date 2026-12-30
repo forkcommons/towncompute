@@ -126,8 +126,8 @@ Names of staff accounts: ______________________________
 with a key only that person holds. Staff cannot read them, export them or get
 them from a backup made after they were locked. While the AI answers, the
 computer that answers reads the question: the main computer, a helper computer,
-a backup service, or a computer of another organization whose group yours has
-joined.
+a backup service, a computer of another organization whose group yours has
+joined, or an extra AI server (Strata) on another computer.
 
 Staff chats are not locked. Their text is in the database and in the nightly
 backups, and anyone who can open those can read it. An admin can export it. The
@@ -215,7 +215,8 @@ Decide:
 including accounts, usage, the text of staff chats and the locked chats of
 members and guests. A backup made before a person's chats were locked holds
 their old text until that backup is deleted. Defaults: every day at 02:30, keep 14
-days. The newest copy that can be read, and any newer one, are always kept.
+days. Only backups this hub made are deleted; the newest copy that can be read,
+and any newer one, are always kept.
 Staff can change the folder, the time and the number of days, and can make a
 backup on demand. **Check this backup** tests a copy without touching live
 data.

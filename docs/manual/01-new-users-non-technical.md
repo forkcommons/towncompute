@@ -756,7 +756,8 @@ accepting it resets their password. Staff chats, and any chat that is not locked
 are deleted. A member's locked chats stay; the person can still read them on the
 chat page with the backup code, but not add to them. A person with two-step
 sign-in also enters a code when they accept. A paused person must be restored
-before an invite works.
+before an invite works. An invite that would leave the hub without an admin is
+refused.
 
 **To reset a staff password:**
 
@@ -886,7 +887,8 @@ and what to do if something is wrong:
   Very little free space is a problem.
 - **Backups**: whether a recent backup finished. A backup older than a day and
   a half, or no backup yet, is a warning; a failed backup or missing PostgreSQL
-  tools is a problem.
+  tools is a problem. The card also says when old backups are not cleaned up,
+  and why.
 - **HTTPS**: whether members connect over HTTPS, whether the certificate is
   only a test one, and how long it lasts. If the setup wizard saved a new HTTPS
   choice, it says a restart is needed. If HTTPS is off, a link opens the setup
@@ -1012,9 +1014,13 @@ on screen so staff can copy them and send them another way. The dashboard says
 | Field | Meaning |
 | --- | --- |
 | Backup folder | A folder on this computer where the copies are written, such as `D:\TownCompute backups`. |
-| Keep backups for (days) | How many days of copies to keep. Older copies in that folder are deleted once a day, also when nightly backups are off or the last backup failed. The newest copy that can be read, and any newer one, are always kept. The default is 14. Copies in a folder you no longer use stay until you delete them. |
+| Keep backups for (days) | How many days of copies to keep. Once a day, older copies that this hub made are deleted, also when nightly backups are off or the last backup failed. The newest copy that can be read, and any newer one, are always kept. Files this hub did not make are never deleted. System status says if old copies are not being cleaned up. A backup that stops writing for 10 minutes is stopped and shown as failed. The default is 14. Copies in a folder you no longer use stay until you delete them. |
 | Back up every day at | The time of the nightly copy, in this computer's local time. The default is 02:30. |
 | Nightly backups | Turn the nightly copy on or off. |
+
+Give each hub its own backup folder: two hubs can share one, but a test hub
+made from a copy of the database must use another folder, because it knows the
+same file names.
 
 Click **Save backup settings**, then **Back up now** to make a copy at once.
 The list below shows each copy, its time, its size and whether it finished.
@@ -1145,7 +1151,8 @@ answers, the computer that answers reads your question.
 
 - The computer that answers reads each question: the organization's main
   computer, a helper computer, a backup service, or, if your organization has
-  joined another group, a computer of that organization.
+  joined another group, a computer of that organization. If staff have set up an
+  extra AI server (Strata) on another computer, that computer can read it too.
 - It does not hide how many chats you have or their dates.
 - Database backups made before your chats were locked still hold the old text
   until those backups are deleted under the backup setting.

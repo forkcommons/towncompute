@@ -94,8 +94,8 @@ Open **Settings → Backups**.
 Click **Save backup settings**. Click **Back up now** to make one at once. Click
 **Check this backup** to test a copy. It restores into a temporary database,
 counts the people and chats, and throws it away. Your live data is not touched.
-Old copies are deleted once a day; the newest copy that can be read, and any
-newer one, are always kept.
+Old copies that this hub made are deleted once a day; the newest copy that can
+be read, and any newer one, are always kept. Give each hub its own backup folder.
 
 Backups do not include the secret key `TOWNCOMPUTE_KEY_ENC_KEY`. Keep a copy of
 that key somewhere safe. Without it, a restored system needs the backup-provider

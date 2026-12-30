@@ -1293,7 +1293,15 @@ Backups are written to the folder chosen in **Settings → Backups** as
 deletes files older than `backup_keep_days` days (default 14), also when nightly
 backups are off or the last backup failed. It always keeps the newest backup that
 can be read, and any newer one; if it can read none, it deletes nothing. It
-deletes only files that match that exact name shape in that folder. The database password is passed to the child
+deletes only files on its own list of backups that match that exact name shape in
+that folder; System status says when old backups are not cleaned up. A backup
+that stops writing for 10 minutes is stopped and reported as failed.
+
+Give each hub its own backup folder: two hubs can share one, but a test hub
+made from a copy of the database must use another folder, because it knows the
+same file names.
+After a restore, the restored database does not list copies made after the one
+you restored, so they are never deleted automatically: delete them by hand. The database password is passed to the child
 process through `PGPASSWORD`; it never appears on a command line or in a log.
 
 "Check this backup" restores into a brand-new database named

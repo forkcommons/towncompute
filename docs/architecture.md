@@ -721,7 +721,7 @@ Trust boundaries:
 
 A backup provider sees the prompt in plain text. So does a LUCID peer that serves
 a request, including a computer of another organization whose group the hub has
-joined. For a locked chat the page sends the earlier messages with each
+joined, and so does a Strata server on another computer. For a locked chat the page sends the earlier messages with each
 question, because the service cannot open them; the service reads them only to
 answer. Changed service software could capture new chats: the lock protects what
 is saved, in the database and in backups. For material that must not leave the machine, turn on local-only mode:

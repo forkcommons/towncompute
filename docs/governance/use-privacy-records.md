@@ -14,7 +14,7 @@ Allowed: [ ]. Not allowed: [ ]. Check answers before you rely on them. Do not en
 | Is local-only mode on? | |
 | Who handles a request to see, export or delete data? | |
 
-What the software does: members' saved chats are locked with their key; staff chats are not locked; each question is read by the hub and by any helper computer, backup provider or computer of a joined organization that answers; staff see usage counts and costs.
+What the software does: members' saved chats are locked with their key; staff chats are not locked; each question is read by the hub and by any helper computer, backup provider, extra AI server (Strata) or computer of a joined organization that answers; staff see usage counts and costs.
 
 The text people accept at first sign-in is editable in the staff dashboard. Accepting a notice is not the same as legal consent.
 
