@@ -1,184 +1,244 @@
 {
- "_": "Texts for crates whose published package has no licence file. A crate that is not listed and has none fails the build.",
+ "_": "Texts for crates whose published package has no licence file, each for one version and one licence: a new version or another licence has to be looked at again. A crate with no text fails the build.",
  "crates": {
-  "asn1-rs-impl": {
+  "asn1-rs-impl 0.2.0": {
+   "license": "MIT/Apache-2.0",
    "file": "asn1-rs.txt"
   },
-  "base256emoji": {
+  "base256emoji 1.0.2": {
+   "license": "MIT",
    "mit": "the base256emoji authors"
   },
-  "const-str": {
+  "const-str 0.4.3": {
+   "license": "MIT",
    "file": "const-str.txt"
   },
-  "cranelift-assembler-x64": {
+  "cranelift-assembler-x64 0.123.25": {
+   "license": "Apache-2.0 WITH LLVM-exception",
    "file": "wasmtime.txt"
   },
-  "cranelift-bitset": {
+  "cranelift-bitset 0.123.25": {
+   "license": "Apache-2.0 WITH LLVM-exception",
    "file": "wasmtime.txt"
   },
-  "futures-bounded": {
+  "futures-bounded 0.3.1": {
+   "license": "MIT",
    "mit": "the futures-bounded authors"
   },
-  "fxhash": {
+  "fxhash 0.2.1": {
+   "license": "Apache-2.0/MIT",
    "mit": "cbreeden <github@u.breeden.cc>"
   },
-  "fxprof-processed-profile": {
+  "fxprof-processed-profile 0.6.0": {
+   "license": "MIT OR Apache-2.0",
    "file": "samply.txt"
   },
-  "gloo-timers": {
+  "gloo-timers 0.2.6": {
+   "license": "MIT/Apache-2.0",
    "file": "gloo.txt"
   },
-  "if-watch": {
+  "if-watch 3.2.2": {
+   "license": "MIT OR Apache-2.0",
    "mit": "David Craven and Parity Technologies Limited"
   },
-  "ittapi": {
+  "ittapi 0.4.0": {
+   "license": "GPL-2.0-only OR BSD-3-Clause",
    "file": "ittapi.txt"
   },
-  "libp2p": {
+  "libp2p 0.57.1": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-allow-block-list": {
+  "libp2p-allow-block-list 0.7.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-autonat": {
+  "libp2p-autonat 0.16.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-connection-limits": {
+  "libp2p-connection-limits 0.7.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-core": {
+  "libp2p-core 0.44.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-dcutr": {
+  "libp2p-dcutr 0.15.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-dns": {
+  "libp2p-dns 0.45.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-identify": {
+  "libp2p-identify 0.48.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-identity": {
+  "libp2p-identity 0.3.1": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-kad": {
+  "libp2p-kad 0.49.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-mdns": {
+  "libp2p-mdns 0.49.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-metrics": {
+  "libp2p-metrics 0.18.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-noise": {
+  "libp2p-noise 0.47.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-ping": {
+  "libp2p-ping 0.48.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-quic": {
+  "libp2p-quic 0.14.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-relay": {
+  "libp2p-relay 0.22.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-rendezvous": {
+  "libp2p-rendezvous 0.18.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-request-response": {
+  "libp2p-request-response 0.30.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-stream": {
+  "libp2p-stream 0.5.0-alpha": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-swarm": {
+  "libp2p-swarm 0.48.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-swarm-derive": {
+  "libp2p-swarm-derive 0.36.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-tcp": {
+  "libp2p-tcp 0.45.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-tls": {
+  "libp2p-tls 0.7.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-upnp": {
+  "libp2p-upnp 0.7.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "libp2p-yamux": {
+  "libp2p-yamux 0.48.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "match-lookup": {
+  "match-lookup 0.1.2": {
+   "license": "MIT",
    "mit": "mriise <me@mriise.net>"
   },
-  "multistream-select": {
+  "multistream-select 0.14.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "prost-codec": {
+  "prost-codec 0.4.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "pulley-interpreter": {
+  "pulley-interpreter 36.0.25": {
+   "license": "Apache-2.0 WITH LLVM-exception",
    "file": "wasmtime.txt"
   },
-  "pulley-macros": {
+  "pulley-macros 36.0.25": {
+   "license": "Apache-2.0 WITH LLVM-exception",
    "file": "wasmtime.txt"
   },
-  "rw-stream-sink": {
+  "rw-stream-sink 0.5.0": {
+   "license": "MIT",
    "file": "rust-libp2p.txt"
   },
-  "uint": {
+  "uint 0.10.0": {
+   "license": "MIT OR Apache-2.0",
    "file": "parity-common.txt"
   },
-  "wasm-encoder": {
+  "wasm-encoder 0.236.1": {
+   "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
    "file": "wasm-tools.txt"
   },
-  "wasmparser": {
+  "wasmparser 0.236.1": {
+   "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
    "file": "wasm-tools.txt"
   },
-  "wasmprinter": {
+  "wasmprinter 0.236.1": {
+   "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
    "file": "wasm-tools.txt"
   },
-  "wasmtime-internal-asm-macros": {
+  "wasmtime-internal-asm-macros 36.0.25": {
+   "license": "Apache-2.0 WITH LLVM-exception",
    "file": "wasmtime.txt"
   },
-  "wasmtime-internal-component-macro": {
+  "wasmtime-internal-component-macro 36.0.25": {
+   "license": "Apache-2.0 WITH LLVM-exception",
    "file": "wasmtime.txt"
   },
-  "wasmtime-internal-component-util": {
+  "wasmtime-internal-component-util 36.0.25": {
+   "license": "Apache-2.0 WITH LLVM-exception",
    "file": "wasmtime.txt"
   },
-  "wasmtime-internal-jit-debug": {
+  "wasmtime-internal-jit-debug 36.0.25": {
+   "license": "Apache-2.0 WITH LLVM-exception",
    "file": "wasmtime.txt"
   },
-  "wasmtime-internal-jit-icache-coherence": {
+  "wasmtime-internal-jit-icache-coherence 36.0.25": {
+   "license": "Apache-2.0 WITH LLVM-exception",
    "file": "wasmtime.txt"
   },
-  "wasmtime-internal-math": {
+  "wasmtime-internal-math 36.0.25": {
+   "license": "Apache-2.0 WITH LLVM-exception",
    "file": "wasmtime.txt"
   },
-  "wasmtime-internal-slab": {
+  "wasmtime-internal-slab 36.0.25": {
+   "license": "Apache-2.0 WITH LLVM-exception",
    "file": "wasmtime.txt"
   },
-  "wasmtime-internal-versioned-export-macros": {
+  "wasmtime-internal-versioned-export-macros 36.0.25": {
+   "license": "Apache-2.0 WITH LLVM-exception",
    "file": "wasmtime.txt"
   },
-  "wasmtime-internal-wit-bindgen": {
+  "wasmtime-internal-wit-bindgen 36.0.25": {
+   "license": "Apache-2.0 WITH LLVM-exception",
    "file": "wasmtime.txt"
   },
-  "wasmtime-wasi-io": {
+  "wasmtime-wasi-io 36.0.25": {
+   "license": "Apache-2.0 WITH LLVM-exception",
    "file": "wasmtime.txt"
   },
-  "wast": {
+  "wast 35.0.2": {
+   "license": "Apache-2.0 WITH LLVM-exception",
    "file": "wasm-tools.txt"
   },
-  "wit-parser": {
+  "wit-parser 0.236.1": {
+   "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
    "file": "wasm-tools.txt"
   },
-  "yamux": {
+  "yamux 0.14.1": {
+   "license": "Apache-2.0 OR MIT",
    "file": "yamux.txt"
   },
-  "yasna": {
+  "yasna 0.5.2": {
+   "license": "MIT OR Apache-2.0",
    "file": "yasna.txt"
   }
  }

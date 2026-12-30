@@ -8,14 +8,16 @@
 #     --llama-runtime build/runtime-cpu \
 #     [--llama-runtime-vulkan build/runtime-vulkan] \
 #     [--licenses DIR] [--out DIR] [--version X.Y.Z] [--arch amd64] \
-#     [--searxng-cache DIR]
+#     [--searxng-cache DIR] [--lucid-source DIR]
 #
 # The service, dashboard, LUCID and llama.cpp runtime are paths the caller
-# produced. The one download is the bundled SearXNG web search server and its
-# own CPython, pinned in deploy/searxng/pins.env and cached in
-# build/searxng-cache (override with --searxng-cache). The licence texts need
-# cargo, node, git and pnpm, with `pnpm install` done in dashboard/
-# (scripts/third-party-licenses.mjs). --llama-runtime is
+# produced. It downloads the bundled SearXNG web search server and its own
+# CPython, pinned in deploy/searxng/pins.env and cached in build/searxng-cache
+# (override with --searxng-cache). For the licence texts
+# (scripts/third-party-licenses.mjs) it also fetches the pinned LUCID source
+# once into target/lucid-source (or takes a checkout with --lucid-source) and
+# any Rust crate cargo does not have yet; that needs cargo, node, git and pnpm,
+# with `pnpm install` done in dashboard/. --llama-runtime is
 # the CPU llama.cpp build and is installed as runtime-cpu/; the optional
 # --llama-runtime-vulkan build is installed as runtime-vulkan/. The version
 # defaults to the one in service/Cargo.toml. Writes the .deb and SHA256SUMS to
@@ -36,6 +38,7 @@ out=$repo_root/build/linux
 version=
 arch=amd64
 searxng_cache=$repo_root/build/searxng-cache
+lucid_source=
 
 usage() {
     sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -55,6 +58,7 @@ while [ $# -gt 0 ]; do
     --version) version=${2:?--version needs a value}; shift 2 ;;
     --arch) arch=${2:?--arch needs a value}; shift 2 ;;
     --searxng-cache) searxng_cache=${2:?--searxng-cache needs a path}; shift 2 ;;
+    --lucid-source) lucid_source=${2:?--lucid-source needs a path}; shift 2 ;;
     -h | --help) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
     esac
@@ -171,14 +175,15 @@ install -m 0644 "$searxng_stage/searxng/src/LICENSE" "$license_dir/SEARXNG.txt"
 install -m 0644 "$searxng_stage/searxng/python/lib/python3.12/LICENSE.txt" "$license_dir/PYTHON.txt"
 # The texts of the code compiled into the service, LUCID and the dashboard.
 node "$repo_root/scripts/third-party-licenses.mjs" --system linux-x64 \
-    --out "$license_dir/THIRD_PARTY_LICENSES.txt"
+    --out "$license_dir/THIRD_PARTY_LICENSES.txt" ${lucid_source:+--lucid-source "$lucid_source"}
 
 # The package ships no Berkeley DB: its source duty is one we do not take on.
+found=$(find "$pkgroot" -name '_dbm.*') || die 'the search for _dbm files failed'
+[ -z "$found" ] || die "a Berkeley DB module is inside: ${found//$pkgroot/}"
 # grep says 1 for "no match"; a match or an unreadable file both stop the build.
 rc=0
-found=$(find "$pkgroot" -name '_dbm.*' &&
-    grep -rlaE --exclude-dir=licenses 'Berkeley DB [0-9]+\.[0-9]+\.[0-9]+' "$pkgroot") || rc=$?
-[ "$rc" -eq 1 ] && [ -z "$found" ] || die "Berkeley DB is inside, or the check failed: ${found//$pkgroot/}"
+found=$(grep -rlaE --exclude-dir=licenses 'Berkeley DB [0-9]+\.[0-9]+\.[0-9]+' "$pkgroot") || rc=$?
+[ "$rc" -eq 1 ] || die "Berkeley DB is inside, or the search failed: ${found//$pkgroot/}"
 
 installed_size=$(du -sk "$pkgroot" | awk '{print $1}')
 

@@ -3,17 +3,18 @@
 // compiled into what the installers ship. That is the service's Rust crates,
 // the crates of the pinned LUCID source (deploy/third-party.lock), the Rust
 // standard library and the dashboard's production npm packages. The build
-// stops when a package has no text.
+// stops when a package has no text, no licence or a licence that is not in
+// ALLOWED.
 //
 //   node scripts/third-party-licenses.mjs --system windows-x64 --out FILE
 //
 // Needs cargo, rustc, git and pnpm, and `pnpm install` done in dashboard/.
-// --lucid-source DIR uses a checkout of the pinned commit instead of fetching
-// it. --root DIR is for the test.
+// The pinned LUCID source is fetched once into target/lucid-source;
+// --lucid-source DIR uses a clean checkout of that commit instead. cargo
+// downloads any crate it does not have yet. --root DIR is for the test.
 
 import { execFileSync, execSync } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -21,6 +22,41 @@ const TRIPLES = {
   'windows-x64': 'x86_64-pc-windows-msvc',
   'linux-x64': 'x86_64-unknown-linux-gnu',
   'macos-arm64': 'aarch64-apple-darwin',
+}
+
+// What a third-party package may be licensed under and still ship. A package
+// under anything else stops the build until somebody has looked at it.
+const ALLOWED = new Set([
+  '0BSD', 'Apache-2.0', 'Apache-2.0 WITH LLVM-exception', 'BSD-2-Clause', 'BSD-3-Clause', 'BSL-1.0',
+  'CC0-1.0', 'CDLA-Permissive-2.0', 'ISC', 'MIT', 'MIT-0', 'Unicode-3.0', 'Unlicense', 'Zlib',
+])
+
+// Whether an SPDX expression can be met with the licences above. AND needs both
+// sides, OR needs one; "/" is the old way to write OR.
+function allowed(expression) {
+  const tokens = String(expression ?? '').replace(/\//g, ' OR ').match(/[()]|[^\s()]+/g) ?? []
+  let at = 0
+  const either = () => {
+    let ok = all()
+    while (tokens[at] === 'OR') { at++; ok = all() || ok }
+    return ok
+  }
+  const all = () => {
+    let ok = one()
+    while (tokens[at] === 'AND') { at++; ok = one() && ok }
+    return ok
+  }
+  const one = () => {
+    if (tokens[at] === '(') {
+      at++
+      const ok = either()
+      return tokens[at++] === ')' && ok
+    }
+    let id = tokens[at++]
+    if (tokens[at] === 'WITH') { id += ` WITH ${tokens[at + 1]}`; at += 2 }
+    return ALLOWED.has(id)
+  }
+  return tokens.length > 0 && either() && at === tokens.length
 }
 
 const args = {}
@@ -71,9 +107,15 @@ function licenseTexts(dir) {
 
 const packages = []
 const missing = []
+const refused = []
 function add(name, license, url, texts) {
-  if (texts.length === 0) missing.push(name)
+  if (texts.length === 0) missing.push(`${name} (${license ?? 'no licence'})`)
   else packages.push({ name, license, url: url ?? '', texts })
+}
+// add() for code that is not the project's own.
+function addThirdParty(name, license, url, texts) {
+  if (!allowed(license)) refused.push(`${name}: ${license ?? 'no licence'}`)
+  add(name, license, url, texts)
 }
 
 function mitFor(holder) {
@@ -98,11 +140,14 @@ function crates(manifest, rootName) {
       }
     }
   }
-  // Workspace crates have no registry source; their licence is the project's.
-  for (const p of [...seen].map((id) => byId.get(id)).filter((p) => p.source !== null)) {
+  // Workspace crates are the project's own. A crate kept beside them, such as a
+  // patched copy, is not.
+  for (const p of [...seen].filter((id) => !meta.workspace_members.includes(id)).map((id) => byId.get(id))) {
     const dir = path.dirname(p.manifest_path)
     const texts = licenseTexts(dir)
-    const override = overrides[p.name]
+    // An override stands for one version and licence: a new one is looked at again.
+    let override = overrides[`${p.name} ${p.version}`]
+    if (override && override.license !== p.license) override = undefined
     if (texts.length === 0) {
       const own = []
       if (p.license_file) own.push(read(path.resolve(dir, p.license_file)))
@@ -111,7 +156,7 @@ function crates(manifest, rootName) {
       // With its own text found, the vendored ones go with it.
       if (own.length) texts.push(...own, ...licenseFiles(dir).map((file) => read(path.join(dir, file))))
     }
-    add(`${p.name} ${p.version}`, p.license, p.repository, texts)
+    addThirdParty(`${p.name} ${p.version}`, p.license, p.repository, texts)
   }
 }
 
@@ -122,21 +167,54 @@ function lockValue(key) {
   return found[1]
 }
 
-function lucid(work) {
+// Why dir is not a clean checkout of the commit; empty when it is one.
+function notPinned(dir, commit) {
+  if (!fs.existsSync(path.join(dir, '.git'))) return `${dir} is not a git checkout`
+  const head = run('git', ['rev-parse', 'HEAD'], dir).trim()
+  if (head !== commit) return `the LUCID source is at ${head}, not the pinned ${commit}`
+  if (run('git', ['status', '--porcelain'], dir).trim()) return `the LUCID source in ${dir} has local changes`
+  return ''
+}
+
+function lucidSource(commit) {
+  if (args['lucid-source']) {
+    const dir = path.resolve(args['lucid-source'])
+    const why = notPinned(dir, commit)
+    if (why) throw new Error(why)
+    return dir
+  }
+  const kept = path.join(root, 'target', 'lucid-source', commit.slice(0, 12))
+  if (fs.existsSync(kept) && !notPinned(kept, commit)) return kept
+  const url = lockValue('lucid_source')
+  fs.mkdirSync(path.dirname(kept), { recursive: true })
+  const part = fs.mkdtempSync(`${kept}.part-`)
+  try {
+    // A stalled connection gives up after a minute, the whole fetch after ten.
+    const git = (...argv) =>
+      execFileSync('git', ['-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=60', ...argv],
+        { cwd: part, stdio: ['ignore', 'pipe', 'inherit'], timeout: 600_000 })
+    git('init', '-q')
+    git('fetch', '-q', '--depth', '1', url, commit)
+    git('checkout', '-q', 'FETCH_HEAD')
+    fs.rmSync(kept, { recursive: true, force: true, maxRetries: 5 })
+    fs.renameSync(part, kept)
+  } catch (error) {
+    throw new Error(`cannot fetch the pinned LUCID source ${commit} from ${url}: ${error.message}\n` +
+      'Give a clean checkout of that commit with --lucid-source DIR.')
+  } finally {
+    fs.rmSync(part, { recursive: true, force: true, maxRetries: 5 })
+  }
+  const why = notPinned(kept, commit)
+  if (why) throw new Error(why)
+  return kept
+}
+
+function lucid() {
   const commit = lockValue('lucid_source_commit')
   if (!commit.startsWith(lockValue('lucid_commit'))) {
     throw new Error('lucid_source_commit and lucid_commit in deploy/third-party.lock disagree')
   }
-  let dir = args['lucid-source']
-  if (!dir) {
-    dir = path.join(work, 'lucid')
-    fs.mkdirSync(dir)
-    run('git', ['init', '-q'], dir)
-    run('git', ['fetch', '-q', '--depth', '1', lockValue('lucid_source'), commit], dir)
-    run('git', ['checkout', '-q', 'FETCH_HEAD'], dir)
-  }
-  const head = run('git', ['rev-parse', 'HEAD'], dir).trim()
-  if (head !== commit) throw new Error(`the LUCID source is at ${head}, not the pinned ${commit}`)
+  const dir = lucidSource(commit)
 
   crates(path.join(dir, 'Cargo.toml'), 'lucidd')
   const own = fs.readdirSync(dir).filter((f) => LICENSE_NAME.test(f)).sort()
@@ -151,7 +229,7 @@ function lucid(work) {
     if (!text.includes(data.source_commit)) {
       throw new Error(`deploy/license-texts/agency-agents.txt is not for commit ${data.source_commit}`)
     }
-    add('agency-agents data (in lucidd)', data.license, data.source_url, [text])
+    addThirdParty('agency-agents data (in lucidd)', data.license, data.source_url, [text])
   }
 }
 
@@ -187,27 +265,27 @@ function npm() {
   for (const [license, entries] of Object.entries(listed)) {
     for (const entry of entries) {
       entry.paths.forEach((dir, i) => {
-        add(`${entry.name} ${entry.versions[i] ?? entry.versions[0]}`, license, entry.homepage, licenseTexts(dir))
+        addThirdParty(`${entry.name} ${entry.versions[i] ?? entry.versions[0]}`, license, entry.homepage, licenseTexts(dir))
       })
     }
   }
 }
 
-const work = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-licenses-'))
-try {
-  crates(path.join(root, 'service', 'Cargo.toml'), 'towncompute-service')
-  lucid(work)
-  rustStd()
-  npm()
-} finally {
-  fs.rmSync(work, { recursive: true, force: true, maxRetries: 5 })
-}
+crates(path.join(root, 'service', 'Cargo.toml'), 'towncompute-service')
+lucid()
+rustStd()
+npm()
 
+if (refused.length) {
+  console.error(`Licence not allowed: ${[...new Set(refused)].sort().join(', ')}`)
+  console.error('Somebody has to decide whether it may ship (ALLOWED in scripts/third-party-licenses.mjs).')
+}
 if (missing.length) {
   console.error(`No licence text for: ${[...new Set(missing)].sort().join(', ')}`)
-  console.error('Add the upstream text under deploy/license-texts and name it in overrides.json.')
-  process.exit(1)
+  console.error('Add the upstream text under deploy/license-texts and name the package, its version and its')
+  console.error('licence in overrides.json.')
 }
+if (refused.length || missing.length) process.exit(1)
 
 // One entry per package, then each different text once.
 const unique = new Map()

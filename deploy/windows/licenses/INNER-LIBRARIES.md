@@ -46,7 +46,6 @@ The Linux package does not bundle PostgreSQL.
 | MIT Kerberos, com_err, gssapi, gssrpc | no | yes | MIT |
 | libedit | no | yes | BSD-3-Clause |
 | libuuid | no | yes | BSD |
-| wxWidgets 3.2 (used by `stackbuilder.exe`) | yes | no | wxWindows Library Licence 3.1 |
 | plugin_debugger | yes | yes | Artistic-2.0 |
 | system_stats | yes | yes | PostgreSQL |
 

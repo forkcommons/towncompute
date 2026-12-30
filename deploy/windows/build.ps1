@@ -7,9 +7,12 @@
 # binaries, compiles the C# launcher/uninstaller, compiles a no-loader Inno
 # Setup installer and wraps it in the single-file launcher. Writes SHA256SUMS.
 #
-# The only download is the pinned third-party release (LUCID + llama.cpp) named
-# in deploy\third-party.lock. It is cached in C:\dev\tc-build\cache and its
-# SHA-256 is checked before use. PostgreSQL is local. Nothing is signed here;
+# It downloads the pinned third-party release (LUCID + llama.cpp) named in
+# deploy\third-party.lock and SearXNG with its CPython, all cached in
+# C:\dev\tc-build\cache and checked by SHA-256 before use. For the licence texts
+# it also fetches the pinned LUCID source once into target\lucid-source (or
+# takes a checkout with -LucidSource) and any Rust crate cargo does not have
+# yet. PostgreSQL is local. Nothing is signed here;
 # the coordinator signs the final installer.
 #
 # Needs Visual Studio or its Build Tools (the C++ runtime DLLs come from their
@@ -19,11 +22,13 @@
 #   -Fresh         rebuild the staged hub from scratch (deletes the stage)
 #   -SkipService   reuse the staged service exe
 #   -SkipDashboard reuse the staged dashboard
+#   -LucidSource   a clean checkout of the pinned LUCID source commit
 
 param(
     [switch]$Fresh,
     [switch]$SkipService,
-    [switch]$SkipDashboard
+    [switch]$SkipDashboard,
+    [string]$LucidSource
 )
 
 $ErrorActionPreference = 'Stop'
@@ -159,6 +164,12 @@ foreach ($junk in 'pgAdmin 4', 'StackBuilder', 'doc', 'include') {
     if (Test-Path $path) { Remove-Item $path -Recurse -Force }
 }
 
+# EnterpriseDB also puts Stack Builder into bin. Its wxWidgets DLLs are used by
+# nothing else there (checked with dumpbin /dependents), so they go with it.
+Get-ChildItem (Join-Path $Stage 'postgres\bin') -File |
+    Where-Object { $_.Name -eq 'stackbuilder.exe' -or $_.Name -like 'wx*.dll' } |
+    Remove-Item -Force
+
 # PL/Python is an optional PostgreSQL extension that needs an external Python
 # installation; the hub never uses it. Remove its wrapper, control files and
 # messages so the shipped folder has no Python-named files.
@@ -177,8 +188,8 @@ $RuntimeDlls = @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll',
 $PgBinDir = Join-Path $Stage 'postgres\bin'
 $VsWhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (-not (Test-Path $VsWhere)) { throw 'vswhere.exe not found; install the Visual Studio C++ tools' }
-$Crt = @(& $VsWhere -latest -products * -find 'VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll' |
-        Sort-Object)
+$Crt = @(& $VsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+        -find 'VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll' | Sort-Object)
 if ($Crt.Count -eq 0) { throw 'the Visual C++ redist folder was not found; install the Visual Studio C++ tools' }
 $CrtDir = Split-Path -Parent $Crt[-1]
 foreach ($dll in $RuntimeDlls) {
@@ -492,8 +503,10 @@ Copy-Item (Join-Path $SearxngAssets 'valkeydb-pwd.patch') $LicOut -Force
 $strict = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
 try {
+    $lucidArgs = @()
+    if ($LucidSource) { $lucidArgs = @('--lucid-source', $LucidSource) }
     & node (Join-Path $RepoRoot 'scripts\third-party-licenses.mjs') --system windows-x64 `
-        --out (Join-Path $LicOut 'THIRD_PARTY_LICENSES.txt')
+        --out (Join-Path $LicOut 'THIRD_PARTY_LICENSES.txt') @lucidArgs
     $licenseCode = $LASTEXITCODE
 }
 finally { $ErrorActionPreference = $strict }

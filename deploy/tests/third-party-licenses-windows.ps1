@@ -102,6 +102,21 @@ if ($build -match 'LICENSE-LLVM-OpenMP[^\r\n]*SilentlyContinue') {
     Not-Ok 'a missing LLVM licence stops the build' 'the copy ignores errors'
 } else { Ok 'a missing LLVM licence stops the build' }
 
+# Stack Builder and its wxWidgets DLLs come with the PostgreSQL zip and are not
+# shipped; their licence is not listed for something that is not there.
+if ($build -match "stackbuilder\.exe'[^\r\n]*'wx\*\.dll'") { Ok 'the build removes Stack Builder and wxWidgets' }
+else { Not-Ok 'the build removes Stack Builder and wxWidgets' 'no such step' }
+$innerList = Get-Content -Raw -LiteralPath (Join-Path $root 'deploy\windows\licenses\INNER-LIBRARIES.md')
+if ($innerList -notmatch 'wxWidgets') { Ok 'wxWidgets is not listed as shipped' }
+else { Not-Ok 'wxWidgets is not listed as shipped' 'INNER-LIBRARIES.md lists it' }
+
+# Python on Linux and macOS ships Tk, and its PYTHON.txt has no Tcl/Tk terms.
+$innerTexts = Get-Content -Raw -LiteralPath (Join-Path $root 'deploy\windows\licenses\INNER-LIBRARIES-TEXTS.txt')
+foreach ($library in 'tcl', 'tk') {
+    if ($innerTexts -match "(?m)^CPython build library: $library\r?$") { Ok "the $library terms are there" }
+    else { Not-Ok "the $library terms are there" 'no section' }
+}
+
 if ($failures -ne 0) {
     Write-Output "$failures test(s) failed"
     exit 1

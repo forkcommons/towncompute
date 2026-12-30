@@ -15,6 +15,9 @@ set -euo pipefail
 version=${1:?usage: third-party-sources.sh VERSION OUT_DIR}
 out=${2:?usage: third-party-sources.sh VERSION OUT_DIR}
 name=TownCompute-$version-third-party-sources
+# The deploy/third-party.lock tag the list below was last checked for. A new tag
+# means new binaries: check the list, then change this.
+third_party_tag=deps-d0f55b8-llama-b13526
 
 die() { echo "third-party-sources: $*" >&2; exit 1; }
 sum() {

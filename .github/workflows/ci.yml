@@ -160,6 +160,7 @@ jobs:
           run sh deploy/tests/model-tools.test.sh
           run sh deploy/tests/node-toml-keep.test.sh
           run sh deploy/tests/offer-wait.test.sh
+          run sh deploy/tests/release-files.test.sh
           run sh deploy/tests/role-wiring.test.sh
           run bash deploy/tests/searxng-bundle-locks.test.sh
           run sh deploy/tests/third-party-licenses-gen.test.sh

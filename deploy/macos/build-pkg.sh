@@ -10,10 +10,10 @@
 #     --lucidd   build/lucidd \
 #     --llama-runtime build/llama-runtime \
 #     [--provenance FILE] [--licenses DIR] [--out DIR] [--version X.Y.Z] \
-#     [--searxng-cache DIR] [--postgres-cache DIR]
+#     [--searxng-cache DIR] [--postgres-cache DIR] [--lucid-source DIR]
 #
 # The service, dashboard, LUCID and llama.cpp runtime are paths the caller
-# produced. The one download is the bundled SearXNG web search server and its
+# produced. It downloads the bundled SearXNG web search server and its
 # own CPython, pinned in deploy/searxng/pins.env and cached in
 # build/searxng-cache (override with --searxng-cache). The hub's PostgreSQL 17.6
 # (EnterpriseDB macOS binaries, about 360 MB, pinned by SHA-256) is cached in
@@ -21,9 +21,11 @@
 # The version defaults to
 # the one in service/Cargo.toml. Writes TownCompute-<version>-arm64.pkg and
 # SHA256SUMS to --out. --provenance copies FILE into the payload as
-# BUILD-PROVENANCE.txt. The package is not signed or notarized. The licence
-# texts need cargo, node, git and pnpm, with `pnpm install` done in dashboard/
-# (scripts/third-party-licenses.mjs).
+# BUILD-PROVENANCE.txt. The package is not signed or notarized. For the licence
+# texts (scripts/third-party-licenses.mjs) it also fetches the pinned LUCID
+# source once into target/lucid-source (or takes a checkout with
+# --lucid-source) and any Rust crate cargo does not have yet; that needs cargo,
+# node, git and pnpm, with `pnpm install` done in dashboard/.
 
 set -euo pipefail
 
@@ -39,10 +41,11 @@ provenance=
 out=$repo_root/build/macos
 version=
 searxng_cache=$repo_root/build/searxng-cache
+lucid_source=
 postgres_cache=$repo_root/build/postgres-cache
 
 usage() {
-    sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() { echo "build-pkg: $*" >&2; exit 1; }
@@ -58,6 +61,7 @@ while [ $# -gt 0 ]; do
     --out) out=${2:?--out needs a path}; shift 2 ;;
     --version) version=${2:?--version needs a value}; shift 2 ;;
     --searxng-cache) searxng_cache=${2:?--searxng-cache needs a path}; shift 2 ;;
+    --lucid-source) lucid_source=${2:?--lucid-source needs a path}; shift 2 ;;
     --postgres-cache) postgres_cache=${2:?--postgres-cache needs a path}; shift 2 ;;
     -h | --help) usage; exit 0 ;;
     *) die "unknown argument: $1" ;;
@@ -157,7 +161,7 @@ install -m 0644 "$searxng_stage/searxng/src/LICENSE" "$license_dir/SEARXNG.txt"
 install -m 0644 "$searxng_stage/searxng/python/lib/python3.12/LICENSE.txt" "$license_dir/PYTHON.txt"
 # The texts of the code compiled into the service, LUCID and the dashboard.
 node "$repo_root/scripts/third-party-licenses.mjs" --system macos-arm64 \
-    --out "$license_dir/THIRD_PARTY_LICENSES.txt"
+    --out "$license_dir/THIRD_PARTY_LICENSES.txt" ${lucid_source:+--lucid-source "$lucid_source"}
 
 mkdir -p "$out"
 chmod 0755 "$here/scripts/postinstall"
