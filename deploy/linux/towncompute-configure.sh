@@ -78,9 +78,77 @@ HUB_URL=$(existing TOWNCOMPUTE_HUB_URL)
 # Set by whoever looks after the computer: 0 turns automatic model offering
 # off. A re-configure keeps it.
 OFFER_MODELS=$(existing TOWNCOMPUTE_OFFER_MODELS)
-# Set by whoever looks after the computer: a small model that plans web
-# searches. Never set here; a re-configure keeps it.
-SEARCH_PLAN_MODEL=$(existing TOWNCOMPUTE_SEARCH_PLAN_MODEL)
+# Hub settings an administrator adds by hand. This script never decides them; a
+# re-configure (every update runs one) keeps them. Only these names, so old or
+# broken lines do not live on.
+KEPT_HUB_SETTINGS="TOWNCOMPUTE_TRUSTED_PROXIES TOWNCOMPUTE_TLS_DIRS TLS_CERT_PATH
+TLS_KEY_PATH TOWNCOMPUTE_DEFAULT_MODEL TOWNCOMPUTE_LOCAL_ONLY
+TOWNCOMPUTE_SEARCH_PLAN_MODEL TOWNCOMPUTE_RELEASES_URL"
+# The line that counts for a name, as NAME=value: the last one, without a CR or
+# outer blanks (systemd drops them too).
+saved_line() {
+    [ -f "$ENV_FILE" ] || return 0
+    tr -d '\r' <"$ENV_FILE" | sed -n "s/^[[:space:]]*\($1=.*\)$/\1/p" | tail -n 1 | sed 's/[[:space:]]*$//'
+}
+# A saved value without the quotes it may have.
+unquoted() {
+    value=$(saved_line "$1")
+    value=${value#*=}
+    # systemd drops blanks after "=".
+    value=${value#"${value%%[![:space:]]*}"}
+    case "$value" in
+    \'*\') value=${value#\'} value=${value%\'} ;;
+    \"*\") value=${value#\"} value=${value%\"} ;;
+    esac
+    printf '%s' "$value"
+}
+# Copied as written: systemd reads the text and runs none of it.
+KEPT_SETTINGS=$(for key in $KEPT_HUB_SETTINGS; do saved_line "$key"; done)
+# Web search is the administrator's choice: an empty address (off) stays empty
+# and another server stays. The bundled address follows the current port, and a
+# missing line gets it too.
+unset SAVED_SEARCH_URL
+if [ -n "$(saved_line TOWNCOMPUTE_SEARCH_URL)" ]; then
+    search_url=$(unquoted TOWNCOMPUTE_SEARCH_URL)
+    search_port=$(unquoted TOWNCOMPUTE_SEARXNG_PORT)
+    if [ "$search_url" != "http://127.0.0.1:${search_port:-18888}" ]; then
+        SAVED_SEARCH_URL=$([ -z "$search_url" ] || saved_line TOWNCOMPUTE_SEARCH_URL | sed 's/^[^=]*=//')
+    fi
+fi
+# Off unless the administrator turned it on.
+COOKIE_SECURE=0
+[ "$(unquoted TOWNCOMPUTE_COOKIE_SECURE)" != 1 ] || COOKIE_SECURE=1
+# Where the hub listens. An administrator may close it to this computer or to
+# one network address; a re-configure keeps that. Text the service would not
+# accept as an address stays closed to the network. A first install listens on
+# every address.
+ip_host() {
+    printf '%s\n' "$1" | awk -F. 'NF != 4 { exit 1 }
+        { for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]+$/ || $i > 255) exit 1 }' ||
+        printf '%s\n' "$1" | grep -Eq '^\[[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*\]$'
+}
+BIND_HOST=0.0.0.0
+SAVED_BIND_PORT=
+if [ -n "$(saved_line BIND_ADDR)" ]; then
+    bind=$(unquoted BIND_ADDR)
+    BIND_HOST=${bind%:*}
+    case "$bind" in *:*) SAVED_BIND_PORT=${bind##*:} ;; esac
+    case "$SAVED_BIND_PORT" in '' | *[!0-9]*) SAVED_BIND_PORT= BIND_HOST= ;; esac
+    ip_host "$BIND_HOST" || BIND_HOST=127.0.0.1
+fi
+# How this computer asks its own hub.
+case "$BIND_HOST" in
+0.0.0.0 | '[::]' | 127.0.0.1 | '[::1]') LOCAL_HOST=localhost ;;
+*) LOCAL_HOST=$BIND_HOST ;;
+esac
+# The ports the firewall opens for the dashboard: none when only this computer
+# reaches it.
+hub_tcp_ports() {
+    case "$BIND_HOST" in
+    127.* | '[::1]') return 0 ;;
+    esac
+    echo "$SERVICE_PORT 443"
+}
 
 # The mode stays as installed unless --mode says otherwise.
 if [ -z "$MODE" ]; then
@@ -296,11 +364,7 @@ wait_port() {
     return 0
 }
 
-saved_service_port=""
-saved_bind=$(existing BIND_ADDR)
-if [ -n "$saved_bind" ]; then
-    saved_service_port=${saved_bind##*:}
-fi
+saved_service_port=$SAVED_BIND_PORT
 
 LUCID_PORT=$(select_port 'LUCID API' "$(existing LUCIDD_PORT)" 11435 11436 11455)
 SERVICE_PORT=$(select_port 'Dashboard' "$saved_service_port" 8090 8091 8110)
@@ -430,9 +494,6 @@ EOF
     fi
     if [ -n "$OFFER_MODELS" ]; then
         echo "TOWNCOMPUTE_OFFER_MODELS=$OFFER_MODELS" >>"$tmp"
-    fi
-    if [ -n "$SEARCH_PLAN_MODEL" ]; then
-        echo "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$SEARCH_PLAN_MODEL" >>"$tmp"
     fi
     chown root:towncompute "$tmp"
     chmod 600 "$tmp"
@@ -584,8 +645,8 @@ TOWNCOMPUTE_MODE=hub
 DATABASE_URL=postgres://towncompute:$DB_PASSWORD@$PG_HOST:$PG_PORT/towncompute
 PG_APP_PASSWORD=$DB_PASSWORD
 TOWNCOMPUTE_KEY_ENC_KEY=$ENC_KEY
-BIND_ADDR=0.0.0.0:$SERVICE_PORT
-TOWNCOMPUTE_COOKIE_SECURE=0
+BIND_ADDR=$BIND_HOST:$SERVICE_PORT
+TOWNCOMPUTE_COOKIE_SECURE=$COOKIE_SECURE
 TOWNCOMPUTE_DASHBOARD_DIR=$INSTALL_DIR/dashboard
 TOWNCOMPUTE_DATA_DIR=$ROOT/data
 TOWNCOMPUTE_PG_BIN_DIR=$PG_BIN
@@ -601,10 +662,10 @@ LUCIDD_LLAMA_SERVER_BINARY=$LLAMA_SERVER_BINARY
 TOWNCOMPUTE_INSTALL_DIR=$INSTALL_DIR
 TOWNCOMPUTE_HOME=$ROOT
 TOWNCOMPUTE_SEARXNG_PORT=$SEARXNG_PORT
-TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:$SEARXNG_PORT
+TOWNCOMPUTE_SEARCH_URL=${SAVED_SEARCH_URL-http://127.0.0.1:$SEARXNG_PORT}
 EOF
-if [ -n "$SEARCH_PLAN_MODEL" ]; then
-    echo "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$SEARCH_PLAN_MODEL" >>"$tmp"
+if [ -n "$KEPT_SETTINGS" ]; then
+    printf '%s\n' "$KEPT_SETTINGS" >>"$tmp"
 fi
 chown root:towncompute "$tmp"
 chmod 600 "$tmp"
@@ -612,7 +673,9 @@ mv -f "$tmp" "$ENV_FILE"
 
 # Listening on 0.0.0.0 does not open a distribution firewall. Open the dashboard
 # port, the HTTPS port the wizard uses by default, and LUCID's peer-to-peer port.
-open_tcp_ports "$SERVICE_PORT" "$LUCID_P2P_PORT" 443
+# Word splitting is meant: none, or the dashboard port and 443.
+# shellcheck disable=SC2046
+open_tcp_ports $(hub_tcp_ports) "$LUCID_P2P_PORT"
 
 configure_system_tuning
 
@@ -649,4 +712,8 @@ echo "towncompute: LUCID API port: $LUCID_PORT"
 echo "towncompute: LUCID peer-to-peer port: $LUCID_P2P_PORT"
 echo "towncompute: dashboard port: $SERVICE_PORT"
 echo "towncompute: web search port: $SEARXNG_PORT"
-echo "TownCompute configured. Open http://$address:$SERVICE_PORT/setup"
+case "$BIND_HOST" in
+0.0.0.0 | '[::]') open_host=$address ;;
+*) open_host=$LOCAL_HOST ;;
+esac
+echo "TownCompute configured. Open http://$open_host:$SERVICE_PORT/setup"

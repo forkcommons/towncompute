@@ -47,12 +47,113 @@ pub fn validate_code(raw: &str) -> Result<String, String> {
     {
         return Err(wrong());
     }
-    JoinCode::decode(code)?;
+    let decoded = JoinCode::decode(code)?;
+    if !values_allowed(&decoded) {
+        return Err(
+            "That join code holds something TownCompute does not accept. Ask the hub for a new one."
+                .into(),
+        );
+    }
     // Keep the encoder honest: the same bytes must come out as base64url.
     debug_assert!(base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(body)
         .is_ok());
     Ok(code.to_string())
+}
+
+/// Every value in a code has exactly the shape a hub gives it. The join scripts
+/// hold the same rules (deploy/tests/join-values.tsv lists cases for all).
+fn values_allowed(code: &JoinCode) -> bool {
+    let token = |text: &str| {
+        !text.is_empty()
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    code.invitation
+        .strip_prefix("lucid://join/")
+        .is_some_and(token)
+        && token(&code.back_token)
+        && is_hub_url(&code.hub_url)
+        // A hub always sends one; none would blank the saved addresses.
+        && !code.bootstrap.is_empty()
+        && code.bootstrap.iter().all(|a| is_bootstrap_address(a))
+}
+
+fn only(text: &str, allowed: impl Fn(u8) -> bool) -> bool {
+    !text.is_empty() && text.bytes().all(allowed)
+}
+
+fn is_port(text: &str) -> bool {
+    text.len() <= 5 && only(text, |b| b.is_ascii_digit())
+}
+
+fn is_host_name(text: &str) -> bool {
+    only(text, |b| {
+        b.is_ascii_alphanumeric() || b == b'.' || b == b'-'
+    })
+}
+
+fn is_ipv6_text(text: &str) -> bool {
+    only(text, |b| b.is_ascii_hexdigit() || b == b':')
+}
+
+/// `http(s)://host[:port]`, nothing after it but slashes.
+fn is_hub_url(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let rest = rest.trim_end_matches('/');
+    let (host_ok, port) = match rest.strip_prefix('[') {
+        Some(inner) => {
+            let Some((host, after)) = inner.split_once(']') else {
+                return false;
+            };
+            if !after.is_empty() && !after.starts_with(':') {
+                return false;
+            }
+            (is_ipv6_text(host), after.strip_prefix(':'))
+        }
+        None => {
+            let (host, port) = match rest.split_once(':') {
+                Some((host, port)) => (host, Some(port)),
+                None => (rest, None),
+            };
+            (
+                only(host, |b| b.is_ascii_alphanumeric() || b"._-".contains(&b)),
+                port,
+            )
+        }
+    };
+    host_ok && port.is_none_or(is_port)
+}
+
+/// `/ip4|ip6|dns|dns4|dns6/<host>/tcp/<port>[/p2p/<peer id>]`.
+fn is_bootstrap_address(address: &str) -> bool {
+    let parts: Vec<&str> = address.split('/').collect();
+    let (kind, host, port, peer) = match parts.as_slice() {
+        ["", kind, host, "tcp", port] => (*kind, *host, *port, None),
+        ["", kind, host, "tcp", port, "p2p", peer] => (*kind, *host, *port, Some(*peer)),
+        _ => return false,
+    };
+    let host_ok = match kind {
+        "ip4" => {
+            host.split('.').count() == 4
+                && host
+                    .split('.')
+                    .all(|n| n.len() <= 3 && only(n, |b| b.is_ascii_digit()))
+        }
+        "ip6" => is_ipv6_text(host),
+        "dns" | "dns4" | "dns6" => is_host_name(host),
+        _ => false,
+    };
+    // Base58: digits and letters without 0, O, I and l.
+    let peer_ok =
+        peer.is_none_or(|id| only(id, |b| b.is_ascii_alphanumeric() && !b"0OIl".contains(&b)));
+    host_ok && is_port(port) && peer_ok
 }
 
 /// True for an address on this computer or the local network.
@@ -309,32 +410,27 @@ fn start_windows_task(data_dir: &Path) -> Result<(), String> {
         "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{}\" -Root \"{}\"",
         pieces[0], pieces[1]
     );
-    let created = std::process::Command::new("schtasks")
-        .args([
-            "/Create",
-            "/TN",
-            "TownComputeRoleSwitch",
-            "/TR",
-            &command,
-            "/SC",
-            "ONCE",
-            "/ST",
-            "00:00",
-            "/RU",
-            "SYSTEM",
-            "/RL",
-            "HIGHEST",
-            "/F",
-        ])
-        .output();
+    let created = crate::updates::schtasks(&[
+        "/Create",
+        "/TN",
+        "TownComputeRoleSwitch",
+        "/TR",
+        &command,
+        "/SC",
+        "ONCE",
+        "/ST",
+        "00:00",
+        "/RU",
+        "SYSTEM",
+        "/RL",
+        "HIGHEST",
+        "/F",
+    ]);
     match created {
         Ok(out) if out.status.success() => {}
         _ => return Err("Windows could not start the change.".into()),
     }
-    match std::process::Command::new("schtasks")
-        .args(["/Run", "/TN", "TownComputeRoleSwitch"])
-        .output()
-    {
+    match crate::updates::schtasks(&["/Run", "/TN", "TownComputeRoleSwitch"]) {
         Ok(out) if out.status.success() => Ok(()),
         _ => Err("Windows could not start the change.".into()),
     }
@@ -396,6 +492,54 @@ mod tests {
         }
         let long = format!("{PREFIX}{}", "A".repeat(MAX_CODE_LEN));
         assert!(validate_code(&long).is_err());
+    }
+
+    #[test]
+    fn every_value_in_a_code_has_the_shape_in_the_shared_table() {
+        for line in include_str!("../../deploy/tests/join-values.tsv").lines() {
+            if line.starts_with('#') || line.is_empty() {
+                continue;
+            }
+            let mut parts = line.splitn(3, '\t');
+            let (verdict, field, value) = (
+                parts.next().unwrap(),
+                parts.next().unwrap(),
+                parts.next().unwrap(),
+            );
+            let value: String = serde_json::from_str(&format!("\"{value}\"")).unwrap();
+            let mut code = JoinCode::decode(&good()).unwrap();
+            match field {
+                "hub_url" => code.hub_url = value.clone(),
+                "bootstrap" => code.bootstrap = vec![value.clone()],
+                "invitation" => code.invitation = value.clone(),
+                "back_token" => code.back_token = value.clone(),
+                other => panic!("unknown field {other}"),
+            }
+            assert_eq!(
+                validate_code(&code.encode()).is_ok(),
+                verdict == "accept",
+                "{field} {value:?} should {verdict}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_code_with_several_addresses_passes() {
+        let mut code = JoinCode::decode(&good()).unwrap();
+        code.bootstrap.push("/ip6/fd00::5/tcp/4002".into());
+        code.bootstrap.push("/dns4/town-hub.local/tcp/4002".into());
+        assert!(validate_code(&code.encode()).is_ok());
+        let mut none = code.clone();
+        none.bootstrap.clear();
+        assert!(
+            validate_code(&none.encode()).is_err(),
+            "a hub always sends an address"
+        );
+        code.bootstrap.push("not an address".into());
+        assert!(
+            validate_code(&code.encode()).is_err(),
+            "one bad value refuses the whole code"
+        );
     }
 
     #[test]

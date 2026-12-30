@@ -85,7 +85,10 @@ static class Launcher
             Process install = Process.Start(psi);
             install.WaitForExit();
 
-            if (install.ExitCode == 0)
+            // 9 (towncompute.iss): the files are installed, only the setup step
+            // failed, so the uninstaller must still be replaced. The caller gets
+            // the inner installer's exit code either way.
+            if (install.ExitCode == 0 || install.ExitCode == 9)
             {
                 // Replace Inno's unsigned uninstaller so Add/Remove Programs runs
                 // a signed binary that Code Integrity will allow.

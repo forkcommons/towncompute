@@ -1,0 +1,143 @@
+#!/bin/sh
+# The Linux and macOS join scripts take only the values in join-values.tsv that
+# are marked "accept". A refused code changes no file; an accepted one is saved
+# as it was given. Runs on fake systemctl, launchctl and curl, and on files in a
+# temp folder: nothing of an installed TownCompute is written.
+#
+#   sh deploy/tests/join-values.test.sh
+
+set -u
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+table=$here/join-values.tsv
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/bin"
+failures=0
+checks=0
+
+cat >"$tmp/bin/curl" <<'EOS'
+#!/bin/sh
+url=
+for arg in "$@"; do url=$arg; done
+case "$url" in
+*/api/lucid/status) printf '%s' '{"enrollment":{"state":"connected"}}' ;;
+*/api/lucid/models) printf '%s' '{"models":[]}' ;;
+*) printf '200' ;;
+esac
+EOS
+cat >"$tmp/bin/systemctl" <<'EOS'
+#!/bin/sh
+[ "$1" = cat ] && echo 'ExecStart=/opt/towncompute/lucid/lucidd'
+exit 0
+EOS
+printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/launchctl"
+chmod +x "$tmp/bin/"*
+PATH="$tmp/bin:$PATH"
+export PATH
+
+good_hub='http://10.0.0.5:8090'
+good_bootstrap='/ip4/10.0.0.5/tcp/4002/p2p/12D3KooWHUB'
+good_invitation='lucid://join/abc'
+good_token='tok'
+
+make_code() {
+    printf '%s' "$1" | base64 | tr '+/' '-_' | tr -d '=\n' | sed 's/^/tcjoin1./'
+}
+
+# join <script> <json>: run one join on fresh files in $dir.
+join() {
+    rm -rf "$dir"
+    mkdir -p "$dir/dropin"
+    printf 'TOWNCOMPUTE_MODE=helper\nLUCIDD_PORT=11435\nTOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE=%s\n' \
+        "$dir/token" >"$dir/hub.env"
+    cp "$dir/hub.env" "$dir/hub.env.before"
+    printf 'token' >"$dir/token"
+    printf '<dict>\n<string>lucidd --no-default-bootstrap</string>\n</dict>\n' >"$dir/lucid.plist"
+    TOWNCOMPUTE_ENV_FILE="$dir/hub.env" TOWNCOMPUTE_PLIST="$dir/lucid.plist" \
+        TOWNCOMPUTE_DROP_IN_DIR="$dir/dropin" \
+        sh "$1" "$(make_code "$2")" >"$dir/out" 2>&1
+}
+
+fail() {
+    echo "not ok - $*"
+    failures=$((failures + 1))
+}
+
+for os in linux macos; do
+    script=$here/../$os/towncompute-join.sh
+    # A script without the file override would write the installed product's
+    # settings, so it is never run without it.
+    if ! grep -q 'TOWNCOMPUTE_ENV_FILE' "$script" || ! grep -q "$([ $os = linux ] && echo TOWNCOMPUTE_DROP_IN_DIR || echo TOWNCOMPUTE_PLIST)" "$script"; then
+        fail "$os: the script has no file override"
+        continue
+    fi
+    dir=$tmp/$os
+    n=0
+    grep -v '^#' "$table" >"$tmp/rows"
+    while IFS=$(printf '\t') read -r verdict field value <&3; do
+        n=$((n + 1))
+        hub=$good_hub
+        bootstrap=$good_bootstrap
+        invitation=$good_invitation
+        token=$good_token
+        case "$field" in
+        hub_url) hub=$value ;;
+        bootstrap) bootstrap=$value ;;
+        invitation) invitation=$value ;;
+        back_token) token=$value ;;
+        esac
+        json=$(printf '{"invitation":"%s","bootstrap":["%s"],"hub_url":"%s","back_token":"%s"}' \
+            "$invitation" "$bootstrap" "$hub" "$token")
+        checks=$((checks + 1))
+        if join "$script" "$json"; then got=accept; else got=refuse; fi
+        if [ "$got" != "$verdict" ]; then
+            fail "$os row $n: $field '$value' should $verdict"
+        elif [ "$verdict" = refuse ] && ! cmp -s "$dir/hub.env" "$dir/hub.env.before"; then
+            fail "$os row $n: a refused code changed hub.env"
+        elif [ "$verdict" = accept ] && ! grep -qxF "LUCIDD_BOOTSTRAP_PEERS=$bootstrap" "$dir/hub.env"; then
+            fail "$os row $n: the address was not saved as given"
+        fi
+    done 3<"$tmp/rows"
+
+    # Several addresses, as a hub with more than one network sends them.
+    checks=$((checks + 1))
+    two='/ip4/192.168.0.12/tcp/4002/p2p/12D3KooWHUB,/ip4/10.0.0.5/tcp/4002/p2p/12D3KooWHUB'
+    json='{"invitation":"lucid://join/abc","bootstrap":["/ip4/192.168.0.12/tcp/4002/p2p/12D3KooWHUB","/ip4/10.0.0.5/tcp/4002/p2p/12D3KooWHUB"],"hub_url":"http://192.168.0.12:8090","back_token":"tok"}'
+    if ! join "$script" "$json" || ! grep -qxF "LUCIDD_BOOTSTRAP_PEERS=$two" "$dir/hub.env"; then
+        fail "$os: a code with two addresses is saved"
+    fi
+
+    # A raw line break inside the decoded text, and two address lists on two
+    # lines: nothing of either may reach hub.env.
+    nl='
+'
+    two_lists="{\"invitation\":\"$good_invitation\",\"back_token\":\"$good_token\",\"hub_url\":\"$good_hub\",$nl\"bootstrap\":[\"$good_bootstrap\"],$nl\"bootstrap\":[\"$good_bootstrap\"]}"
+    no_list="{\"invitation\":\"$good_invitation\",\"back_token\":\"$good_token\",\"hub_url\":\"$good_hub\",\"bootstrap\":[]}"
+    for case in invitation back_token hub_url bootstrap two_lists no_list; do
+        hub=$good_hub
+        bootstrap=$good_bootstrap
+        invitation=$good_invitation
+        token=$good_token
+        case "$case" in
+        hub_url) hub="$good_hub${nl}TOWNCOMPUTE_X=1" ;;
+        bootstrap) bootstrap="$good_bootstrap${nl}TOWNCOMPUTE_X=1" ;;
+        invitation) invitation="$good_invitation${nl}x" ;;
+        back_token) token="$good_token${nl}x" ;;
+        esac
+        case "$case" in
+        two_lists) json=$two_lists ;;
+        no_list) json=$no_list ;;
+        *) json=$(printf '{"invitation":"%s","bootstrap":["%s"],"hub_url":"%s","back_token":"%s"}' \
+            "$invitation" "$bootstrap" "$hub" "$token") ;;
+        esac
+        checks=$((checks + 1))
+        if join "$script" "$json"; then
+            fail "$os $case: a raw line break or a missing address is refused"
+        elif ! cmp -s "$dir/hub.env" "$dir/hub.env.before"; then
+            fail "$os $case: a refused code changed hub.env"
+        fi
+    done
+done
+
+echo "$checks checks, $failures failed"
+[ "$failures" = 0 ]

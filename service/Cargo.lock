@@ -3173,6 +3173,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tower",
+ "towncompute-service",
  "tracing",
  "tracing-subscriber",
  "uuid",

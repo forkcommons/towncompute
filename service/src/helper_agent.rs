@@ -795,7 +795,7 @@ async fn run_inner(os: Os, paths: &Paths, env: &HashMap<String, String>) -> Resu
             Ok(format!("updated {VERSION} to {target}{note}"))
         }
         Os::Windows => {
-            check_authenticode(&file)?;
+            check_authenticode(&file).map_err(|problem| problem.to_string())?;
             start_windows_installer(&file, &target, &paths.work)?;
             // The installer is now running from the work folder; leave the
             // files in place for it. The next run starts clean.
@@ -805,20 +805,124 @@ async fn run_inner(os: Os, paths: &Paths, env: &HashMap<String, String>) -> Resu
     }
 }
 
-/// The installer must be signed by us, with a timestamp.
-fn check_authenticode(file: &Path) -> Result<(), String> {
+// A release build never skips the signature check or a scheduled task.
+// test-installers turns test-no-tasks on.
+#[cfg(all(feature = "test-no-tasks", not(debug_assertions)))]
+compile_error!("test-installers and test-no-tasks are for tests only");
+
+/// Why an installer may not run.
+#[derive(Debug, PartialEq)]
+pub(crate) enum SignatureProblem {
+    /// Windows could not look at the signature.
+    NotChecked(String),
+    /// The signature is missing, broken, or not ours.
+    Refused(String),
+}
+
+impl std::fmt::Display for SignatureProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::NotChecked(said) | Self::Refused(said)) = self;
+        write!(f, "installer signature check failed: {said}")
+    }
+}
+
+const PUBLISHER_FUNCTION: &str = "function Test-Publisher($Certificate) { \
+     return $Certificate.GetNameInfo(\
+         [Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ceq 'Scott Converse' }";
+
+/// How long Windows may take over one signature.
+const SIGNATURE_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Runs a program and waits at most `limit` for it.
+fn run_limited(
+    mut command: std::process::Command,
+    limit: std::time::Duration,
+) -> std::io::Result<std::process::Output> {
+    use std::io::Read;
+    let mut child = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    // Read while it runs: a full pipe would stop the program.
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut said = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut said);
+            }
+            said
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
+    let until = std::time::Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if std::time::Instant::now() >= until {
+            // Only the program started here.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "no answer in time",
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
+/// The installer must be signed by us, with a timestamp. The helper's update
+/// and the hub's update both use this one check.
+pub(crate) fn check_authenticode(file: &Path) -> Result<(), SignatureProblem> {
+    // Tests of everything around the check use files that are no programs.
+    if cfg!(feature = "test-installers") {
+        return Ok(());
+    }
+    // The path goes in a variable, so no character in it is read as script.
     let script = format!(
-        "$s=Get-AuthenticodeSignature -LiteralPath '{}'; \
+        "$ErrorActionPreference = 'Stop'; {PUBLISHER_FUNCTION}; \
+         $s=Get-AuthenticodeSignature -LiteralPath $env:TOWNCOMPUTE_SIGNED_FILE; \
          if ($s.Status -ne 'Valid') {{ 'BAD status ' + $s.Status; exit 0 }}; \
-         if (-not $s.SignerCertificate -or $s.SignerCertificate.Subject -notlike '*CN=Scott Converse*') {{ 'BAD signer'; exit 0 }}; \
-         if (-not $s.TimeStamperCertificate) {{ 'BAD timestamp'; exit 0 }}; 'OK'",
-        file.display()
+         if (-not $s.SignerCertificate -or -not (Test-Publisher $s.SignerCertificate)) {{ 'BAD signer'; exit 0 }}; \
+         if (-not $s.TimeStamperCertificate) {{ 'BAD timestamp'; exit 0 }}; 'OK'"
     );
-    let out = powershell(&script)?;
-    if out.trim() == "OK" {
-        Ok(())
-    } else {
-        Err(format!("installer signature check failed: {}", out.trim()))
+    let mut command = quiet(std::process::Command::new("powershell.exe"));
+    command
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &script,
+        ])
+        .env("TOWNCOMPUTE_SIGNED_FILE", file)
+        // A PowerShell 7 module path would hide the signature command.
+        .env_remove("PSModulePath");
+    let out = run_limited(command, SIGNATURE_LIMIT)
+        .map_err(|e| SignatureProblem::NotChecked(format!("powershell: {e}")))?;
+    signature_verdict(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        String::from_utf8_lossy(&out.stderr).trim(),
+    )
+}
+
+/// What the check script's answer means. Only `OK` lets a file run.
+fn signature_verdict(said: &str, errors: &str) -> Result<(), SignatureProblem> {
+    match said {
+        "OK" => Ok(()),
+        // Windows could not work it out, for one without the network.
+        "BAD status UnknownError" => Err(SignatureProblem::NotChecked(said.to_string())),
+        said if said.starts_with("BAD ") => Err(SignatureProblem::Refused(said.to_string())),
+        _ => Err(SignatureProblem::NotChecked(errors.to_string())),
     }
 }
 
@@ -830,16 +934,11 @@ fn start_windows_installer(file: &Path, version: &str, work: &Path) -> Result<()
         .to_string();
     let log = work.join(format!("install-{version}.log"));
     let create = installer_task_args(file, &time, &log);
-    let out = quiet(std::process::Command::new("schtasks"))
-        .args(&create)
-        .output()
-        .map_err(|e| format!("schtasks: {e}"))?;
+    let out = crate::updates::schtasks(&create).map_err(|e| format!("schtasks: {e}"))?;
     if !out.status.success() {
         return Err("Windows could not schedule the installer".into());
     }
-    let out = quiet(std::process::Command::new("schtasks"))
-        .args(["/Run", "/TN", "TownComputeHelperUpdate"])
-        .output()
+    let out = crate::updates::schtasks(&["/Run", "/TN", "TownComputeHelperUpdate"])
         .map_err(|e| format!("schtasks: {e}"))?;
     if !out.status.success() {
         return Err("Windows could not start the installer".into());
@@ -847,9 +946,7 @@ fn start_windows_installer(file: &Path, version: &str, work: &Path) -> Result<()
     // Wait until Task Scheduler shows it running; deleting the one-time task
     // too soon would stop the installer before it starts.
     let _ = crate::updates::wait_for_task_start("TownComputeHelperUpdate");
-    let _ = quiet(std::process::Command::new("schtasks"))
-        .args(["/Delete", "/TN", "TownComputeHelperUpdate", "/F"])
-        .output();
+    let _ = crate::updates::schtasks(&["/Delete", "/TN", "TownComputeHelperUpdate", "/F"]);
     Ok(())
 }
 
@@ -862,6 +959,115 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    /// Certificates made in memory: nothing is added to a certificate store.
+    #[cfg(windows)]
+    #[test]
+    fn the_publisher_is_the_whole_name() {
+        let script = format!(
+            "$ErrorActionPreference = 'Stop'; {PUBLISHER_FUNCTION} \
+             foreach ($name in 'CN=Scott Converse, O=Scott Converse', 'CN=Scott Converse Something', \
+                 'CN=Not Scott Converse', 'CN=Someone, O=CN=Scott Converse') {{ \
+               $key = [Security.Cryptography.RSA]::Create(2048); \
+               $request = New-Object Security.Cryptography.X509Certificates.CertificateRequest($name, $key, \
+                   [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1); \
+               $cert = $request.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddDays(1)); \
+               [string](Test-Publisher $cert) }}"
+        );
+        let out = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .env_remove("PSModulePath")
+            .output()
+            .expect("powershell");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            said.split_whitespace().collect::<Vec<_>>(),
+            ["True", "False", "False", "False"],
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// `UnknownError` is what Windows says when it could not work a signature
+    /// out, for one without the network: that is not another publisher.
+    #[test]
+    fn only_a_clear_answer_names_the_publisher() {
+        assert_eq!(signature_verdict("OK", ""), Ok(()));
+        for said in ["BAD status UnknownError", "", "OK but", "ok"] {
+            let answer = signature_verdict(said, "");
+            assert!(
+                matches!(answer, Err(SignatureProblem::NotChecked(_))),
+                "{said:?} {answer:?}"
+            );
+        }
+        for said in [
+            "BAD status NotSigned",
+            "BAD status HashMismatch",
+            "BAD status NotTrusted",
+            "BAD signer",
+            "BAD timestamp",
+        ] {
+            let answer = signature_verdict(said, "");
+            assert!(
+                matches!(answer, Err(SignatureProblem::Refused(_))),
+                "{said:?} {answer:?}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_signature_check_that_hangs_ends() {
+        let mut hangs = std::process::Command::new("powershell.exe");
+        hangs.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Start-Sleep 20",
+        ]);
+        let started = std::time::Instant::now();
+        let answer = run_limited(hangs, std::time::Duration::from_secs(2));
+        assert!(answer.is_err(), "{answer:?}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    /// Against a real released installer (TC_RELEASED_INSTALLER), on Windows.
+    /// The file is only read, never run.
+    #[cfg(all(windows, not(feature = "test-installers")))]
+    #[test]
+    #[ignore = "requires a released installer at TC_RELEASED_INSTALLER"]
+    fn only_our_signed_installer_passes() {
+        let released = PathBuf::from(std::env::var("TC_RELEASED_INSTALLER").unwrap());
+        assert_eq!(check_authenticode(&released), Ok(()));
+
+        let dir = std::env::temp_dir().join(format!("tc signed '{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A path with spaces and a quote, and the name a download has first.
+        let copy = dir.join("Town Compute Setup.exe.part");
+        std::fs::copy(&released, &copy).unwrap();
+        assert_eq!(check_authenticode(&copy), Ok(()));
+
+        let mut bytes = std::fs::read(&copy).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 1;
+        std::fs::write(&copy, &bytes).unwrap();
+        let changed = check_authenticode(&copy);
+        assert!(
+            matches!(changed, Err(SignatureProblem::Refused(_))),
+            "{changed:?}"
+        );
+
+        // This test program itself is a program without a signature.
+        let unsigned = dir.join("unsigned.exe");
+        std::fs::copy(std::env::current_exe().unwrap(), &unsigned).unwrap();
+        let answer = check_authenticode(&unsigned);
+        assert!(
+            matches!(answer, Err(SignatureProblem::Refused(_))),
+            "{answer:?}"
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

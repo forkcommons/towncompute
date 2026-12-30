@@ -12,6 +12,14 @@ path = "src/lib.rs"
 name = "towncompute-service"
 path = "src/main.rs"
 
+[features]
+# Only for tests: accept unsigned stand-in installers on Windows. A release
+# build with it does not compile (see helper_agent.rs).
+test-installers = ["test-no-tasks"]
+# Only for tests: no Task Scheduler call is made. On for every test build
+# through the dev-dependency below.
+test-no-tasks = []
+
 [dependencies]
 aes-gcm = "0.10"
 argon2 = "0.5"
@@ -52,5 +60,6 @@ uuid = { version = "1", features = ["v4", "serde"] }
 x509-parser = "0.18"
 
 [dev-dependencies]
+towncompute-service = { path = ".", features = ["test-no-tasks"] }
 tower = { version = "0.5", features = ["util"] }
 wiremock = "0.6"
