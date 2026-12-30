@@ -48,6 +48,9 @@ All notable changes to TownCompute are recorded here. The format follows
   join now puts the old settings back, as on Linux and macOS. On all three the AI
   engine then runs without the address of the other hub.
 - **A refused join code shows the reason** on Linux and macOS.
+- **A join code names an address of the hub that other computers can reach.** Before,
+  it could name the address of a virtual machine adapter. Then the helper could not
+  finish the join and did not get updates. Join such a helper again with a new code.
 - **A guest can have 3 questions being answered at once.**
 - **The records log shows member removals.** Administrators see the address a
   removed person had.

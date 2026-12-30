@@ -15,6 +15,8 @@
 //!
 //! Only the token's SHA-256 hash is stored, with the invitation's own expiry.
 
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+
 use base64::Engine;
 use rustls::pki_types::{pem::PemObject, CertificateDer};
 use serde::{Deserialize, Serialize};
@@ -100,34 +102,88 @@ pub fn token_hash(token: &str) -> String {
     out
 }
 
-/// LAN IPv4 addresses of this computer, private ranges first. The hub puts
-/// each one in the join code so a helper on any of its networks can dial it.
+/// The addresses of this computer that other computers may reach, the most
+/// likely one first. The hub puts each one in the join code.
 pub fn lan_ipv4s() -> Vec<String> {
     let networks = sysinfo::Networks::new_with_refreshed_list();
-    let mut private: Vec<std::net::Ipv4Addr> = Vec::new();
-    let mut other: Vec<std::net::Ipv4Addr> = Vec::new();
-    for data in networks.list().values() {
+    let mut found: Vec<(String, Ipv4Addr)> = Vec::new();
+    for (name, data) in networks.list() {
         for network in data.ip_networks() {
-            let std::net::IpAddr::V4(addr) = network.addr else {
+            let IpAddr::V4(addr) = network.addr else {
                 continue;
             };
             if addr.is_loopback() || addr.is_link_local() || addr.is_unspecified() {
                 continue;
             }
-            if is_private(addr) {
-                if !private.contains(&addr) {
-                    private.push(addr);
-                }
-            } else if !other.contains(&addr) {
-                other.push(addr);
-            }
+            found.push((name.clone(), addr));
         }
     }
-    private.extend(other);
-    private.into_iter().map(|addr| addr.to_string()).collect()
+    reachable(found, default_route())
 }
 
-fn is_private(addr: std::net::Ipv4Addr) -> bool {
+/// The address this computer uses to reach other networks. No packet is sent:
+/// the system only picks the address it would send from.
+fn default_route() -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(addr) if !addr.is_unspecified() => Some(addr),
+        _ => None,
+    }
+}
+
+/// Adapters that lead only to virtual machines and containers are left out,
+/// unless the computer goes out through one (a Hyper-V external switch) or has
+/// nothing else. VPN addresses come last.
+fn reachable(found: Vec<(String, Ipv4Addr)>, default: Option<Ipv4Addr>) -> Vec<String> {
+    let own: Vec<_> = found
+        .iter()
+        .filter(|(name, addr)| Some(*addr) == default || !host_only(name, *addr))
+        .cloned()
+        .collect();
+    let mut list = if own.is_empty() { found } else { own };
+    list.sort_by_key(|(name, addr)| (vpn(name), Some(*addr) != default, !is_private(*addr), *addr));
+    let mut out: Vec<String> = Vec::new();
+    for (_, addr) in list {
+        let addr = addr.to_string();
+        if !out.contains(&addr) {
+            out.push(addr);
+        }
+    }
+    out
+}
+
+/// Hyper-V, WSL, VirtualBox, VMware and Docker, by the adapter's name, or by
+/// the range they usually use (Windows often calls them just "Ethernet 3").
+fn host_only(name: &str, addr: Ipv4Addr) -> bool {
+    let name = name.to_ascii_lowercase();
+    let inside = [
+        "vethernet",
+        "hyper-v",
+        "wsl",
+        "virtualbox",
+        "vmware",
+        "vmnet",
+        "docker",
+        "podman",
+    ];
+    let start = [
+        "br-", "veth", "virbr", "vboxnet", "cni", "flannel", "bridge1",
+    ];
+    inside.iter().any(|known| name.contains(known))
+        || start.iter().any(|known| name.starts_with(known))
+        || matches!(addr.octets(), [192, 168, 56 | 64, _] | [172, 17, _, _])
+}
+
+fn vpn(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let inside = ["vpn", "tailscale", "wireguard", "nordlynx", "zerotier"];
+    let start = ["tun", "tap", "utun", "wg", "ppp", "zt"];
+    inside.iter().any(|known| name.contains(known))
+        || start.iter().any(|known| name.starts_with(known))
+}
+
+fn is_private(addr: Ipv4Addr) -> bool {
     let octets = addr.octets();
     octets[0] == 10
         || (octets[0] == 172 && (16..=31).contains(&octets[1]))
@@ -138,6 +194,35 @@ fn is_private(addr: std::net::Ipv4Addr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn order(found: &[(&str, &str)], default: &str) -> Vec<String> {
+        let found = found.iter();
+        let found = found.map(|(name, addr)| (name.to_string(), addr.parse().unwrap()));
+        reachable(found.collect(), default.parse().ok())
+    }
+
+    #[test]
+    fn virtual_adapters_are_not_given_to_other_computers() {
+        let here = [
+            ("Ethernet 3", "192.168.64.1"),
+            ("vEthernet (WSL)", "172.20.0.1"),
+            ("docker0", "172.17.0.1"),
+            ("Tailscale", "100.101.1.2"),
+            ("Ethernet", "192.168.1.9"),
+            ("Wi-Fi", "10.0.0.4"),
+        ];
+        assert_eq!(
+            order(&here, "192.168.1.9"),
+            ["192.168.1.9", "10.0.0.4", "100.101.1.2"]
+        );
+        // A VPN that carries everything still comes after the home network.
+        assert_eq!(order(&here, "100.101.1.2")[2], "100.101.1.2");
+        // A Hyper-V external switch is the real network.
+        let switch = [("vEthernet (LAN)", "192.168.1.9"), ("Wi-Fi", "10.0.0.4")];
+        assert_eq!(order(&switch, "192.168.1.9"), ["192.168.1.9", "10.0.0.4"]);
+        // Never nothing.
+        assert_eq!(order(&[("docker0", "172.17.0.1")], ""), ["172.17.0.1"]);
+    }
 
     fn sample() -> JoinCode {
         JoinCode {
