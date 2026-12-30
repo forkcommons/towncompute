@@ -511,11 +511,11 @@ Notes:
   ordered `overflow_providers` table replaced it.
 - `encrypted_keys` belonged to the old key injector. The service now only
   revokes a removed person's rows in it.
-- A removed staff member stays as a `removed` person: the email address moves to
-  `former_email`, so it can be used for a new account, and the records log gets a
-  `staff_removed` line. Retention still applies to their chats.
-- A removed member can be invited again with the same email address. That makes
-  a new, empty account; the old chats stay with the removed one.
+- A removed member or staff member stays as a `removed` person: the email address
+  moves to `former_email`, sign-ins, keys and open links end, and the records log
+  gets a `member_removed` or `staff_removed` line. The address can be invited
+  again, which makes a new, empty account; the old chats stay with the removed
+  one. Retention still applies to them.
 - A partial unique index allows at most one unrevoked key per person.
 
 ## 5. Allowance state machine
