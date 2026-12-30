@@ -25,6 +25,8 @@ refuse	bootstrap	/ip4/10.0.0.5/tcp/4002\" --extra \"
 refuse	bootstrap	/ip4/10.0.0.5/tcp/4002 --extra
 refuse	bootstrap	/ip4/10.0.0.5/tcp/4002/p2p/12D3Koo$(id)
 refuse	bootstrap	http://example.com
+refuse	bootstrap	/ip4/10.0.0/tcp/4002
+refuse	bootstrap	/ip4/10.0.0.1234/tcp/4002
 refuse	bootstrap	/ip4/10.0.0.5/udp/4002
 accept	invitation	lucid://join/eyJkZXNjcmlwdG9yIjp7fX0-_Az09
 refuse	invitation	lucid://join/abc\nx

@@ -138,7 +138,12 @@ fn is_bootstrap_address(address: &str) -> bool {
         _ => return false,
     };
     let host_ok = match kind {
-        "ip4" => host.split('.').count() == 4 && host.parse::<std::net::Ipv4Addr>().is_ok(),
+        "ip4" => {
+            host.split('.').count() == 4
+                && host
+                    .split('.')
+                    .all(|n| n.len() <= 3 && only(n, |b| b.is_ascii_digit()))
+        }
         "ip6" => is_ipv6_text(host),
         "dns" | "dns4" | "dns6" => is_host_name(host),
         _ => false,

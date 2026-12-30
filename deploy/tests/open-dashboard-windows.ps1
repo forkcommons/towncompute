@@ -30,13 +30,27 @@ try {
     $listener.Start(); $port = $listener.LocalEndpoint.Port; $listener.Stop()
     Copy-Item (Join-Path $PSHOME 'powershell.exe') "$tmp\$name.exe"
     Set-Content -Path "$tmp\serve.ps1" -Encoding ASCII -Value @'
-param([int]$Port)
+param([int]$Port, [switch]$Tls)
+if ($Tls) {
+    # A certificate made in memory: nothing is added to a certificate store.
+    $key = [Security.Cryptography.RSA]::Create(2048)
+    $request = New-Object Security.Cryptography.X509Certificates.CertificateRequest('CN=localhost', $key,
+        [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+    $made = $request.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddDays(1))
+    [byte[]]$pfx = $made.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx, 'x')
+    $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx, 'x')
+}
 $l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
 $l.Start()
 while ($true) {
     $c = $l.AcceptTcpClient()
     try {
         $s = $c.GetStream(); $s.ReadTimeout = 2000
+        if ($Tls) {
+            $secure = New-Object Net.Security.SslStream($s, $false)
+            $secure.AuthenticateAsServer($cert, $false, [Security.Authentication.SslProtocols]::Tls12, $false)
+            $s = $secure
+        }
         $buffer = New-Object byte[] 4096; $n = $s.Read($buffer, 0, $buffer.Length)
         if ($n -gt 0 -and $buffer[0] -eq [byte][char]'G') {
             $body = '{"needs_setup":false}'
@@ -48,13 +62,17 @@ while ($true) {
     $c.Close()
 }
 '@
-    $standIn = Start-Process -FilePath "$tmp\$name.exe" -WindowStyle Hidden -PassThru -ArgumentList `
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmp\serve.ps1`"", '-Port', $port
-    $deadline = (Get-Date).AddSeconds(30)
-    while (-not (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)) {
-        if ((Get-Date) -gt $deadline) { throw 'the stand-in did not start' }
-        Start-Sleep -Milliseconds 200
+    function Start-StandIn([string[]]$More) {
+        $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmp\serve.ps1`"", '-Port', $port) + $More
+        $process = Start-Process -FilePath "$tmp\$name.exe" -WindowStyle Hidden -PassThru -ArgumentList $arguments
+        $deadline = (Get-Date).AddSeconds(30)
+        while (-not (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)) {
+            if ((Get-Date) -gt $deadline) { throw 'the stand-in did not start' }
+            Start-Sleep -Milliseconds 200
+        }
+        return $process
     }
+    $standIn = Start-StandIn @()
 
     Set-Content -Path "$tmp\data\config\hub.env" -Encoding ASCII -Value 'BIND_ADDR=0.0.0.0:8090'
     icacls "$tmp\data" /deny "*${me}:(OI)(CI)(RX)" | Out-Null
@@ -64,15 +82,24 @@ while ($true) {
     Check 'this account cannot read the settings' $true $denied
 
     $env:TOWNCOMPUTE_OPEN_DASHBOARD_PRINT_URL = "$tmp\url.txt"
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Root "$tmp\data" -ServiceProcess $name *> "$tmp\out.txt"
-    $exit = $LASTEXITCODE
-    $ErrorActionPreference = $previous
-    Check 'the shortcut ends well' 0 $exit
-    if ($exit -ne 0) { Get-Content "$tmp\out.txt" | Select-Object -First 4 }
-    $url = if (Test-Path "$tmp\url.txt") { (Get-Content "$tmp\url.txt" -Raw).Trim() } else { '' }
-    Check 'it opens the running dashboard' "http://localhost:$port/" $url
+    function Check-Shortcut([string]$Scheme) {
+        Remove-Item -LiteralPath "$tmp\url.txt" -ErrorAction SilentlyContinue
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Root "$tmp\data" -ServiceProcess $name *> "$tmp\out.txt"
+        $exit = $LASTEXITCODE
+        $ErrorActionPreference = $previous
+        Check "the shortcut ends well ($Scheme)" 0 $exit
+        if ($exit -ne 0) { Get-Content "$tmp\out.txt" | Select-Object -First 4 }
+        $url = if (Test-Path "$tmp\url.txt") { (Get-Content "$tmp\url.txt" -Raw).Trim() } else { '' }
+        Check "it opens the running dashboard ($Scheme)" "${Scheme}://localhost:$port/" $url
+    }
+    Check-Shortcut 'http'
+
+    Stop-Process -Id $standIn.Id -Force
+    $standIn.WaitForExit(10000) | Out-Null
+    $standIn = Start-StandIn @('-Tls')
+    Check-Shortcut 'https'
 }
 finally {
     Remove-Item Env:TOWNCOMPUTE_OPEN_DASHBOARD_PRINT_URL -ErrorAction SilentlyContinue

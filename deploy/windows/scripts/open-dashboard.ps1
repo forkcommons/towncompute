@@ -24,6 +24,31 @@ $Hubctl = Join-Path $PSScriptRoot 'hubctl.ps1'
 $fallback = 'http://localhost:8090/setup'
 $envFile = Join-Path $Root 'config\hub.env'
 
+# /setup/status on one port, plain or HTTPS; '' when nothing sensible answers.
+# Written on the stream itself: Invoke-RestMethod cannot take a certificate
+# check written in PowerShell. The certificate is not judged here, the browser
+# does that.
+function Get-StatusAnswer([string]$Scheme, [int]$Port) {
+    $client = New-Object Net.Sockets.TcpClient
+    try {
+        $client.Connect('localhost', $Port)
+        $stream = $client.GetStream()
+        $stream.ReadTimeout = 3000
+        $stream.WriteTimeout = 3000
+        if ($Scheme -eq 'https') {
+            $stream = New-Object Net.Security.SslStream($stream, $false,
+                [Net.Security.RemoteCertificateValidationCallback] { $true })
+            $stream.AuthenticateAsClient('localhost', $null, [Security.Authentication.SslProtocols]::Tls12, $false)
+        }
+        $ask = [Text.Encoding]::ASCII.GetBytes(
+            "GET /setup/status HTTP/1.1`r`nHost: localhost`r`nConnection: close`r`n`r`n")
+        $stream.Write($ask, 0, $ask.Length)
+        return (New-Object IO.StreamReader($stream)).ReadToEnd()
+    }
+    catch { return '' }
+    finally { $client.Close() }
+}
+
 # The address of the running service, asked on this computer: any user may see
 # which ports its process listens on. $null when the dashboard is not running.
 function Find-RunningDashboard {
@@ -32,21 +57,13 @@ function Find-RunningDashboard {
     $ports = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
         Where-Object { $ids -contains $_.OwningProcess } |
         ForEach-Object { $_.LocalPort } | Sort-Object -Unique)
-
-    # The certificate is not judged here, the browser does that.
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
     foreach ($port in $ports) {
         foreach ($scheme in 'https', 'http') {
-            try {
-                $status = Invoke-RestMethod -Uri "${scheme}://localhost:$port/setup/status" -TimeoutSec 5 -UseBasicParsing
-                # Only the dashboard answers this way.
-                if ($status.PSObject.Properties.Name -contains 'needs_setup') {
-                    $path = if ($status.needs_setup) { '/setup' } else { '/' }
-                    return "${scheme}://localhost:$port$path"
-                }
+            # Only the dashboard answers this way.
+            if ((Get-StatusAnswer $scheme $port) -match '"needs_setup"\s*:\s*(true|false)') {
+                $path = if ($Matches[1] -eq 'true') { '/setup' } else { '/' }
+                return "${scheme}://localhost:$port$path"
             }
-            catch { }
         }
     }
     return $null
