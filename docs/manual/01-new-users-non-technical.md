@@ -247,8 +247,9 @@ and come back: sign in again and you return to the step where you stopped.
 While a dashboard page is open over plain HTTP, every staff page says so.
 HTTPS keeps what members type private on the way to this computer.
 
-After a change on the HTTPS step, TownCompute says **Restart TownCompute to use
-the new settings.** The new certificate is used the next time the service starts.
+After a change on the HTTPS step, TownCompute says **HTTPS choice saved. A
+restart is needed.** Restart the computer that runs TownCompute (the hub);
+TownCompute starts again by itself. The new certificate is used from then on.
 Staff admins can open the wizard again from **Settings** → **Open the setup wizard
 again**.
 
@@ -460,7 +461,7 @@ and remove them.
 | Email | The person's email. |
 | Status | **Active**, **Paused** or **Removed**. |
 | Last used | The last time they signed in or chatted. |
-| Actions | **Pause**, **Restore** or **Remove** for a member. Admins also see **Export records** and **Delete chat history**. |
+| Actions | **Pause**, **Restore** or **Remove** for a member. Admins also see **Export records** and **Delete chat history**, and **Reset password** for a member. |
 
 **To add a member:**
 
@@ -620,7 +621,7 @@ order matters: the hub tries the first ready provider, then the next.
 
 **To add the Inference Co-op as a backup:**
 
-1. Click **Add provider**.
+1. Click **Add a backup service**.
 2. Choose **Inference Co-op** as the type.
 3. Keep the name, or change it.
 4. Leave the address as `https://gateway.inference.coop/v1` unless the co-op
@@ -815,7 +816,7 @@ plain staff see the same page without the buttons.
     stops helping. Leave it blank for no limit.
   - **Serve model files to your group** lets other computers in your group use
     the AI model files on this computer.
-  - **Models the circle may run here** lists the AI models ready on this
+  - **Models your group may run here** lists the AI models ready on this
     computer. Tick one to let other computers in your group use it here;
     untick it to stop. Only share a model you are allowed to share.
   - **Outside jobs at once** is set by the AI engine and is shown for
@@ -857,7 +858,7 @@ plain staff see the same page without the buttons.
 - **Big models across computers**: when turned on, one large model is split
   across several computers so it can run even when it does not fit on one.
   **Parts ready** shows how many parts of each split model are online.
-  **Repack parts** moves the parts onto the best computers. **Plan a split**
+  **Rearrange the model parts** moves the parts onto the best computers. **Plan a split**
   works out how the chosen computers would share the model and how much memory
   it needs. **Run this plan** sends one piece of text across those computers;
   it asks you to confirm first.

@@ -157,13 +157,13 @@ wizard. `cert` means the two saved PEM paths; `self_signed` means
 `self-signed-key.pem`, made by the wizard for testing; `acme` means a Let's
 Encrypt certificate kept under `<TOWNCOMPUTE_DATA_DIR>/acme/<staging|production>/`;
 `none` or empty means plain HTTP. There is no hot reload of the saved settings:
-changing them says "Restart TownCompute to use the new settings." and the next
-start reads them again. A new certificate from an automatic order is swapped in
+a change takes effect at the next start, and the dashboard says a restart is
+needed. A new certificate from an automatic order is swapped in
 without a restart. Cookies become `Secure` whenever TLS is in use, including a
 certificate saved by the wizard.
 
-**Where the wizard may read a certificate.** When you choose "Certificate files"
-in the HTTPS step, the files must be inside an allowed folder. With
+**Where the wizard may read a certificate.** When you choose "I already have a
+certificate" in the HTTPS step, the files must be inside an allowed folder. With
 `TOWNCOMPUTE_TLS_DIRS` unset, the only allowed folder is
 `<TOWNCOMPUTE_DATA_DIR>`; set `TOWNCOMPUTE_TLS_DIRS` to a comma or semicolon
 list of folders to allow others (for example
