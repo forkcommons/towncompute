@@ -6,6 +6,7 @@
 //! member pressing a button; the daily check only reads the release page.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use axum::extract::State;
@@ -20,6 +21,7 @@ use uuid::Uuid;
 
 use crate::accounts::require_admin;
 use crate::auth::StaffSession;
+use crate::helper_agent::{check_authenticode, SignatureProblem};
 use crate::{AppError, AppState};
 
 /// Where the project publishes its releases unless a setting or environment
@@ -93,6 +95,10 @@ struct StatusRow {
     pre_update_backup_id: Option<Uuid>,
 }
 
+/// What "Go back" uses.
+const ROLLBACK_ROW: &str = "SELECT previous_version, previous_installer, \
+     previous_installer_sha256, pre_update_backup_id FROM org_settings WHERE id";
+
 #[derive(Debug, Default, sqlx::FromRow)]
 struct RollbackRow {
     previous_version: Option<String>,
@@ -118,7 +124,8 @@ pub struct UpdateStatus {
     pub can_go_back: bool,
     /// Windows only; other systems say going back is not available yet.
     pub rollback_supported: bool,
-    /// Linux and macOS: how an install started from the dashboard is going.
+    /// How an install started from the dashboard is going. On Windows only a
+    /// failed setup step is reported.
     pub install_progress: Option<InstallProgress>,
 }
 
@@ -216,7 +223,7 @@ pub async fn status(
         can_go_back,
         rollback_supported: cfg!(windows),
         install_progress: if cfg!(windows) {
-            None
+            read_setup_failure(&state.data_dir)
         } else {
             read_install_progress(&install_status_dir(), &updates_dir(&state.data_dir))
         },
@@ -550,9 +557,24 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
+/// A release names its files. Only a plain name is used on disk: no folder or
+/// drive, no hidden or trimmed form, and no Windows device name.
 fn safe_file_name(name: &str) -> Result<String, String> {
-    let name = name.trim();
-    if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+    let plain = !name.is_empty()
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-');
+    // Windows reads `nul.exe` as the device NUL.
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(stem.as_bytes(), [b'C', b'O', b'M', n] | [b'L', b'P', b'T', n] if n.is_ascii_digit());
+    if !plain || device {
         return Err("The update server sent a file name TownCompute will not use.".into());
     }
     Ok(name.to_string())
@@ -678,6 +700,97 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(out)
 }
 
+/// On Windows the installer runs as SYSTEM: it must be signed by us.
+fn check_signature(path: &Path) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Ok(());
+    }
+    check_authenticode(path).map_err(|problem| {
+        tracing::warn!(file = %path.display(), "{problem}");
+        match problem {
+            SignatureProblem::NotChecked(_) => {
+                "The update's signature could not be checked, so it was not started. Try again."
+                    .to_string()
+            }
+            SignatureProblem::Refused(_) => {
+                "The update's signature is not the TownCompute publisher's, so it was not started."
+                    .to_string()
+            }
+        }
+    })
+}
+
+/// The checks right before an installer runs: still the file that was
+/// downloaded (`sha256`), and signed by us. Off the async threads: the file is
+/// hundreds of megabytes.
+async fn verify_installer(path: &Path, sha256: &str, changed: &str) -> Result<String, AppError> {
+    let (path, sha256, changed) = (path.to_path_buf(), sha256.to_string(), changed.to_string());
+    off_thread(move || {
+        let actual = sha256_file(&path)?;
+        if !actual.eq_ignore_ascii_case(&sha256) {
+            return Err(changed);
+        }
+        check_signature(&path)?;
+        Ok(actual)
+    })
+    .await?
+    .map_err(AppError::PlainBadRequest)
+}
+
+/// Run blocking work (file reads, Windows commands) away from the requests.
+async fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, AppError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| AppError::PlainBadRequest("The update step stopped early. Try again.".into()))
+}
+
+/// One download, install or going back at a time: each of them changes the
+/// files and the "Go back" record the others work from.
+struct UpdateGuard(PathBuf);
+
+static BUSY_UPDATES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+impl UpdateGuard {
+    fn take(dir: &Path) -> Result<Self, AppError> {
+        let mut running = BUSY_UPDATES.lock().unwrap_or_else(|e| e.into_inner());
+        if running.iter().any(|busy| busy == dir) {
+            return Err(AppError::Conflict(
+                "TownCompute is already working on an update. Wait for it to finish.".into(),
+            ));
+        }
+        running.push(dir.to_path_buf());
+        Ok(Self(dir.to_path_buf()))
+    }
+}
+
+impl Drop for UpdateGuard {
+    fn drop(&mut self) {
+        let mut running = BUSY_UPDATES.lock().unwrap_or_else(|e| e.into_inner());
+        running.retain(|busy| busy != &self.0);
+    }
+}
+
+/// Run an install or going back in its own task: a closed browser drops the
+/// request, and the work must not stop half way. The guard goes with the task.
+async fn to_the_end(
+    guard: UpdateGuard,
+    work: impl std::future::Future<Output = Result<Json<InstallResult>, AppError>> + Send + 'static,
+) -> Result<Json<InstallResult>, AppError> {
+    tokio::spawn(async move {
+        let _guard = guard;
+        work.await
+    })
+    .await
+    .unwrap_or_else(|error| {
+        tracing::warn!(%error, "the update task ended unexpectedly");
+        Err(AppError::PlainBadRequest(
+            "TownCompute could not finish the update.".into(),
+        ))
+    })
+}
+
 async fn download_to(
     http: &reqwest::Client,
     url: &str,
@@ -716,7 +829,12 @@ async fn download_to(
         })?;
         written += chunk.len() as u64;
     }
-    file.flush().await.ok();
+    // A full disk can show up only here; then the file on disk is short, while
+    // the hash above was taken from the network.
+    let unwritten =
+        |_| "TownCompute could not write the download. Check the data folder.".to_string();
+    file.flush().await.map_err(unwritten)?;
+    file.sync_all().await.map_err(unwritten)?;
     let mut out = String::with_capacity(64);
     for byte in hasher.finalize() {
         out.push_str(&format!("{byte:02x}"));
@@ -757,6 +875,7 @@ pub async fn download(
     staff: StaffSession,
 ) -> Result<Json<DownloadResult>, AppError> {
     require_admin(&state.pool, &staff).await?;
+    let _guard = UpdateGuard::take(&updates_dir(&state.data_dir))?;
     let url = source_url(&state.pool).await;
     let release = fetch_latest(&state.http, &url)
         .await
@@ -802,6 +921,11 @@ pub async fn download(
             "The download did not match its checksum, so it was deleted. Try again.".into(),
         ));
     }
+    let part = part_path.clone();
+    if let Err(message) = off_thread(move || check_signature(&part)).await? {
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(AppError::PlainBadRequest(message));
+    }
     // Windows refuses to rename over an existing file; the verified download
     // is ready, so replace an older copy of the same version.
     let _ = tokio::fs::remove_file(&final_path).await;
@@ -835,6 +959,21 @@ pub async fn download(
 
 /// What an update records before it installs: the backup taken right before,
 /// and the older verified installer that "Go back" will reinstall.
+async fn restore_rollback_row(pool: &PgPool, row: RollbackRow) -> Result<(), AppError> {
+    sqlx::query(
+        "UPDATE org_settings SET previous_version = $1, previous_installer = $2, \
+             previous_installer_sha256 = $3, pre_update_backup_id = $4, updated_at = now() \
+         WHERE id",
+    )
+    .bind(row.previous_version)
+    .bind(row.previous_installer)
+    .bind(row.previous_installer_sha256)
+    .bind(row.pre_update_backup_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct PreparedUpdate {
     pub version: String,
@@ -1063,23 +1202,62 @@ pub fn task_started(status: Option<&str>) -> bool {
     }
 }
 
+/// Every Task Scheduler call goes through here. A test build never makes one:
+/// its updates and role changes would create real SYSTEM tasks on the computer
+/// that runs the tests, also (and most of all) when the code under test is
+/// wrong. It notes the call and answers as if it could not run.
+#[cfg(not(any(test, feature = "test-no-tasks")))]
+pub(crate) fn schtasks<S: AsRef<std::ffi::OsStr>>(
+    args: &[S],
+) -> std::io::Result<std::process::Output> {
+    let mut command = std::process::Command::new("schtasks");
+    command.args(args);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    command.output()
+}
+
+#[cfg(all(windows, not(any(test, feature = "test-no-tasks"))))]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(any(test, feature = "test-no-tasks"))]
+pub(crate) fn schtasks<S: AsRef<std::ffi::OsStr>>(
+    args: &[S],
+) -> std::io::Result<std::process::Output> {
+    let line: Vec<_> = args
+        .iter()
+        .map(|arg| arg.as_ref().to_string_lossy())
+        .collect();
+    NOT_MADE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(line.join(" "));
+    Err(std::io::Error::other(
+        "a test build does not use Task Scheduler",
+    ))
+}
+
+#[cfg(any(test, feature = "test-no-tasks"))]
+static NOT_MADE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The Task Scheduler calls a test build was asked for.
+#[cfg(any(test, feature = "test-no-tasks"))]
+pub fn task_calls_not_made() -> Vec<String> {
+    NOT_MADE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// Ask Task Scheduler whether the update task has started. `/Run` only asks
 /// for the task to start, so poll until it shows a running status.
 pub(crate) fn wait_for_task_start(task_name: &str) -> bool {
-    let deadline = std::time::Instant::now() + START_WAIT;
     // The loop asks again every half second; log the first failure only so a
     // persistent error does not flood the log.
     let mut logged_failure = false;
-    loop {
-        let query = std::process::Command::new("schtasks")
-            .args(["/Query", "/TN", task_name, "/FO", "CSV", "/NH"])
-            .output();
+    let ask = || {
+        let query = schtasks(&["/Query", "/TN", task_name, "/FO", "CSV", "/NH"]);
         match query {
             Ok(out) if out.status.success() => {
                 let text = String::from_utf8_lossy(&out.stdout);
-                if task_started(task_status(&text)) {
-                    return true;
-                }
+                return task_status(&text).map(str::to_string);
             }
             Ok(out) => {
                 if !logged_failure {
@@ -1094,10 +1272,39 @@ pub(crate) fn wait_for_task_start(task_name: &str) -> bool {
                 }
             }
         }
-        if std::time::Instant::now() >= deadline {
-            return false;
+        None
+    };
+    poll_task_start(ask, START_WAIT, START_POLL)
+}
+
+/// `ask` gives the task's status, or nothing when Windows did not answer.
+///
+/// Callers ask only after Windows accepted `/Run`. If it then answers no status
+/// question at all, the task counts as started: that is all that is known, and
+/// the other guess loses more. Were the old "Go back" record put back after an
+/// update that did run, going back would skip a version and restore an older
+/// backup. The task is deleted as after a seen start: left in place, its timer
+/// would run the installer a second time a few minutes later.
+fn poll_task_start(
+    mut ask: impl FnMut() -> Option<String>,
+    wait: Duration,
+    poll: Duration,
+) -> bool {
+    let deadline = std::time::Instant::now() + wait;
+    let mut answered = false;
+    loop {
+        let status = ask();
+        answered |= status.is_some();
+        if task_started(status.as_deref()) {
+            return true;
         }
-        std::thread::sleep(START_POLL);
+        if std::time::Instant::now() >= deadline {
+            if !answered {
+                tracing::warn!("Windows accepted the start but gave no task status");
+            }
+            return !answered;
+        }
+        std::thread::sleep(poll);
     }
 }
 
@@ -1194,6 +1401,24 @@ pub struct InstallProgress {
     pub version: String,
 }
 
+/// Written by the Windows installer (towncompute.iss) when its setup step
+/// fails; the next run that succeeds removes it.
+pub const SETUP_FAILED_FILE: &str = "setup-failed.txt";
+
+fn read_setup_failure(data_dir: &Path) -> Option<InstallProgress> {
+    data_dir
+        .join(SETUP_FAILED_FILE)
+        .is_file()
+        .then(|| InstallProgress {
+            state: "failed".into(),
+            message: "The last update copied its files, but its setup step failed, so parts of \
+                      TownCompute may not work. Run the installer again on this computer. The \
+                      reason is in TownCompute-configure.log in the ProgramData folder."
+                .into(),
+            version: String::new(),
+        })
+}
+
 /// Read the progress: a request still sitting in the updates folder means
 /// `waiting`; otherwise the root script's result file, when there is one.
 pub fn read_install_progress(status_dir: &Path, updates: &Path) -> Option<InstallProgress> {
@@ -1240,6 +1465,11 @@ pub async fn install(
     staff: StaffSession,
 ) -> Result<Json<InstallResult>, AppError> {
     require_admin(&state.pool, &staff).await?;
+    let guard = UpdateGuard::take(&updates_dir(&state.data_dir))?;
+    to_the_end(guard, run_install(state)).await
+}
+
+async fn run_install(state: AppState) -> Result<Json<InstallResult>, AppError> {
     let Some(path) = downloaded_installer(&state.data_dir) else {
         return Err(AppError::PlainBadRequest(
             "No update is downloaded yet. Press Download first.".into(),
@@ -1259,74 +1489,94 @@ pub async fn install(
             "The downloaded update has no checksum record. Press Download again.".into(),
         ));
     };
-    let actual = sha256_file(&path).map_err(AppError::PlainBadRequest)?;
-    if !actual.eq_ignore_ascii_case(&verified.sha256) {
-        return Err(AppError::PlainBadRequest(
-            "The downloaded update no longer matches its checksum, so it was not started. Press Download again.".into(),
-        ));
-    }
+    let actual = verify_installer(
+        &path,
+        &verified.sha256,
+        "The downloaded update no longer matches its checksum, so it was not started. Press Download again.",
+    )
+    .await?;
 
     if cfg!(windows) {
         // Keep the previous installer and take the pre-update backup before
         // the installer is scheduled; "Go back" needs both.
+        let before: Option<RollbackRow> = sqlx::query_as(ROLLBACK_ROW)
+            .fetch_optional(&state.pool)
+            .await?;
         prepare_for_update(&state, &path).await?;
-        let time = (chrono::Local::now() + chrono::Duration::minutes(5))
-            .format("%H:%M")
-            .to_string();
-        // Name the installer log after the version being installed, so two
-        // updates on the same day leave two logs.
-        let version = latest_version(&state.pool)
-            .await
-            .unwrap_or_else(current_version);
-        let log_path = updates_dir(&state.data_dir)
-            .join(format!("install-{}.log", version_for_file(&version)));
-        let (create, run) = install_task_args(&path, &time, &log_path);
-        let created = std::process::Command::new("schtasks")
-            .args(&create)
-            .output();
-        match created {
-            Ok(out) if out.status.success() => {}
-            Ok(out) => {
-                log_schtasks_failure("create", &out);
-                return Err(AppError::PlainBadRequest(format!(
-                    "Windows could not schedule the update. Open the downloaded file by hand.{}",
-                    windows_said(&out)
-                )));
-            }
-            Err(err) => {
-                tracing::warn!(action = "create", error = %err, "schtasks could not run");
-                return Err(AppError::PlainBadRequest(
-                    "Windows could not schedule the update. Open the downloaded file by hand."
-                        .into(),
-                ));
-            }
+        let started = async {
+            // The backup can take minutes: check again, directly before the task
+            // that runs the file.
+            verify_installer(
+                &path,
+                &verified.sha256,
+                "The downloaded update no longer matches its checksum, so it was not started. Press Download again.",
+            )
+            .await?;
+            let time = (chrono::Local::now() + chrono::Duration::minutes(5))
+                .format("%H:%M")
+                .to_string();
+            // Name the installer log after the version being installed, so two
+            // updates on the same day leave two logs.
+            let version = latest_version(&state.pool)
+                .await
+                .unwrap_or_else(current_version);
+            let log_path = updates_dir(&state.data_dir)
+                .join(format!("install-{}.log", version_for_file(&version)));
+            let (create, run) = install_task_args(&path, &time, &log_path);
+            off_thread(move || -> Result<(), AppError> {
+                let created = schtasks(&create);
+                match created {
+                    Ok(out) if out.status.success() => {}
+                    Ok(out) => {
+                        log_schtasks_failure("create", &out);
+                        return Err(AppError::PlainBadRequest(format!(
+                            "Windows could not schedule the update. Open the downloaded file by hand.{}",
+                            windows_said(&out)
+                        )));
+                    }
+                    Err(err) => {
+                        tracing::warn!(action = "create", error = %err, "schtasks could not run");
+                        return Err(AppError::PlainBadRequest(
+                            "Windows could not schedule the update. Open the downloaded file by hand."
+                                .into(),
+                        ));
+                    }
+                }
+                let started = schtasks(&run);
+                let mut said = String::new();
+                let start_ok = match started {
+                    Ok(out) if out.status.success() => true,
+                    Ok(out) => {
+                        log_schtasks_failure("run", &out);
+                        said = windows_said(&out);
+                        false
+                    }
+                    Err(err) => {
+                        tracing::warn!(action = "run", error = %err, "schtasks could not run");
+                        false
+                    }
+                };
+                // `/Run` only asks Task Scheduler to start the task. Wait until it
+                // reports the task running; deleting it too soon stops the installer
+                // before it ever starts.
+                let running = start_ok && wait_for_task_start("TownComputeUpdate");
+                // The task is one-time; remove it so it cannot run again later.
+                let _ = schtasks(&["/Delete", "/TN", "TownComputeUpdate", "/F"]);
+                if !running {
+                    return Err(AppError::PlainBadRequest(format!(
+                        "Windows could not start the update. Open the downloaded file by hand.{said}"
+                    )));
+                }
+                Ok(())
+            })
+            .await??;
+            Ok::<(), AppError>(())
         }
-        let started = std::process::Command::new("schtasks").args(&run).output();
-        let mut said = String::new();
-        let start_ok = match started {
-            Ok(out) if out.status.success() => true,
-            Ok(out) => {
-                log_schtasks_failure("run", &out);
-                said = windows_said(&out);
-                false
-            }
-            Err(err) => {
-                tracing::warn!(action = "run", error = %err, "schtasks could not run");
-                false
-            }
-        };
-        // `/Run` only asks Task Scheduler to start the task. Wait until it
-        // reports the task running; deleting it too soon stops the installer
-        // before it ever starts.
-        let running = start_ok && wait_for_task_start("TownComputeUpdate");
-        // The task is one-time; remove it so it cannot run again later.
-        let _ = std::process::Command::new("schtasks")
-            .args(["/Delete", "/TN", "TownComputeUpdate", "/F"])
-            .output();
-        if !running {
-            return Err(AppError::PlainBadRequest(format!(
-                "Windows could not start the update. Open the downloaded file by hand.{said}"
-            )));
+        .await;
+        if let Err(error) = started {
+            // No update started: "Go back" stays as it was.
+            restore_rollback_row(&state.pool, before.unwrap_or_default()).await?;
+            return Err(error);
         }
         return Ok(Json(InstallResult {
             state: "starting".into(),
@@ -1380,14 +1630,16 @@ pub fn rollback_command_line(
     install_dir: &Path,
     installer: &Path,
     backup: &Path,
+    sha256: &str,
 ) -> String {
     format!(
         "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{}\" \
-         -InstallDir \"{}\" -InstallerPath \"{}\" -BackupFile \"{}\"",
+         -InstallDir \"{}\" -InstallerPath \"{}\" -BackupFile \"{}\" -InstallerSha256 \"{}\"",
         script.display(),
         install_dir.display(),
         installer.display(),
-        backup.display()
+        backup.display(),
+        sha256
     )
 }
 
@@ -1434,18 +1686,19 @@ pub async fn revert(
     staff: StaffSession,
 ) -> Result<Json<InstallResult>, AppError> {
     require_admin(&state.pool, &staff).await?;
+    let guard = UpdateGuard::take(&updates_dir(&state.data_dir))?;
+    to_the_end(guard, run_revert(state)).await
+}
+
+async fn run_revert(state: AppState) -> Result<Json<InstallResult>, AppError> {
     if !cfg!(windows) {
         return Err(AppError::PlainBadRequest(
             "Going back is only available on Windows for now.".into(),
         ));
     }
-    let row: Option<RollbackRow> = sqlx::query_as(
-        "SELECT previous_version, previous_installer, previous_installer_sha256, \
-                pre_update_backup_id \
-         FROM org_settings WHERE id",
-    )
-    .fetch_optional(&state.pool)
-    .await?;
+    let row: Option<RollbackRow> = sqlx::query_as(ROLLBACK_ROW)
+        .fetch_optional(&state.pool)
+        .await?;
     let row = row.unwrap_or_default();
 
     let version = row.previous_version.ok_or_else(|| {
@@ -1476,15 +1729,14 @@ pub async fn revert(
         ));
     }
     // Verify the previous installer is the file that passed its checksum at
-    // download time; a replaced or edited .exe is refused.
-    let actual = sha256_file(&installer_path).map_err(AppError::PlainBadRequest)?;
-    if !actual.eq_ignore_ascii_case(&hash) {
-        return Err(AppError::PlainBadRequest(
-            "The previous installer no longer matches its checksum, so it was not started. \
-             Nothing was changed."
-                .into(),
-        ));
-    }
+    // download time, and ours; a replaced or edited .exe is refused.
+    verify_installer(
+        &installer_path,
+        &hash,
+        "The previous installer no longer matches its checksum, so it was not started. \
+         Nothing was changed.",
+    )
+    .await?;
 
     let backup_id = row.pre_update_backup_id.ok_or_else(|| {
         AppError::PlainBadRequest(
@@ -1525,7 +1777,7 @@ pub async fn revert(
     let cmd_file = updates_dir(&state.data_dir).join("go-back.cmd");
     let cmd_text = format!(
         "@echo off\r\n{}\r\n",
-        rollback_command_line(&script, &install_dir, &installer_path, &backup_path)
+        rollback_command_line(&script, &install_dir, &installer_path, &backup_path, &hash)
     );
     if let Err(error) = std::fs::write(&cmd_file, cmd_text) {
         tracing::warn!(action = "write rollback script", error = %error, "rollback script could not be written");
@@ -1535,49 +1787,49 @@ pub async fn revert(
         )));
     }
     let (create, run) = rollback_task_args(&cmd_file, &time);
-    let created = std::process::Command::new("schtasks")
-        .args(&create)
-        .output();
-    match created {
-        Ok(out) if out.status.success() => {}
-        Ok(out) => {
-            log_schtasks_failure("create rollback", &out);
+    off_thread(move || -> Result<(), AppError> {
+        let created = schtasks(&create);
+        match created {
+            Ok(out) if out.status.success() => {}
+            Ok(out) => {
+                log_schtasks_failure("create rollback", &out);
+                return Err(AppError::PlainBadRequest(format!(
+                    "Windows could not schedule going back.{}",
+                    windows_said(&out)
+                )));
+            }
+            Err(err) => {
+                tracing::warn!(action = "create rollback", error = %err, "schtasks could not run");
+                return Err(AppError::PlainBadRequest(
+                    "Windows could not schedule going back.".into(),
+                ));
+            }
+        }
+        let started = schtasks(&run);
+        let mut said = String::new();
+        let start_ok = match started {
+            Ok(out) if out.status.success() => true,
+            Ok(out) => {
+                log_schtasks_failure("run rollback", &out);
+                said = windows_said(&out);
+                false
+            }
+            Err(err) => {
+                tracing::warn!(action = "run rollback", error = %err, "schtasks could not run");
+                false
+            }
+        };
+        let running = start_ok && wait_for_task_start("TownComputeRollback");
+        // One-time task; remove it so it cannot run again later.
+        let _ = schtasks(&["/Delete", "/TN", "TownComputeRollback", "/F"]);
+        if !running {
             return Err(AppError::PlainBadRequest(format!(
-                "Windows could not schedule going back.{}",
-                windows_said(&out)
+                "Windows could not start going back.{said}"
             )));
         }
-        Err(err) => {
-            tracing::warn!(action = "create rollback", error = %err, "schtasks could not run");
-            return Err(AppError::PlainBadRequest(
-                "Windows could not schedule going back.".into(),
-            ));
-        }
-    }
-    let started = std::process::Command::new("schtasks").args(&run).output();
-    let mut said = String::new();
-    let start_ok = match started {
-        Ok(out) if out.status.success() => true,
-        Ok(out) => {
-            log_schtasks_failure("run rollback", &out);
-            said = windows_said(&out);
-            false
-        }
-        Err(err) => {
-            tracing::warn!(action = "run rollback", error = %err, "schtasks could not run");
-            false
-        }
-    };
-    let running = start_ok && wait_for_task_start("TownComputeRollback");
-    // One-time task; remove it so it cannot run again later.
-    let _ = std::process::Command::new("schtasks")
-        .args(["/Delete", "/TN", "TownComputeRollback", "/F"])
-        .output();
-    if !running {
-        return Err(AppError::PlainBadRequest(format!(
-            "Windows could not start going back.{said}"
-        )));
-    }
+        Ok(())
+    })
+    .await??;
     Ok(Json(InstallResult {
         state: "starting".into(),
         message: format!(
@@ -1628,11 +1880,12 @@ pub fn outcome_json(outcome: &CheckOutcome) -> Value {
 #[cfg(test)]
 mod tests {
     use super::{
-        first_error_line, install_task_args, rollback_command_line, rollback_task_args,
-        saved_check_now, task_started, task_status, version_for_file, STATE_AVAILABLE, STATE_ERROR,
-        STATE_NEVER, STATE_NO_RELEASES, STATE_UP_TO_DATE,
+        first_error_line, install_task_args, poll_task_start, rollback_command_line,
+        rollback_task_args, saved_check_now, task_started, task_status, version_for_file,
+        STATE_AVAILABLE, STATE_ERROR, STATE_NEVER, STATE_NO_RELEASES, STATE_UP_TO_DATE,
     };
     use std::path::Path;
+    use std::time::Duration;
 
     const LONG_INSTALL: &str = r"C:\Program Files\TownCompute";
     const LONG_INSTALLER: &str =
@@ -1646,6 +1899,85 @@ mod tests {
             .position(|arg| arg == name)
             .unwrap_or_else(|| panic!("{name} in the arguments"));
         args[at + 1].clone()
+    }
+
+    /// A release names its files; only a plain name may reach the disk.
+    #[test]
+    fn only_plain_release_file_names_are_used() {
+        for good in [
+            "TownCompute-Setup-0.1.15.exe",
+            "towncompute_0.1.15_amd64.deb",
+            "TownCompute-0.1.15-arm64.pkg",
+            "SHA256SUMS.txt",
+            "SHA256SUMS.txt.sig",
+            "console.exe",
+        ] {
+            assert_eq!(super::safe_file_name(good).as_deref(), Ok(good));
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            ".hidden.exe",
+            "a.exe.",
+            "a.exe ",
+            " a.exe",
+            "a b.exe",
+            "C:name",
+            "name:stream",
+            "dir/a.exe",
+            "dir\\a.exe",
+            "CON",
+            "nul.exe",
+            "Com1.exe",
+            "lpt9.tar.deb",
+            "AUX",
+            "prn.pkg",
+            "a\n.exe",
+            "a*.exe",
+            "caf\u{e9}.exe",
+        ] {
+            assert!(super::safe_file_name(bad).is_err(), "should refuse {bad:?}");
+        }
+    }
+
+    /// The check of a large file must not stop the other requests.
+    #[tokio::test]
+    async fn the_installer_check_leaves_the_thread_free() {
+        let path = std::env::temp_dir().join(format!("tc-verify-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, vec![0u8; 16 * 1024 * 1024]).unwrap();
+        let ticks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = ticks.clone();
+        let ticker = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        let result = super::verify_installer(&path, "0000", "changed").await;
+        let during = ticks.load(std::sync::atomic::Ordering::SeqCst);
+        ticker.abort();
+        let _ = std::fs::remove_file(&path);
+        assert!(result.is_err());
+        assert!(during > 0, "nothing else ran while the file was checked");
+    }
+
+    /// A write error can be reported only at the flush (a full disk).
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_download_that_cannot_be_written_is_an_error() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::any())
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("installer"))
+            .mount(&server)
+            .await;
+        let result = super::download_to(
+            &reqwest::Client::new(),
+            &server.uri(),
+            Path::new("/dev/full"),
+        )
+        .await;
+        assert!(result.is_err(), "a short file must not count as downloaded");
     }
 
     #[test]
@@ -1675,7 +2007,9 @@ mod tests {
             Path::new(LONG_INSTALL),
             Path::new(LONG_INSTALLER),
             Path::new(LONG_BACKUP),
+            "0123abcd",
         );
+        assert!(line.contains(r#"-InstallerSha256 "0123abcd""#), "{line}");
         assert!(
             line.contains(r#"-File "C:\Program Files\TownCompute\scripts\update-rollback.ps1""#),
             "{line}"
@@ -1808,6 +2142,39 @@ mod tests {
 
     const RUNNING: &str = "\"TownComputeUpdate\",\"N/A\",\"Running\"\r\n";
     const READY: &str = "\"TownComputeUpdate\",\"21/12/2026 14:05:00\",\"Ready\"\r\n";
+
+    /// A new direct call would get past the test switch.
+    #[test]
+    fn only_one_place_runs_schtasks() {
+        let direct = concat!("Command::new(\"", "schtasks");
+        let count: usize = [
+            include_str!("updates.rs"),
+            include_str!("role.rs"),
+            include_str!("helper_agent.rs"),
+        ]
+        .iter()
+        .map(|source| source.matches(direct).count())
+        .sum();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn a_task_that_stays_ready_did_not_start() {
+        let none = Duration::ZERO;
+        assert!(!poll_task_start(|| Some("Ready".into()), none, none));
+        assert!(poll_task_start(|| Some("Running".into()), none, none));
+        // One answer is knowledge, also when the other questions fail.
+        let mut answers = vec![None, Some("Ready".to_string()), None].into_iter();
+        let ask = || answers.next().flatten();
+        let wait = Duration::from_millis(30);
+        assert!(!poll_task_start(ask, wait, Duration::from_millis(5)));
+    }
+
+    #[test]
+    fn a_start_that_cannot_be_asked_about_counts_as_started() {
+        // Windows accepted the start; only the status question fails.
+        assert!(poll_task_start(|| None, Duration::ZERO, Duration::ZERO));
+    }
 
     #[test]
     fn running_output_means_started() {

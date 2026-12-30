@@ -80,7 +80,7 @@ Logs go to journald: `journalctl -u towncompute -u towncompute-lucid`.
 ## Install
 
 ```sh
-sudo apt-get install -y ./towncompute_0.1.2_amd64.deb
+sudo apt-get install -y ./towncompute_0.1.15_amd64.deb
 ```
 
 The post-install script creates the system user `towncompute`, creates the
@@ -113,7 +113,7 @@ Advanced: to choose at install time instead, skip the recommended PostgreSQL pac
 
 ```sh
 sudo TOWNCOMPUTE_INSTALL_MODE=helper apt-get install -y --no-install-recommends \
-  ./towncompute_0.1.2_amd64.deb
+  ./towncompute_0.1.15_amd64.deb
 ```
 
 The post-install script then runs `towncompute-configure --mode helper`: it
@@ -277,7 +277,7 @@ member's own model, so planning shares its queue with answers. Add
 to `/etc/towncompute/hub.env` and a re-configure keeps it; unset or empty keeps
 the member's model.
 In a load test that sent every question through the planning step (the
-search itself was simulated), a small planner kept 72 members answered (p95
-47 s) where planning on the big model failed about 9% of questions. The hub
-runs at most 30 web searches per minute in total; a question over that limit
-is answered without search.
+search itself was simulated; a hub with helper computers), a small planner
+kept 72 members answered (p95 47 s) where planning on the big model failed
+about 9% of questions. The hub runs at most 30 web searches per minute in
+total; a question over that limit is answered without search.

@@ -87,7 +87,8 @@ Do not type or paste:
 
 Your saved chats are locked with a key only you hold. Staff cannot read them,
 export them or get them from a backup made after they were locked. While the AI
-answers, the organization's computer reads your question.
+answers, the computer that answers reads your question. That can be a helper
+computer of the organization, or a backup AI service if staff turned one on.
 Your organization decides whether chats are saved and for how long. Chats saved
 before the lock was added can still be in older backups; ask staff if you are not
 sure.

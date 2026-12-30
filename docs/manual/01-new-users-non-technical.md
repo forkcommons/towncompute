@@ -12,7 +12,7 @@ and [What members see](#what-members-see).
 If you will install or repair the parts, read the
 [technical guide](02-new-users-technical.md) instead.
 
-## Where to download TownCompute 0.1.15
+## Where to download TownCompute
 
 Version 0.1.15 is the latest release. (0.1.2 was the first public release.)
 Whoever sets up your computer downloads one file from the
@@ -84,7 +84,7 @@ the **Take the tour** link at the bottom of the staff menu.
 ## Installing on Windows
 
 Download `TownCompute-Setup-0.1.15.exe` from the release page (see
-[Where to download](#where-to-download-towncompute-0112)). It is signed by Scott
+[Where to download](#where-to-download-towncompute)). It is signed by Scott
 Converse, so Windows shows the publisher's name. On the computer that will run
 the hub, double-click it. Windows asks for permission; allow it. The installer asks whether this computer is the **Main hub** or a
 **Helper** (see [Adding another computer](#adding-another-computer)). A main
@@ -167,7 +167,7 @@ offers. The code lasts 15 minutes and works once.
 A helper can download its own model; it does not need the hub's dashboard. The
 installer brings a list of starter models, and one command downloads the
 recommended model from that list, checks the file, saves it and offers it to
-the circle:
+your group:
 
 - Windows: `hubctl.ps1 get-model`
 - Linux or macOS: `sudo towncompute-get-model`
@@ -222,14 +222,14 @@ staff join by invite afterwards.
 ## Setup wizard
 
 After the first admin is made, the setup wizard has six more steps. The dashboard
-shows **Finish setup (step N of 7)** until you finish. You can stop after any step
+shows **Finish setting up: N steps left** until you finish. You can stop after any step
 and come back: sign in again and you return to the step where you stopped.
 
 | Step | What it asks |
 | --- | --- |
 | 1. Organization and admin | Already done by the first-run screen. |
 | 2. Address | The address members type, like `ai.example.org` or this computer's name. TownCompute suggests this computer's names and network addresses. The port is 443 when HTTPS is on, otherwise 8090. |
-| 3. HTTPS | **I have a certificate**: type the two file paths; TownCompute checks that they load, match each other and cover the address, and shows who issued it and when it expires. **Make a test certificate**: makes one for testing; browsers will show a warning. **Not now**: only this computer can be used. |
+| 3. HTTPS | **I already have a certificate**: type the two file paths; TownCompute checks that they load, match each other and cover the address, and shows who issued it and when it expires. **Make a test certificate**: makes one for testing; browsers will show a warning. **Automatic certificate (Let's Encrypt)**: TownCompute gets and renews a trusted certificate for a public address. **Not now**: skip this step for now. Other computers on your network can still open TownCompute, but without encryption: what they type, passwords included, can be read by others on the network. |
 | 4. AI model | Pick the model that answers members, or download one that fits this computer. |
 | 5. Test chat | Send one real question and see the answer with the line "Answered on: this organization's computers". |
 | 6. Members and email | Two optional links: **Add a member** and **Set up email**. |
@@ -405,13 +405,14 @@ operator to read the
 
 ## The dashboard screens
 
-![The staff dashboard People screen, showing the sidebar, the "Finish setup" banner, members, guests and their status](../img/people.png)
+![The staff dashboard People screen, showing the sidebar, the "Finish setting up" banner, members, guests and their status](../img/people.png)
 
-The left sidebar has **Chat** and seven screens for every staff member: Activity,
-People, Guest invites, Monthly allowance, Backup AI services, System status and
-Problem reports and **Your computers** (which every staff member can look at;
-only admins can change it). Admins also see **Staff** and **Settings**.
-The top bar shows the organization name and your name.
+The left sidebar lists the screens. Every staff member sees **Activity**,
+**People**, **Guest invites**, **Problem reports**, **Sign-in security**,
+**Monthly allowance**, **Your computers** (only admins can change it),
+**Backup AI services** and **System status**. Admins also see **Staff**, **Staff
+activity** and **Settings**. **Open the chat** at the bottom goes to the chat
+page. The top bar shows the organization name and your name.
 
 ### Activity
 
@@ -511,7 +512,8 @@ people are hidden from the list; tick **Show removed** to see them.
 
 **Advanced: keys for tools** (admins only) is a collapsed section at the bottom
 of the page. Use it only when someone needs a key for a tool such as the VS Code
-plugin. The key is shown once, stored encrypted, and never shown again.
+plugin. The key is shown once. TownCompute keeps only a fingerprint of it, so nobody can
+show it again.
 
 ### Guest invites
 
@@ -547,7 +549,7 @@ per account below.
 | Setting | What it does |
 | --- | --- |
 | Monthly allowance per person | The dollar amount each account may spend in a month. Set it to 0 for no limit: with no allowance and no credit, chats are never cut off and the account shows **No limit**. |
-| Mode | **Just report** records what would happen without blocking anyone. **Enforce limits** actually blocks chats when an account runs out. |
+| Mode | **Only tell me** records what would happen without blocking anyone. **Stop at the limit** blocks chats when an account runs out. |
 | Remind at (% used) | When to record a reminder. The default is 80% of the allowance plus credit. |
 | Grace period (days) | How many days an account may keep working after its balance reaches zero. The default is 3. |
 
@@ -751,6 +753,12 @@ chat page with the backup code, but not add to them.
 **To remove a staff member:** click **Remove** and confirm. They are signed out
 and cannot sign in again. You cannot remove yourself or the last admin.
 
+Their chats and usage receipts are kept, and the records log gets a line with the
+number of chats. The rule under **Settings > Records** still deletes old chats.
+To export or delete their chats, an admin opens **People**, ticks **Show
+removed** and opens **Actions** for that person. Their email address can be used
+again for a new account, which does not get the old chats.
+
 ### Staff activity (admins only)
 
 **Staff activity** in the menu shows what staff have done in the dashboard,
@@ -786,17 +794,17 @@ plain staff see the same page without the buttons.
     cable is out.
   - **Heat limit** is the temperature, in degrees, above which this computer
     stops helping. Leave it blank for no limit.
-  - **Serve model files to the circle** lets other computers in your circle use
+  - **Serve model files to your group** lets other computers in your group use
     the AI model files on this computer.
   - **Models the circle may run here** lists the AI models ready on this
-    computer. Tick one to let other computers in your circle use it here;
+    computer. Tick one to let other computers in your group use it here;
     untick it to stop. Only share a model you are allowed to share.
   - **Outside jobs at once** is set by the AI engine and is shown for
     information.
   - Some changes show **Restart needed**. Close and reopen the AI engine, or
     restart this computer, for those changes to take effect.
 - **Computers on your network**: the computers the AI engine found nearby. Each
-  one says whether it is **In your circle** or **Not in your circle**. The AI
+  one says whether it is **In your group** or **Not in your group**. The AI
   engine does not know their names, so an admin can type a name such as
   “Library desk 2”.
   - **Invite a computer** makes one code (`tcjoin1...`) that the person at the
@@ -807,13 +815,13 @@ plain staff see the same page without the buttons.
     with that person, because anyone who has it can join.
   - Each helper listed shows **Offers:** followed by the models the hub can use
     from it.
-  - **Join another circle** is for joining someone else's circle with a code
+  - **Join another group** is for joining someone else's group with a code
     they gave you.
 - **AI models**:
   - **On this computer** lists the models that are ready. The model members
     use is marked **In use for members**; click **Use for members** next to
     another one to change it for the next question.
-  - **Offer to the circle** lets other computers use a model you are allowed to
+  - **Offer to your group** lets other computers use a model you are allowed to
     share. You are asked to confirm. **Stop offering** takes it back.
   - **Found elsewhere** lists models that fit but are not here yet. Click
     **Download** to get one.
@@ -827,7 +835,7 @@ plain staff see the same page without the buttons.
 - **Big models across computers**: when turned on, one large model is split
   across several computers so it can run even when it does not fit on one.
   **Parts ready** shows how many parts of each split model are online.
-  **Rebalance** repacks the parts onto the best computers. **Plan a split**
+  **Repack parts** moves the parts onto the best computers. **Plan a split**
   works out how the chosen computers would share the model and how much memory
   it needs. **Run this plan** sends one piece of text across those computers;
   it asks you to confirm first.
@@ -908,7 +916,10 @@ Write in plain words, name the organization rather than a person, and describe
 what is stored, who can see it, how long it is kept, that AI answers can be
 wrong, what counts as acceptable use, and who to contact.
 
-**Records** holds the organization's chat retention rule and the records log.
+<a id="records"></a>
+
+**Records** (under **Settings**) holds the organization's chat retention rule
+and the records log.
 Decide these with your records officer or lawyer; this screen gives settings,
 not legal advice. Chat text means the questions and answers. Usage counts and
 receipts are separate and are always kept, because they are the
@@ -919,13 +930,14 @@ organization's billing records.
 | Keep chat history | On by default. When off, new chats are not stored at all. Turning it off deletes existing chats when you save, after a confirmation. |
 | Chat locks | One line says how many people still have chats that are not locked yet. They are locked the next time that person signs in and opens the chat page. |
 | Chats nobody will lock | Shown only when there are any: how many people can no longer sign in (removed members, and guests whose access ended) but still have chats without a lock, and how many chats. **Delete these chats** deletes them for good after a confirmation and writes a line in the records log. Check legal holds and open records requests first. TownCompute never deletes them by itself. |
-| Delete chats older than (days) | Empty keeps chats until a person deletes them. A number means the service deletes chats older than that many days. Minimum 1 day. |
+| Delete chats older than (days) | Empty keeps chats until a person deletes them. A number means the service deletes chats that have not been used for that many days. The days count from the last message, so a chat still in use keeps its older messages. Minimum 1 day. |
 
 The service checks the rule once an hour and deletes old chats in small batches.
 Before saving a rule that would delete chats, the screen shows how many chats
 and messages would go and asks you to confirm. Usage receipts are kept.
 
-**Open the records log** lists every export and deletion, newest first: when,
+**Open the records log** lists exports, deletions by staff or by the rule above,
+and staff removals, newest first: when,
 what, whose records, which staff member, the reason, and how many chats. You can
 show one kind of action at a time. The log is read-only; there is no delete
 button, in the dashboard or in the service.
@@ -945,7 +957,7 @@ password data) and `README.txt` (what it is, when, by whom and why). What
 
 Deleting
 chat history removes the person's chats and messages but keeps usage receipts.
-Every export and deletion is written in the records log.
+Every export and deletion that staff make is written in the records log.
 
 The **Settings** screen has the organization-wide settings that staff enter.
 
@@ -979,7 +991,7 @@ on screen so staff can copy them and send them another way. The dashboard says
 | Field | Meaning |
 | --- | --- |
 | Backup folder | A folder on this computer where the copies are written, such as `D:\TownCompute backups`. |
-| Keep backups for (days) | How many days of copies to keep. Older copies in that folder are deleted automatically. The default is 14. |
+| Keep backups for (days) | How many days of copies to keep. The default is 14. After each backup, and once a day at the backup time, older copies in that folder are deleted, even when nightly backups are off. The newest good backup is always kept, however old. Copies in a folder you no longer use stay until you delete them. |
 | Back up every day at | The time of the nightly copy, in this computer's local time. The default is 02:30. |
 | Nightly backups | Turn the nightly copy on or off. |
 

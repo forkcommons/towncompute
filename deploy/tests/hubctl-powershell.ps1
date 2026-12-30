@@ -127,6 +127,11 @@ try {
         $pubName = @($matchingPublic)
     }
     $global:netshCalls = @()
+    Sync-HubFirewallRule 8090 0 $true
+    Check 'a hub only this computer reaches gets no firewall rule' 0 @($global:netshCalls | Where-Object { $_ -match 'add rule' }).Count
+    Check 'and the rules an earlier version added go' 2 @($global:netshCalls | Where-Object { $_ -match 'delete rule' }).Count
+
+    $global:netshCalls = @()
     Sync-HubFirewallRule 8090 0
     Check 'a firewall rule that already matches is not deleted and re-added' 0 $global:netshCalls.Count
 
