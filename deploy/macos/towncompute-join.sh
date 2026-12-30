@@ -150,7 +150,12 @@ restore_on_failure() {
     status=$?
     if [ "$status" -ne 0 ]; then
         if [ "$ENV_CHANGED" = 1 ]; then cp "$ENV_BACKUP" "$ENV_FILE"; fi
-        if [ "$PLIST_CHANGED" = 1 ]; then cp "$PLIST_BACKUP" "$PLIST"; fi
+        if [ "$PLIST_CHANGED" = 1 ]; then
+            cp "$PLIST_BACKUP" "$PLIST"
+            # LUCID runs with the address of a hub that it did not join.
+            launchctl bootout system "$PLIST" 2>/dev/null || true
+            launchctl bootstrap system "$PLIST" 2>/dev/null || launchctl load -w "$PLIST" || true
+        fi
     fi
     rm -rf "$ENV_BACKUP" "$PLIST_BACKUP" "${BODY_FILE:-}" "$LOCK_DIR"
     exit "$status"

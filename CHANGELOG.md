@@ -45,7 +45,8 @@ All notable changes to TownCompute are recorded here. The format follows
   and the helper both need 0.2.0; with an older hub the join command now waits for
   the AI engine and says so when it does not work.
 - **A join says "Joined" only when the hub has approved it.** On Windows a failed
-  join now puts the old settings back, as on Linux and macOS.
+  join now puts the old settings back, as on Linux and macOS. On all three the AI
+  engine then runs without the address of the other hub.
 - **A refused join code shows the reason** on Linux and macOS.
 - **A guest can have 3 questions being answered at once.**
 - **The records log shows member removals.** Administrators see the address a

@@ -59,10 +59,16 @@ EOS
 cat >"$tmp/bin/systemctl" <<'EOS'
 #!/bin/sh
 [ "$1" = cat ] && echo 'ExecStart=/opt/towncompute/lucid/lucidd'
+# What LUCID was last started with.
+[ "$1" != restart ] || cat "$TOWNCOMPUTE_DROP_IN_DIR"/* >"$FAKE_SENT.running" 2>/dev/null
 exit 0
 EOS
-printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/launchctl"
-cp "$tmp/bin/launchctl" "$tmp/bin/sleep"
+cat >"$tmp/bin/launchctl" <<'EOS'
+#!/bin/sh
+[ "$1" != bootstrap ] || cat "$TOWNCOMPUTE_PLIST" >"$FAKE_SENT.running"
+exit 0
+EOS
+printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/sleep"
 chmod +x "$tmp/bin/"*
 PATH="$tmp/bin:$PATH"
 FAKE_SENT=$tmp/sent
@@ -249,6 +255,8 @@ for os in linux macos; do
             fail "$os: a hub that does not approve ($states) is no join"
         elif ! cmp -s "$dir/hub.env" "$dir/hub.env.before"; then
             fail "$os: a join without approval ($states) puts the settings back"
+        elif [ ! -e "$FAKE_SENT.running" ] || grep -q 'bootstrap-peer' "$FAKE_SENT.running"; then
+            fail "$os: after a join without approval ($states) LUCID runs without the other hub's address"
         fi
     done
     rm -f "$FAKE_SENT" "$FAKE_SENT".*

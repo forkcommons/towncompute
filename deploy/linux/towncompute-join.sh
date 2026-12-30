@@ -203,6 +203,8 @@ restore_on_failure() {
         if [ "$DROP_IN_CHANGED" = 1 ]; then
             if [ "$DROP_IN_EXISTED" = 1 ]; then cp "$OLD_DROP_IN" "$DROP_IN"; else rm -f "$DROP_IN"; fi
             systemctl daemon-reload || true
+            # LUCID runs with the address of a hub that it did not join.
+            systemctl restart "$UNIT_NAME" || true
         fi
     fi
     rm -rf "$OLD_DROP_IN" "$ENV_BACKUP" "${BODY_FILE:-}" "$LOCK_DIR"
