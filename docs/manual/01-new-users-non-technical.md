@@ -495,8 +495,8 @@ and accepting one closes the other open invites for that email address.
 
 A guest who accepts such a link keeps the guest chats, when they open the link in
 the browser they used as a guest. They then have a password and get a backup code.
-They are still a guest: the sign-in and the password end with the 60-day guest
-window, and after that a new invite plus the backup code opens the chats again.
+They stop being a guest: no guest limit and no end date, and their usage history
+stays. The same holds for a guest who is invited as staff.
 
 **Waiting to join** appears above the table while any invite is sent but not
 accepted yet. It lists the name, email, when the invite was sent, when it
@@ -524,11 +524,13 @@ chat again immediately.
 1. Open **Actions** and click **Remove**.
 2. Confirm that you want to remove them.
 
-They can no longer sign in and their tool keys stop working. Their chats and
+They can no longer sign in, their tool keys stop working, open invite links to
+their address close, and the records log gets a line. Their chats and
 usage history are kept. The text of a member's chats stays locked (see
 [Records](#records)). An admin can
 delete the chats separately under **Actions > Delete chat history**. Removed
-people are hidden from the list; tick **Show removed** to see them. You can
+people are hidden from the list; tick **Show removed** to see them. Such a row
+says **Old account, removed** and shows the address the account had. You can
 invite the same email address again; the person gets a new, empty account.
 
 **Advanced: keys for tools** (admins only) is a collapsed section at the bottom
@@ -558,7 +560,8 @@ who needs to try the chat without becoming a member.
 The guest opens the link (or types the code on the sign-in page), enters their
 name and email, and goes straight to the chat page. An invite code works for 30
 days, and only while the person who made it is still staff. Once redeemed, a guest gets up to $2.00 (200 credits) for 60 days. Each
-staff member can make one guest invite every 30 days.
+staff member can make one guest invite every 30 days. A guest can have at most
+3 questions being answered at once.
 
 ### Monthly allowance
 
@@ -967,7 +970,7 @@ Before saving a rule that would delete chats, the screen shows how many chats
 and messages would go and asks you to confirm. Usage receipts are kept.
 
 **Open the records log** lists exports, deletions by staff or by the rule above,
-and staff removals, newest first: when,
+and removals of members and staff, newest first: when,
 what, whose records, which staff member, the reason, and how many chats. You can
 show one kind of action at a time. The log is read-only; there is no delete
 button, in the dashboard or in the service.
@@ -1147,8 +1150,8 @@ answers, the computer that answers reads your question.
   the page warns first and then deletes the key. If the guest's sign-in has
   already ended, the key stays: it opens nothing without the guest's own sign-in.
 - **A guest who gets a member invite** opens it in the same browser, chooses a
-  password and gets a backup code. The guest chats stay. The sign-in still ends
-  with the 60-day guest window; then a new invite and the backup code are needed.
+  password and gets a backup code. The guest chats stay, and the account is a
+  member account with no end date.
 - **Staff chats are not locked.** They are work records, and the organization can
   read and export them.
 - **Chats from before this feature** are locked the first time you open the chat

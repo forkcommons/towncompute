@@ -492,7 +492,8 @@ Private and Domain networks. **TownCompute service (public network)** and
 marks Public, only to computers on the same local network and only to
 TownCompute's own programs. A hub that listens only on a loopback address gets no
 dashboard rules. If setup fails, the installer says TownCompute is not ready,
-names the log file and exits with code 9. The supervisor
+names the log file and exits with code 9. A setup file that is damaged or was
+changed says so and installs nothing. The supervisor
 starts and restarts LUCID (127.0.0.1:11435), the service (`0.0.0.0:8090`, or
 the wizard's saved port when HTTPS is on) and the bundled web search server
 (`127.0.0.1:18888`, loopback only), with backoff. On a helper the same
@@ -917,7 +918,9 @@ and stops the invite links and guest codes they made and nobody used yet. A staf
 member who has two-step sign-in is asked for the code before they are signed in.
 The first-run setup page answers only this computer and the local network, not
 the internet or over Tailscale. Guests redeem a guest invite
-and are signed in with a 200-credit, 60-day window.
+and are signed in with a 200-credit, 60-day window. A guest can have at most 3
+questions being answered at once. A guest who accepts a member or staff invite
+stops being a guest.
 
 ### Two-step sign-in, lockout and the staff activity log
 
@@ -1368,6 +1371,8 @@ Admins update from the dashboard: **Settings > Updates**.
   `.deb`, macOS `.pkg`) and the release's `SHA256SUMS`. The SHA-256 is checked
   before the file is kept; a bad download is deleted. Files are kept in
   `<data dir>/updates`.
+- A downloaded installer must be the version it says it is, or it is not
+  started.
 - **Install update** (Windows, v1) warns "TownCompute will stop for about a
   minute while it updates. Members' chats in progress will stop." It then
   starts the downloaded installer silently (`/VERYSILENT /SUPPRESSMSGBOXES
