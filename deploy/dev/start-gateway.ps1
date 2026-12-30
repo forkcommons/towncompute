@@ -12,8 +12,7 @@
 #   -LlamaServer  path to llama-server.exe
 #
 # -Root holds the database (pgdata), models, logs, PID files and LUCID's
-# identity key. It defaults to %LOCALAPPDATA%\towncompute-dev. A .env file in
-# -Root is used if there is one, else the .env in the repository root.
+# identity key. It defaults to %LOCALAPPDATA%\towncompute-dev.
 [CmdletBinding()]
 param(
   [string]$Root = (Join-Path $env:LOCALAPPDATA 'towncompute-dev'),
@@ -27,9 +26,18 @@ param(
   [int]$P2pPort = 4002
 )
 $ErrorActionPreference = 'Stop'
-$Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root)
+# A folder that ends in a backslash would break the quoting of the program
+# arguments below. A drive root keeps one, followed by a dot.
+function Remove-EndSlash([string]$Path) {
+  $short = $Path.TrimEnd('\', '/')
+  if ($short -match '^[A-Za-z]:$') { return "$short\." }
+  return $short
+}
+$Root = Remove-EndSlash $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root)
 if (-not $PgData) { $PgData = Join-Path $Root 'pgdata' }
 if (-not $ModelDir) { $ModelDir = Join-Path $Root 'models' }
+$PgData = Remove-EndSlash $PgData
+$ModelDir = Remove-EndSlash $ModelDir
 $Run = Join-Path $Root 'run'
 $Log = Join-Path $Root 'logs'
 
@@ -78,14 +86,6 @@ if ($needLucidd) {
 
 New-Item -ItemType Directory -Force $Run, $Log, $ModelDir, (Join-Path $Root 'lucid') | Out-Null
 
-$envFile = Join-Path $Root '.env'
-if (-not (Test-Path -LiteralPath $envFile)) { $envFile = Join-Path $PSScriptRoot '..\..\.env' }
-if (Test-Path -LiteralPath $envFile) {
-  Get-Content -LiteralPath $envFile | ForEach-Object {
-    if ($_ -match '^([A-Z0-9_]+)=(.*)$') { Set-Item -Path ('env:' + $Matches[1]) -Value $Matches[2] }
-  }
-}
-
 # --- Postgres ---
 if (-not $needPostgres) {
   Write-Output "postgres: already listening on 127.0.0.1:$PgPort"
@@ -97,11 +97,13 @@ if (-not $needPostgres) {
   if ($p.ExitCode -ne 0) { throw "pg_ctl start failed (exit $($p.ExitCode)); see $Log\pg.log" }
   $deadline = (Get-Date).AddSeconds(60)
   while (-not (Test-Listening $PgPort) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+  # Recorded only when this script started the server: the stop script stops
+  # what is recorded here.
+  $postmaster = Join-Path $PgData 'postmaster.pid'
+  if (Test-Path -LiteralPath $postmaster) {
+    Set-Content -Path (Join-Path $Run 'postgres.pid') -Value (Get-Content -LiteralPath $postmaster)[0]
+  }
   Write-Output "postgres: started on 127.0.0.1:$PgPort"
-}
-$postmaster = Join-Path $PgData 'postmaster.pid'
-if (Test-Path -LiteralPath $postmaster) {
-  Set-Content -Path (Join-Path $Run 'postgres.pid') -Value (Get-Content -LiteralPath $postmaster)[0]
 }
 
 # --- lucidd (standalone, localhost only, no peer listeners beyond loopback) ---

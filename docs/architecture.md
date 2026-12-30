@@ -143,22 +143,26 @@ sequenceDiagram
 
     A->>D: Enter email and password
     D->>S: POST /auth/login
-    S->>P: Check lockout, then find the staff or member password
-    S->>S: Verify the Argon2id hash
+    S->>P: Check lockout for the account and the address
     alt Locked
         S-->>D: 429 locked, with the minutes left
-    else Unknown email, wrong password or removed person
-        S-->>D: 401 unauthorized
-        D-->>A: Show the same error
-    else Staff with two-step sign-in
-        S-->>D: A short-lived challenge, no session
-        A->>D: Enter the 6-digit or recovery code
-        D->>S: POST /auth/two-step
-        S-->>D: 200 with Set-Cookie tc_session
-    else Right password
-        S->>P: Insert session with SHA-256 token hash
-        S-->>D: 200 with Set-Cookie tc_session
-        D-->>A: Staff open the dashboard, members the chat page
+        Note over S: The password is not looked at
+    else Not locked
+        S->>P: Find the staff or member password
+        S->>S: Verify the Argon2id hash
+        alt Unknown email, wrong password or removed person
+            S-->>D: 401 unauthorized
+            D-->>A: Show the same error
+        else Staff with two-step sign-in
+            S-->>D: A short-lived challenge, no session
+            A->>D: Enter the 6-digit or recovery code
+            D->>S: POST /auth/two-step
+            S-->>D: 200 with Set-Cookie tc_session
+        else Right password
+            S->>P: Insert session with SHA-256 token hash
+            S-->>D: 200 with Set-Cookie tc_session
+            D-->>A: Staff open the dashboard, members the chat page
+        end
     end
 ```
 

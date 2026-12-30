@@ -31,8 +31,6 @@ holds:
 - `models\`: model files.
 - `lucid\identity.key`: the LUCID worker identity.
 - `run\` and `logs\`: PID files and logs.
-- `.env`, optional. Without it, the `.env` in the repo root is read. Never commit
-  either one.
 
 ## Options
 

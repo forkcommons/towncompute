@@ -152,14 +152,15 @@ and llama.cpp (`llama-server`) already installed.
    PowerShell, from the repo root (use the full path to `initdb.exe` if it is
    not on your `PATH`):
 
-   Put at least one `.gguf` model file in
-   `%LOCALAPPDATA%\towncompute-dev\models`; LUCID imports it when it starts.
-   `deploy/models.lock` lists the starter models and where to download them.
-
    ```powershell
    initdb -D "$env:LOCALAPPDATA\towncompute-dev\pgdata" -U postgres --auth=scram-sha-256 -W
    .\deploy\dev\start-gateway.ps1
    ```
+
+   The start script makes the folder `%LOCALAPPDATA%\towncompute-dev\models`.
+   Put at least one `.gguf` model file in it, then stop with `-KeepPostgres`
+   (step 6) and start again: LUCID imports the file when it starts.
+   `deploy/models.lock` lists the starter models and where to download them.
 
    This starts Postgres on `127.0.0.1:5544` and LUCID on `127.0.0.1:11435`. A
    port already listening is left alone. If an installed TownCompute or another
@@ -209,8 +210,11 @@ and llama.cpp (`llama-server`) already installed.
    .\deploy\dev\stop-gateway.ps1 -KeepPostgres
    ```
 
-Checks: `cd service && cargo test` (most tests need a test database); `cd dashboard && pnpm typecheck && pnpm lint
-&& pnpm test`. End-to-end tests need the service and `towncompute_dev`; see
+Checks: `cd service && cargo test`, then the database tests with
+`cargo test -- --ignored --skip http_01_order_against_pebble` (they need
+`TEST_DATABASE_URL`); `cd dashboard && pnpm typecheck && pnpm lint && pnpm test`.
+End-to-end tests start their own service and need `TEST_DATABASE_URL` with a
+database named `towncompute_test`; see
 [dashboard/README.md](dashboard/README.md).
 
 ## Quick links

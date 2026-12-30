@@ -12,8 +12,16 @@ param(
   [string]$PgData
 )
 $ErrorActionPreference = 'Stop'
-$Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root)
+# A folder that ends in a backslash would break the quoting of the program
+# arguments below. A drive root keeps one, followed by a dot.
+function Remove-EndSlash([string]$Path) {
+  $short = $Path.TrimEnd('\', '/')
+  if ($short -match '^[A-Za-z]:$') { return "$short\." }
+  return $short
+}
+$Root = Remove-EndSlash $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root)
 if (-not $PgData) { $PgData = Join-Path $Root 'pgdata' }
+$PgData = Remove-EndSlash $PgData
 $Run = Join-Path $Root 'run'
 
 function Get-ProcInfo([int]$Id) {

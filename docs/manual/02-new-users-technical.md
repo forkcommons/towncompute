@@ -896,11 +896,8 @@ action is recorded.
 
 **Lockout.** Every wrong password inserts a `login_failures` row for the account
 (lowercased email, so unknown addresses are counted too) and for the caller's
-address. That is the address the connection comes from. `X-Forwarded-For`, then
-`X-Real-IP`, are used only when the connection comes from an address listed in
-`TOWNCOMPUTE_TRUSTED_PROXIES` (from `X-Forwarded-For`, the right-most address
-that is not one of those proxies); set it if you put a reverse proxy in front, or
-all callers share the proxy's address. Five account
+address. Set `TOWNCOMPUTE_TRUSTED_PROXIES` if you use a reverse proxy, so that
+each visitor counts on their own. Five account
 failures in 15 minutes, or twenty address failures in 15 minutes, write a
 `login_lockouts` row for 15 minutes. A locked sign-in answers 429 with
 `code: "locked"` and `minutes_left` before the password is checked; the words
