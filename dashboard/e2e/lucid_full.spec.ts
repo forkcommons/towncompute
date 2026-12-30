@@ -87,6 +87,23 @@ test('admin_sets_allowed_models', async ({ page }) => {
 test('admin_invites_a_computer', async ({ page }) => {
   const errors = watchConsole(page)
   await page.goto('/machines')
+  // This test hub listens only on this computer, so the hub itself refuses.
+  await page.getByTestId('invite-computer').click()
+  await expect(page.getByTestId('lucid-message')).toContainText('reached only from this computer')
+  errors.length = 0
+
+  // The code as a hub on the network gives it.
+  await page.route('**/admin/lucid/invitations', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        invitation: 'b',
+        join_code: 'tcjoin1.example',
+        expires_at: new Date(Date.now() + 900_000).toISOString(),
+        grant_expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+      }),
+    }),
+  )
   await page.getByTestId('invite-computer').click()
 
   const code = page.getByTestId('invitation-code').locator('input')

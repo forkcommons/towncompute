@@ -258,6 +258,13 @@ test('a saved HTTPS choice asks for the restart, also after a reload', async ({ 
   }
   await put('/admin/setup', { step: 4 })
   await put('/admin/setup/tls', { mode: 'self_signed' })
+  // Open the wizard at the model step also when an earlier spec has finished it
+  // (a finished wizard starts at step 1). What the hub says about HTTPS is real.
+  await page.route('**/admin/setup', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), step: 4, completed: false } })
+  })
   try {
     await page.goto('/setup')
     await expect(page.getByTestId('restart-needed')).toContainText('A restart is needed')

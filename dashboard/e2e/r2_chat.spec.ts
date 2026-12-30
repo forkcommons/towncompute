@@ -195,7 +195,8 @@ test('chat_mobile_360', async ({ page }) => {
   const menu = page.getByRole('button', { name: 'Chats' })
   await expect(menu).toBeVisible()
   await menu.click()
-  await page.getByRole('button', { name: 'New chat' }).click()
+  // Untitled chats from earlier specs are listed as "New chat" too.
+  await page.getByRole('button', { name: 'New chat' }).first().click()
 
   await page.locator('#chat-input').fill('Say hello in two words.')
   await page.getByRole('button', { name: 'Send' }).click()

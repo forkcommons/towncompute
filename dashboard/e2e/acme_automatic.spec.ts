@@ -136,7 +136,10 @@ test('automatic certificate: fields, write-only token, plain result and phone la
   await page.goto('/settings')
   await expect(page.getByRole('heading', { name: 'HTTPS' })).toBeVisible()
 
+  // The form fills itself from the hub first; typing before that is overwritten.
+  const loaded = page.waitForResponse((response) => response.url().endsWith('/admin/https/acme/settings'))
   await page.getByRole('radio', { name: "Automatic certificate (Let's Encrypt)" }).check()
+  await loaded
 
   // The fields appear, with DNS at Hostinger as the default challenge.
   await expect(page.locator('#acme-domain')).toBeVisible()

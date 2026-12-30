@@ -893,7 +893,11 @@ test('wizard_https: an automatic certificate asks for the restart too', async ({
     )
   })
   await page.goto('/setup')
+  // The form fills itself from the hub first; typing before that is overwritten.
+  const loaded = page.waitForResponse((response) => response.url().endsWith('/admin/https/acme/settings'))
   await page.getByRole('radio', { name: /Automatic certificate/ }).check()
+  await loaded
+  await expect(page.locator('#acme-challenge')).toHaveValue('dns-01')
   await expect(page.getByTestId('restart-needed')).toHaveCount(0)
   await page.locator('#acme-domain').fill('hub.example.org')
   await page.locator('#acme-email').fill('a@example.org')
