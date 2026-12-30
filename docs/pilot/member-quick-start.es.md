@@ -33,6 +33,9 @@ Código de respaldo: ______________________________
 Después de eso, inicia sesión en la misma dirección web con tu correo y
 contraseña.
 
+Si se elimina tu cuenta y te vuelven a invitar, recibes una cuenta nueva y
+vacía. Tus chats anteriores no vuelven.
+
 ¿Olvidaste tu contraseña? Haz clic en **¿Olvidaste tu contraseña?** en la página
 de inicio de sesión. Si el correo está configurado, recibirás un enlace para
 restablecerla, válido por una hora. Si el correo no está configurado, pide ayuda

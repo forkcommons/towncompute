@@ -56,8 +56,9 @@ browser, or when their sign-in ends after 8 hours.
 
 To stop someone at once, open **Actions → Pause**. To let them back in, use
 **Restore**. **Remove** takes away their sign-in but keeps their chats and usage
-records; a removed member cannot be invited again. A paused member must be
-restored before an invite works.
+records. A removed member can be invited again and gets a new, empty account;
+the old chats do not come back. A paused member must be restored before an
+invite works.
 
 ## 4. Read System status
 

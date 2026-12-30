@@ -514,6 +514,8 @@ Notes:
 - A removed staff member stays as a `removed` person: the email address moves to
   `former_email`, so it can be used for a new account, and the records log gets a
   `staff_removed` line. Retention still applies to their chats.
+- A removed member can be invited again with the same email address. That makes
+  a new, empty account; the old chats stay with the removed one.
 - A partial unique index allows at most one unrevoked key per person.
 
 ## 5. Allowance state machine
