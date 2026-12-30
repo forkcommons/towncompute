@@ -428,10 +428,19 @@ fn start_windows_task(data_dir: &Path) -> Result<(), String> {
     ]);
     match created {
         Ok(out) if out.status.success() => {}
-        _ => return Err("Windows could not start the change.".into()),
+        other => {
+            // No answer in time: a task with a timer may have been made.
+            if matches!(&other, Err(e) if e.kind() == std::io::ErrorKind::TimedOut) {
+                let _ =
+                    crate::updates::schtasks(&["/Delete", "/TN", "TownComputeRoleSwitch", "/F"]);
+            }
+            return Err("Windows could not start the change.".into());
+        }
     }
     match crate::updates::schtasks(&["/Run", "/TN", "TownComputeRoleSwitch"]) {
         Ok(out) if out.status.success() => Ok(()),
+        // No answer in time: the change may be running; do not call it failed.
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Ok(()),
         _ => Err("Windows could not start the change.".into()),
     }
 }

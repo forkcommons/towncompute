@@ -112,7 +112,9 @@ purge)
         dash_port=${dash_port##*:}
     fi
     p2p_port=$(env_value LUCIDD_P2P_PORT)
-    ports="443 $dash_port $p2p_port"
+    # And the ports configure noted, the saved HTTPS port for one.
+    noted=$(tr -cd '0-9\n' 2>/dev/null </var/lib/towncompute/firewall.ports || true)
+    ports="443 $dash_port $p2p_port $noted"
     if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
         for port in $ports; do
             [ -n "$port" ] || continue

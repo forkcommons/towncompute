@@ -672,6 +672,28 @@ fn p2p_port() -> u16 {
         .unwrap_or(4002)
 }
 
+fn bind_addr() -> Option<String> {
+    std::env::var("BIND_ADDR").ok()
+}
+
+fn bound_address(bind: Option<&str>) -> Option<std::net::SocketAddr> {
+    bind?.trim().parse().ok()
+}
+
+/// True when only this computer reaches the hub's web address.
+fn loopback_only(bind: Option<&str>) -> bool {
+    bound_address(bind).is_some_and(|addr| addr.ip().to_canonical().is_loopback())
+}
+
+/// Where a helper reaches this hub: the one address it listens on, or this
+/// computer's network address when it listens on all of them.
+fn join_hub_url(bind: Option<&str>, lan: &str, port: u16) -> String {
+    match bound_address(bind) {
+        Some(addr) if !addr.ip().is_unspecified() => format!("http://{addr}"),
+        _ => format!("http://{lan}:{port}"),
+    }
+}
+
 /// The hub's dashboard port as written in `BIND_ADDR`.
 fn dashboard_port() -> u16 {
     std::env::var("BIND_ADDR")
@@ -727,7 +749,7 @@ async fn build_join_code(
         .iter()
         .map(|address| format!("/ip4/{address}/tcp/{port}/p2p/{peer_id}"))
         .collect();
-    let hub_url = format!("http://{}:{}", addresses[0], dashboard_port());
+    let hub_url = join_hub_url(bind_addr().as_deref(), &addresses[0], dashboard_port());
 
     let mut token_bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut token_bytes);
@@ -767,6 +789,13 @@ pub async fn invitations(
     if !(1..=3600).contains(&ttl) {
         return Err(AppError::BadRequest(
             "The invitation can last from 1 second to 1 hour.".into(),
+        ));
+    }
+    if loopback_only(bind_addr().as_deref()) {
+        return Err(AppError::BadRequest(
+            "This hub is set to be reached only from this computer, so another computer cannot \
+             join it."
+                .into(),
         ));
     }
     let result = forward_change(
@@ -1239,4 +1268,37 @@ pub async fn actions(
         })
         .collect();
     Ok(Json(json!({ "actions": list })))
+}
+
+#[cfg(test)]
+mod join_address_tests {
+    use super::{join_hub_url, loopback_only};
+
+    const LAN: &str = "192.168.1.20";
+
+    #[test]
+    fn a_join_code_names_the_address_the_hub_listens_on() {
+        for all in [None, Some("0.0.0.0:8090"), Some("[::]:8090")] {
+            assert_eq!(join_hub_url(all, LAN, 8090), "http://192.168.1.20:8090");
+        }
+        assert_eq!(
+            join_hub_url(Some("10.0.0.7:8091"), LAN, 8091),
+            "http://10.0.0.7:8091"
+        );
+        assert_eq!(
+            join_hub_url(Some("[fd00::5]:8090"), LAN, 8090),
+            "http://[fd00::5]:8090"
+        );
+    }
+
+    #[test]
+    fn only_a_loopback_hub_refuses_join_codes() {
+        for only in ["127.0.0.1:8090", "127.0.0.2:8090", "[::1]:8090"] {
+            assert!(loopback_only(Some(only)), "{only}");
+        }
+        for open in ["0.0.0.0:8090", "[::]:8090", "192.168.1.20:8090"] {
+            assert!(!loopback_only(Some(open)), "{open}");
+        }
+        assert!(!loopback_only(None));
+    }
 }

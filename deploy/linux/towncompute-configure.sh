@@ -66,8 +66,13 @@ random_hex() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }
 random_b64() { head -c "$1" /dev/urandom | base64 | tr -d '\n'; }
 
 existing() {
+    saved_line "$1" | sed 's/^[^=]*=//'
+}
+# The line that counts for a name, as NAME=value: the last one, without a CR or
+# outer blanks (systemd drops them too).
+saved_line() {
     [ -f "$ENV_FILE" ] || return 0
-    sed -n "s/^$1=//p" "$ENV_FILE" | head -n 1
+    tr -d '\r' <"$ENV_FILE" | sed -n "s/^[[:space:]]*\($1=.*\)$/\1/p" | tail -n 1 | sed 's/[[:space:]]*$//'
 }
 
 # Saved by towncompute-join: the hub's addresses. A re-configure keeps them.
@@ -84,12 +89,6 @@ OFFER_MODELS=$(existing TOWNCOMPUTE_OFFER_MODELS)
 KEPT_HUB_SETTINGS="TOWNCOMPUTE_TRUSTED_PROXIES TOWNCOMPUTE_TLS_DIRS TLS_CERT_PATH
 TLS_KEY_PATH TOWNCOMPUTE_DEFAULT_MODEL TOWNCOMPUTE_LOCAL_ONLY
 TOWNCOMPUTE_SEARCH_PLAN_MODEL TOWNCOMPUTE_RELEASES_URL"
-# The line that counts for a name, as NAME=value: the last one, without a CR or
-# outer blanks (systemd drops them too).
-saved_line() {
-    [ -f "$ENV_FILE" ] || return 0
-    tr -d '\r' <"$ENV_FILE" | sed -n "s/^[[:space:]]*\($1=.*\)$/\1/p" | tail -n 1 | sed 's/[[:space:]]*$//'
-}
 # A saved value without the quotes it may have.
 unquoted() {
     value=$(saved_line "$1")
@@ -102,6 +101,27 @@ unquoted() {
     esac
     printf '%s' "$value"
 }
+# A line systemd reads on into the next one (a backslash at its end, or a quote
+# that is not closed) stops the run before anything changes.
+for key in $KEPT_HUB_SETTINGS BIND_ADDR TOWNCOMPUTE_COOKIE_SECURE TOWNCOMPUTE_SEARCH_URL \
+    TOWNCOMPUTE_SEARXNG_PORT; do
+    value=$(saved_line "$key")
+    value=${value#*=}
+    value=${value#"${value%%[![:space:]]*}"}
+    case "$value" in
+    \'*) bare=$value ;;
+    *) bare=$(printf '%s' "$value" | sed 's/\\.//g') ;;
+    esac
+    case "$bare" in
+    *\\) open=1 ;;
+    \"*\" | \"*\"*) open=0 ;;
+    \'*\' | \'*\'*) open=0 ;;
+    \"* | \'*) open=1 ;;
+    *) open=0 ;;
+    esac
+    [ "$open" = 0 ] ||
+        die "the setting $key in $ENV_FILE has an open quote or ends with a backslash. Put its value on one line, then run towncompute-configure again. Nothing was changed."
+done
 # Copied as written: systemd reads the text and runs none of it.
 KEPT_SETTINGS=$(for key in $KEPT_HUB_SETTINGS; do saved_line "$key"; done)
 # Web search is the administrator's choice: an empty address (off) stays empty
@@ -141,13 +161,19 @@ case "$BIND_HOST" in
 0.0.0.0 | '[::]' | 127.0.0.1 | '[::1]') LOCAL_HOST=localhost ;;
 *) LOCAL_HOST=$BIND_HOST ;;
 esac
+# The HTTPS port the setup wizard saved, when HTTPS is on.
+HTTPS_PORT_QUERY="SELECT public_port FROM org_settings WHERE id
+    AND public_port BETWEEN 1 AND 65535 AND tls_mode IN ('cert', 'self_signed', 'acme')"
 # The ports the firewall opens for the dashboard: none when only this computer
 # reaches it.
 hub_tcp_ports() {
     case "$BIND_HOST" in
     127.* | '[::1]') return 0 ;;
     esac
-    echo "$SERVICE_PORT 443"
+    case "${HTTPS_PORT:-}" in
+    '' | 443 | "$SERVICE_PORT") echo "$SERVICE_PORT 443" ;;
+    *) echo "$SERVICE_PORT 443 $HTTPS_PORT" ;;
+    esac
 }
 
 # The mode stays as installed unless --mode says otherwise.
@@ -673,9 +699,12 @@ mv -f "$tmp" "$ENV_FILE"
 
 # Listening on 0.0.0.0 does not open a distribution firewall. Open the dashboard
 # port, the HTTPS port the wizard uses by default, and LUCID's peer-to-peer port.
-# Word splitting is meant: none, or the dashboard port and 443.
+HTTPS_PORT=$(runuser -u postgres -- "$PG_BIN/psql" -tAq -d towncompute -c "$HTTPS_PORT_QUERY" 2>/dev/null || true)
+case "$HTTPS_PORT" in *[!0-9]*) HTTPS_PORT= ;; esac
+# Word splitting is meant: none, or the dashboard ports.
 # shellcheck disable=SC2046
-open_tcp_ports $(hub_tcp_ports) "$LUCID_P2P_PORT"
+sync_dashboard_ports "$ROOT/firewall.ports" "$SERVICE_PORT" $(hub_tcp_ports)
+open_tcp_ports "$LUCID_P2P_PORT"
 
 configure_system_tuning
 

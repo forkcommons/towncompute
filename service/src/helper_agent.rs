@@ -934,14 +934,22 @@ fn start_windows_installer(file: &Path, version: &str, work: &Path) -> Result<()
         .to_string();
     let log = work.join(format!("install-{version}.log"));
     let create = installer_task_args(file, &time, &log);
-    let out = crate::updates::schtasks(&create).map_err(|e| format!("schtasks: {e}"))?;
+    let out = crate::updates::schtasks(&create).map_err(|e| {
+        // No answer in time: a task with a timer may have been made.
+        if e.kind() == std::io::ErrorKind::TimedOut {
+            let _ = crate::updates::schtasks(&["/Delete", "/TN", "TownComputeHelperUpdate", "/F"]);
+        }
+        format!("schtasks: {e}")
+    })?;
     if !out.status.success() {
         return Err("Windows could not schedule the installer".into());
     }
-    let out = crate::updates::schtasks(&["/Run", "/TN", "TownComputeHelperUpdate"])
-        .map_err(|e| format!("schtasks: {e}"))?;
-    if !out.status.success() {
-        return Err("Windows could not start the installer".into());
+    match crate::updates::schtasks(&["/Run", "/TN", "TownComputeHelperUpdate"]) {
+        Ok(out) if out.status.success() => {}
+        Ok(_) => return Err("Windows could not start the installer".into()),
+        // No answer in time says nothing either way: ask for the state.
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+        Err(e) => return Err(format!("schtasks: {e}")),
     }
     // Wait until Task Scheduler shows it running; deleting the one-time task
     // too soon would stop the installer before it starts.
