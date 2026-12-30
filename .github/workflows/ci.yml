@@ -182,6 +182,7 @@ jobs:
             deploy/tests/hub-host-supervisor.ps1 \
             deploy/tests/hubctl-powershell.ps1 \
             deploy/tests/join-values-windows.ps1 \
+            deploy/tests/launcher-windows.ps1 \
             deploy/tests/llama-runtime-windows.ps1 \
             deploy/tests/node-toml-keep-windows.ps1 \
             deploy/tests/node-toml-read-windows.ps1 \

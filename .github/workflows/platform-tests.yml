@@ -11,6 +11,8 @@ on:
       - 'service/**'
       # Compiled into the service and read by its tests.
       - 'deploy/models.lock'
+      - 'deploy/tests/join-values.tsv'
+      - 'deploy/windows/scripts/installer-version.ps1'
       - '.github/workflows/platform-tests.yml'
       # A change to documentation only never starts these jobs.
       - '!**/*.md'

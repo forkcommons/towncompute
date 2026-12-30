@@ -20,6 +20,7 @@ on:
       - 'deploy/tests/macos-*'
       - 'deploy/searxng/**'
       - 'deploy/models.lock'
+      - 'deploy/windows/scripts/installer-version.ps1'
       - 'deploy/model-tools.sh'
       - 'deploy/towncompute-apply-role.sh'
       - 'deploy/node-toml-update.sh'
