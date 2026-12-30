@@ -62,6 +62,21 @@ async fn wait_for(mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Put a real dump under each of `names`, as if it had been made long ago.
+async fn real_dumps(state: &AppState, pool: &PgPool, folder: &std::path::Path, names: &[&str]) {
+    let row = backups::run_backup(state).await.expect("backup");
+    assert!(row.ok, "{}", row.message.unwrap_or_default());
+    let made = folder.join(&row.file_name);
+    for name in names {
+        std::fs::copy(&made, folder.join(name)).unwrap();
+    }
+    std::fs::remove_file(made).unwrap();
+    sqlx::query("DELETE FROM backups")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
 async fn record_good(pool: &PgPool, name: &str) {
     sqlx::query(
         "INSERT INTO backups (file_name, started_at, finished_at, ok) \
@@ -81,8 +96,8 @@ const NEWEST_GOOD: &str = "towncompute-20200102-000000.dump";
 fn old_backups_go_after_a_failed_backup_but_the_newest_good_one_stays() {
     run(async {
         let (mut state, pool, folder) = env().await;
+        real_dumps(&state, &pool, &folder, &[OLD, NEWEST_GOOD]).await;
         for name in [OLD, NEWEST_GOOD] {
-            std::fs::write(folder.join(name), b"x").unwrap();
             record_good(&pool, name).await;
         }
         state.database_url = Some(common::with_database(
@@ -102,15 +117,43 @@ fn old_backups_go_after_a_failed_backup_but_the_newest_good_one_stays() {
 fn the_scheduled_clean_up_runs_with_nightly_backups_off() {
     run(async {
         let (state, pool, folder) = env().await;
-        for name in [OLD, NEWEST_GOOD] {
-            std::fs::write(folder.join(name), b"x").unwrap();
-        }
+        real_dumps(&state, &pool, &folder, &[OLD, NEWEST_GOOD]).await;
         record_good(&pool, NEWEST_GOOD).await;
         let scheduler = tokio::spawn(backups::run_scheduler(state));
         wait_for(|| !folder.join(OLD).exists()).await;
         scheduler.abort();
         assert!(!folder.join(OLD).exists(), "old one cleaned up");
         assert!(folder.join(NEWEST_GOOD).exists(), "newest good one kept");
+        std::fs::remove_dir_all(&folder).ok();
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn after_a_restore_the_newer_backups_are_kept() {
+    run(async {
+        let (state, pool, folder) = env().await;
+        // The restored database only knows the older backup: the newer file's
+        // own row was still unfinished when it was dumped.
+        real_dumps(&state, &pool, &folder, &[OLD, NEWEST_GOOD]).await;
+        record_good(&pool, OLD).await;
+        backups::clean_old_backups(&pool).await.expect("clean up");
+        assert!(folder.join(NEWEST_GOOD).exists(), "the newer one is kept");
+        std::fs::remove_dir_all(&folder).ok();
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn the_newest_backup_that_can_be_read_is_never_deleted() {
+    run(async {
+        let (state, pool, folder) = env().await;
+        real_dumps(&state, &pool, &folder, &[OLD]).await;
+        // Recorded as good, but the file is damaged.
+        std::fs::write(folder.join(NEWEST_GOOD), b"x").unwrap();
+        record_good(&pool, NEWEST_GOOD).await;
+        backups::clean_old_backups(&pool).await.expect("clean up");
+        assert!(folder.join(OLD).exists(), "the only readable one is kept");
         std::fs::remove_dir_all(&folder).ok();
     });
 }

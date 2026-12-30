@@ -142,6 +142,17 @@ pub(crate) fn lucid_allowed(local_only: bool, base_url: &str) -> bool {
     !local_only || strata::is_loopback_url(base_url)
 }
 
+/// How a Strata answer travelled: an address that is not loopback is another
+/// computer.
+fn strata_route(settings: &strata::Settings) -> String {
+    let route = if settings.is_loopback() {
+        "local"
+    } else {
+        "peer"
+    };
+    route.into()
+}
+
 /// Build the provider list in fallback order.
 ///
 /// A chat for a model Strata reported goes to Strata first, then to the
@@ -696,6 +707,25 @@ pub async fn chat(
     request: Value,
     local_only: bool,
 ) -> Result<Routed, RouteFailure> {
+    chat_with(state, request, local_only, false).await
+}
+
+/// Like [`chat`], but only the organization's own engines: never a backup
+/// service. For work behind the answer, which no receipt or answer line names.
+pub async fn chat_own(
+    state: &AppState,
+    request: Value,
+    local_only: bool,
+) -> Result<Routed, RouteFailure> {
+    chat_with(state, request, local_only, true).await
+}
+
+async fn chat_with(
+    state: &AppState,
+    request: Value,
+    local_only: bool,
+    own_only: bool,
+) -> Result<Routed, RouteFailure> {
     let mut request = request;
     // A request without a model uses the organization's member model, then the
     // environment default.
@@ -715,7 +745,11 @@ pub async fn chat(
         .get("model")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let providers = build_providers(state, local_only, request_model.as_deref()).await;
+    let mut providers = build_providers(state, local_only, request_model.as_deref()).await;
+    if own_only {
+        // A backup service is the only kind with a provider row.
+        providers.retain(|provider| provider.provider_id.is_none());
+    }
     if providers.is_empty() {
         return Err(RouteFailure::NoProvider);
     }
@@ -771,7 +805,7 @@ pub async fn chat(
                         tokens_in: completed.tokens_in,
                         tokens_out: completed.tokens_out,
                         cost_cents: 0.0,
-                        routed_via: Some("local".into()),
+                        routed_via: Some(strata_route(settings)),
                         trust_label: None,
                         receipt_verified: None,
                         phase_receipt: None,
@@ -1048,7 +1082,7 @@ pub async fn chat_stream(
                             .clone()
                             .or(request_model.clone())
                             .unwrap_or_else(|| "unknown".into()),
-                        routed_via: Some("local".into()),
+                        routed_via: Some(strata_route(settings)),
                         trust_label: None,
                         receipt_verified: None,
                         phase_receipt: None,
