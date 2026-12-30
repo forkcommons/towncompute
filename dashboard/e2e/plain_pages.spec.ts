@@ -1121,7 +1121,8 @@ test('people: a removed account and the new one with the same address are told a
     const old = { ...person, id: 'old1', status: 'removed', email: null, former_email: 'rae@example.test' }
     // As the hub does: removed people only when they are asked for.
     const all = route.request().url().includes('include_removed=true')
-    await route.fulfill(json([...rows, { ...person, id: 'new1', status: 'active' }, ...(all ? [old] : [])]))
+    const staff = { ...old, id: 'old2', display_name: 'Sam Former', role: 'staff', staff_role: 'staff', former_email: 'sam@example.test' }
+    await route.fulfill(json([...rows, { ...person, id: 'new1', status: 'active' }, ...(all ? [old, staff] : [])]))
   })
   await page.goto('/people')
   const rows = page.getByTestId('people-table').locator('tbody tr').filter({ hasText: 'Rae Return' })
@@ -1132,6 +1133,7 @@ test('people: a removed account and the new one with the same address are told a
   await expect(old).toHaveCount(1)
   await expect(old).toHaveClass(/removed-row/)
   await expect(old).toContainText('was rae@example.test')
+  await expect(page.getByTestId('people-table').locator('tbody tr').filter({ hasText: 'Sam Former' })).toContainText('was sam@example.test')
   const colour = (element: Element) => getComputedStyle(element).backgroundColor
   // The whole row, the actions cell too.
   const cells = await old.locator('td').evaluateAll((all) => all.map((cell) => getComputedStyle(cell).backgroundColor))

@@ -187,6 +187,7 @@ test('a removed member is not offered a password reset', async ({ page, browser 
   await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
   // Box empty: the removed row is gone from the list.
   await expect(page.getByLabel('Show removed')).not.toBeChecked()
+  await expect(page.getByTestId('people-table').locator('tbody tr').first()).toBeVisible()
   await expect(row).toHaveCount(0)
   await page.getByLabel('Show removed').check()
   await expect(row).toContainText('Removed')
