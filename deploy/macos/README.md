@@ -6,8 +6,8 @@ service (dashboard and chat page), LUCID (`lucidd` plus the llama.cpp
 service, LUCID and web search), and the configuration. A hub needs nothing else
 installed: no Homebrew and no command to type after the installer finishes.
 
-The release file, `TownCompute-0.1.2-arm64.pkg` on the
-[v0.1.2 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.2),
+The release file, `TownCompute-0.1.15-arm64.pkg` on the
+[v0.1.15 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.15),
 is Developer ID signed and notarized by Apple. The `.pkg` this repository's
 build script makes is **unsigned and not notarized**, so Gatekeeper warns on
 it. Signing and notarization run in a separate public
@@ -135,7 +135,7 @@ the job; the data stays in `pgdata` until `uninstall.sh --purge`.
 ## Install
 
 ```sh
-sudo installer -pkg TownCompute-0.1.2-arm64.pkg -target /
+sudo installer -pkg TownCompute-0.1.15-arm64.pkg -target /
 ```
 
 The post-install script creates the `_towncompute` user, writes
@@ -171,7 +171,7 @@ before the install:
 
 ```sh
 printf '%s\n' helper | sudo tee /var/tmp/towncompute-install-mode
-sudo installer -pkg TownCompute-0.1.2-arm64.pkg -target /
+sudo installer -pkg TownCompute-0.1.15-arm64.pkg -target /
 ```
 
 The post-install script then runs `towncompute-configure --mode helper`, writes

@@ -27,7 +27,7 @@ seven-step setup wizard work today, and signed installers for Windows, Linux and
 macOS are on the [v0.1.15 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.15).
 This README says plainly what works today and what does not.
 
-## Download and install (v0.1.15)
+## Download and install
 
 | System | File | Install in one line |
 | --- | --- | --- |
@@ -49,7 +49,9 @@ only small models; 20 GB of free disk is advised.
   [questions and answers](docs/manual/03-faq.md) ·
   [architecture](docs/architecture.md)
 
-## Known limits in 0.1.15
+<a id="known-limits-in-0115"></a>
+
+## Known limits
 
 - A big model split across Windows, Linux and Mac computers together is not
   supported yet. Linux uses its graphics card only through Vulkan, when the
@@ -94,21 +96,21 @@ Full manual index: [docs/manual/README.md](docs/manual/README.md).
 | Backup providers: Inference Co-op, Ollama, OpenAI-compatible, Azure OpenAI, in a priority order | Works in the dashboard and router |
 | Local-only mode: no backup providers, every chat stays on the machine | Works |
 | Usage receipts with the four LUCID headers | Works |
-| Staff dashboard screens: Activity, People, Guest invites, Monthly allowance, Backup AI providers, Your machines, System status, Problem reports, Security, Staff, Staff activity, Records, Settings | Works |
-| Your machines: GPU, memory and disk, installed models, choose the model, download another, join other computers | Works |
+| Staff dashboard screens: Activity, People, Guest invites, Problem reports, Sign-in security, Monthly allowance, Your computers, Backup AI services, System status, Staff, Staff activity, Settings (with the records log) | Works |
+| Your computers: GPU, memory and disk, installed models, choose the model, download another, join other computers | Works |
 | System status: checks each part, shows recent alerts, emails staff when something breaks or is fixed | Works when email is set up |
 | "Report a problem" for members and staff, with a Problem reports page | Works |
 | Backups: nightly copy, **Back up now**, **Check this backup** | Works |
 | Settings: open the setup wizard again, Email/SMTP, member notice editor, backups | Works |
 | Seven-step setup wizard, with HTTPS from your certificate or a test certificate | Works |
 | Local LUCID inference | Works when LUCID is installed |
-| Strata, a second engine for very large "mixture of experts" models: attach it on Your machines, with a thinking budget and a fallback to LUCID when it stalls | Works; Strata is a separate program you start yourself (see the [staff manual](docs/manual/01-new-users-non-technical.md#big-models-with-strata)) |
+| Strata, a second engine for very large "mixture of experts" models: attach it on Your computers, with a thinking budget and a fallback to LUCID when it stalls | Works; Strata is a separate program you start yourself (see the [staff manual](docs/manual/01-new-users-non-technical.md#big-models-with-strata)) |
 | Web search: automatic, with a Sources list under the answer; the hub's own SearXNG, at most 30 searches a minute | Works on a hub made with an installer, or with `TOWNCOMPUTE_SEARCH_URL` set; local-only mode turns it off |
 | Engine choice: CUDA (Windows, NVIDIA driver with CUDA 13.5 or newer) or Vulkan; Vulkan or CPU on Linux; Metal on macOS | Works; picked at install; after an NVIDIA driver update, run the installer again to re-check |
 | Daily totals and energy estimates on Activity | Works (energy is an estimate from published measurements, 0.525 Wh per 1,000 answer tokens; Husom et al., arXiv 2407.16893) |
 | Automatic HTTPS certificates (ACME) | Works with Let's Encrypt: port 80 (http-01) or Hostinger DNS (dns-01) |
 | Records screens: retention setting UI, export, delete on request | Works: Settings > Records, People actions, read-only records log |
-| Staff two-factor sign-in, lockout and audit log | Works: Security screen and the staff activity log |
+| Staff two-factor sign-in, lockout and audit log | Works: Sign-in security screen and the staff activity log |
 | Updates from the dashboard | Works |
 | Support bundle | Works |
 | Windows installer | Works; signed, on the [v0.1.15 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.15) |
@@ -130,27 +132,35 @@ below.
 
 ## Try it from source
 
-Most people should use the [installers above](#download-and-install-v016). This
-developer setup is for people changing the code. It needs Rust, Node 22
-with pnpm, Postgres 18 and LUCID already installed.
+Most people should use the [installers above](#download-and-install). This
+developer setup is for people changing the code. The start and stop scripts are
+for Windows. You need Rust, Node 22 with pnpm, PostgreSQL 18, LUCID (`lucidd`)
+and llama.cpp (`llama-server`) already installed.
 
-1. **Start Postgres and LUCID.** From PowerShell:
-
-   ```powershell
-   .\deploy\dev\start-gateway.ps1
-   ```
-
-   This starts Postgres on `127.0.0.1:5544` and LUCID on `127.0.0.1:11435`. The
-   script is idempotent: a port already listening is left alone.
-   `deploy/dev/README.md` explains the layout. The `-Root` default keeps an
-   existing beside-the-repo copy working.
-
-2. **Configure the service.** Create `.env` in the repo root. Variable names:
+1. **Configure the service.** Create `.env` in the repo root. Variable names:
    `DATABASE_URL`, `TOWNCOMPUTE_KEY_ENC_KEY`, `BIND_ADDR`,
    `TOWNCOMPUTE_DEFAULT_MODEL`, `TOWNCOMPUTE_LUCID_URL`,
    `TOWNCOMPUTE_COOKIE_SECURE`, and optionally `TOWNCOMPUTE_DATA_DIR` and
    `TOWNCOMPUTE_PG_BIN_DIR` for backups, and `TOWNCOMPUTE_SEARCH_URL` (a
-   SearXNG server) with `TOWNCOMPUTE_SEARCH_PLAN_MODEL` for web search. Never commit `.env`.
+   SearXNG server) with `TOWNCOMPUTE_SEARCH_PLAN_MODEL` for web search. Set
+   `BIND_ADDR=127.0.0.1:8090`, and point `DATABASE_URL` at
+   `127.0.0.1:5544`. Never commit `.env`.
+
+2. **Start Postgres and LUCID.** The first time, make the database folder. In
+   PowerShell, from the repo root (use the full path to `initdb.exe` if it is
+   not on your `PATH`):
+
+   ```powershell
+   initdb -D "$env:LOCALAPPDATA\towncompute-dev\pgdata" -U postgres --auth=scram-sha-256 -W
+   .\deploy\dev\start-gateway.ps1
+   ```
+
+   This starts Postgres on `127.0.0.1:5544` and LUCID on `127.0.0.1:11435`. A
+   port already listening is left alone. If a program is not found, the script
+   says which one and how to name it. Then, once, create the role and databases
+   as shown under
+   [Postgres in the technical manual](docs/manual/02-new-users-technical.md#1-postgres).
+   [deploy/dev/README.md](deploy/dev/README.md) lists the folders and options.
 
 3. **Run the service.** It applies migrations at startup.
 
@@ -160,7 +170,7 @@ with pnpm, Postgres 18 and LUCID already installed.
    ```
 
    The code default bind is `127.0.0.1:8080`. The developer setup uses
-   `BIND_ADDR=127.0.0.1:8090` so the dashboard proxy can point at it.
+   port 8090 so the dashboard proxy can point at it.
 
 4. **Create the first staff account.** Open the dashboard and use the first-run
    setup screen (the same screen starts the seven-step setup wizard), or create
@@ -181,8 +191,8 @@ with pnpm, Postgres 18 and LUCID already installed.
    ```
 
    Open http://127.0.0.1:5173. The dev server proxies `/auth`, `/admin`,
-   `/setup`, `/me` and `/v1` to the service on port 8090, so the session cookie
-   stays same-origin.
+   `/setup`, `/me`, `/v1`, `/feedback` and `/guest/redeem` to the service on
+   port 8090, so the session cookie stays same-origin.
 
 6. **Stop the stack.**
 
@@ -190,7 +200,7 @@ with pnpm, Postgres 18 and LUCID already installed.
    .\deploy\dev\stop-gateway.ps1 -KeepPostgres
    ```
 
-Checks: `cd service && cargo test`; `cd dashboard && pnpm typecheck && pnpm lint
+Checks: `cd service && cargo test` (most tests need a test database); `cd dashboard && pnpm typecheck && pnpm lint
 && pnpm test`. End-to-end tests need the service and `towncompute_dev`; see
 [dashboard/README.md](dashboard/README.md).
 
@@ -206,6 +216,7 @@ Checks: `cd service && cargo test`; `cd dashboard && pnpm typecheck && pnpm lint
   [records worksheet](docs/pilot/records-worksheet.md)
 - **Design:** [architecture](docs/architecture.md) ·
   [community AI plan](docs/community-ai-plan-v3.md)
+- **Security:** report a weakness in private, as [SECURITY.md](SECURITY.md) says
 - **Contributing:** open an
   [issue](https://github.com/forkcommons/towncompute/issues) or send a pull
   request

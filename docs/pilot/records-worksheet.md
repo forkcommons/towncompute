@@ -80,12 +80,13 @@ ____________________________________________________________________________
 | Choice | What it means |
 | --- | --- |
 | Keep until deleted by hand | Chats stay until someone deletes them. This is the current default. |
-| Delete after N days | Chats older than N days are removed automatically. |
+| Delete after N days unused | Chats not used for N days are removed automatically. A chat still in use keeps all its messages, however old. |
 | Keep only for the pilot, then delete all | A clean end to the pilot. |
 
 **Setting that matches:** **Settings > Records > Delete chats older than
-(days)**. Empty keeps chats until someone deletes them; a number is the
-retention period, minimum 1 day. The service checks every hour and deletes old
+(days)**. Empty keeps chats until someone deletes them; a number is how many
+days a chat may go unused before it is deleted, minimum 1 day. The count starts
+at the last message, not at the first. The service checks every hour and deletes old
 chats in batches of 500. Saving a rule that would delete chats shows the count
 first and asks you to confirm. Each run writes one line in the records log.
 

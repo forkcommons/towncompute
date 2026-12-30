@@ -1,14 +1,19 @@
 # Stops the TownCompute gateway stack by PID file, after checking each PID's
 # name and command line matches what this project started. Never touches any
 # other Postgres/lucidd process.
+#
+# Give the same -Root and -PgData as for start-gateway.ps1. -PgBin names the
+# folder that holds pg_ctl.exe when it is not on PATH or in a usual folder.
 param(
   [switch]$KeepPostgres,
-  [string]$Root = 'C:\dev\towncompute-gateway'
+  [string]$Root = (Join-Path $env:LOCALAPPDATA 'towncompute-dev'),
+  [string]$PgBin,
+  [string]$PgData
 )
 $ErrorActionPreference = 'Stop'
+$Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root)
+if (-not $PgData) { $PgData = Join-Path $Root 'pgdata' }
 $Run = Join-Path $Root 'run'
-$PGBin = 'C:\Users\scott\scoop\apps\postgresql\current\bin'
-$PGData = 'C:\dev\towncompute-pg\data'
 
 function Get-ProcInfo([int]$Id) {
   Get-CimInstance Win32_Process -Filter "ProcessId = $Id" -ErrorAction SilentlyContinue |
@@ -32,7 +37,7 @@ if (-not (Test-Path $pidFile)) {
     # lucidd's llama-cpp worker child inherits the 11435 listener; capture and
     # stop it too, or the port stays bound after lucidd exits.
     $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $procId" |
-      Where-Object { $_.Name -eq 'llama-server.exe' -and $_.CommandLine -match 'lucid-models' })
+      Where-Object { $_.Name -eq 'llama-server.exe' })
     Stop-Process -Id $procId -Force
     foreach ($child in $children) {
       if (Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue) {
@@ -46,16 +51,25 @@ if (-not (Test-Path $pidFile)) {
 }
 
 # Postgres: the postmaster PID comes from postmaster.pid; verify it is the
-# postgres instance for C:\dev\towncompute-pg\data, then shut it down cleanly.
+# postgres instance for $PgData, then shut it down cleanly.
 if ($KeepPostgres) { Write-Output 'postgres: left running (-KeepPostgres)'; return }
 $pgPidFile = Join-Path $Run 'postgres.pid'
-$postmaster = Join-Path $PGData 'postmaster.pid'
+$postmaster = Join-Path $PgData 'postmaster.pid'
 if ((Test-Path $pgPidFile) -and (Test-Path $postmaster)) {
   $procId = [int](Get-Content $pgPidFile | Select-Object -First 1)
   $recorded = [int](Get-Content $postmaster | Select-Object -First 1)
   $info = Get-ProcInfo $procId
   if ($info -and $info.Name -eq 'postgres.exe' -and $procId -eq $recorded) {
-    & (Join-Path $PGBin 'pg_ctl.exe') -D $PGData -m fast stop | Out-Null
+    if ($PgBin) {
+      $pgCtl = Join-Path $PgBin 'pg_ctl.exe'
+    } else {
+      # The running server is this cluster's own, so pg_ctl sits beside it.
+      $pgCtl = Join-Path (Split-Path (Get-Process -Id $procId).Path) 'pg_ctl.exe'
+    }
+    if (-not (Test-Path -LiteralPath $pgCtl)) {
+      throw "pg_ctl.exe was not found at $pgCtl. Give the PostgreSQL bin folder with -PgBin."
+    }
+    & $pgCtl -D $PgData -m fast stop | Out-Null
     Write-Output "postgres: stopped PID $procId (pg_ctl -m fast)"
   } else {
     Write-Output "postgres: PID $procId is not this cluster's postmaster; refusing to stop"

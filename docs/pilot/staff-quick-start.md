@@ -25,7 +25,7 @@ The wizard has seven steps. You can stop after any step and sign in again later.
 | --- | --- |
 | 1. Organization and admin | Enter the organization name, your name, email and a password (at least 8 characters). Click **Create my account**. |
 | 2. Address | Type the address members will use, such as `ai.example.org`. TownCompute suggests this computer's names. |
-| 3. HTTPS | **Make a test certificate**: fine for a trial; browsers warn. **I already have a certificate**: enter the two file paths. **Automatic certificate (Let's Encrypt)**: TownCompute gets and renews a trusted certificate for a public address. **Not now**: only this computer can be used. |
+| 3. HTTPS | **Make a test certificate**: fine for a trial; browsers warn. **I already have a certificate**: enter the two file paths. **Automatic certificate (Let's Encrypt)**: TownCompute gets and renews a trusted certificate for a public address. **Not now**: other computers can still open TownCompute, but without encryption. |
 | 4. AI model | Pick a model, or download one that fits this computer. Wait for the download to finish. |
 | 5. Test chat | Ask one question. You should see an answer and the line "Answered on: this organization's computers". |
 | 6. Members and email | Optional: **Add a member** and **Set up email**. You can do both later. |
@@ -70,12 +70,12 @@ Each card has a coloured dot and what to do.
 | Card | If it is red or amber |
 | --- | --- |
 | Database | Restart the hub. If it is still red, call your technical contact. |
-| AI on this computer | Restart this computer. If it is still red, restart the TownCompute service. Check **Your machines**. |
+| AI on this computer | Restart this computer. If it is still red, restart the TownCompute service. Check **Your computers**. |
 | Email | Not set up is only a warning. Check the mail settings, then send a test email. |
 | Disk space | Free space or move backups to another disk. Do not delete organization data. |
 | Backups | Click **Back up now**. If it fails, check the backup folder, then ask your technical contact about the PostgreSQL tools (`TOWNCOMPUTE_PG_BIN_DIR`). |
 | HTTPS | The certificate is a test one or is near expiry. Open the setup wizard and choose a real certificate. Restart afterwards. |
-| Backup AI providers | These are not checked live. Open **Backup AI providers** and use **Test connection**. |
+| Backup AI services | These are not checked live. Open **Backup AI services** and use **Test connection**. |
 
 A thin amber or red bar also appears at the top of every staff page. Click it to
 open System status. Admins get an email when a part breaks and when it is fixed.

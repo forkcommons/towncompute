@@ -45,7 +45,7 @@ choose these answers for you.
 ## Not in the product yet
 
 Do not promise these during a pilot (see also the
-[known limits of 0.1.15](../../README.md#known-limits-in-0115)):
+[known limits of 0.1.15](../../README.md#known-limits)):
 
 - Automatic HTTPS certificates with a DNS provider other than Hostinger.
   Cloudflare is not supported yet; use the port 80 http-01 challenge or

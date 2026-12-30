@@ -103,6 +103,7 @@ never paste real values into a document, ticket or chat.
 | `BIND_ADDR` | no | Listen address; default `127.0.0.1:8080`. |
 | `TOWNCOMPUTE_DEFAULT_MODEL` | no | Local model name; default `phi4-mini:latest`. |
 | `TOWNCOMPUTE_LUCID_URL` | no | Local engine base URL; default `http://127.0.0.1:11435/v1`. Also editable per organization in the dashboard. |
+| `TOWNCOMPUTE_TRUSTED_PROXIES` | behind a reverse proxy | Comma-separated IP addresses of proxies whose `X-Forwarded-For` / `X-Real-IP` headers are believed. Empty (the default) ignores the headers. |
 | `TOWNCOMPUTE_COOKIE_SECURE` | no | Set to `1` to force `Secure` cookies; it is automatic when TLS is configured. |
 | `TOWNCOMPUTE_LOCAL_ONLY` | no | Set to `1` to pin local-only mode on. |
 | `TOWNCOMPUTE_SEARCH_URL` | no | Base URL of a SearXNG server, for example `http://127.0.0.1:18888`. Empty or unset turns web search off. The hub installers set it. |
@@ -114,7 +115,6 @@ never paste real values into a document, ticket or chat.
 | `TOWNCOMPUTE_PG_BIN_DIR` | for backups | Folder holding `pg_dump` and `pg_restore`. Without it the service looks on `PATH`. |
 | `TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE` | for staff machine pages | File holding LUCID's control token; used by Your computers and System status. |
 | `TOWNCOMPUTE_NEW_STAFF_PASSWORD` | for `create-staff` | Password for the CLI helper; read from the environment. |
-| `TC_E2E_STAFF_PASSWORD` | for tests | Password for the end-to-end test staff account. |
 
 The service applies `service/migrations/` at startup.
 
@@ -169,7 +169,8 @@ automatically before it expires. Cloudflare is not supported yet.
 
 For a local HTTPS check, `cargo run --example r1_live -- gen-cert` writes a
 self-signed certificate for `localhost`, `127.0.0.1` and a fixed list of local
-host names (see `service/examples/r1_live.rs`) to `C:\dev\phase-logs\r1\certs`. Point `TLS_CERT_PATH` / `TLS_KEY_PATH` at it and
+host names to the folder named in `service/examples/r1_live.rs`. Point
+`TLS_CERT_PATH` / `TLS_KEY_PATH` at it and
 trust `cert.pem` from the client.
 
 ### Command-line helpers
@@ -177,7 +178,6 @@ trust `cert.pem` from the client.
 | Variable | Meaning |
 | --- | --- |
 | `TOWNCOMPUTE_NEW_STAFF_PASSWORD` | Password for `create-staff`; read from the environment, never argv. |
-| `TC_E2E_STAFF_PASSWORD` | Password for the end-to-end test staff account. |
 | `restore --file <dump> --into <new_db>` | Restore a backup into a new database. Refuses an existing name. |
 
 ## Which engine runs: CUDA, Vulkan or Metal
@@ -452,14 +452,18 @@ follows a link of the whole `TownCompute` folder.
 
 The installer registers PostgreSQL as the Windows service `TownComputePostgres`
 (127.0.0.1:5545), adds the boot task `TownComputeHub` that runs the supervisor
-`hub-host.ps1` as SYSTEM, and adds two inbound firewall rules, Private and
-Domain profiles only: **TownCompute service** for TCP 8090 and 443, and
-**TownCompute LUCID** for TCP 4002 (LUCID's peer-to-peer port). The supervisor
+`hub-host.ps1` as SYSTEM, and adds four inbound firewall rules.
+**TownCompute service** (TCP 8090 and 443, and your own HTTPS port if you chose
+one) and **TownCompute LUCID** (TCP 4002, LUCID's peer-to-peer port) apply to
+Private and Domain networks. **TownCompute service (public network)** and
+**TownCompute LUCID (public network)** open the same ports on networks Windows
+marks Public, only to computers on the same local network and only to
+TownCompute's own programs. The supervisor
 starts and restarts LUCID (127.0.0.1:11435), the service (`0.0.0.0:8090`, or
 the wizard's saved port when HTTPS is on) and the bundled web search server
 (`127.0.0.1:18888`, loopback only), with backoff. On a helper the same
 boot task supervises only LUCID; there is no Postgres service, no TownCompute
-service and no dashboard firewall rule.
+service and no dashboard firewall rules.
 
 Re-running `configure.ps1` with `-Mode helper` or `-Mode hub` converts an
 existing install. Converting to a helper stops and unregisters the Postgres
@@ -504,7 +508,7 @@ Use **Settings → Apps → TownCompute → Uninstall** (or
 remove the hub database, configuration and logs; answer No to keep them for a
 reinstall. Silent runs: `/VERYSILENT /SUPPRESSMSGBOXES` keeps data,
 `/VERYSILENT /SUPPRESSMSGBOXES /REMOVEDATA=1` removes it. Uninstall stops the hub,
-removes the boot task, the Postgres service, both firewall rules, the Start Menu
+removes the boot task, the Postgres service, the firewall rules, the Start Menu
 group, the Add/Remove Programs entry and the program folder.
 
 ## Linux package (.deb)
@@ -821,10 +825,10 @@ does not disturb an existing Postgres.
 
 ```powershell
 # once, if the cluster does not exist
-initdb -D C:\dev\towncompute-pg\data --auth=scram-sha-256
+initdb -D "$env:LOCALAPPDATA\towncompute-dev\pgdata" -U postgres --auth=scram-sha-256 -W
 
-# start
-pg_ctl -D C:\dev\towncompute-pg\data -l C:\dev\phase-logs\s2gw\pg.log start
+# start (the start script in section 7 does this too)
+pg_ctl -D "$env:LOCALAPPDATA\towncompute-dev\pgdata" -o "-p 5544" -l "$env:LOCALAPPDATA\towncompute-dev\pg.log" start
 ```
 
 Create the roles and databases. Do not put passwords on the command line in a
@@ -843,8 +847,8 @@ script: `scripts\drop-old-test-dbs.ps1` prints, without dropping anything, every
 matching database whose process id is not running and that has no active
 connections; add `-Apply` to drop those one at a time (two seconds apart). Use
 `-DatabaseUrl` or `-PsqlPath` if they differ from the defaults: the URL comes
-from `TEST_DATABASE_URL` (then `DATABASE_URL`) in `.env`, and `psql` from
-`C:\dev\tc-build\pgtest\pkg\bin\psql.exe`.
+from `TEST_DATABASE_URL` (then `DATABASE_URL`) in `.env`. Give `-PsqlPath` the
+full path of your `psql.exe`.
 
 ### 2. Router and providers (no extra service)
 
@@ -887,7 +891,10 @@ action is recorded.
 
 **Lockout.** Every wrong password inserts a `login_failures` row for the account
 (lowercased email, so unknown addresses are counted too) and for the caller's
-address (`X-Forwarded-For`, then `X-Real-IP`, else `local`). Five account
+address. That is the address the connection comes from. `X-Forwarded-For`, then
+`X-Real-IP`, are used only when the connection comes from an address listed in
+`TOWNCOMPUTE_TRUSTED_PROXIES`; set it if you put a reverse proxy in front, or
+all callers share the proxy's address. Five account
 failures in 15 minutes, or twenty address failures in 15 minutes, write a
 `login_lockouts` row for 15 minutes. A locked sign-in answers 429 with
 `code: "locked"` and `minutes_left` before the password is checked; the words
@@ -908,13 +915,14 @@ failure, lockout and challenge rows.
 Install LUCID Desktop, or build/run `lucidd` from its repo. Use port 11435 to
 avoid Ollama's default 11434. LUCID refuses to listen on anything but localhost.
 
-The service start script runs it as:
+The developer start script runs it as below. `<root>` is
+`%LOCALAPPDATA%\towncompute-dev` unless you give `-Root`:
 
 ```powershell
 lucidd.exe --mode worker --worker llama-cpp `
-  --identity-path <hub root>\lucid\identity.key `
-  --llama-server-binary "C:\Program Files\TownCompute\lucid\runtime\llama-server.exe" `
-  --model-dir C:\dev\lucid-models `
+  --identity-path <root>\lucid\identity.key `
+  --llama-server-binary <path to llama-server.exe> `
+  --model-dir <root>\models `
   --listen-address /ip4/127.0.0.1/tcp/4002 `
   --no-default-bootstrap
 ```
@@ -945,9 +953,9 @@ To serve the dashboard and API over HTTPS on the network:
 
 ```powershell
 $env:BIND_ADDR = '0.0.0.0:8443'
-$env:TLS_CERT_PATH = 'C:\dev\phase-logs\r1\certs\cert.pem'
-$env:TLS_KEY_PATH = 'C:\dev\phase-logs\r1\certs\key.pem'
-$env:TOWNCOMPUTE_DASHBOARD_DIR = 'C:\dev\towncompute\dashboard\dist'
+$env:TLS_CERT_PATH = 'C:\path\to\cert.pem'
+$env:TLS_KEY_PATH = 'C:\path\to\key.pem'
+$env:TOWNCOMPUTE_DASHBOARD_DIR = (Resolve-Path ..\dashboard\dist).Path
 cargo run
 ```
 
@@ -966,8 +974,8 @@ pnpm install
 pnpm dev
 ```
 
-Open http://127.0.0.1:5173. Vite proxies `/auth`, `/admin`, `/setup`, `/me` and
-`/v1` to the service at `TC_SERVICE_URL` (default `http://127.0.0.1:8090`).
+Open http://127.0.0.1:5173. Vite proxies `/auth`, `/admin`, `/setup`, `/me`, `/v1`,
+`/feedback` and `/guest/redeem` to the service at `TC_SERVICE_URL` (default `http://127.0.0.1:8090`).
 
 For a production build:
 
@@ -986,10 +994,11 @@ The built files can be served by the service with `TOWNCOMPUTE_DASHBOARD_DIR`
 ```
 
 The start script is idempotent: a port already listening is left alone. It
-records PIDs under `<hub root>\run`. It also starts an extra gateway process on
-`127.0.0.1:4100`; the service does not use it, so it can be ignored or removed
-from the script. The stop script also stops LUCID's child `llama-server`,
-which otherwise keeps the port bound.
+keeps PID files under `<root>\run` and logs under `<root>\logs`. If
+PostgreSQL, `lucidd` or `llama-server` is not found, it says which one and how
+to name it (`-PgBin`, `-Lucidd`, `-LlamaServer`). The stop script also stops
+LUCID's child `llama-server`, which otherwise keeps the port bound. Give it the
+same `-Root` as the start script.
 
 ## How a request flows
 
@@ -1270,7 +1279,7 @@ pg_restore -h 127.0.0.1 -p 5544 -U towncompute -d towncompute_dev towncompute_de
 
 | Part | Where |
 | --- | --- |
-| Start script (developer setup) | `C:\dev\phase-logs\s2gw\` (`pg.log`, `lucidd.out`, `lucidd.err`) |
+| Start script (developer setup) | `%LOCALAPPDATA%\towncompute-dev\logs\` (`pg.log`, `lucidd.out`, `lucidd.err`) |
 | Windows installer | `%ProgramData%\TownCompute\logs\` (service, LUCID, `searxng-<date>-<time>.log`, `update-prep.log`) |
 | Linux package | journald: `journalctl -u towncompute -u towncompute-lucid -u towncompute-searxng` |
 | macOS package | `/Library/Logs/TownCompute/` (`service.log`, `lucid.log`, `searxng.log`) |
@@ -1329,7 +1338,9 @@ Admins update from the dashboard: **Settings > Updates**.
      so the file cannot change between the check and the install.
   3. It downloads `SHA256SUMS.txt` for that version itself, over HTTPS, from
      the GitHub release (`https://github.com/forkcommons/towncompute/releases/download/v<version>/SHA256SUMS.txt`)
-     and compares the copy's SHA-256 with it.
+     and compares the copy's SHA-256 with it. On Linux, when a release public
+     key is installed (the package installs one), it also requires a valid
+     signature over that list (`SHA256SUMS.txt.sig`).
   4. Linux: the package must be named `towncompute` and be newer than the
      installed one (`dpkg-deb -f`, `dpkg --compare-versions`); it installs
      with `apt-get install -y`, so dependencies are fetched. macOS:
@@ -1430,28 +1441,25 @@ recorded in the staff activity log.
 
 ## Upgrading
 
-1. Back up both databases and the `.env` files.
+1. Back up the database and the `.env` file.
 2. Stop the stack.
 3. Update the code and rebuild: `cargo build --release` in `service/`, and
    `pnpm install && pnpm build` in `dashboard/`.
 4. Start the service. It applies any new migrations automatically.
-5. Confirming `/health` returns `{"status":"ok"}` on the new build.
+5. Confirm that `/health` returns `{"status":"ok"}` on the new build.
 
 Do not edit an applied migration. Add a new one.
 
 ## Troubleshooting
 
-### LUCID rejects a request with an unknown field
+### An app made for Ollama does not work
 
-LUCID is not a drop-in replacement for every Ollama client. It rejects the
-Ollama-only fields `think`, `keep_alive` and `num_ctx`. The router forwards only
-the fields on each provider kind's allowlist, so a client that sends Ollama-only
-fields by design still fails against LUCID.
-
-Concrete case: CivicCast Brief sends `keep_alive` and `think` and is **not
-usable** against LUCID today. Its long JSON answer also exceeds LUCID's
-8,192-token context. Do not promise this integration until LUCID accepts those
-fields or the client stops sending them.
+The service accepts the Ollama-only fields `think`, `keep_alive` and
+`options.num_ctx` on `POST /v1/chat/completions` and does not pass them on
+(`think: false` also removes reasoning text from the answer). It does not serve
+Ollama's own `/api/chat` route, so point the app at the OpenAI-style route. The
+engine sets the context size, so a very long request can still be too big for
+the model.
 
 ### Answers never show sources
 
