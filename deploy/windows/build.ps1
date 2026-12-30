@@ -432,6 +432,13 @@ if (-not $SkipService) {
     if ($proc.ExitCode -ne 0) { throw "cargo build failed with exit code $($proc.ExitCode)" }
     Copy-Item (Join-Path $TargetDir 'release\towncompute-service.exe') $ServiceOut -Force
 }
+# The helper's update task starts the service program directly, without the
+# PATH that hub-host.ps1 sets: its Visual C++ runtime has to lie beside it.
+foreach ($folder in @($ServiceOut, $LucidOut)) {
+    foreach ($dll in 'vcruntime140.dll', 'vcruntime140_1.dll') {
+        Copy-Item (Join-Path $CrtDir $dll) (Join-Path $folder $dll) -Force
+    }
+}
 
 # --- Dashboard --------------------------------------------------------------
 if (-not $SkipDashboard) {
