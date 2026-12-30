@@ -176,8 +176,9 @@ computer can check that it is talking to your hub. A join command may answer:
 was sent to it. Make a new code on the hub and join again." Do that: choose
 **Invite a computer** again, and run the join command on the helper with the new
 code (Windows: `hubctl.ps1 join`; Linux or macOS: `sudo towncompute-join`). The
-installer and the setup page do not show this message. If the hub does not show
-a new helper with its models, join it again the same way.
+setup page and the Windows installer do not show this message on screen, so
+after adding a helper that way, check that the hub lists it with its models. If
+it does not, join it again with a new code and the join command.
 
 ### Get a model on a helper
 
