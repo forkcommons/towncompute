@@ -833,6 +833,10 @@ fn is_blocked_v6(ip: Ipv6Addr) -> bool {
         || (segments[0] & 0xfe00) == 0xfc00
         // Link-local fe80::/10
         || (segments[0] & 0xffc0) == 0xfe80
+        // Site-local fec0::/10
+        || (segments[0] & 0xffc0) == 0xfec0
+        // IPv4-translated ::ffff:0:0:0/96
+        || segments[..6] == [0, 0, 0, 0, 0xffff, 0]
 }
 
 /// Pick the address to pin a connection to: the first one the guard allows.
@@ -1429,6 +1433,9 @@ mod tests {
             "2002:c0a8:101::1",
             "::127.0.0.1",
             "::192.168.1.1",
+            "fec0::1",
+            "::ffff:0:7f00:1",
+            "::ffff:0:808:808",
         ] {
             let ip: IpAddr = ip.parse().expect("address");
             assert!(is_blocked_ip(ip), "{ip} must be blocked");
