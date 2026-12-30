@@ -43,15 +43,28 @@ pub fn request_ip(
         .map(|address| trusted_proxies.contains(&address))
         .unwrap_or(false);
     if peer_is_trusted {
-        if let Some(value) = headers
-            .get("x-forwarded-for")
-            .and_then(|value| value.to_str().ok())
-        {
-            if let Some(first) = value.split(',').next() {
-                let first = first.trim();
-                if !first.is_empty() {
-                    return first.to_string();
-                }
+        // Each proxy adds the address it was reached from on the right, so the
+        // visitor is the right-most address that is not one of our proxies.
+        // Anything further left is whatever the visitor chose to send.
+        let lines: Vec<_> = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .map(|value| String::from_utf8_lossy(value.as_bytes()))
+            .collect();
+        let mut items = lines
+            .iter()
+            .flat_map(|line| line.split(','))
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .rev()
+            .peekable();
+        if items.peek().is_some() {
+            let visitor = items
+                .map(|item| item.parse::<std::net::IpAddr>().ok())
+                .find(|address| address.is_none_or(|ip| !trusted_proxies.contains(&ip)))
+                .flatten();
+            if let Some(address) = visitor.or(peer) {
+                return address.to_string();
             }
         }
         if let Some(value) = headers
@@ -216,5 +229,29 @@ mod tests {
         assert_eq!(request_ip(&headers, Some(visitor), &[proxy]), "192.0.2.7");
         // A configured proxy's header is honored.
         assert_eq!(request_ip(&headers, Some(proxy), &[proxy]), "203.0.113.4");
+    }
+
+    #[test]
+    fn request_ip_ignores_addresses_the_visitor_wrote_themselves() {
+        let proxy: std::net::IpAddr = "10.0.0.1".parse().unwrap();
+        let inner: std::net::IpAddr = "10.0.0.2".parse().unwrap();
+        let trusted = [proxy, inner];
+        let mut headers = HeaderMap::new();
+        // The visitor sent the first item; the proxy added the second.
+        headers.insert("x-forwarded-for", "1.2.3.4, 203.0.113.4".parse().unwrap());
+        assert_eq!(request_ip(&headers, Some(proxy), &trusted), "203.0.113.4");
+        // Trusted proxies in the chain are skipped.
+        headers.insert(
+            "x-forwarded-for",
+            "1.2.3.4, 203.0.113.4, 10.0.0.2".parse().unwrap(),
+        );
+        assert_eq!(request_ip(&headers, Some(proxy), &trusted), "203.0.113.4");
+        // A proxy that adds its own header line instead of extending the first.
+        headers.insert("x-forwarded-for", "1.2.3.4".parse().unwrap());
+        headers.append("x-forwarded-for", "203.0.113.9".parse().unwrap());
+        assert_eq!(request_ip(&headers, Some(proxy), &trusted), "203.0.113.9");
+        // Anything that is not an address falls back to the proxy itself.
+        headers.insert("x-forwarded-for", "1.2.3.4, nonsense".parse().unwrap());
+        assert_eq!(request_ip(&headers, Some(proxy), &trusted), "10.0.0.1");
     }
 }
