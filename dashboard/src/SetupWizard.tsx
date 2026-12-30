@@ -5,8 +5,8 @@ import { api } from './api'
 import { bytes } from './format'
 import { useAuth } from './auth'
 import { useT } from './i18n'
-import { downloadPercent, LOST_DOWNLOAD, sameModel, starterModels } from './models'
-import { RESTART_HOW } from './restart'
+import { DOWNLOAD_INTERRUPTED, downloadPercent, LOST_DOWNLOAD, sameModel, starterModels } from './models'
+import { RESTART_HOW, restartPending } from './restart'
 import {
   canLeaveModelStep,
   cleanHost,
@@ -88,8 +88,17 @@ export function SetupWizard() {
   const [keyPath, setKeyPath] = useState('')
   const [certInfo, setCertInfo] = useState<CertificateInfo | null>(null)
   const [generated, setGenerated] = useState(false)
-  // A saved HTTPS choice takes effect at the next start; keep saying so.
+  // A saved HTTPS choice takes effect at the next start. The hub compares the
+  // saved mode with the running one, so this survives a reload of the page.
   const [restartNeeded, setRestartNeeded] = useState(false)
+  const readRestart = useCallback(async () => {
+    try {
+      const report = await api.health()
+      setRestartNeeded(restartPending(report))
+    } catch {
+      // Keep what is shown; the next save or step asks again.
+    }
+  }, [])
 
   // Step 4: the AI model.
   const [models, setModels] = useState<ModelsResponse | null>(null)
@@ -155,12 +164,48 @@ export function SetupWizard() {
   }, [step, loadModels])
 
   useEffect(() => {
+    // Reading the hub's health is an external fetch that lands in state.
+    // oxlint-disable-next-line react/set-state-in-effect
+    if (step >= 3) void readRestart()
+  }, [step, readRestart])
+
+  // A download may already be running: the page was reloaded, or left and
+  // opened again.
+  useEffect(() => {
+    if (step !== 4) return
+    let live = true
+    api
+      .downloadProgress()
+      .then((value) => {
+        if (!live || value.state !== 'downloading') return
+        setProgress(value)
+        setModelBusy(value.model ?? null)
+        setPolling(true)
+      })
+      .catch(() => {
+        // The model list on this step reports a hub that does not answer.
+      })
+    return () => {
+      live = false
+    }
+  }, [step])
+
+  useEffect(() => {
     if (!polling) return
     let misses = 0
     const timer = setInterval(async () => {
       try {
         const value = await api.downloadProgress()
         misses = 0
+        // `idle` here means the hub restarted and forgot the download.
+        if (value.state === 'idle') {
+          setPolling(false)
+          setModelBusy(null)
+          setProgress(null)
+          setError(DOWNLOAD_INTERRUPTED)
+          await loadModels()
+          return
+        }
         setProgress(value)
         if (value.state === 'done' || value.state === 'failed') {
           setPolling(false)
@@ -267,11 +312,11 @@ export function SetupWizard() {
           })
           setCertInfo(saved.certificate ?? null)
           setSavedTlsMode('cert')
-          setRestartNeeded(saved.restart_required)
+          await readRestart()
         } else if (tlsChoice === 'none') {
           const saved = await api.saveTls({ mode: 'none' })
           setSavedTlsMode('none')
-          setRestartNeeded(saved.restart_required)
+          await readRestart()
         } else if (tlsChoice === 'acme') {
           // The Automatic certificate form saves the ACME settings itself.
         } else if (!generated) {
@@ -306,7 +351,7 @@ export function SetupWizard() {
       const saved = await api.saveTls({ mode: 'self_signed' })
       setCertInfo(saved.certificate ?? null)
       setSavedTlsMode('self_signed')
-      setRestartNeeded(saved.restart_required)
+      await readRestart()
       setGenerated(true)
       setTlsChoice('self_signed')
     } catch (cause) {
@@ -693,7 +738,10 @@ export function SetupWizard() {
               ) : null}
 
               {tlsChoice === 'acme' ? (
-                <AutomaticHttpsForm initialDomain={host} />
+                <AutomaticHttpsForm
+                  initialDomain={host}
+                  onSaved={() => void readRestart()}
+                />
               ) : null}
 
               {tlsChoice === 'none' ? (
@@ -961,7 +1009,8 @@ export function SetupWizard() {
               </div>
             ) : (
             <div className="stack">
-              {savedTlsMode && httpsOn(savedTlsMode) !== (window.location.protocol === 'https:') ? (
+              {restartNeeded ||
+              (savedTlsMode && httpsOn(savedTlsMode) !== (window.location.protocol === 'https:')) ? (
                 <div className="notice notice-warn quickstart-controls" role="alert" data-testid="address-not-working">
                   <strong>The address on this sheet does not work yet.</strong>
                   <p>{RESTART_HOW} Then open the address before you hand out the sheet.</p>

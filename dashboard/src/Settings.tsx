@@ -1264,6 +1264,7 @@ function HttpsSection() {
   const [note, setNote] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [confirmOff, setConfirmOff] = useState(false)
+  const [savedOff, setSavedOff] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -1272,6 +1273,7 @@ function HttpsSection() {
       .then((value) => {
         if (!live) return
         setMode(value.tls_mode === 'acme' ? 'acme' : (value.tls_mode ?? 'none'))
+        setSavedOff((value.tls_mode ?? 'none') === 'none')
         setCertPath(value.tls_cert_path ?? '')
         setKeyPath(value.tls_key_path ?? '')
       })
@@ -1294,6 +1296,7 @@ function HttpsSection() {
           ? { mode: 'cert', cert_path: certPath.trim(), key_path: keyPath.trim() }
           : { mode: choice },
       )
+      setSavedOff(choice === 'none')
       setNote(saved.restart_required ? `${saved.message} ${RESTART_HOW}` : saved.message)
     } catch (cause) {
       setFormError(
@@ -1433,7 +1436,7 @@ function HttpsSection() {
           <button
             type="button"
             className="btn btn-secondary"
-            disabled={busy}
+            disabled={busy || savedOff}
             onClick={() => setConfirmOff(true)}
           >
             Turn HTTPS off

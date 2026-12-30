@@ -533,23 +533,24 @@ export function People() {
   const [exporting, setExporting] = useState<Person | null>(null)
   const [deletingChats, setDeletingChats] = useState<Person | null>(null)
   const [recordsNote, setRecordsNote] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
-  const [inviteCopied, setInviteCopied] = useState(false)
   const [emailing, setEmailing] = useState(false)
   const [inviteNote, setInviteNote] = useState<string | null>(null)
 
-  const [resentCopied, setResentCopied] = useState(false)
-  const [copyFailed, setCopyFailed] = useState(false)
-  const copyNote = copyFailed ? (
+  // The text last copied, and the one that could not be. Both name the link
+  // itself, so the next link does not start out as "Copied".
+  const [copiedText, setCopiedText] = useState<string | null>(null)
+  const [failedText, setFailedText] = useState<string | null>(null)
+  const copyNote = (text: string) =>
+    failedText === text ? (
     <p className="form-error" role="alert">
       Could not copy. Select the text and copy it yourself.
     </p>
-  ) : null
+    ) : null
 
-  async function copy(text: string, setDone: (done: boolean) => void) {
+  async function copy(text: string) {
     const done = await copyText(text)
-    setDone(done)
-    setCopyFailed(!done)
+    setCopiedText(done ? text : null)
+    setFailedText(done ? null : text)
   }
 
   async function changeStatus(
@@ -600,8 +601,6 @@ export function People() {
     try {
       const invite = await api.inviteMember(resetting.email, resetting.display_name, false)
       setResetting(null)
-      setInviteCopied(false)
-      setCopyFailed(false)
       setInviteNote(null)
       setMemberInvite(invite)
       invites.reload()
@@ -1026,12 +1025,12 @@ export function People() {
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => void copy(resentLink, setResentCopied)}
+              onClick={() => void copy(resentLink)}
             >
-              {resentCopied ? 'Copied' : 'Copy'}
+              {copiedText === resentLink ? 'Copied' : 'Copy'}
             </button>
           </div>
-          {copyNote}
+          {copyNote(resentLink)}
         </Modal>
       ) : null}
 
@@ -1042,8 +1041,6 @@ export function People() {
           existingEmails={existingEmails}
           onClose={() => setInviting(false)}
           onInvited={(invite) => {
-            setInviteCopied(false)
-            setCopyFailed(false)
             setInviteNote(
               invite.email_sent
                 ? 'The invite email was sent.'
@@ -1129,12 +1126,12 @@ export function People() {
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => void copy(inviteLink, setInviteCopied)}
+              onClick={() => void copy(inviteLink)}
             >
-              {inviteCopied ? 'Copied' : 'Copy'}
+              {copiedText === inviteLink ? 'Copied' : 'Copy'}
             </button>
             <span className="sr-only" role="status" aria-live="polite">
-              {inviteCopied ? 'Invite link copied' : ''}
+              {copiedText === inviteLink ? 'Invite link copied' : ''}
             </span>
             {emailConfigured ? (
               <button
@@ -1152,7 +1149,7 @@ export function People() {
               Email is not set up. Copy the link and send it yourself.
             </p>
           ) : null}
-          {copyNote}
+          {copyNote(inviteLink)}
           {inviteNote ? <p className="muted small">{inviteNote}</p> : null}
         </Modal>
       ) : null}
@@ -1186,15 +1183,15 @@ export function People() {
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => void copy(toolKey.key, setCopied)}
+              onClick={() => void copy(toolKey.key)}
             >
-              {copied ? 'Copied' : 'Copy'}
+              {copiedText === toolKey.key ? 'Copied' : 'Copy'}
             </button>
             <span className="sr-only" role="status" aria-live="polite">
-              {copied ? 'Link copied' : ''}
+              {copiedText === toolKey.key ? 'Link copied' : ''}
             </span>
           </div>
-          {copyNote}
+          {copyNote(toolKey.key)}
         </Modal>
       ) : null}
 

@@ -5,13 +5,14 @@ export function NoHttpsNotice({ admin }: { admin: boolean }) {
   if (window.location.protocol !== 'http:') return null
   return (
     <div className="notice notice-warn no-https" role="note" data-testid="no-https">
-      <strong>TownCompute is running without HTTPS.</strong>{' '}
-      Passwords and chats are not encrypted on the way, so others on your network
-      can read them.{' '}
+      <strong>This page is not using HTTPS.</strong>{' '}
+      What you type here is not encrypted on the way, so others on your network
+      can read it. If HTTPS was just turned on, it starts after the hub restarts.
+      If a proxy gives TownCompute an https address, use that address.{' '}
       {admin ? (
-        <Link to="/settings">Turn HTTPS on in Settings</Link>
+        <Link to="/settings">Check HTTPS in Settings</Link>
       ) : (
-        'Ask an administrator to turn HTTPS on in Settings.'
+        'Ask an administrator about HTTPS.'
       )}
     </div>
   )

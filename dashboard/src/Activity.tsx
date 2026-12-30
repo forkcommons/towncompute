@@ -46,8 +46,8 @@ function heading(key: (typeof SHARE_COLUMNS)[number]): string {
 function answeredByDay(metric: DailyMetric): string {
   const shares = answerShares(metric)
   if (!shares) return '—'
-  return SHARE_COLUMNS.filter((key) => shares[key] > 0)
-    .map((key) => `${shares[key]}% ${ANSWER_LABELS[key]}`)
+  return SHARE_COLUMNS.filter((key) => shares[key] !== null)
+    .map((key) => `${shares[key]} ${ANSWER_LABELS[key]}`)
     .join(', ')
 }
 
@@ -70,7 +70,7 @@ function DailyTotals({ metrics }: { metrics: DailyMetric[] }) {
   const shares = metrics.map(answerShares)
   // Only the columns that hold something.
   const columns = SHARE_COLUMNS.filter((key) =>
-    shares.some((share) => share !== null && share[key] > 0),
+    shares.some((share) => share !== null && share[key] !== null),
   )
   const answeredValues = metrics.map(answeredByDay)
   const answeredDash = allDash(answeredValues)
@@ -143,7 +143,7 @@ function DailyTotals({ metrics }: { metrics: DailyMetric[] }) {
                       </td>
                       {columns.map((key) => (
                         <td key={key} data-label={heading(key)}>
-                          {shares[index] ? `${shares[index][key]}%` : '—'}
+                          {shares[index] ? (shares[index][key] ?? '0%') : '—'}
                         </td>
                       ))}
                     </tr>

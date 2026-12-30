@@ -62,9 +62,12 @@ async function shotBoth(page: Page, name: string) {
 test('https_off: every staff page says so, and where to turn it on', async ({ page }) => {
   await page.goto('/activity')
   const notice = page.getByTestId('no-https')
-  await expect(notice).toContainText('without HTTPS')
+  await expect(notice).toContainText('This page is not using HTTPS')
   await expect(notice).toContainText('others on your network can read')
-  await expect(notice.getByRole('link', { name: 'Turn HTTPS on in Settings' })).toBeVisible()
+  // True both for a saved choice that waits for a restart and behind a proxy.
+  await expect(notice).toContainText('after the hub restarts')
+  await expect(notice).toContainText('proxy')
+  await expect(notice.getByRole('link', { name: 'Check HTTPS in Settings' })).toBeVisible()
   await expect(notice.getByRole('button')).toHaveCount(0)
   await axe(page, 'https notice')
   await shot(page, 'activity-no-https')
@@ -200,7 +203,8 @@ async function noClipboard(page: Page) {
   })
 }
 
-test('copy: a member invite link can be copied over plain HTTP', async ({ page }) => {
+test('copy: a member invite link can be copied over plain HTTP', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await noClipboard(page)
@@ -211,6 +215,11 @@ test('copy: a member invite link can be copied over plain HTTP', async ({ page }
   const box = page.getByTestId('member-invite-link')
   await box.getByRole('button', { name: 'Copy' }).click()
   await expect(box.getByRole('button', { name: 'Copied' })).toBeVisible()
+  // Read it back from a page that does have the clipboard.
+  const reader = await context.newPage()
+  await reader.goto('/signin')
+  const held = await reader.evaluate(() => navigator.clipboard.readText())
+  expect(held).toBe(await box.locator('input').inputValue())
   expect(errors).toEqual([])
 })
 
@@ -638,7 +647,7 @@ async function createAdmin(page: Page) {
 
 for (const [locale, words] of [
   ['en-US', 'a trusted proxy did not say who you are'],
-  ['es-ES', 'un proxy de confianza no dijo quién es usted'],
+  ['es-ES', 'a trusted proxy did not say who you are'],
 ]) {
   test(`proxy refusal ${locale}: first setup and helper say why`, async ({ browser }) => {
     const context = await browser.newContext({ locale })
@@ -724,6 +733,256 @@ test('updates: the hub’s refusals of a download are shown', async ({ page }) =
   await expect(page.getByRole('alert')).toContainText('already running')
   await page.getByRole('alert').scrollIntoViewIfNeeded()
   await shot(page, 'update-already-running')
+})
+
+async function downloadThatIsForgotten(page: Page) {
+  await page.route('**/admin/models/download', (route) =>
+    route.fulfill(json({ state: 'downloading', model: 'granite-test' })),
+  )
+  // What a hub that has restarted answers.
+  await page.route('**/admin/models/download-progress', (route) =>
+    route.fulfill(json({ state: 'idle' })),
+  )
+}
+
+test('wizard_download: a restarted hub is said, not waited for', async ({ page }) => {
+  await wizardAt(page, 4)
+  await page.route('**/admin/models', (route) => route.fulfill(json(MODELS)))
+  await downloadThatIsForgotten(page)
+  await page.goto('/setup')
+  const button = page.getByRole('button', { name: 'Download' })
+  await button.click()
+  await expect(page.getByText(/download was interrupted/)).toBeVisible({ timeout: 10_000 })
+  await expect(button).toBeEnabled()
+  await shot(page, 'wizard-download-interrupted')
+  await wizardAt(page, 2)
+})
+
+test('machines_download: a restarted hub is said', async ({ page }) => {
+  await downloadThatIsForgotten(page)
+  await page.goto('/machines')
+  const button = page.getByTestId('starter-models').getByRole('button', { name: 'Download' })
+  await button.click()
+  await expect(page.getByTestId('lucid-message')).toContainText('download was interrupted', {
+    timeout: 10_000,
+  })
+  await expect(button).toBeEnabled()
+})
+
+test('wizard_download: a reloaded page finds the running download', async ({ page }) => {
+  let done = false
+  await wizardAt(page, 4)
+  await page.route('**/admin/models', (route) => route.fulfill(json(MODELS)))
+  await page.route('**/admin/models/download-progress', (route) =>
+    route.fulfill(
+      json({ state: done ? 'done' : 'downloading', model: 'granite-test', bytes_done: 1, bytes_total: 2 }),
+    ),
+  )
+  await page.goto('/setup')
+  await expect(page.getByTestId('download-progress')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Download' })).toBeDisabled()
+  done = true
+  await expect(page.getByText('The model is ready.')).toBeVisible({ timeout: 10_000 })
+  await wizardAt(page, 2)
+})
+
+test('activity: one backup answer among many never disappears', async ({ page }) => {
+  await page.route('**/admin/metrics*', (route) =>
+    route.fulfill(
+      json([
+        {
+          day: '2026-03-02', requests: 200, tokens: 1, tokens_in: 1, tokens_out: 0, spend_cents: 0,
+          served_by: { lucid: 199, overflow: 1 }, peer_routed: 0, energy_wh_est: 0,
+          energy_factor_wh_per_1k: 0.5, energy_source_url: 'https://example.test',
+          computed_at: '2026-03-03T00:00:00Z',
+          answered_by: { this_computer: 199, other_computer: 0, backup: 1, unknown: 0 },
+        },
+      ]),
+    ),
+  )
+  await page.goto('/activity')
+  await expect(page.getByTestId('daily-totals')).toContainText('99% this computer, <1% backup service')
+  await page.getByText('Details: tokens and energy').click()
+  await expect(page.getByRole('columnheader', { name: 'Backup service' })).toBeVisible()
+  await shot(page, 'activity-one-backup')
+})
+
+async function pendingInviteFor(page: Page, email: string) {
+  const response = await page.request.post('/admin/members/invite', {
+    data: { email },
+    headers: browserRequestHeaders(),
+  })
+  expect(response.ok()).toBe(true)
+}
+
+test('copy: a new link does not start out as copied', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const email = `again-${Date.now()}@example.test`
+  await pendingInviteFor(page, email)
+  await page.goto('/people')
+  const row = page.locator('tbody tr').filter({ hasText: email })
+  const dialog = page.getByRole('dialog')
+  await row.getByRole('button', { name: 'Copy new link' }).click()
+  await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: 'Copied' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await row.getByRole('button', { name: 'Copy new link' }).click()
+  await expect(dialog.getByRole('button', { name: 'Copy', exact: true })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Copied' })).toHaveCount(0)
+})
+
+for (const status of [409, 403]) {
+  test(`two tabs: a setup finished elsewhere is said (${status})`, async ({ page }) => {
+    await signedOut(page)
+    let done = false
+    await page.route('**/setup/status', (route) =>
+      route.fulfill(json({ needs_setup: !done, org_name: done ? 'Riverton' : null })),
+    )
+    await page.route('**/setup', (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      return route.fulfill({ ...json({ error: 'forbidden' }), status })
+    })
+    await page.route('**/setup/role', (route) =>
+      route.fulfill({ ...json({ error: 'forbidden' }), status: 403 }),
+    )
+    await page.goto('/setup')
+    done = true
+    await createAdmin(page)
+    await expect(page.getByRole('alert')).toContainText('set up already')
+    await expect(page.getByRole('alert')).not.toContainText('local network')
+    await page.getByRole('radio', { name: /helper for an existing hub/ }).check()
+    await page.locator('#helper-code').fill('tcjoin1.abcdefghij')
+    await page.getByRole('button', { name: 'Make this computer a helper' }).click()
+    await expect(page.getByRole('alert')).toContainText('set up already')
+    if (status === 409) await shot(page, 'setup-already-done')
+  })
+}
+
+const RESTART_WARNING = {
+  overall: 'warning',
+  checked_at: '2026-03-02T10:00:00Z',
+  parts: [
+    { key: 'https', name: 'HTTPS', state: 'warning', message: 'New HTTPS settings are saved. Restart TownCompute to use them.' },
+  ],
+}
+
+test('wizard_https: the restart is still asked for after a reload', async ({ page }) => {
+  await wizardAt(page, 4)
+  await page.route('**/admin/health', (route) => route.fulfill(json(RESTART_WARNING)))
+  await page.route('**/admin/models', (route) => route.fulfill(json(MODELS)))
+  await page.goto('/setup')
+  await expect(page.getByTestId('restart-needed')).toContainText('A restart is needed')
+  await page.reload()
+  await expect(page.getByTestId('restart-needed')).toContainText('A restart is needed')
+  await wizardAt(page, 2)
+})
+
+test('wizard_https: an automatic certificate asks for the restart too', async ({ page }) => {
+  let saved = false
+  await wizardAt(page, 3)
+  await page.route('**/admin/health', (route) =>
+    route.fulfill(json(saved ? RESTART_WARNING : { ...RESTART_WARNING, parts: [] })),
+  )
+  await page.route('**/admin/acme', (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback()
+    saved = true
+    return route.fulfill(
+      json({ settings: { domain: 'hub.example.org', email: 'a@example.org', provider: 'hostinger', has_token: true, staging: true }, restart_required: true, message: 'Saved.' }),
+    )
+  })
+  await page.goto('/setup')
+  await page.getByRole('radio', { name: /Automatic certificate/ }).check()
+  await expect(page.getByTestId('restart-needed')).toHaveCount(0)
+  await page.locator('form').filter({ has: page.getByLabel(/domain/i) }).evaluate((form: HTMLFormElement) => {
+    for (const input of form.querySelectorAll('input[required]')) (input as HTMLInputElement).required = false
+  })
+  await page.getByLabel(/domain/i).first().fill('hub.example.org')
+  await page.getByRole('button', { name: /^Save/ }).click()
+  await expect(page.getByTestId('restart-needed')).toBeVisible()
+  await wizardAt(page, 2)
+})
+
+test('hub_back: the page stops saying the hub cannot be reached', async ({ page }) => {
+  await signedOut(page)
+  let down = true
+  await page.route('**/setup/status', (route) => (down ? route.abort() : route.fallback()))
+  await page.goto('/signin')
+  const alert = page.getByText(/did not answer|cannot be reached|could not reach/i)
+  await expect(alert).toBeVisible()
+  down = false
+  await expect(alert).toHaveCount(0, { timeout: 15_000 })
+})
+
+test('hub_back: coming back to the page asks at once', async ({ page }) => {
+  await signedOut(page)
+  let down = true
+  await page.route('**/setup/status', (route) => (down ? route.abort() : route.fallback()))
+  await page.goto('/signin')
+  const alert = page.getByText(/did not answer|cannot be reached|could not reach/i)
+  await expect(alert).toBeVisible()
+  down = false
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(alert).toHaveCount(0, { timeout: 2_000 })
+})
+
+test('hub_back: a failed refresh does not sign the person out', async ({ page }) => {
+  let fail = false
+  await page.route('**/auth/me', (route) =>
+    fail ? route.fulfill({ ...json({ error: 'busy' }), status: 500 }) : route.fallback(),
+  )
+  await page.route('**/admin/org-settings', async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback()
+    fail = true
+    await route.fulfill(json(route.request().postDataJSON()))
+  })
+  await page.goto('/settings')
+  await page.getByLabel(/Require two-step sign-in/).click()
+  await expect(page.getByText(/every staff member must turn on/)).toBeVisible()
+  await page.waitForTimeout(500)
+  await expect(page).toHaveURL(/\/settings$/)
+})
+
+test('first setup in a Spanish browser is one language', async ({ browser }) => {
+  const context = await browser.newContext({ locale: 'es-ES' })
+  const page = await context.newPage()
+  await freshHub(page)
+  await page.route('**/setup', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    return route.fulfill({ ...json(PROXY_REFUSAL), status: 403 })
+  })
+  await page.goto('/setup')
+  await page.locator('#setup-password').fill('abc')
+  await expect(page.getByTestId('password-strength')).toHaveText('Password strength: Very weak')
+  await createAdmin(page)
+  await expect(page.getByRole('alert')).toContainText('a trusted proxy did not say who you are')
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await shot(page, 'setup-spanish-browser')
+  await context.close()
+})
+
+test('settings: HTTPS that is already off is not offered to turn off', async ({ page }) => {
+  await page.route('**/admin/setup', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const response = await route.fetch()
+    await route.fulfill(json({ ...(await response.json()), tls_mode: 'none' }))
+  })
+  await page.goto('/settings')
+  await expect(page.getByRole('radio', { name: /Not now/ })).toBeChecked()
+  await expect(page.getByRole('button', { name: 'Turn HTTPS off' })).toBeDisabled()
+})
+
+test('people: the actions of the last row are not cut off', async ({ page }) => {
+  await page.goto('/people')
+  const row = page.getByTestId('people-table').locator('tbody tr').last()
+  await row.locator('summary').click()
+  const buttons = row.locator('.row-menu-list button')
+  const last = buttons.last()
+  const inside = await last.evaluate((button) => {
+    const card = button.closest('.table-card') as HTMLElement
+    return button.getBoundingClientRect().bottom <= card.getBoundingClientRect().bottom + 0.5
+  })
+  expect(inside).toBe(true)
+  await shot(page, 'people-last-row-actions')
 })
 
 test('helper_setup: a lost page is not called Helper ready', async ({ page }) => {

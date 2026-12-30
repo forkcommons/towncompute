@@ -58,7 +58,6 @@ describe('i18n dictionary', () => {
       'two_step_setup_required',
       'allowance_unavailable',
       'two_step_check_failed',
-      'proxy_visitor_unknown',
     ]
     for (const code of codes) {
       expect(en[`error.${code}` as keyof typeof en], `en error.${code}`).toBeTruthy()
@@ -84,5 +83,10 @@ describe('language choice order', () => {
 
   it('ignores an unknown saved value', () => {
     expect(resolveLanguage('de', 'es-ES')).toBe('es')
+  })
+  it('speaks to members as tú in every error text', () => {
+    for (const [key, text] of Object.entries(es)) {
+      if (key.startsWith('error.')) expect(text, key).not.toMatch(/\busted\b|\bIntente\b|revisar su\b/i)
+    }
   })
 })

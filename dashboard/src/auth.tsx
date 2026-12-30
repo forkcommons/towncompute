@@ -76,6 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [setup, setSetup] = useState<SetupStatus | null>(null)
   const [ready, setReady] = useState(false)
   const [unreachable, setUnreachable] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const [personChanged, setPersonChanged] = useState(false)
   const [forgotPassword, setForgotPassword] = useState(false)
   const passwordRef = useRef<{ personId: string; password: string } | null>(null)
@@ -128,6 +129,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .setupStatus()
       .then(async (status) => {
         if (!live) return
+        setUnreachable(false)
         setSetup(status)
         if (status.needs_setup || isAuthScreen) {
           // A chat key is still here: delete it if its session has ended, for
@@ -167,7 +169,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       live = false
     }
-  }, [enter, leave])
+  }, [enter, leave, attempt])
+
+  // A hub that did not answer is asked again: every few seconds, and when the
+  // person comes back to the page.
+  useEffect(() => {
+    if (!unreachable) return
+    const again = () => setAttempt((n) => n + 1)
+    const timer = window.setInterval(again, 5000)
+    window.addEventListener('focus', again)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', again)
+    }
+  }, [unreachable])
 
   useEffect(() => {
     const mustEnrol = () =>
@@ -199,8 +214,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       enter(user)
       setPersonChanged(meRef.current != null && meRef.current.id !== user.id)
     } catch (cause) {
+      // Anything else (a busy or restarting hub) does not sign anyone out.
       if (cause instanceof UnauthorizedError) leave()
-      else setMe(null)
     }
   }, [enter, leave])
 

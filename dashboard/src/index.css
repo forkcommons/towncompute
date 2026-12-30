@@ -1542,9 +1542,7 @@ td.actions .btn + .btn {
 }
 
 .row-menu-list {
-  position: absolute;
-  right: 0;
-  z-index: 5;
+  /* In the row, not over it: the table card would cut off the last row's list. */
   margin-top: var(--space-1);
   display: flex;
   flex-direction: column;

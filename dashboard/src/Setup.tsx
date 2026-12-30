@@ -2,7 +2,6 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from './auth'
-import { useT } from './i18n'
 import { setupRefusal } from './setupRefusal'
 import { PasswordStrength } from './ui'
 import { HelperRole } from './HelperRole'
@@ -67,7 +66,6 @@ export function Setup() {
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const { t } = useT()
   const [choice, setChoice] = useState<'hub' | 'helper'>('hub')
 
   const errors = {
@@ -96,7 +94,7 @@ export function Setup() {
       navigate('/setup', { replace: true })
     } catch (cause) {
       setError(
-        setupRefusal(cause, t) ?? (cause instanceof Error ? cause.message : 'Setup failed'),
+        (await setupRefusal(cause)) ?? (cause instanceof Error ? cause.message : 'Setup failed'),
       )
     } finally {
       setBusy(false)
@@ -211,7 +209,7 @@ export function Setup() {
                 : 'password-strength'
             }
           />
-          <PasswordStrength password={password} />
+          <PasswordStrength password={password} english />
           {touched && errors.password ? (
             <span id="setup-password-error" className="field-error">
               {errors.password}

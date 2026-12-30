@@ -29,11 +29,32 @@ export const ANSWER_LABELS: Record<keyof AnswerCounts, string> = {
   backup: 'backup service',
 }
 
-/** `null` when nothing was answered that day. */
-export function answerShares(metric: DailyMetric): Record<keyof AnswerCounts, number> | null {
+type Shares = Record<keyof AnswerCounts, string | null>
+
+/**
+ * Each source's share of a day's answers, as text that adds up to 100. A
+ * source that answered at all is never rounded away: under one percent reads
+ * "<1%", and no other source then reads 100%. `null` for a source that
+ * answered nothing; `null` as a whole when nothing was answered.
+ */
+export function answerShares(metric: DailyMetric): Shares | null {
   const counts = answerCounts(metric)
-  const total = counts.here + counts.peer + counts.group + counts.backup
+  const keys = ['here', 'peer', 'group', 'backup'] as const
+  const total = keys.reduce((sum, key) => sum + counts[key], 0)
   if (total === 0) return null
-  const pct = (n: number) => Math.round((n / total) * 100)
-  return { here: pct(counts.here), peer: pct(counts.peer), group: pct(counts.group), backup: pct(counts.backup) }
+  const exact = (key: keyof AnswerCounts) => (counts[key] * 100) / total
+  const small = keys.filter((key) => counts[key] > 0 && exact(key) < 1)
+  const whole = keys.filter((key) => exact(key) >= 1)
+  const smallSum = small.reduce((sum, key) => sum + exact(key), 0)
+  const target = small.length > 0 ? Math.min(99, Math.round(100 - smallSum)) : 100
+  const percent = new Map(whole.map((key) => [key, Math.floor(exact(key))]))
+  const left = target - [...percent.values()].reduce((sum, n) => sum + n, 0)
+  // The largest remainders get the points that rounding down left over.
+  const byRemainder = [...whole].sort((x, y) => (exact(y) % 1) - (exact(x) % 1))
+  for (const key of byRemainder.slice(0, Math.max(0, left))) {
+    percent.set(key, (percent.get(key) ?? 0) + 1)
+  }
+  const text = (key: keyof AnswerCounts) =>
+    counts[key] === 0 ? null : percent.has(key) ? `${percent.get(key)}%` : '<1%'
+  return { here: text('here'), peer: text('peer'), group: text('group'), backup: text('backup') }
 }

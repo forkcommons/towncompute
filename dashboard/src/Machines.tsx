@@ -16,7 +16,7 @@ import { joinCodeFor, offersText, versionText } from './join'
 import { useApiData } from './useApiData'
 import { Modal, PageHead, Pill } from './ui'
 import { useT } from './i18n'
-import { downloadPercent, LOST_DOWNLOAD, onDiskSource, starterModels } from './models'
+import { DOWNLOAD_INTERRUPTED, downloadPercent, LOST_DOWNLOAD, onDiskSource, starterModels } from './models'
 import { bigModels as bigModelRows, engineHelp, engineLine } from './strata'
 import { copyText } from './clipboard'
 import type {
@@ -251,6 +251,7 @@ export function Machines() {
         .then((value) => {
           misses = 0
           setLive(value)
+          if (value.state === 'idle') setMessage(DOWNLOAD_INTERRUPTED)
           if (value.state !== 'downloading') {
             setDownStarting(null)
             reload()

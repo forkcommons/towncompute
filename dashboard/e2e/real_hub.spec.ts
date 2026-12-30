@@ -139,6 +139,31 @@ test('a removed member is not offered a password reset', async ({ page, browser 
   await page.reload()
   const row = page.locator('tbody tr').filter({ hasText: email })
   await row.locator('summary').click()
+  await row.getByRole('button', { name: 'Reset password' }).click()
+  await page.getByRole('button', { name: 'Make reset link' }).click()
+  const link = await page.getByTestId('member-invite-link').locator('input').inputValue()
+  await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click()
+
+  // The link itself: a new password that signs in, and the old one does not.
+  const again = await browser.newContext()
+  const reset = await again.newPage()
+  await reset.goto(link.replace(/^https?:\/\/[^/]+/, new URL(page.url()).origin))
+  await reset.locator('#member-invite-name').fill('E2E removed member')
+  await reset.locator('#member-invite-password').fill('new-member-password-123')
+  await reset.locator('#member-invite-confirm').fill('new-member-password-123')
+  await reset.getByRole('button', { name: 'Create my account' }).click()
+  await expect(reset).toHaveURL(/\/(welcome|chat)$/, { timeout: 30_000 })
+  const signIn = (password: string) =>
+    reset.request.post(`${new URL(page.url()).origin}/auth/login`, {
+      data: { email, password },
+      headers: browserRequestHeaders(),
+    })
+  expect((await signIn('member-password-123')).ok()).toBe(false)
+  expect((await signIn('new-member-password-123')).ok()).toBe(true)
+  await again.close()
+
+  await page.reload()
+  await row.locator('summary').click()
   await expect(row.getByRole('button', { name: 'Reset password' })).toBeVisible()
   await row.getByRole('button', { name: 'Remove', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
@@ -170,12 +195,14 @@ test('activity reads who answered from the real daily totals', async ({ page }) 
   await page.locator('#chat-input').fill('Say hello')
   await page.getByRole('button', { name: 'Send' }).click()
   await expect(page.getByRole('button', { name: 'Copy reply' }).first()).toBeVisible()
+
   const day = new Date().toLocaleDateString('sv')
   const metric = await post(page, `/admin/metrics/run?day=${day}`, {})
   expect(metric.answered_by).toMatchObject({ backup: 0 })
+  expect(metric.answered_by.this_computer).toBeGreaterThan(0)
   await page.goto('/activity')
-  await expect(page.getByTestId('daily-totals')).toContainText(
-    /100% (this computer|your computers)/,
-  )
+  // The split the hub sent, not the older totals ("your computers").
+  await expect(page.getByTestId('daily-totals')).toContainText('this computer')
+  await expect(page.getByTestId('daily-totals')).not.toContainText('your computers')
   await shot(page, 'activity')
 })
