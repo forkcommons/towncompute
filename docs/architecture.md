@@ -183,13 +183,14 @@ sequenceDiagram
     D-->>A: Show the setup screen
     A->>D: Organization name, name, email, password
     D->>S: POST /setup
+    Note over S: Refused unless the caller is this computer or on the local network
     S->>S: Validate fields and hash the password
     S->>P: Advisory lock, then re-count staff
     alt No staff yet
         S->>P: Insert admin person, credential, org name
         S->>P: Create session
         S-->>D: 200 with session cookie
-        D-->>A: Open Activity as admin
+        D-->>A: Open the setup wizard as admin
     else Setup already done
         S-->>D: 409 setup is already complete
     end
@@ -254,7 +255,8 @@ flowchart TB
 The plan is one line: `NO_SEARCH`, or `SEARCH:` followed by one or two short
 phrases split by a vertical bar. The planner is the member's own model unless
 `TOWNCOMPUTE_SEARCH_PLAN_MODEL` names a small one. The plan call goes through
-the router, has a 12-second limit and writes no usage receipt. In local-only
+the router to the organization's own AI only (never a backup provider), has a
+12-second limit and writes no usage receipt. In local-only
 mode the plan step does not run at all.
 
 ```mermaid
@@ -289,12 +291,13 @@ Rules in the code:
   keeps only the source titles, links and short snippets.
 - The page fetch accepts only `http` and `https`, resolves the host once and
   pins the connection to that address, refuses loopback, private, link-local,
-  carrier-grade NAT and unique-local addresses, checks every redirect (at most
+  carrier-grade NAT, multicast, unique-local, NAT64 and 6to4 addresses, checks every redirect (at most
   three) the same way and reads only `text/html` and `text/plain`.
 - Search phrases leave from the hub's own internet address, through SearXNG's
   public search engines. Local-only mode turns web search off: no plan call,
-  no search and no page fetch, and the answer comes without sources. Leave
-  `TOWNCOMPUTE_SEARCH_URL` empty to run with no web search at all.
+  no search and no page fetch, and the answer comes without sources. To run
+  with no web search at all, keep `TOWNCOMPUTE_SEARCH_URL=` in `hub.env` with
+  nothing after it.
 - Capacity note: the 72-member load test simulated the search itself. With a
   small planner model, 72 members were answered (slowest 5% took 47 seconds);
   planning on the big model failed about 9% of questions.
@@ -507,7 +510,10 @@ Notes:
 - `provider_settings` existed in migration 0005 and was dropped in 0006 when the
   ordered `overflow_providers` table replaced it.
 - `encrypted_keys` belonged to the old key injector. The service now only
-  deletes a removed person's rows from it.
+  revokes a removed person's rows in it.
+- A removed staff member stays as a `removed` person: the email address moves to
+  `former_email`, so it can be used for a new account, and the records log gets a
+  `staff_removed` line. Retention still applies to their chats.
 - A partial unique index allows at most one unrevoked key per person.
 
 ## 5. Allowance state machine
@@ -699,7 +705,7 @@ switch the engine. Linux has no CUDA build.
 | Per-person chat keys | `tc_` + 32 random bytes; only the SHA-256 hash stored in `tool_api_keys` |
 | Saved chats of members and guests | Titles, messages and web sources sealed to the person's own X25519 public key (libsodium sealed box) before they are written; the private key is stored only locked, under a key made from the password (Argon2id) and under a backup code. A guest without a password has no copy there: the key stays in the guest's browser until the guest signs out, or until another person signs in over the guest's live session and confirms the warning. Staff chats are plain. Counts and dates stay visible |
 | Provider keys | AES-256-GCM with a 32-byte key and 12-byte nonce; provider rows keep only the last four characters in clear text |
-| Staff and member invites, guest codes | 32 random bytes; only SHA-256 hash stored; single use; invites last 7 days, guest codes 30 days |
+| Staff and member invites, guest codes | 32 random bytes; only SHA-256 hash stored; single use; invites last 7 days, guest codes 30 days. An invite link works only while its maker may still make it; accepting one closes the others for that address |
 | Chat authentication | Signed-in session cookie (staff, member or guest) or a `tc_` bearer key; the old shared app token and `X-TownCompute-User` header are gone |
 | Key material exposure | No route returns a key; the dashboard shows only existence and last four characters |
 | Network exposure | `BIND_ADDR` + TLS; HTTP remains available for local development |
@@ -714,7 +720,8 @@ Trust boundaries:
 - **Service to backup providers:** the provider's own key, over the network.
 
 A backup provider sees the prompt in plain text. So does a LUCID peer that serves
-a request. For a locked chat the page sends the earlier messages with each
+a request, including a computer of another organization whose group the hub has
+joined. For a locked chat the page sends the earlier messages with each
 question, because the service cannot open them; the service reads them only to
 answer. Changed service software could capture new chats: the lock protects what
 is saved, in the database and in backups. For material that must not leave the machine, turn on local-only mode:
