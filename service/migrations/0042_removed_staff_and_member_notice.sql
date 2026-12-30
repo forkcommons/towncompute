@@ -8,6 +8,33 @@ ALTER TABLE records_log ADD CONSTRAINT records_log_action_check
                       'start_over', 'delete_unlocked', 'staff_removed',
                       'member_removed'));
 
+-- half-way guests: begin
+-- Before this version a guest who accepted an invite kept part of the guest
+-- state: a staff invite left the account a guest account, a member invite left
+-- the person a guest. Give them what accepting gives now. Guests who only used
+-- a guest code have no password and stay as they are. Status is not touched.
+WITH halfway AS (
+    SELECT p.id, CASE WHEN p.role = 'staff' THEN 'staff' ELSE 'member' END AS kind
+    FROM people p
+    WHERE (p.role = 'staff' AND EXISTS (
+              SELECT 1 FROM accounts a WHERE a.person_id = p.id AND a.kind = 'guest'))
+       OR (p.role = 'guest' AND EXISTS (
+              SELECT 1 FROM member_credentials c WHERE c.person_id = p.id))
+), account_kind AS (
+    UPDATE accounts a SET kind = h.kind FROM halfway h
+    WHERE a.person_id = h.id AND a.kind = 'guest'
+), person_role AS (
+    UPDATE people p SET role = h.kind FROM halfway h
+    WHERE p.id = h.id AND p.role = 'guest'
+), ended AS (
+    UPDATE guests g SET expired_at = now() FROM halfway h
+    WHERE g.guest_person_id = h.id AND g.expired_at IS NULL
+    RETURNING g.id, h.kind
+)
+INSERT INTO guest_ledger (guest_id, event, detail)
+SELECT id, 'expired', 'given a ' || kind || ' account' FROM ended;
+-- half-way guests: end
+
 -- People removed before this version still hold their address and may still
 -- have a password, a session or a key. Treat them like a removal made now:
 -- open links to the address close (unless somebody else uses it today), every

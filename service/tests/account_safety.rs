@@ -1562,53 +1562,173 @@ fn a_guest_who_accepts_a_staff_invite_is_staff() {
     });
 }
 
+/// A guest who may chat, on a server whose AI answers.
+async fn chatting_guest(pool: &PgPool, addr: SocketAddr, boss: &str) -> (Uuid, String, String) {
+    let (status, made) = post(addr, "/admin/guests", boss, json!({})).await;
+    assert_eq!(status, 200, "{made}");
+    let email = "gus@example.test".to_string();
+    let body = json!({ "code": made["code"], "name": "Gus", "email": email });
+    let (status, redeemed, cookie) = send(addr, Method::POST, "/guest/redeem", "", body).await;
+    assert_eq!(status, 200, "{redeemed}");
+    let person: Uuid = redeemed["guest_person_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    accept_the_notice(pool, person).await;
+    (person, email, cookie.expect("guest session"))
+}
+
+async fn accept_the_notice(pool: &PgPool, person: Uuid) {
+    sqlx::query(
+        "UPDATE people SET notice_accepted_version = \
+             (SELECT member_notice_version FROM org_settings) WHERE id = $1",
+    )
+    .bind(person)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn env_with_answers() -> (PgPool, SocketAddr) {
+    let (pool, _, _) = env().await;
+    let engine = stub(Arc::new(AtomicUsize::new(0)), "127.0.0.1").await;
+    sqlx::query("UPDATE org_settings SET lucid_base_url = $1")
+        .bind(&engine)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let addr = common::serve(common::state(&pool, &engine)).await;
+    (pool, addr)
+}
+
+/// Ask and read the whole answer, so that its reservation is settled.
+async fn ask(addr: SocketAddr, path: &str, cookie: &str, body: Value) -> (u16, String) {
+    let response = reqwest::Client::new()
+        .post(format!("http://{addr}{path}"))
+        .header(COOKIE, cookie)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    (status, response.text().await.unwrap())
+}
+
 #[test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 fn a_guest_has_only_a_few_questions_in_the_air_at_once() {
     run(async {
-        let (pool, addr, _) = env().await;
+        let (pool, addr) = env_with_answers().await;
         let (_, boss) = admin(&pool, addr).await;
-        let (status, made) = post(addr, "/admin/guests", &boss, json!({})).await;
-        assert_eq!(status, 200, "{made}");
-        let body = json!({ "code": made["code"], "name": "Gus", "email": "gus@example.test" });
-        let (status, redeemed, cookie) = send(addr, Method::POST, "/guest/redeem", "", body).await;
-        assert_eq!(status, 200, "{redeemed}");
-        let person: Uuid = redeemed["guest_person_id"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
-        let cookie = cookie.expect("guest session");
-        sqlx::query(
-            "UPDATE people SET notice_accepted_version = \
-                 (SELECT member_notice_version FROM org_settings) WHERE id = $1",
-        )
-        .bind(person)
-        .execute(&pool)
-        .await
-        .unwrap();
+        let (person, _, cookie) = chatting_guest(&pool, addr, &boss).await;
+        common::lock_chats(addr, &cookie, None).await;
+        let (status, chat) = post(addr, "/me/chats", &cookie, json!({})).await;
+        assert_eq!(status, 201, "{chat}");
+        let chat: Uuid = chat["id"].as_str().unwrap().parse().unwrap();
+        let in_chat = format!("/me/chats/{chat}/messages");
         // Questions still being answered hold a reservation each.
         let open = "INSERT INTO allowance_reservations (account_id, amount_cents, expires_at) \
                     SELECT id, 0, now() + interval '5 minutes' FROM accounts WHERE person_id = $1";
-        let ask = json!({ "messages": [{ "role": "user", "content": "hi" }] });
+        let held = "SELECT count(*) FROM allowance_reservations r \
+                    JOIN accounts a ON a.id = r.account_id WHERE a.person_id = $1";
         for in_the_air in 1..=3 {
             sqlx::query(open).bind(person).execute(&pool).await.unwrap();
-            let (status, body, _) = send(
-                addr,
-                Method::POST,
-                "/v1/chat/completions",
-                &cookie,
-                ask.clone(),
-            )
-            .await;
-            if in_the_air < 3 {
-                assert_ne!(status, 429, "{in_the_air} open: {body}");
-            } else {
-                assert_eq!(status, 429, "{body}");
-                assert_eq!(body["code"], "guest_busy");
+            let question = json!({ "messages": [{ "role": "user", "content": "hi" }] });
+            let typed = common::page_body(addr, &cookie, chat, json!({ "content": "hi" })).await;
+            for (path, body) in [
+                ("/v1/chat/completions", question),
+                (in_chat.as_str(), typed),
+            ] {
+                let (status, said) = ask(addr, path, &cookie, body).await;
+                if in_the_air < 3 {
+                    assert_eq!(status, 200, "{path}, {in_the_air} open: {said}");
+                } else {
+                    assert_eq!(status, 429, "{path}: {said}");
+                    assert!(said.contains("guest_busy"), "{said}");
+                }
+                // Only the reservations put there above are left.
+                let mut left = -1;
+                for _ in 0..50 {
+                    left = count(&pool, held, person).await;
+                    if left == in_the_air {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                assert_eq!(left, in_the_air, "{path}");
             }
         }
     });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn the_guest_limit_ends_when_the_guest_becomes_a_member() {
+    run(async {
+        let (pool, addr) = env_with_answers().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let (person, email, cookie) = chatting_guest(&pool, addr, &boss).await;
+        seed_receipt(&pool, person, 200).await;
+        let question = json!({ "messages": [{ "role": "user", "content": "hi" }] });
+        let (status, said) = ask(addr, "/v1/chat/completions", &cookie, question.clone()).await;
+        assert_eq!(status, 402, "{said}");
+        assert!(said.contains("guest_limit"), "{said}");
+        let (_, token) = member_invite(addr, &boss, &email).await;
+        assert_eq!(accept_member(addr, &token, NEW_PASSWORD).await, 200);
+        let (_, mine) = login(addr, &email, NEW_PASSWORD).await;
+        accept_the_notice(&pool, person).await;
+        let (status, said) = ask(addr, "/v1/chat/completions", &mine, question).await;
+        assert_eq!(status, 200, "{said}");
+    });
+}
+
+/// A staff invite for `member` is being accepted when `action` arrives.
+async fn during_a_staff_accept(action: &str) {
+    let (pool, addr, _) = env().await;
+    let (_, boss) = admin(&pool, addr).await;
+    new_member(addr, &boss, KIM, PASSWORD).await;
+    let id = id_of(&pool, KIM).await;
+    let ask = json!({ "email": KIM, "role": "staff" });
+    let (status, link) = post(addr, "/admin/staff", &boss, ask).await;
+    assert_eq!(status, 201, "{link}");
+    let token = link["token"].as_str().unwrap().to_string();
+    // The accept takes its turn and then waits for this row; the other request
+    // has already seen a member and waits for its turn.
+    let mut hold = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM people WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let accept = tokio::spawn(async move { accept_staff(addr, &token).await });
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let path = format!("/admin/people/{id}/{action}");
+    let other = tokio::spawn(async move { post(addr, &path, &boss, json!({})).await });
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    hold.commit().await.unwrap();
+    assert_eq!(accept.await.unwrap().0, 200);
+    let (status, body) = other.await.unwrap();
+    assert_eq!(status, 400, "{body}");
+    let (role, now): (String, String) =
+        sqlx::query_as("SELECT role, status FROM people WHERE id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((role.as_str(), now.as_str()), ("staff", "active"));
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_pause_that_meets_a_staff_accept_does_not_pause_the_new_staff_member() {
+    run(during_a_staff_accept("suspend"));
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_removal_that_meets_a_staff_accept_does_not_remove_the_new_staff_member() {
+    run(during_a_staff_accept("remove"));
 }
 
 const KIM: &str = "kim@example.test";
@@ -1704,6 +1824,8 @@ fn a_removed_members_address_starts_a_new_empty_account() {
             row_of(addr, &boss, boss_id).await["former_email"],
             Value::Null
         );
+        let (_, desk) = plain_staff(&pool, addr, "desk@example.test").await;
+        assert_eq!(row_of(addr, &desk, old).await["former_email"], Value::Null);
         for said in [
             "SELECT count(*) FROM records_log WHERE person_id = $1 \
              AND action = 'member_removed' AND reason LIKE '%kim@example.test%'",
@@ -1809,6 +1931,28 @@ fn members_removed_before_this_version_free_their_address() {
             .await
             .unwrap();
         }
+        // Somebody who was removed while staff: a password, an open staff
+        // invite to the address and a guest code they made.
+        let gone: Uuid = sqlx::query_scalar(
+            "INSERT INTO people (display_name, email, role, staff_role, status) \
+             VALUES ('Was staff', 'desk@example.test', 'staff', 'admin', 'removed') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        for statement in [
+            "INSERT INTO staff_credentials (person_id, password_hash) VALUES ($1, 'x')",
+            "INSERT INTO staff_invites (token_hash, email, role, expires_at, created_by) \
+             VALUES ('t', 'desk@example.test', 'staff', now() + interval '1 day', $1)",
+            "INSERT INTO guests (invited_by, code_hash, expires_at) \
+             VALUES ($1, encode(sha256('their-code'), 'hex'), now() + interval '1 day')",
+        ] {
+            sqlx::query(statement)
+                .bind(gone)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
         sqlx::migrate!("./migrations").run(&pool).await.unwrap();
 
         let people: Vec<Person> = sqlx::query_as(
@@ -1816,7 +1960,7 @@ fn members_removed_before_this_version_free_their_address() {
                     (SELECT count(*) FROM member_credentials c WHERE c.person_id = p.id), \
                     (SELECT count(*) FROM sessions s WHERE s.person_id = p.id), \
                     (SELECT count(*) FROM chats h WHERE h.person_id = p.id) \
-             FROM people p ORDER BY p.display_name",
+             FROM people p WHERE p.role = 'member' ORDER BY p.display_name",
         )
         .fetch_all(&pool)
         .await
@@ -1849,5 +1993,147 @@ fn members_removed_before_this_version_free_their_address() {
         .await
         .unwrap();
         assert_eq!(open, ["live@example.test"]);
+        let left: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM staff_credentials WHERE person_id = $1) \
+                  + (SELECT count(*) FROM staff_invites \
+                     WHERE email = 'desk@example.test' AND expires_at > now())",
+        )
+        .bind(gone)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(left, 0);
+        let addr = common::serve(common::state(&pool, "http://127.0.0.1:1/v1")).await;
+        let redeem = |code: Value| {
+            let body = json!({ "code": code, "name": "Gus", "email": "old@example.test" });
+            post(addr, "/guest/redeem", "", body)
+        };
+        assert_eq!(redeem(json!("their-code")).await.0, 400);
+        let (_, boss) = admin(&pool, addr).await;
+        let (_, made) = post(addr, "/admin/guests", &boss, json!({})).await;
+        let (status, body) = redeem(made["code"].clone()).await;
+        assert_eq!(status, 200, "the freed address: {body}");
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn guests_an_older_version_left_half_way_are_repaired() {
+    common::runtime().block_on(async {
+        let pool = database_at(41).await;
+        // name, role, status, table that holds their password (or none).
+        for (name, role, status, password) in [
+            ("to-member", "guest", "active", Some("member_credentials")),
+            ("to-staff", "staff", "active", Some("staff_credentials")),
+            ("only-guest", "guest", "active", None),
+            (
+                "paused-staff",
+                "staff",
+                "suspended",
+                Some("staff_credentials"),
+            ),
+            (
+                "paused-guest",
+                "guest",
+                "suspended",
+                Some("member_credentials"),
+            ),
+            (
+                "removed-staff",
+                "staff",
+                "removed",
+                Some("staff_credentials"),
+            ),
+        ] {
+            let kind = if name == "paused-staff" {
+                "member"
+            } else {
+                "guest"
+            };
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO people (display_name, email, role, status) VALUES ($1, $1, $2, $3) \
+                 RETURNING id",
+            )
+            .bind(name)
+            .bind(role)
+            .bind(status)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            sqlx::query("INSERT INTO accounts (person_id, kind) VALUES ($1, $2)")
+                .bind(id)
+                .bind(kind)
+                .execute(&pool)
+                .await
+                .unwrap();
+            if let Some(table) = password {
+                sqlx::query(&format!(
+                    "INSERT INTO {table} (person_id, password_hash) VALUES ($1, 'x')"
+                ))
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            if kind == "guest" {
+                sqlx::query(
+                    "INSERT INTO guests (invited_by, code_hash, expires_at, redeemed_at, \
+                                         guest_person_id) \
+                     VALUES ($1, $2, now() + interval '30 days', now(), $1)",
+                )
+                .bind(id)
+                .bind(name)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+        }
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let now: Vec<(String, String, String, String, Option<bool>)> = sqlx::query_as(
+            "SELECT p.display_name, p.role, p.status, a.kind, \
+                    (SELECT g.expired_at IS NOT NULL FROM guests g WHERE g.guest_person_id = p.id) \
+             FROM people p JOIN accounts a ON a.person_id = p.id ORDER BY 1",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let row = |name: &str, role: &str, status: &str, kind: &str, ended: Option<bool>| {
+            (name.into(), role.into(), status.into(), kind.into(), ended)
+        };
+        assert_eq!(
+            now,
+            [
+                row("only-guest", "guest", "active", "guest", Some(false)),
+                row("paused-guest", "member", "suspended", "member", Some(true)),
+                row("paused-staff", "staff", "suspended", "member", None),
+                row("removed-staff", "staff", "removed", "staff", Some(true)),
+                row("to-member", "member", "active", "member", Some(true)),
+                row("to-staff", "staff", "active", "staff", Some(true)),
+            ]
+        );
+        let lines: Vec<String> =
+            sqlx::query_scalar("SELECT detail FROM guest_ledger ORDER BY detail")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            lines,
+            [
+                "given a member account",
+                "given a member account",
+                "given a staff account",
+                "given a staff account"
+            ]
+        );
+        let state = common::state(&pool, "http://127.0.0.1:1/v1");
+        let later = chrono::Utc::now() + chrono::Duration::days(400);
+        towncompute_service::guests::expire_due(&state, later)
+            .await
+            .unwrap();
+        let passwords: i64 = sqlx::query_scalar("SELECT count(*) FROM member_credentials")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(passwords, 2);
     });
 }

@@ -1374,16 +1374,10 @@ pub(crate) async fn chat_precheck(
         Ok(false) => {
             // The cap sees only answered questions, so a guest may have only a
             // few in the air: that bounds how far the total can go past it.
-            if guest_has_too_many_open(&state.pool, account_id)
-                .await
-                .unwrap_or(true)
-            {
+            let open = guest_has_too_many_open(&state.pool, account_id).await;
+            if let Some(refusal) = guest_in_flight_refusal(open) {
                 reservation.release().await;
-                return Err(error_response_code(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "Wait until your other questions are answered, then ask again.",
-                    "guest_busy",
-                ));
+                return Err(refusal);
             }
         }
         Ok(true) => {
@@ -1397,17 +1391,38 @@ pub(crate) async fn chat_precheck(
         Err(error) => {
             tracing::error!(%error, "guest limit check failed");
             reservation.release().await;
-            return Err(error_response_code(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "We could not check your allowance just now. Please try again in a minute.",
-                "allowance_unavailable",
-            ));
+            return Err(allowance_unavailable());
         }
     }
     Ok(reservation)
 }
 
 const GUEST_QUESTIONS_AT_ONCE: i64 = 3;
+
+/// The guest limits could not be read, so nothing is asked of the AI.
+fn allowance_unavailable() -> Response {
+    error_response_code(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "We could not check your allowance just now. Please try again in a minute.",
+        "allowance_unavailable",
+    )
+}
+
+/// The answer when a guest may not ask yet, from [`guest_has_too_many_open`].
+fn guest_in_flight_refusal(open: Result<bool, sqlx::Error>) -> Option<Response> {
+    match open {
+        Ok(false) => None,
+        Ok(true) => Some(error_response_code(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Wait until your other questions are answered, then ask again.",
+            "guest_busy",
+        )),
+        Err(error) => {
+            tracing::error!(%error, "guest limit check failed");
+            Some(allowance_unavailable())
+        }
+    }
+}
 
 /// True when this is a guest account with more questions being answered, this
 /// one included, than a guest may have at once. Each holds a reservation.
@@ -2175,6 +2190,15 @@ mod csrf_guard_tests {
 #[cfg(test)]
 mod login_timing_tests {
     use super::*;
+
+    #[test]
+    fn a_database_error_is_not_reported_as_a_busy_guest() {
+        let status = |open| super::guest_in_flight_refusal(open).map(|answer| answer.status());
+        assert_eq!(status(Ok(false)), None);
+        assert_eq!(status(Ok(true)).map(|code| code.as_u16()), Some(429));
+        let failed = status(Err(sqlx::Error::PoolTimedOut));
+        assert_eq!(failed.map(|code| code.as_u16()), Some(503));
+    }
 
     /// The unknown-email branch verifies against this fixed hash so it costs
     /// the same Argon2 work as a real password check.

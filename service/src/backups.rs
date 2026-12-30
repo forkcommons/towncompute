@@ -683,15 +683,20 @@ pub async fn run_backup_within(state: &AppState, stall: Duration) -> Result<Back
 
 /// One clean-up at a time.
 static CLEANING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-/// Why the last clean-up could not do its work, for System status.
-static CLEANUP_PROBLEM: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Why the last clean-up could not do its work, for System status, and the
+/// folder it was working in.
+static CLEANUP_PROBLEM: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
 
 /// Why old backups are not being cleaned up, or None when they are.
-pub fn cleanup_problem() -> Option<String> {
-    CLEANUP_PROBLEM
+pub async fn cleanup_problem(pool: &PgPool) -> Option<String> {
+    let (folder, reason) = CLEANUP_PROBLEM
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone()
+        .clone()?;
+    // Said about the present folder only: a clean-up of an earlier folder can
+    // end after the folder was changed.
+    let present = settings(pool).await.ok()?.folder;
+    (present.as_deref() == Some(folder.as_str())).then_some(reason)
 }
 
 /// Delete this hub's old backup files, but never the newest one that can be
@@ -720,11 +725,11 @@ pub async fn clean_old_backups_within(pool: &PgPool, read_limit: Duration) -> Re
     if let Some(reason) = &problem {
         tracing::warn!(%reason, "old backups are not cleaned up");
     }
-    set_cleanup_problem(problem);
+    set_cleanup_problem(problem.map(|reason| (folder, reason)));
     Ok(())
 }
 
-fn set_cleanup_problem(problem: Option<String>) {
+fn set_cleanup_problem(problem: Option<(String, String)>) {
     *CLEANUP_PROBLEM
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = problem;

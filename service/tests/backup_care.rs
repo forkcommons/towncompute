@@ -488,7 +488,7 @@ mod stand_ins {
                 let _tools = Tools::new(Some("exit 0"), "exec sleep 60");
                 clean_within(&pool).await;
                 assert_eq!(files(&folder), 2, "nothing is deleted");
-                let said = backups::cleanup_problem().unwrap_or_default();
+                let said = backups::cleanup_problem(&pool).await.unwrap_or_default();
                 assert!(said.contains("took too long"), "{said}");
                 let status = status_says(&state).await;
                 assert!(
@@ -498,6 +498,22 @@ mod stand_ins {
                 // What the line already warned about is still said.
                 assert!(status.contains("turned off"), "{status}");
             }
+            // A clean-up of the old folder that ends after the change must not
+            // bring its warning to the new one.
+            let folder_is = "UPDATE org_settings SET backup_folder = $1";
+            let other = folder.join("moved").display().to_string();
+            sqlx::query(folder_is)
+                .bind(&other)
+                .execute(&pool)
+                .await
+                .unwrap();
+            assert_eq!(backups::cleanup_problem(&pool).await, None, "other folder");
+            let back = folder.display().to_string();
+            sqlx::query(folder_is)
+                .bind(&back)
+                .execute(&pool)
+                .await
+                .unwrap();
             // Another folder: what was said about the old one no longer holds.
             let elsewhere = backups::BackupSettings {
                 folder: Some(folder.join("elsewhere").display().to_string()),
@@ -507,14 +523,21 @@ mod stand_ins {
             };
             let saved = backups::settings(&pool).await.unwrap();
             backups::save_settings(&pool, &saved).await.unwrap();
-            assert!(backups::cleanup_problem().is_some(), "same folder");
+            assert!(
+                backups::cleanup_problem(&pool).await.is_some(),
+                "same folder"
+            );
             backups::save_settings(&pool, &elsewhere).await.unwrap();
-            assert_eq!(backups::cleanup_problem(), None, "folder changed");
+            assert_eq!(
+                backups::cleanup_problem(&pool).await,
+                None,
+                "folder changed"
+            );
             backups::save_settings(&pool, &saved).await.unwrap();
             // The next clean-up that works takes the message away.
             let _tools = Tools::new(Some("exit 0"), "exit 0");
             clean_within(&pool).await;
-            assert_eq!(backups::cleanup_problem(), None);
+            assert_eq!(backups::cleanup_problem(&pool).await, None);
             assert_eq!(files(&folder), 1);
             std::fs::remove_dir_all(&folder).ok();
         });
@@ -529,7 +552,7 @@ mod stand_ins {
             let _tools = Tools::new(None, "");
             clean_within(&pool).await;
             assert_eq!(files(&folder), 2);
-            let said = backups::cleanup_problem().unwrap_or_default();
+            let said = backups::cleanup_problem(&pool).await.unwrap_or_default();
             assert!(said.contains("not found"), "{said}");
             std::fs::remove_dir_all(&folder).ok();
         });
