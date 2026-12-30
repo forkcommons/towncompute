@@ -76,6 +76,13 @@ jobs:
           set -o pipefail
           cargo test --locked -- --ignored --skip http_01_order_against_pebble 2>&1 |
             tee ignored-tests.log
+      - name: Test (Windows update and operator tests, stand-in installers)
+        # The runs above, without this feature, hold the signature tests.
+        if: runner.os == 'Windows'
+        run: >
+          cargo test --locked --features test-installers
+          --test update_rollback --test operator_tools --test update_recheck
+          -- --include-ignored
       - name: Check the suites ran
         # A renamed or deleted step, or a filter that matches nothing, would
         # otherwise pass. The database floor is the one in ci.yml.

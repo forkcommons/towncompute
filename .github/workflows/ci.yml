@@ -142,10 +142,12 @@ jobs:
           run sh deploy/tests/apply-role.test.sh
           run sh deploy/tests/apply-update.test.sh linux
           run sh deploy/tests/apply-update.test.sh macos
+          run sh deploy/tests/configure-keeps-settings.test.sh
           run sh deploy/tests/createdb-role.test.sh
           run sh deploy/tests/hardware-check-json.sh
           run sh deploy/tests/helper-agent-wiring.test.sh
           run sh deploy/tests/join-code-macos.sh
+          run sh deploy/tests/join-values.test.sh
           run sh deploy/tests/linux-package-control.test.sh
           run sh deploy/tests/linux-postinst-mode.test.sh
           run sh deploy/tests/linux-postinst-wait.test.sh
@@ -173,12 +175,15 @@ jobs:
         run: |
           failed=0
           for t in \
+            deploy/tests/configure-keeps-settings-windows.ps1 \
             deploy/tests/hardware-check-windows.ps1 \
             deploy/tests/hub-host-supervisor.ps1 \
             deploy/tests/hubctl-powershell.ps1 \
+            deploy/tests/join-values-windows.ps1 \
             deploy/tests/llama-runtime-windows.ps1 \
             deploy/tests/node-toml-keep-windows.ps1 \
             deploy/tests/node-toml-read-windows.ps1 \
+            deploy/tests/open-dashboard-windows.ps1 \
             deploy/tests/protect-data-windows.ps1 \
             deploy/tests/role-switch-windows.ps1 \
             deploy/tests/searxng-bundle-windows.ps1 \
