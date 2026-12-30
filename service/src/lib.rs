@@ -1366,15 +1366,11 @@ pub(crate) async fn chat_precheck(
         ));
     }
 
-    // Guests have a hard cap on total spend.
-    if let Ok(Some(spent)) = guest_spend(&state.pool, account_id).await {
-        let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM accounts WHERE id = $1")
-            .bind(account_id)
-            .fetch_optional(&state.pool)
-            .await
-            .ok()
-            .flatten();
-        if kind.as_deref() == Some("guest") && spent >= guests::GUEST_CAP_CENTS {
+    // Guests have a hard cap on total spend. When the total cannot be read the
+    // question is refused, not let through.
+    match guest_over_cap(&state.pool, account_id).await {
+        Ok(false) => {}
+        Ok(true) => {
             reservation.release().await;
             return Err(error_response_code(
                 StatusCode::PAYMENT_REQUIRED,
@@ -1382,11 +1378,28 @@ pub(crate) async fn chat_precheck(
                 "guest_limit",
             ));
         }
+        Err(error) => {
+            tracing::error!(%error, "guest limit check failed");
+            reservation.release().await;
+            return Err(error_response_code(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "We could not check your allowance just now. Please try again in a minute.",
+                "allowance_unavailable",
+            ));
+        }
     }
     Ok(reservation)
 }
 
-async fn guest_spend(pool: &PgPool, account_id: Uuid) -> Result<Option<i64>, sqlx::Error> {
+/// True when this is a guest account whose total spend has reached the cap.
+async fn guest_over_cap(pool: &PgPool, account_id: Uuid) -> Result<bool, sqlx::Error> {
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM accounts WHERE id = $1")
+        .bind(account_id)
+        .fetch_optional(pool)
+        .await?;
+    if kind.as_deref() != Some("guest") {
+        return Ok(false);
+    }
     // Sum the `numeric` column as numeric and round once, in cent integers.
     let total: i64 = sqlx::query_scalar(
         "SELECT COALESCE(ROUND(SUM(spend_cents)), 0)::bigint \
@@ -1395,7 +1408,7 @@ async fn guest_spend(pool: &PgPool, account_id: Uuid) -> Result<Option<i64>, sql
     .bind(account_id)
     .fetch_one(pool)
     .await?;
-    Ok(Some(total))
+    Ok(total >= guests::GUEST_CAP_CENTS)
 }
 
 /// Save one usage row and turn the allowance reservation into that receipt in
