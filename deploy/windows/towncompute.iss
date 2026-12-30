@@ -77,14 +77,19 @@ Name: "{group}\Start TownCompute"; Filename: "powershell.exe"; Parameters: "-NoP
 Name: "{group}\Stop TownCompute"; Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\hubctl.ps1"" stop"; Flags: runminimized
 
 [Run]
-Filename: "{app}\scripts\configure-and-log.cmd"; Parameters: "-Mode ""{code:GetMode}"" -Join ""{code:GetJoin}"""; StatusMsg: "Configuring TownCompute..."; Flags: runhidden waituntilterminated
-Filename: "{app}\scripts\hubctl-and-log.cmd"; StatusMsg: "Starting TownCompute..."; Flags: runhidden waituntilterminated
-Filename: "{app}\scripts\open-dashboard.cmd"; Description: "Open TownCompute"; Flags: shellexec nowait postinstall skipifsilent; Check: IsHubMode
+; Configure and start run from [Code] (CurStepChanged), which reads their result.
+Filename: "{app}\scripts\open-dashboard.cmd"; Description: "Open TownCompute"; Flags: shellexec nowait postinstall skipifsilent; Check: OfferDashboard
 
 [Code]
+const
+  { The exit code of an install whose setup step failed. update-rollback.ps1
+    reads it: the files are in place, TownCompute is not set up. }
+  ConfigureFailedExitCode = 9;
+
 var
   ModePage: TInputOptionWizardPage;
   JoinPage: TInputQueryWizardPage;
+  ConfigureFailed: Boolean;
 
 function GetInstalledMode: String;
 var
@@ -254,6 +259,51 @@ begin
   Log('The running hub is stopped.');
 end;
 
+function OfferDashboard: Boolean;
+begin
+  Result := IsHubMode and not ConfigureFailed;
+end;
+
+function ConfigureLog: String;
+begin
+  Result := ExpandConstant('{commonappdata}\TownCompute-configure.log');
+end;
+
+function ConfigureFailedText: String;
+begin
+  Result := 'TownCompute was copied to this computer, but setting it up did not work. ' +
+    'It is not ready to use.' + #13#10#13#10 +
+    'The reason is in this file:' + #13#10 + ConfigureLog + #13#10#13#10 +
+    'Fix the cause, then run this installer again.';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if CurStep <> ssPostInstall then exit;
+  WizardForm.StatusLabel.Caption := 'Configuring TownCompute...';
+  if not Exec(ExpandConstant('{app}\scripts\configure-and-log.cmd'),
+    '-Mode "' + GetMode('') + '" -Join "' + GetJoin('') + '"', '', SW_HIDE,
+    ewWaitUntilTerminated, ResultCode) then ResultCode := -1;
+  ConfigureFailed := ResultCode <> 0;
+  { Start runs either way: an upgrade may still be able to run. }
+  WizardForm.StatusLabel.Caption := 'Starting TownCompute...';
+  if not Exec(ExpandConstant('{app}\scripts\hubctl-and-log.cmd'), '', '', SW_HIDE,
+    ewWaitUntilTerminated, ResultCode) then Log('TownCompute could not be started.');
+  if ConfigureFailed then
+  begin
+    Log('Configure failed. See ' + ConfigureLog);
+    SuppressibleMsgBox(ConfigureFailedText, mbCriticalError, MB_OK, IDOK);
+  end;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  Result := 0;
+  if ConfigureFailed then Result := ConfigureFailedExitCode;
+end;
+
 procedure CurPageChanged(CurPageID: Integer);
 var
   AdvicePath: String;
@@ -264,6 +314,13 @@ begin
   { The installer's hardware check warns, but never blocks. Show the plain
     advice on the last page; a silent install keeps it in the configure log. }
   if CurPageID <> wpFinished then exit;
+  if ConfigureFailed then
+  begin
+    WizardForm.FinishedHeadingLabel.Caption := 'TownCompute is not set up';
+    WizardForm.FinishedLabel.Caption := ConfigureFailedText;
+    WizardForm.FinishedLabel.Height := WizardForm.FinishedLabel.Height + 120;
+    exit;
+  end;
   AdvicePath := ExpandConstant('{commonappdata}\TownCompute\data\hardware-check.txt');
   if not FileExists(AdvicePath) then exit;
   if not LoadStringsFromFile(AdvicePath, Lines) then exit;

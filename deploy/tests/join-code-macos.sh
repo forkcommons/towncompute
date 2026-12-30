@@ -91,7 +91,7 @@ run_join() {
 # --- A valid code adds exactly one quoted bootstrap flag ---------------------
 dir=$tmp/valid
 setup "$dir"
-code=$(make_code '{"invitation":"inv1","back_token":"bt","hub_url":"http://hub:8090","bootstrap":["/ip4/10.0.0.5/tcp/4002"]}')
+code=$(make_code '{"invitation":"lucid://join/inv1","back_token":"bt","hub_url":"http://hub:8090","bootstrap":["/ip4/10.0.0.5/tcp/4002"]}')
 if run_join "$dir" "$code"; then
     check "a valid join code is accepted" "0" "0"
 else
@@ -114,7 +114,7 @@ dir=$tmp/injected
 setup "$dir"
 before_env=$(cat "$dir/hub.env")
 before_plist=$(cat "$dir/lucid.plist")
-malicious='{"invitation":"inv1","back_token":"bt","hub_url":"http://hub:8090","bootstrap":["/ip4/1.2.3.4/tcp/4002\"; touch /tmp/towncompute-pwned; echo \""]}'
+malicious='{"invitation":"lucid://join/inv1","back_token":"bt","hub_url":"http://hub:8090","bootstrap":["/ip4/1.2.3.4/tcp/4002\"; touch /tmp/towncompute-pwned; echo \""]}'
 code=$(make_code "$malicious")
 if run_join "$dir" "$code"; then
     echo "not ok - an injected bootstrap address is rejected"
@@ -134,7 +134,7 @@ fi
 # A malformed address (no /tcp port) is rejected too.
 dir=$tmp/malformed
 setup "$dir"
-code=$(make_code '{"invitation":"inv1","back_token":"bt","hub_url":"http://hub:8090","bootstrap":["http://example.com"]}')
+code=$(make_code '{"invitation":"lucid://join/inv1","back_token":"bt","hub_url":"http://hub:8090","bootstrap":["http://example.com"]}')
 if run_join "$dir" "$code"; then
     echo "not ok - a non-multiaddr hub address is rejected"
     failures=$((failures + 1))
@@ -146,7 +146,7 @@ fi
 dir=$tmp/withpeer
 setup "$dir"
 peer_addr=/ip4/192.168.0.12/tcp/4002/p2p/12D3KooWKuDJiugm72ub79ys12XfSDsA5TZVZsogH6QfNB4JaoYG
-code=$(make_code '{"invitation":"inv1","back_token":"bt","hub_url":"http://hub:8090","bootstrap":["'"$peer_addr"'"]}')
+code=$(make_code '{"invitation":"lucid://join/inv1","back_token":"bt","hub_url":"http://hub:8090","bootstrap":["'"$peer_addr"'"]}')
 if run_join "$dir" "$code"; then
     check "a hub address with a peer ID is accepted" "0" "0"
 else
@@ -161,7 +161,7 @@ check "hub.env holds the address with its peer ID" \
 # A peer ID with characters outside base58 is rejected.
 dir=$tmp/badpeer
 setup "$dir"
-code=$(make_code '{"invitation":"inv1","back_token":"bt","hub_url":"http://hub:8090","bootstrap":["/ip4/10.0.0.5/tcp/4002/p2p/12D3Koo$(id)"]}')
+code=$(make_code '{"invitation":"lucid://join/inv1","back_token":"bt","hub_url":"http://hub:8090","bootstrap":["/ip4/10.0.0.5/tcp/4002/p2p/12D3Koo$(id)"]}')
 if run_join "$dir" "$code"; then
     echo "not ok - a peer ID with bad characters is rejected"
     failures=$((failures + 1))

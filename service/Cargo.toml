@@ -12,6 +12,11 @@ path = "src/lib.rs"
 name = "towncompute-service"
 path = "src/main.rs"
 
+[features]
+# Only for tests: accept unsigned stand-in installers on Windows. A release
+# build with it does not compile (see helper_agent.rs).
+test-installers = []
+
 [dependencies]
 aes-gcm = "0.10"
 argon2 = "0.5"

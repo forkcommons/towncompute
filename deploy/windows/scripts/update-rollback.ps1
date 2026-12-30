@@ -188,7 +188,10 @@ try {
     # it starts with "&".
     $setup = Start-Process -FilePath $InstallerPath -PassThru -Wait -ArgumentList @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$InstallLog`"")
-    if ($setup.ExitCode -ne 0) {
+    # 9 (towncompute.iss): the files are in place but the setup step failed. The
+    # older program is installed, so its database stays; the newer one is kept.
+    $setupFailed = $setup.ExitCode -eq 9
+    if ($setup.ExitCode -ne 0 -and -not $setupFailed) {
         throw "the installer exited with code $($setup.ExitCode)"
     }
 
@@ -207,11 +210,15 @@ try {
     catch { Write-Step ("update-rollback: {0}" -f $_.Exception.Message) }
     $deadline = (Get-Date).AddMinutes(5)
     $up = $false
-    while (-not $up -and (Get-Date) -lt $deadline) {
+    while (-not $setupFailed -and -not $up -and (Get-Date) -lt $deadline) {
         $up = [bool](Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
         if (-not $up) { Start-Sleep -Seconds 3 }
     }
-    if ($up) {
+    if ($setupFailed) {
+        Write-Step ("update-rollback: warning: the previous version is installed, but its setup step failed " +
+            "(see $env:ProgramData\TownCompute-configure.log). The newer database is kept as $newerName")
+    }
+    elseif ($up) {
         try { Invoke-Sql "DROP DATABASE $newerName" 'deleting the newer database' }
         catch { Write-Step ("update-rollback: warning: {0}" -f $_.Exception.Message) }
         Write-Step 'update-rollback: done; the previous version is running'

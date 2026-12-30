@@ -795,7 +795,7 @@ async fn run_inner(os: Os, paths: &Paths, env: &HashMap<String, String>) -> Resu
             Ok(format!("updated {VERSION} to {target}{note}"))
         }
         Os::Windows => {
-            check_authenticode(&file)?;
+            check_authenticode(&file).map_err(|problem| problem.to_string())?;
             start_windows_installer(&file, &target, &paths.work)?;
             // The installer is now running from the work folder; leave the
             // files in place for it. The next run starts clean.
@@ -805,20 +805,59 @@ async fn run_inner(os: Os, paths: &Paths, env: &HashMap<String, String>) -> Resu
     }
 }
 
-/// The installer must be signed by us, with a timestamp.
-fn check_authenticode(file: &Path) -> Result<(), String> {
-    let script = format!(
-        "$s=Get-AuthenticodeSignature -LiteralPath '{}'; \
-         if ($s.Status -ne 'Valid') {{ 'BAD status ' + $s.Status; exit 0 }}; \
-         if (-not $s.SignerCertificate -or $s.SignerCertificate.Subject -notlike '*CN=Scott Converse*') {{ 'BAD signer'; exit 0 }}; \
-         if (-not $s.TimeStamperCertificate) {{ 'BAD timestamp'; exit 0 }}; 'OK'",
-        file.display()
-    );
-    let out = powershell(&script)?;
-    if out.trim() == "OK" {
-        Ok(())
-    } else {
-        Err(format!("installer signature check failed: {}", out.trim()))
+// A release build never skips the signature check.
+#[cfg(all(feature = "test-installers", not(debug_assertions)))]
+compile_error!("test-installers is for tests only");
+
+/// Why an installer may not run.
+#[derive(Debug, PartialEq)]
+pub(crate) enum SignatureProblem {
+    /// Windows could not look at the signature.
+    NotChecked(String),
+    /// The signature is missing, broken, or not ours.
+    Refused(String),
+}
+
+impl std::fmt::Display for SignatureProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::NotChecked(said) | Self::Refused(said)) = self;
+        write!(f, "installer signature check failed: {said}")
+    }
+}
+
+/// The installer must be signed by us, with a timestamp. The helper's update
+/// and the hub's update both use this one check.
+pub(crate) fn check_authenticode(file: &Path) -> Result<(), SignatureProblem> {
+    // Tests of everything around the check use files that are no programs.
+    if cfg!(feature = "test-installers") {
+        return Ok(());
+    }
+    // The path goes in a variable, so no character in it is read as script.
+    let script = "$ErrorActionPreference = 'Stop'; \
+         $s=Get-AuthenticodeSignature -LiteralPath $env:TOWNCOMPUTE_SIGNED_FILE; \
+         if ($s.Status -ne 'Valid') { 'BAD status ' + $s.Status; exit 0 }; \
+         if (-not $s.SignerCertificate -or $s.SignerCertificate.Subject -notlike '*CN=Scott Converse*') { 'BAD signer'; exit 0 }; \
+         if (-not $s.TimeStamperCertificate) { 'BAD timestamp'; exit 0 }; 'OK'";
+    let out = quiet(std::process::Command::new("powershell.exe"))
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
+        .env("TOWNCOMPUTE_SIGNED_FILE", file)
+        // A PowerShell 7 module path would hide the signature command.
+        .env_remove("PSModulePath")
+        .output()
+        .map_err(|e| SignatureProblem::NotChecked(format!("powershell: {e}")))?;
+    match String::from_utf8_lossy(&out.stdout).trim() {
+        "OK" => Ok(()),
+        said if said.starts_with("BAD ") => Err(SignatureProblem::Refused(said.to_string())),
+        _ => Err(SignatureProblem::NotChecked(
+            String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        )),
     }
 }
 
@@ -862,6 +901,44 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    /// Against a real released installer (TC_RELEASED_INSTALLER), on Windows.
+    /// The file is only read, never run.
+    #[cfg(all(windows, not(feature = "test-installers")))]
+    #[test]
+    #[ignore = "requires a released installer at TC_RELEASED_INSTALLER"]
+    fn only_our_signed_installer_passes() {
+        let released = PathBuf::from(std::env::var("TC_RELEASED_INSTALLER").unwrap());
+        assert_eq!(check_authenticode(&released), Ok(()));
+
+        let dir = std::env::temp_dir().join(format!("tc signed '{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A path with spaces and a quote, and the name a download has first.
+        let copy = dir.join("Town Compute Setup.exe.part");
+        std::fs::copy(&released, &copy).unwrap();
+        assert_eq!(check_authenticode(&copy), Ok(()));
+
+        let mut bytes = std::fs::read(&copy).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 1;
+        std::fs::write(&copy, &bytes).unwrap();
+        let changed = check_authenticode(&copy);
+        assert!(
+            matches!(changed, Err(SignatureProblem::Refused(_))),
+            "{changed:?}"
+        );
+
+        // This test program itself is a program without a signature.
+        let unsigned = dir.join("unsigned.exe");
+        std::fs::copy(std::env::current_exe().unwrap(), &unsigned).unwrap();
+        let answer = check_authenticode(&unsigned);
+        assert!(
+            matches!(answer, Err(SignatureProblem::Refused(_))),
+            "{answer:?}"
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

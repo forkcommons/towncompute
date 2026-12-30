@@ -1,0 +1,37 @@
+# verdict<TAB>field<TAB>value, written as inside a JSON string. Read by role.rs,
+# join-values.test.sh (Linux and macOS join) and join-values-windows.ps1.
+accept	hub_url	http://10.0.0.5:8090
+accept	hub_url	http://192.168.0.12:8090/
+accept	hub_url	https://hub.example:8443
+accept	hub_url	http://town_hub-pc:8090
+accept	hub_url	http://[fd00::5]:8090
+refuse	hub_url	http://hub:8090\nTOWNCOMPUTE_X=1
+refuse	hub_url	http://hub:8090\rx
+refuse	hub_url	http://hub:8090\t
+refuse	hub_url	http://hub:8090\" x
+refuse	hub_url	http://hub:8090/path
+refuse	hub_url	http://user@hub:8090
+refuse	hub_url	ftp://hub:8090
+refuse	hub_url	hub:8090
+accept	bootstrap	/ip4/10.0.0.5/tcp/4002/p2p/12D3KooWKuDJiugm72ub79ys12XfSDsA5TZVZsogH6QfNB4JaoYG
+accept	bootstrap	/ip4/192.168.0.12/tcp/4002
+accept	bootstrap	/ip6/fd00::5/tcp/4002/p2p/12D3KooWHUB
+accept	bootstrap	/dns4/town-hub.local/tcp/4002/p2p/12D3KooWHUB
+accept	bootstrap	/dns/hub.example/tcp/4002
+accept	bootstrap	/dns6/hub.example/tcp/4002
+refuse	bootstrap	/ip4/10.0.0.5/tcp/4002\nTOWNCOMPUTE_INSTALL_DIR=/tmp/x
+refuse	bootstrap	/ip4/10.0.0.5/tcp/4002\\nTOWNCOMPUTE_X=1
+refuse	bootstrap	/ip4/10.0.0.5/tcp/4002\" --extra \"
+refuse	bootstrap	/ip4/10.0.0.5/tcp/4002 --extra
+refuse	bootstrap	/ip4/10.0.0.5/tcp/4002/p2p/12D3Koo$(id)
+refuse	bootstrap	http://example.com
+refuse	bootstrap	/ip4/10.0.0.5/udp/4002
+accept	invitation	lucid://join/eyJkZXNjcmlwdG9yIjp7fX0-_Az09
+refuse	invitation	lucid://join/abc\nx
+refuse	invitation	lucid://join/abc\"x
+refuse	invitation	lucid://join/abc def
+refuse	invitation	inv1
+accept	back_token	k3Jv9_token-value
+refuse	back_token	abc\"}x
+refuse	back_token	abc\ndef
+refuse	back_token	abc def

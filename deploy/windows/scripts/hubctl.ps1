@@ -480,6 +480,22 @@ function ConvertFrom-Base64Url([string]$Text) {
     return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($standard))
 }
 
+function Test-JoinText($Value, [string]$Pattern) {
+    return ($Value -is [string]) -and ($Value -cmatch ('\A(?:' + $Pattern + ')\z'))
+}
+
+# Every value in a code has exactly the shape a hub gives it: the same rules as
+# the service (role.rs); deploy/tests/join-values.tsv lists cases for all.
+function Test-JoinValues($Parsed) {
+    if (-not (Test-JoinText $Parsed.invitation 'lucid://join/[A-Za-z0-9_-]+')) { return $false }
+    if (-not (Test-JoinText $Parsed.back_token '[A-Za-z0-9_-]+')) { return $false }
+    if (-not (Test-JoinText $Parsed.hub_url 'https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?/*')) { return $false }
+    foreach ($address in @($Parsed.bootstrap | Where-Object { $null -ne $_ })) {
+        if (-not (Test-JoinText $address '/(ip4/[0-9]{1,3}(\.[0-9]{1,3}){3}|ip6/[0-9A-Fa-f:]+|dns[46]?/[A-Za-z0-9.-]+)/tcp/[0-9]{1,5}(/p2p/[1-9A-HJ-NP-Za-km-z]+)?')) { return $false }
+    }
+    return $true
+}
+
 function Read-JoinCode([string]$Code) {
     $Code = ([string]$Code).Trim()
     if (-not $Code.StartsWith('tcjoin1.', [StringComparison]::Ordinal)) {
@@ -495,11 +511,16 @@ function Read-JoinCode([string]$Code) {
     if (-not $parsed.invitation -or -not $parsed.back_token -or -not $parsed.hub_url) {
         throw 'That join code is incomplete. Ask the hub for a new one.'
     }
+    if (-not (Test-JoinValues $parsed)) {
+        throw 'That join code holds something TownCompute does not accept. Ask the hub for a new one.'
+    }
     return $parsed
 }
 
 # Save one value in hub.env, replacing any line already there.
 function Set-HubEnvValue([string]$Key, [string]$Value) {
+    # A line break would write a second setting into the file.
+    if ($Value -match '\p{Cc}') { throw "the value for $Key holds a line break or another control character" }
     $lines = @()
     if (Test-Path $EnvFile) { $lines = @(Get-Content -Path $EnvFile) }
     $found = $false
@@ -916,9 +937,7 @@ function Invoke-Join([string]$Code) {
     Set-HubEnvValue 'LUCIDD_BOOTSTRAP_PEERS' ($bootstrap -join ',')
     # The hub's web address, for the helper's update agent. Always https: the
     # agent accepts the hub's certificate for this one call only.
-    if ($join.hub_url -and ([string]$join.hub_url) -match '^https?://[A-Za-z0-9.:_\[\]-]+/*\z') {
-        Set-HubEnvValue 'TOWNCOMPUTE_HUB_URL' (([string]$join.hub_url) -replace '^http://', 'https://').TrimEnd('/')
-    }
+    Set-HubEnvValue 'TOWNCOMPUTE_HUB_URL' (([string]$join.hub_url) -replace '^http://', 'https://').TrimEnd('/')
 
     if (-not (Restart-LucidForJoin)) {
         Write-Host 'Could not join: LUCID did not come back after the restart. See the logs.'

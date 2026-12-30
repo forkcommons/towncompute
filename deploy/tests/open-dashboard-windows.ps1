@@ -1,0 +1,89 @@
+# The dashboard shortcut for a Windows user who may not read the data folder
+# (a second user without administrator rights). This account is denied the
+# folder here, and a small stand-in program plays the dashboard service, so no
+# installed TownCompute is used. Nothing opens a browser.
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File deploy\tests\open-dashboard-windows.ps1
+
+$ErrorActionPreference = 'Stop'
+
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$root = (Resolve-Path (Join-Path $here '..\..')).Path
+$script = Join-Path $root 'deploy\windows\scripts\open-dashboard.ps1'
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('open-dashboard-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path "$tmp\data\config" | Out-Null
+$name = 'tc-test-dashboard-' + $PID
+$standIn = $null
+$failures = 0
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+
+function Check([string]$Label, $Expected, $Actual) {
+    if ("$Expected" -ceq "$Actual") { Write-Output "ok - $Label" }
+    else {
+        Write-Output "not ok - $Label`: expected '$Expected', got '$Actual'"
+        $script:failures++
+    }
+}
+
+try {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start(); $port = $listener.LocalEndpoint.Port; $listener.Stop()
+    Copy-Item (Join-Path $PSHOME 'powershell.exe') "$tmp\$name.exe"
+    Set-Content -Path "$tmp\serve.ps1" -Encoding ASCII -Value @'
+param([int]$Port)
+$l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
+$l.Start()
+while ($true) {
+    $c = $l.AcceptTcpClient()
+    try {
+        $s = $c.GetStream(); $s.ReadTimeout = 2000
+        $buffer = New-Object byte[] 4096; $n = $s.Read($buffer, 0, $buffer.Length)
+        if ($n -gt 0 -and $buffer[0] -eq [byte][char]'G') {
+            $body = '{"needs_setup":false}'
+            $reply = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: application/json`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n$body")
+            $s.Write($reply, 0, $reply.Length)
+        }
+    }
+    catch { }
+    $c.Close()
+}
+'@
+    $standIn = Start-Process -FilePath "$tmp\$name.exe" -WindowStyle Hidden -PassThru -ArgumentList `
+        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$tmp\serve.ps1`"", '-Port', $port
+    $deadline = (Get-Date).AddSeconds(30)
+    while (-not (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)) {
+        if ((Get-Date) -gt $deadline) { throw 'the stand-in did not start' }
+        Start-Sleep -Milliseconds 200
+    }
+
+    Set-Content -Path "$tmp\data\config\hub.env" -Encoding ASCII -Value 'BIND_ADDR=0.0.0.0:8090'
+    icacls "$tmp\data" /deny "*${me}:(OI)(CI)(RX)" | Out-Null
+    $denied = $false
+    try { Get-Content -LiteralPath "$tmp\data\config\hub.env" -ErrorAction Stop | Out-Null }
+    catch { $denied = $true }
+    Check 'this account cannot read the settings' $true $denied
+
+    $env:TOWNCOMPUTE_OPEN_DASHBOARD_PRINT_URL = "$tmp\url.txt"
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Root "$tmp\data" -ServiceProcess $name *> "$tmp\out.txt"
+    $exit = $LASTEXITCODE
+    $ErrorActionPreference = $previous
+    Check 'the shortcut ends well' 0 $exit
+    if ($exit -ne 0) { Get-Content "$tmp\out.txt" | Select-Object -First 4 }
+    $url = if (Test-Path "$tmp\url.txt") { (Get-Content "$tmp\url.txt" -Raw).Trim() } else { '' }
+    Check 'it opens the running dashboard' "http://localhost:$port/" $url
+}
+finally {
+    Remove-Item Env:TOWNCOMPUTE_OPEN_DASHBOARD_PRINT_URL -ErrorAction SilentlyContinue
+    if ($standIn) { Stop-Process -Id $standIn.Id -Force -ErrorAction SilentlyContinue; $standIn.WaitForExit(10000) | Out-Null }
+    icacls "$tmp\data" /remove:d "*$me" /T | Out-Null
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+if ($failures -ne 0) {
+    Write-Output "$failures check(s) failed"
+    exit 1
+}
+Write-Output 'all open-dashboard checks passed'
+exit 0
