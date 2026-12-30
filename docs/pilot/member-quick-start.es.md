@@ -96,8 +96,9 @@ No escribas ni pegues:
 
 Tus chats guardados están bloqueados con una clave que solo tienes tú. El
 personal no puede leerlos, exportarlos ni sacarlos de una copia de seguridad
-hecha después de bloquearlos. Mientras la IA responde, la computadora de la
-organización lee tu pregunta. Tu organización decide si los chats se guardan y
+hecha después de bloquearlos. Mientras la IA responde, la computadora que
+responde lee tu pregunta. Puede ser una computadora ayudante de la organización,
+o un servicio de IA de respaldo si el personal activó uno. Tu organización decide si los chats se guardan y
 por cuánto tiempo. Los chats guardados antes de que existiera el bloqueo pueden
 seguir en copias de seguridad anteriores; pregunta al personal si no estás
 seguro.

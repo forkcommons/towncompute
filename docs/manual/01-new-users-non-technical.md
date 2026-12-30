@@ -222,7 +222,7 @@ staff join by invite afterwards.
 ## Setup wizard
 
 After the first admin is made, the setup wizard has six more steps. The dashboard
-shows **Finish setup (step N of 7)** until you finish. You can stop after any step
+shows **Finish setting up: N steps left** until you finish. You can stop after any step
 and come back: sign in again and you return to the step where you stopped.
 
 | Step | What it asks |
@@ -405,7 +405,7 @@ operator to read the
 
 ## The dashboard screens
 
-![The staff dashboard People screen, showing the sidebar, the "Finish setup" banner, members, guests and their status](../img/people.png)
+![The staff dashboard People screen, showing the sidebar, the "Finish setting up" banner, members, guests and their status](../img/people.png)
 
 The left sidebar lists the screens. Every staff member sees **Activity**,
 **People**, **Guest invites**, **Problem reports**, **Sign-in security**,
@@ -753,6 +753,12 @@ chat page with the backup code, but not add to them.
 **To remove a staff member:** click **Remove** and confirm. They are signed out
 and cannot sign in again. You cannot remove yourself or the last admin.
 
+Their chats and usage receipts are kept, and the records log gets a line with the
+number of chats. The rule under **Settings > Records** still deletes old chats.
+To export or delete their chats, an admin opens **People**, ticks **Show
+removed** and opens **Actions** for that person. Their email address can be used
+again for a new account, which does not get the old chats.
+
 ### Staff activity (admins only)
 
 **Staff activity** in the menu shows what staff have done in the dashboard,
@@ -930,7 +936,8 @@ The service checks the rule once an hour and deletes old chats in small batches.
 Before saving a rule that would delete chats, the screen shows how many chats
 and messages would go and asks you to confirm. Usage receipts are kept.
 
-**Open the records log** lists every export and deletion, newest first: when,
+**Open the records log** lists exports, deletions by staff or by the rule above,
+and staff removals, newest first: when,
 what, whose records, which staff member, the reason, and how many chats. You can
 show one kind of action at a time. The log is read-only; there is no delete
 button, in the dashboard or in the service.
@@ -950,7 +957,7 @@ password data) and `README.txt` (what it is, when, by whom and why). What
 
 Deleting
 chat history removes the person's chats and messages but keeps usage receipts.
-Every export and deletion is written in the records log.
+Every export and deletion that staff make is written in the records log.
 
 The **Settings** screen has the organization-wide settings that staff enter.
 
@@ -984,7 +991,7 @@ on screen so staff can copy them and send them another way. The dashboard says
 | Field | Meaning |
 | --- | --- |
 | Backup folder | A folder on this computer where the copies are written, such as `D:\TownCompute backups`. |
-| Keep backups for (days) | How many days of copies to keep. The default is 14. Older copies in that folder are deleted when a new backup finishes. If backups are off or failing, or you choose another folder, old copies stay until you delete them. |
+| Keep backups for (days) | How many days of copies to keep. The default is 14. After each backup, and once a day at the backup time, older copies in that folder are deleted, even when nightly backups are off. The newest good backup is always kept, however old. Copies in a folder you no longer use stay until you delete them. |
 | Back up every day at | The time of the nightly copy, in this computer's local time. The default is 02:30. |
 | Nightly backups | Turn the nightly copy on or off. |
 

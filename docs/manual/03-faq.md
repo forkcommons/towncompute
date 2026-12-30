@@ -172,8 +172,8 @@ Yes. The chat and its messages are deleted from the database and left out of
 records exports. Two things are kept on purpose: the usage receipt (the
 organization's billing record) and any nightly database backup taken before
 the delete, until that backup is deleted. TownCompute deletes backups older than
-your **Keep backups for** setting when a new backup finishes. If backups are off
-or failing, or you chose another folder, old copies stay until you delete them.
+your **Keep backups for** setting once a day. It always keeps the newest good
+backup, however old, and it does not touch a folder you no longer use.
 
 ## Guests
 

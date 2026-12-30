@@ -828,7 +828,8 @@ does not disturb an existing Postgres.
 initdb -D "$env:LOCALAPPDATA\towncompute-dev\pgdata" -U postgres --auth=scram-sha-256 -W
 
 # start (the start script in section 7 does this too)
-pg_ctl -D "$env:LOCALAPPDATA\towncompute-dev\pgdata" -o "-p 5544" -l "$env:LOCALAPPDATA\towncompute-dev\pg.log" start
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\towncompute-dev\logs"
+pg_ctl -D "$env:LOCALAPPDATA\towncompute-dev\pgdata" -o "-p 5544" -l "$env:LOCALAPPDATA\towncompute-dev\logs\pg.log" start
 ```
 
 Create the roles and databases. Do not put passwords on the command line in a
@@ -867,7 +868,11 @@ accepted for an email that already belongs to a person resets that person's
 password, hard-deletes their chats that are not locked, ends their old
 sessions, and writes an `invite_reset` line to `records_log` with the number of
 chats deleted and kept. Locked chats and the chat key stay: the new password does
-not open them, the person's backup code does. Guests redeem a guest invite
+not open them, the person's backup code does. For an address that already belongs
+to a person, only an admin can make or resend a member invite. Accepting an invite
+cancels the other open invites for that address. A staff member who has two-step
+sign-in is asked for the code before they are signed in. The first-run setup
+page answers only this computer and the local network. Guests redeem a guest invite
 and are signed in with a 200-credit, 60-day window.
 
 ### Two-step sign-in, lockout and the staff activity log
@@ -893,7 +898,8 @@ action is recorded.
 (lowercased email, so unknown addresses are counted too) and for the caller's
 address. That is the address the connection comes from. `X-Forwarded-For`, then
 `X-Real-IP`, are used only when the connection comes from an address listed in
-`TOWNCOMPUTE_TRUSTED_PROXIES`; set it if you put a reverse proxy in front, or
+`TOWNCOMPUTE_TRUSTED_PROXIES` (from `X-Forwarded-For`, the right-most address
+that is not one of those proxies); set it if you put a reverse proxy in front, or
 all callers share the proxy's address. Five account
 failures in 15 minutes, or twenty address failures in 15 minutes, write a
 `login_lockouts` row for 15 minutes. A locked sign-in answers 429 with
