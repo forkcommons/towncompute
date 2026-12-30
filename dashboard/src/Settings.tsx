@@ -1383,7 +1383,9 @@ function HttpsSection() {
 
       {mode === 'none' ? <p className="notice notice-warn">{NO_HTTPS_WARNING}</p> : null}
 
-      {mode === 'acme' ? <AutomaticHttpsForm /> : null}
+      {mode === 'acme' ? (
+        <AutomaticHttpsForm onSaved={() => setSavedOff(false)} />
+      ) : null}
 
       {mode === 'cert' ? (
         <div className="stack">

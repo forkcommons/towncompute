@@ -16,7 +16,17 @@ export function Welcome() {
   const { refresh } = useAuth()
   const leaving = useLeave()
   const navigate = useNavigate()
-  const load = useCallback(() => api.notice(), [])
+  // A refusal or a fault the hub answered is not the same as no answer at all.
+  const [answered, setAnswered] = useState(false)
+  const load = useCallback(
+    () =>
+      api.notice().catch((cause: unknown) => {
+        // 502 to 504 are a proxy saying the hub did not answer it.
+        setAnswered(cause instanceof ApiError && ![502, 503, 504].includes(cause.status))
+        throw cause
+      }),
+    [],
+  )
   const { data, error, loading } = useApiData(load)
   const [busy, setBusy] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -51,7 +61,11 @@ export function Welcome() {
         </div>
         <p className="intro">{t('welcome.intro')}</p>
         {loading && !data ? <p className="muted">{t('common.loading')}</p> : null}
-        {error ? <p className="error-text" role="alert">{t('error.unreachable')}</p> : null}
+        {error ? (
+          <p className="error-text" role="alert">
+            {t(answered ? 'error.generic' : 'error.unreachable')}
+          </p>
+        ) : null}
         {data ? (
           <div
             className="notice-body"

@@ -77,7 +77,8 @@ export function AcceptInvite() {
     } catch (cause) {
       setError(
         cause instanceof ApiError && cause.status === 409
-          ? t('invite.shutOut')
+          ? // The hub sends this status for two things and no code for either.
+            t(cause.message.startsWith('This is the only admin') ? 'invite.onlyAdmin' : 'invite.shutOut')
           : serviceErrorText(t, cause, 'invite.error'),
       )
     } finally {

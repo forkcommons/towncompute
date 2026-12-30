@@ -866,6 +866,7 @@ export function People() {
                               {admin &&
                               person.role === 'member' &&
                               person.status !== 'removed' &&
+                              person.status !== 'suspended' &&
                               person.email ? (
                                 <button
                                   type="button"
