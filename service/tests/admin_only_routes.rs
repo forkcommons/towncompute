@@ -262,3 +262,35 @@ fn staff_who_are_not_admins_cannot_delete_or_replace() {
         }
     });
 }
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn staff_routes_are_refused_when_the_two_step_rule_cannot_be_read() {
+    common::runtime().block_on(async {
+        let (addr, pool) = environment().await;
+        create_staff(&pool, "boss@example.test", "Boss", PASSWORD)
+            .await
+            .expect("create admin");
+        let cookie = sign_in(addr, "boss@example.test").await;
+        sqlx::query("ALTER TABLE org_settings RENAME COLUMN require_two_step TO unreadable")
+            .execute(&pool)
+            .await
+            .expect("make the rule unreadable");
+
+        // One route of each session type.
+        for path in ["/admin/staff", "/admin/backups"] {
+            let (status, body) = call(addr, &cookie, Method::GET, path, None).await;
+            assert_eq!(status, 503, "{path}: {body}");
+            assert_eq!(body["code"], "two_step_check_failed", "{path}");
+        }
+        for (method, path) in [
+            (Method::GET, "/auth/me"),
+            (Method::POST, "/me/two-step/start"),
+            (Method::POST, "/auth/logout"),
+        ] {
+            let body = (path == "/me/two-step/start").then(|| json!({}));
+            let (status, _) = call(addr, &cookie, method, path, body).await;
+            assert!(status < 300, "{path} stays reachable, got {status}");
+        }
+    });
+}

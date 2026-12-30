@@ -440,9 +440,11 @@ async fn two_step_rule(State(state): State<AppState>, request: Request, next: Ne
     }
     let (mut parts, body) = request.into_parts();
     match StaffSession::from_request_parts(&mut parts, &state).await {
-        Err(error @ (AuthError::TwoStepSetupRequired | AuthError::Database(_))) => {
-            error.into_response()
-        }
+        Err(
+            error @ (AuthError::TwoStepSetupRequired
+            | AuthError::TwoStepUnknown(_)
+            | AuthError::Database(_)),
+        ) => error.into_response(),
         _ => next.run(Request::from_parts(parts, body)).await,
     }
 }
