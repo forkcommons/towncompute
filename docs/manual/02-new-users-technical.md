@@ -147,7 +147,8 @@ Some values stop the run; change the line and run it again:
 Going back to 0.1.15 on Windows (**Go back to version X**) runs that version's
 setup script, which writes `hub.env` without these settings, except
 `TOWNCOMPUTE_SEARCH_PLAN_MODEL`: add them again afterwards. Web search is on
-again and the hub listens on its default address.
+again and the hub listens on its default address. If `TOWNCOMPUTE_LOCAL_ONLY=1`
+stood in `hub.env`, turn on local-only mode in **Settings** at once.
 
 **TLS settings precedence.** On start the service uses `TLS_CERT_PATH` and
 `TLS_KEY_PATH` when both are set in the environment. Otherwise it reads
