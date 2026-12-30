@@ -566,27 +566,53 @@ pub async fn run_backup(state: &AppState) -> Result<BackupRow, AppError> {
     one(&state.pool, id).await
 }
 
-/// Delete old backup files, but never the newest good one. With no good one in
-/// the folder nothing is deleted.
+/// Delete old backup files, but never the newest one that can be read, nor any
+/// newer file. The folder decides, not the database: after a restore the
+/// database does not know about the newest backups. With no readable file
+/// nothing is deleted.
 pub async fn clean_old_backups(pool: &PgPool) -> Result<(), AppError> {
     let settings = settings(pool).await?;
     let Some(folder) = settings.folder else {
         return Ok(());
     };
-    let good: Vec<String> =
-        sqlx::query_scalar("SELECT file_name FROM backups WHERE ok ORDER BY started_at DESC")
-            .fetch_all(pool)
-            .await?;
-    let Some(newest) = good
-        .into_iter()
-        .find(|name| Path::new(&folder).join(name).is_file())
-    else {
+    let Some(newest) = newest_readable(&folder).await else {
         return Ok(());
     };
-    if let Err(error) = cleanup_except(&folder, settings.keep_days, Some(&newest)).await {
+    if let Err(error) = cleanup_except(&folder, settings.keep_days, Some(newest)).await {
         tracing::warn!(%error, "old backup cleanup failed");
     }
     Ok(())
+}
+
+/// The time of the newest backup in `folder` that `pg_restore` can read to
+/// the end.
+async fn newest_readable(folder: &str) -> Option<NaiveDateTime> {
+    let tools = tools().ok()?;
+    let mut entries = tokio::fs::read_dir(folder).await.ok()?;
+    let mut found = Vec::new();
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        if let Some(stamp) = name_time(&entry.file_name().to_string_lossy()) {
+            found.push((stamp, entry.path()));
+        }
+    }
+    found.sort_unstable();
+    let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    for (stamp, path) in found.into_iter().rev() {
+        let read = tools
+            .command("pg_restore")
+            .arg("-f")
+            .arg(nowhere)
+            .arg(&path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await;
+        if read.is_ok_and(|status| status.success()) {
+            return Some(stamp);
+        }
+    }
+    None
 }
 
 /// Delete backup files older than `keep_days` in `folder`. Only names this
@@ -598,7 +624,7 @@ pub async fn cleanup(folder: &str, keep_days: i32) -> Result<Vec<String>, std::i
 async fn cleanup_except(
     folder: &str,
     keep_days: i32,
-    keep: Option<&str>,
+    keep_from: Option<NaiveDateTime>,
 ) -> Result<Vec<String>, std::io::Error> {
     let mut removed = Vec::new();
     let cutoff = Local::now().naive_local() - chrono::Duration::days(i64::from(keep_days));
@@ -608,7 +634,7 @@ async fn cleanup_except(
         let Some(stamp) = name_time(&name) else {
             continue;
         };
-        if stamp >= cutoff || keep == Some(name.as_str()) {
+        if stamp >= cutoff || keep_from.is_some_and(|from| stamp >= from) {
             continue;
         }
         let path = entry.path();

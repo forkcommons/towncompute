@@ -4,6 +4,8 @@
 mod common;
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use reqwest::header::{COOKIE, SET_COOKIE};
 use reqwest::{Method, StatusCode};
@@ -512,7 +514,7 @@ fn the_records_log_says_chats_go_when_not_used_for_the_set_days() {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(reason, "automatic: not used for 30 days");
+        assert_eq!(reason, "automatic: no new question for 30 days");
     });
 }
 
@@ -679,7 +681,11 @@ async fn shut_out_member_is_not_invited(action: &str, words: &str) {
         "token": staff_link["token"], "name": "Kim", "password": NEW_PASSWORD
     });
     for (path, cookie, request) in [
-        ("/admin/members/invite", boss.as_str(), json!({ "email": address })),
+        (
+            "/admin/members/invite",
+            boss.as_str(),
+            json!({ "email": address }),
+        ),
         (resend.as_str(), boss.as_str(), json!({})),
         ("/admin/staff", boss.as_str(), json!({ "email": address })),
         ("/auth/accept-member-invite", "", mine),
@@ -744,9 +750,8 @@ fn removing_a_staff_member_closes_what_they_made() {
         let (_, member_link) = member_invite(addr, &theirs, "new@example.test").await;
         let (status, used) = post(addr, "/admin/guests", &theirs, json!({})).await;
         assert_eq!(status, 200, "{used}");
-        let guest = |code: &Value, email: &str| {
-            json!({ "code": code, "name": "Gus", "email": email })
-        };
+        let guest =
+            |code: &Value, email: &str| json!({ "code": code, "name": "Gus", "email": email });
         let first = guest(&used["code"], "gus@example.test");
         assert_eq!(post(addr, "/guest/redeem", "", first).await.0, 200);
         sqlx::query("UPDATE guests SET created_at = now() - interval '40 days'")
@@ -799,7 +804,10 @@ fn removing_a_staff_member_closes_what_they_made() {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(kept, now_kept, "a guest who already joined keeps their access");
+        assert_eq!(
+            kept, now_kept,
+            "a guest who already joined keeps their access"
+        );
     });
 }
 
@@ -851,15 +859,35 @@ fn a_closed_link_is_closed_for_an_accept_that_had_already_started() {
         let (pool, addr, _) = env().await;
         let (_, boss) = admin(&pool, addr).await;
         let (gone, theirs) = admin(&pool, addr).await;
-        post(addr, "/admin/staff", &theirs, json!({ "email": "a@example.test" })).await;
-        post(addr, "/admin/staff", &boss, json!({ "email": "desk@example.test" })).await;
-        let (_, other) =
-            post(addr, "/admin/staff", &boss, json!({ "email": "desk@example.test" })).await;
+        post(
+            addr,
+            "/admin/staff",
+            &theirs,
+            json!({ "email": "a@example.test" }),
+        )
+        .await;
+        post(
+            addr,
+            "/admin/staff",
+            &boss,
+            json!({ "email": "desk@example.test" }),
+        )
+        .await;
+        let (_, other) = post(
+            addr,
+            "/admin/staff",
+            &boss,
+            json!({ "email": "desk@example.test" }),
+        )
+        .await;
         post(addr, "/admin/guests", &theirs, json!({})).await;
 
         // An accept that began before anything was closed.
         let mut early = pool.begin().await.unwrap();
-        sqlx::query("SELECT now()").execute(&mut *early).await.unwrap();
+        sqlx::query("SELECT now()")
+            .execute(&mut *early)
+            .await
+            .unwrap();
 
         let token = other["token"].as_str().unwrap();
         assert_eq!(accept_staff(addr, token).await.0, 200);
@@ -952,7 +980,173 @@ fn two_admins_cannot_remove_each_other() {
             [400, 401, 403].contains(&answers[1]),
             "the second is refused, not broken: {answers:?}"
         );
-        assert_eq!(answers.iter().filter(|s| **s == 204).count(), 1, "{answers:?}");
+        assert_eq!(
+            answers.iter().filter(|s| **s == 204).count(),
+            1,
+            "{answers:?}"
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn planning_a_web_search_never_asks_a_backup_service() {
+    run(async {
+        let (pool, _, _) = env().await;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let backup = stub(calls.clone(), "127.0.0.1").await;
+        sqlx::query("UPDATE org_settings SET lucid_base_url = 'http://127.0.0.1:1/v1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO overflow_providers (label, kind, base_url, model, model_name, enabled) \
+             VALUES ('Town backup', 'openai_compatible', $1, 'n', 'n', true)",
+        )
+        .bind(&backup)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let state = common::state(&pool, "http://127.0.0.1:1/v1");
+        let question = "What is the latest news today?";
+        let plan = towncompute_service::web_search::plan(
+            &state,
+            "m",
+            &[json!({ "role": "user", "content": question })],
+            question,
+            "2026-12-30",
+            false,
+            tokio::time::Instant::now() + std::time::Duration::from_secs(10),
+        )
+        .await;
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "no call to the backup");
+        assert_eq!(plan.planner.as_str(), "keywords");
+        assert_eq!(plan.queries, [question]);
+    });
+}
+
+/// An engine that answers every request with one short reply.
+async fn stub(calls: Arc<AtomicUsize>, host: &str) -> String {
+    let app = axum::Router::new().fallback(move || {
+        let calls = calls.clone();
+        async move {
+            calls.fetch_add(1, Ordering::SeqCst);
+            axum::Json(json!({
+                "status": "ok",
+                "choices": [{ "message": { "role": "assistant", "content": "NO_SEARCH" },
+                              "finish_reason": "stop" }],
+                "usage": { "prompt_tokens": 1, "completion_tokens": 1 }
+            }))
+        }
+    });
+    let listener = tokio::net::TcpListener::bind((host, 0))
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("address");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("stub") });
+    format!("http://{addr}/v1")
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL and a network address"]
+fn an_answer_from_strata_on_another_computer_counts_as_another_computer() {
+    run(async {
+        let (pool, _, _) = env().await;
+        // The address this computer has on its network: not loopback.
+        let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        probe.connect("192.0.2.1:9").unwrap();
+        let lan = probe.local_addr().unwrap().ip().to_string();
+        let engine = stub(Arc::new(AtomicUsize::new(0)), &lan).await;
+        sqlx::query(
+            "UPDATE org_settings SET strata_enabled = true, strata_base_url = $1, \
+             strata_models = '[\"big\"]' WHERE id",
+        )
+        .bind(&engine)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let state = common::state(&pool, "http://127.0.0.1:1/v1");
+        let request = json!({
+            "model": "big", "messages": [{ "role": "user", "content": "hi" }]
+        });
+        let routed = towncompute_service::router::chat(&state, request, false)
+            .await
+            .unwrap_or_else(|_| panic!("no answer"));
+        assert_eq!(routed.served_by, "strata");
+        assert_eq!(routed.routed_via.as_deref(), Some("peer"));
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn receipts_can_be_looked_up_by_day_without_reading_them_all() {
+    run(async {
+        let (pool, _, _) = env().await;
+        let indexed: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_indexes \
+             WHERE tablename = 'usage_receipts' AND indexdef LIKE '%(created_at)')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(indexed);
+    });
+}
+
+/// The text between the first pair of `$tag$` marks in a migration.
+fn quoted<'a>(sql: &'a str, tag: &str) -> &'a str {
+    sql.split(&format!("${tag}$")).nth(1).expect(tag)
+}
+
+#[test]
+fn the_old_notice_in_the_new_migration_is_the_one_0041_stored() {
+    let stored = include_str!("../migrations/0041_locked_chats.sql");
+    let matched = include_str!("../migrations/0042_removed_staff_and_member_notice.sql");
+    for language in ["en", "es"] {
+        assert_eq!(
+            quoted(matched, &format!("old_{language}")),
+            quoted(stored, &format!("new_{language}")),
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn an_old_notice_that_was_only_saved_is_still_replaced() {
+    common::runtime().block_on(async {
+        let pool = database_at(41).await;
+        // Saving on the settings page trims the text; a browser may send CRLF.
+        sqlx::query(
+            "UPDATE org_settings SET \
+             member_notice_md_en = btrim(member_notice_md_en, E' \n'), \
+             member_notice_md_es = replace(btrim(member_notice_md_es, E' \n'), E'\n', E'\r\n')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let before = notice(&pool).await;
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let after = notice(&pool).await;
+        assert_eq!(after.2, before.2 + 1);
+        assert!(after.0.contains("Web search"));
+        assert!(after.1.contains("Búsqueda en internet"));
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_notice_edited_in_one_language_is_left_alone_in_both() {
+    common::runtime().block_on(async {
+        for edited in ["member_notice_md_en", "member_notice_md_es"] {
+            let pool = database_at(41).await;
+            sqlx::query(&format!("UPDATE org_settings SET {edited} = 'Our rules'"))
+                .execute(&pool)
+                .await
+                .unwrap();
+            let before = notice(&pool).await;
+            sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+            assert_eq!(notice(&pool).await, before, "{edited}");
+        }
     });
 }
 

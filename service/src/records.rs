@@ -365,7 +365,7 @@ pub async fn run_retention_once(state: &AppState) -> Result<i64, AppError> {
         "retention_delete",
         None,
         None,
-        Some(&format!("automatic: not used for {days} days")),
+        Some(&format!("automatic: no new question for {days} days")),
         deleted,
     )
     .await?;
