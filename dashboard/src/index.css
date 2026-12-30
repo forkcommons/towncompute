@@ -1529,6 +1529,10 @@ td.actions .btn + .btn {
   align-self: flex-start;
 }
 
+tr.removed-row td:not(.actions) {
+  background: var(--color-surface-2);
+}
+
 .row-menu {
   position: relative;
 }

@@ -1016,6 +1016,7 @@ test('staff invite: a paused or removed account is said in plain words', async (
   await expect(visitor.getByRole('alert')).toContainText(
     'This invite cannot be used because the account is paused or removed.',
   )
+  await expect(visitor.getByRole('alert')).toContainText('a new, empty account')
   await context.close()
 })
 
@@ -1109,6 +1110,31 @@ for (const [locale, words] of [
     await context.close()
   })
 }
+
+test('people: a removed account and the new one with the same address are told apart', async ({ page }) => {
+  const person = { display_name: 'Rae Return', email: 'rae@example.test', role: 'member', staff_role: null, account_id: null, has_active_key: false, key_created_at: null, has_tool_key: false, last_used: null }
+  await page.route('**/admin/people*', async (route) => {
+    const response = await route.fetch()
+    const rows = await response.json()
+    await route.fulfill(
+      json([...rows, { ...person, id: 'new1', status: 'active' }, { ...person, id: 'old1', status: 'removed', email: null }]),
+    )
+  })
+  await page.goto('/people')
+  const rows = page.getByTestId('people-table').locator('tbody tr').filter({ hasText: 'Rae Return' })
+  await expect(rows).toHaveCount(2)
+  const old = rows.filter({ hasText: 'Old account, removed' })
+  await expect(old).toHaveCount(1)
+  await expect(old).toHaveClass(/removed-row/)
+  await shot(page, 'people-removed-and-new')
+  await rows.filter({ hasNotText: 'Old account, removed' }).locator('summary').click()
+  await page.getByRole('button', { name: 'Remove', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('invite the same email address again')
+  await expect(dialog).toContainText('new, empty account')
+  await expect(dialog).toContainText('old chats do not come back')
+  await shot(page, 'people-remove-dialog')
+})
 
 test('helper_setup: a lost page is not called Helper ready', async ({ page }) => {
   await signedOut(page)

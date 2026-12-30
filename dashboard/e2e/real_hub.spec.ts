@@ -116,6 +116,7 @@ test('removing a staff member: the dialog, the records log and the People page',
   await row.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('chats and usage records are kept')
   await expect(page.getByRole('dialog')).toContainText('nobody used yet stop working')
+  await expect(page.getByRole('dialog')).toContainText('old chats do not come back')
   await page.getByRole('button', { name: 'Remove staff member' }).click()
   await expect(row).toHaveCount(0)
 
