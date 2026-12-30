@@ -483,6 +483,9 @@ if ($Mode -eq 'hub') {
     }
 
     # --- Config -------------------------------------------------------------
+    # Off unless the administrator turned it on.
+    $cookieSecure = if ($existing.ContainsKey('TOWNCOMPUTE_COOKIE_SECURE') -and
+        ([string]$existing['TOWNCOMPUTE_COOKIE_SECURE']).Trim() -eq '1') { 1 } else { 0 }
     $envLines = @(
         'TOWNCOMPUTE_MODE=hub',
         "DATABASE_URL=postgres://towncompute:$dbPassword@127.0.0.1:$PgPort/towncompute",
@@ -490,7 +493,7 @@ if ($Mode -eq 'hub') {
         "PG_APP_PASSWORD=$dbPassword",
         "TOWNCOMPUTE_KEY_ENC_KEY=$encKey",
         "BIND_ADDR=0.0.0.0:$ServicePort",
-        "TOWNCOMPUTE_COOKIE_SECURE=0",
+        "TOWNCOMPUTE_COOKIE_SECURE=$cookieSecure",
         "TOWNCOMPUTE_DASHBOARD_DIR=$(Join-Path $InstallDir 'dashboard')",
         "TOWNCOMPUTE_DATA_DIR=$DataDir",
         "TOWNCOMPUTE_PG_BIN_DIR=$PgBin",
@@ -508,9 +511,13 @@ if ($Mode -eq 'hub') {
     )
     if ($BootstrapLine) { $envLines += $BootstrapLine }
     if ($OfferModelsLine) { $envLines += $OfferModelsLine }
-    # Set by whoever looks after the computer; never set here, kept on re-configure.
-    if ($existing.ContainsKey('TOWNCOMPUTE_SEARCH_PLAN_MODEL')) {
-        $envLines += "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$($existing['TOWNCOMPUTE_SEARCH_PLAN_MODEL'])"
+    # Hub settings an administrator adds by hand. This script never decides
+    # them; a re-configure (every update runs one) keeps them. Only these names,
+    # so old or broken lines do not live on.
+    foreach ($key in 'TOWNCOMPUTE_TRUSTED_PROXIES', 'TOWNCOMPUTE_TLS_DIRS', 'TLS_CERT_PATH',
+        'TLS_KEY_PATH', 'TOWNCOMPUTE_DEFAULT_MODEL', 'TOWNCOMPUTE_LOCAL_ONLY',
+        'TOWNCOMPUTE_SEARCH_PLAN_MODEL', 'TOWNCOMPUTE_RELEASES_URL') {
+        if ($existing.ContainsKey($key)) { $envLines += "$key=$($existing[$key])" }
     }
 }
 else {
@@ -545,11 +552,8 @@ else {
     if ($BootstrapLine) { $envLines += $BootstrapLine }
     if ($HubUrlLine) { $envLines += $HubUrlLine }
     if ($OfferModelsLine) { $envLines += $OfferModelsLine }
-    if ($existing.ContainsKey('TOWNCOMPUTE_SEARCH_PLAN_MODEL')) {
-        $envLines += "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$($existing['TOWNCOMPUTE_SEARCH_PLAN_MODEL'])"
-    }
 }
-Set-Content -Path $EnvFile -Value $envLines -Encoding ASCII
+Set-Content -Path $EnvFile -Value $envLines -Encoding Default
 
 # Pin the shipped llama.cpp runtime in LUCID's node config. hub-host.ps1 passes
 # this file with --node-config, so LUCID reports the binary it will run on

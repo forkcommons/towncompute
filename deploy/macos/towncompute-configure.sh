@@ -92,9 +92,41 @@ HUB_URL=$(existing TOWNCOMPUTE_HUB_URL)
 # Set by whoever looks after the computer: 0 turns automatic model offering
 # off. A re-configure keeps it.
 OFFER_MODELS=$(existing TOWNCOMPUTE_OFFER_MODELS)
-# Set by whoever looks after the computer: a small model that plans web
-# searches. Never set here; a re-configure keeps it.
-SEARCH_PLAN_MODEL=$(existing TOWNCOMPUTE_SEARCH_PLAN_MODEL)
+# Hub settings an administrator adds by hand. This script never decides them; a
+# re-configure (every update runs one) keeps them. Only these names, so old or
+# broken lines do not live on.
+KEPT_HUB_SETTINGS="TOWNCOMPUTE_TRUSTED_PROXIES TOWNCOMPUTE_TLS_DIRS TLS_CERT_PATH
+TLS_KEY_PATH TOWNCOMPUTE_DEFAULT_MODEL TOWNCOMPUTE_LOCAL_ONLY
+TOWNCOMPUTE_SEARCH_PLAN_MODEL TOWNCOMPUTE_RELEASES_URL"
+# The line that counts for a name: the last one.
+saved_line() {
+    [ -f "$ENV_FILE" ] || return 0
+    grep "^$1=" "$ENV_FILE" | tail -n 1
+}
+# launchd reads hub.env with a shell, so each value is written as plain text the
+# shell takes literally: nothing in it is run.
+shell_text() {
+    case "$1" in
+    *[!A-Za-z0-9_./:,@%+=-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+    *) printf '%s' "$1" ;;
+    esac
+}
+kept_setting() {
+    line=$(saved_line "$1")
+    [ -n "$line" ] || return 0
+    value=${line#*=}
+    case "$value" in
+    \'*\') value=$(printf '%s' "$value" | sed "s/^'//; s/'$//; s/'\\\\''/'/g") ;;
+    \"*\") value=${value#\"} value=${value%\"} ;;
+    esac
+    printf '%s=%s\n' "$1" "$(shell_text "$value")"
+}
+KEPT_SETTINGS=$(for key in $KEPT_HUB_SETTINGS; do kept_setting "$key"; done)
+# Off unless the administrator turned it on.
+COOKIE_SECURE=0
+case "$(saved_line TOWNCOMPUTE_COOKIE_SECURE)" in
+*=1 | *'="1"' | *"='1'") COOKIE_SECURE=1 ;;
+esac
 
 if [ -z "$MODE" ]; then
     MODE=$(existing TOWNCOMPUTE_MODE)
@@ -496,9 +528,6 @@ EOF
     if [ -n "$HUB_URL" ]; then
         echo "TOWNCOMPUTE_HUB_URL=$HUB_URL" >>"$tmp"
     fi
-    if [ -n "$SEARCH_PLAN_MODEL" ]; then
-        echo "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$SEARCH_PLAN_MODEL" >>"$tmp"
-    fi
     chown "root:$GROUP_NAME" "$tmp"
     chmod 640 "$tmp"
     mv -f "$tmp" "$ENV_FILE"
@@ -768,7 +797,7 @@ DATABASE_URL=postgres://towncompute:$DB_PASSWORD@$PG_HOST:$PG_PORT/towncompute
 PG_APP_PASSWORD=$DB_PASSWORD
 TOWNCOMPUTE_KEY_ENC_KEY=$ENC_KEY
 BIND_ADDR=0.0.0.0:$SERVICE_PORT
-TOWNCOMPUTE_COOKIE_SECURE=0
+TOWNCOMPUTE_COOKIE_SECURE=$COOKIE_SECURE
 TOWNCOMPUTE_DASHBOARD_DIR=$INSTALL_DIR/dashboard
 TOWNCOMPUTE_DATA_DIR="$ROOT/data"
 TOWNCOMPUTE_PG_BIN_DIR=$PG_BIN
@@ -784,8 +813,8 @@ TOWNCOMPUTE_HOME="$ROOT"
 TOWNCOMPUTE_SEARXNG_PORT=$SEARXNG_PORT
 TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:$SEARXNG_PORT
 EOF
-if [ -n "$SEARCH_PLAN_MODEL" ]; then
-    echo "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$SEARCH_PLAN_MODEL" >>"$tmp"
+if [ -n "$KEPT_SETTINGS" ]; then
+    printf '%s\n' "$KEPT_SETTINGS" >>"$tmp"
 fi
 if [ "$PG_MODE" = bundled ]; then
     cat >>"$tmp" <<ENVEOF

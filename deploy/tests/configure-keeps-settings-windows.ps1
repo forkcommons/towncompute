@@ -1,0 +1,102 @@
+# A re-configure (every update runs one) keeps the settings an administrator put
+# in hub.env, and nothing else. This runs the lines of configure.ps1 that build
+# the new file, on a file in a temp folder: nothing of an installed TownCompute
+# is read or written.
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File deploy\tests\configure-keeps-settings-windows.ps1
+
+$ErrorActionPreference = 'Stop'
+
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$root = (Resolve-Path (Join-Path $here '..\..')).Path
+$configure = Join-Path $root 'deploy\windows\scripts\configure.ps1'
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('configure-keeps-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tmp | Out-Null
+$failures = 0
+$checks = 0
+
+function Check([string]$Label, $Expected, $Actual) {
+    $script:checks++
+    if ("$Expected" -cne "$Actual") {
+        Write-Output "not ok - $Label`: expected '$Expected', got '$Actual'"
+        $script:failures++
+    }
+}
+
+try {
+    $text = [System.IO.File]::ReadAllText($configure)
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($configure, [ref]$null, [ref]$null)
+    $reader = $ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $args[0].Name -eq 'Read-EnvFile' }, $true)
+    . ([scriptblock]::Create($reader.Extent.Text))
+
+    # The two places that build the lines, and the line that writes them.
+    $hub = [regex]::Match($text, "(?ms)^    (# Off unless the administrator turned it on\..*?)?\`$envLines = @\(\r?\n        'TOWNCOMPUTE_MODE=hub'.*?(?=^}\r?\nelse \{)").Value
+    $helper = [regex]::Match($text, "(?ms)^    \`$envLines = @\(\r?\n        'TOWNCOMPUTE_MODE=helper'.*?(?=^}\r?\nSet-Content)").Value
+    $write = [regex]::Match($text, '(?m)^Set-Content -Path \$EnvFile -Value \$envLines.*$').Value
+    if (-not $hub -or -not $helper -or -not $write) { throw 'configure.ps1 no longer has the lines this test runs' }
+
+    $InstallDir = $tmp
+    $Root = $tmp
+    $DataDir = "$tmp\data"
+    $LucidDir = "$tmp\lucid"
+    $ModelsDir = "$tmp\models"
+    $PgBin = "$tmp\pg"
+    $PgData = "$tmp\pgdata"
+    $dbPassword = 'db'; $pgPassword = 'su'; $encKey = 'key'
+    $PgPort = 5545; $ServicePort = 8090; $SearxngPort = 18888; $LucidPort = 11435; $P2pPort = 4002
+    $BootstrapLine = $null; $HubUrlLine = $null; $OfferModelsLine = $null
+    $EnvFile = Join-Path $tmp 'hub.env'
+
+    function Invoke-Configure([string]$Lines) {
+        $existing = Read-EnvFile $EnvFile
+        . ([scriptblock]::Create($Lines))
+        . ([scriptblock]::Create($write))
+    }
+    function Get-Written([string]$Key) {
+        $found = @(Get-Content -Path $EnvFile | Where-Object { $_ -cmatch "^$Key=" })
+        if ($found.Count -eq 0) { return 'unset' }
+        if ($found.Count -gt 1) { return "$($found.Count) lines" }
+        return $found[0].Substring($Key.Length + 1)
+    }
+
+    # Text a shell would act on, and a letter outside ASCII.
+    $dirs = 'D:\town certs\' + [char]0xE9 + ';C:\a & b\$(x) "y"'
+    $kept = [ordered]@{
+        TOWNCOMPUTE_TRUSTED_PROXIES   = '127.0.0.1,10.0.0.2'
+        TOWNCOMPUTE_TLS_DIRS          = $dirs
+        TLS_CERT_PATH                 = 'C:\certs\town.pem'
+        TLS_KEY_PATH                  = 'C:\certs\town.key'
+        TOWNCOMPUTE_DEFAULT_MODEL     = 'granite4.2-3b'
+        TOWNCOMPUTE_LOCAL_ONLY        = '1'
+        TOWNCOMPUTE_SEARCH_PLAN_MODEL = 'phi4-mini:latest'
+        TOWNCOMPUTE_RELEASES_URL      = 'https://example.org/latest'
+    }
+    Set-Content -Path $EnvFile -Encoding Default -Value (@('TOWNCOMPUTE_MODE=hub',
+            'TOWNCOMPUTE_TRUSTED_PROXIES=10.0.0.9') +
+        @($kept.Keys | ForEach-Object { "$_=$($kept[$_])" }) +
+        @('TOWNCOMPUTE_COOKIE_SECURE=1', 'TOWNCOMPUTE_OLD_THING=left over', 'a broken line'))
+
+    foreach ($run in 'first', 'second') {
+        Invoke-Configure $hub
+        foreach ($key in $kept.Keys) { Check "hub $run`: $key" $kept[$key] (Get-Written $key) }
+        Check "hub $run`: secure cookies stay on" '1' (Get-Written 'TOWNCOMPUTE_COOKIE_SECURE')
+        Check "hub $run`: an unknown line goes" 'unset' (Get-Written 'TOWNCOMPUTE_OLD_THING')
+        Check "hub $run`: a broken line goes" 0 @(Get-Content $EnvFile | Where-Object { $_ -eq 'a broken line' }).Count
+    }
+
+    Invoke-Configure $helper
+    foreach ($key in @($kept.Keys) + 'TOWNCOMPUTE_COOKIE_SECURE') { Check "helper: $key is hub only" 'unset' (Get-Written $key) }
+
+    Set-Content -Path $EnvFile -Value 'TOWNCOMPUTE_MODE=hub' -Encoding ASCII
+    Invoke-Configure $hub
+    Check 'new hub: cookies as before' '0' (Get-Written 'TOWNCOMPUTE_COOKIE_SECURE')
+    foreach ($key in $kept.Keys) { Check "new hub: no $key" 'unset' (Get-Written $key) }
+}
+finally {
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Write-Output "$checks checks, $failures failed"
+if ($failures -ne 0) { exit 1 }
+exit 0
