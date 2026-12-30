@@ -84,13 +84,12 @@ OFFER_MODELS=$(existing TOWNCOMPUTE_OFFER_MODELS)
 KEPT_HUB_SETTINGS="TOWNCOMPUTE_TRUSTED_PROXIES TOWNCOMPUTE_TLS_DIRS TLS_CERT_PATH
 TLS_KEY_PATH TOWNCOMPUTE_DEFAULT_MODEL TOWNCOMPUTE_LOCAL_ONLY
 TOWNCOMPUTE_SEARCH_PLAN_MODEL TOWNCOMPUTE_RELEASES_URL"
-# The line that counts for a name: the last one.
+# The line that counts for a name, as NAME=value: the last one, without a CR or
+# outer blanks (systemd drops them too).
 saved_line() {
     [ -f "$ENV_FILE" ] || return 0
-    grep "^$1=" "$ENV_FILE" | tail -n 1
+    tr -d '\r' <"$ENV_FILE" | sed -n "s/^[[:space:]]*\($1=.*\)$/\1/p" | tail -n 1 | sed 's/[[:space:]]*$//'
 }
-# Copied as written: systemd reads the text and runs none of it.
-KEPT_SETTINGS=$(for key in $KEPT_HUB_SETTINGS; do saved_line "$key"; done)
 # A saved value without the quotes it may have.
 unquoted() {
     value=$(saved_line "$1")
@@ -101,6 +100,8 @@ unquoted() {
     esac
     printf '%s' "$value"
 }
+# Copied as written: systemd reads the text and runs none of it.
+KEPT_SETTINGS=$(for key in $KEPT_HUB_SETTINGS; do saved_line "$key"; done)
 # Web search is the administrator's choice: an empty address (off) stays empty
 # and another server stays. The bundled address follows the current port, and a
 # missing line gets it too.
@@ -114,9 +115,38 @@ if [ -n "$(saved_line TOWNCOMPUTE_SEARCH_URL)" ]; then
 fi
 # Off unless the administrator turned it on.
 COOKIE_SECURE=0
-case "$(saved_line TOWNCOMPUTE_COOKIE_SECURE)" in
-*=1 | *'="1"' | *"='1'") COOKIE_SECURE=1 ;;
+[ "$(unquoted TOWNCOMPUTE_COOKIE_SECURE)" != 1 ] || COOKIE_SECURE=1
+# Where the hub listens. An administrator may close it to this computer or to
+# one network address; a re-configure keeps that. Text the service would not
+# accept as an address stays closed to the network. A first install listens on
+# every address.
+ip_host() {
+    printf '%s\n' "$1" | awk -F. 'NF != 4 { exit 1 }
+        { for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]+$/ || $i > 255) exit 1 }' ||
+        printf '%s\n' "$1" | grep -Eq '^\[[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*\]$'
+}
+BIND_HOST=0.0.0.0
+SAVED_BIND_PORT=
+if [ -n "$(saved_line BIND_ADDR)" ]; then
+    bind=$(unquoted BIND_ADDR)
+    BIND_HOST=${bind%:*}
+    case "$bind" in *:*) SAVED_BIND_PORT=${bind##*:} ;; esac
+    case "$SAVED_BIND_PORT" in '' | *[!0-9]*) SAVED_BIND_PORT= BIND_HOST= ;; esac
+    ip_host "$BIND_HOST" || BIND_HOST=127.0.0.1
+fi
+# How this computer asks its own hub.
+case "$BIND_HOST" in
+0.0.0.0 | '[::]' | 127.0.0.1 | '[::1]') LOCAL_HOST=localhost ;;
+*) LOCAL_HOST=$BIND_HOST ;;
 esac
+# The ports the firewall opens for the dashboard: none when only this computer
+# reaches it.
+hub_tcp_ports() {
+    case "$BIND_HOST" in
+    127.* | '[::1]') return 0 ;;
+    esac
+    echo "$SERVICE_PORT 443"
+}
 
 # The mode stays as installed unless --mode says otherwise.
 if [ -z "$MODE" ]; then
@@ -332,11 +362,7 @@ wait_port() {
     return 0
 }
 
-saved_service_port=""
-saved_bind=$(existing BIND_ADDR)
-if [ -n "$saved_bind" ]; then
-    saved_service_port=${saved_bind##*:}
-fi
+saved_service_port=$SAVED_BIND_PORT
 
 LUCID_PORT=$(select_port 'LUCID API' "$(existing LUCIDD_PORT)" 11435 11436 11455)
 SERVICE_PORT=$(select_port 'Dashboard' "$saved_service_port" 8090 8091 8110)
@@ -617,7 +643,7 @@ TOWNCOMPUTE_MODE=hub
 DATABASE_URL=postgres://towncompute:$DB_PASSWORD@$PG_HOST:$PG_PORT/towncompute
 PG_APP_PASSWORD=$DB_PASSWORD
 TOWNCOMPUTE_KEY_ENC_KEY=$ENC_KEY
-BIND_ADDR=0.0.0.0:$SERVICE_PORT
+BIND_ADDR=$BIND_HOST:$SERVICE_PORT
 TOWNCOMPUTE_COOKIE_SECURE=$COOKIE_SECURE
 TOWNCOMPUTE_DASHBOARD_DIR=$INSTALL_DIR/dashboard
 TOWNCOMPUTE_DATA_DIR=$ROOT/data
@@ -645,7 +671,9 @@ mv -f "$tmp" "$ENV_FILE"
 
 # Listening on 0.0.0.0 does not open a distribution firewall. Open the dashboard
 # port, the HTTPS port the wizard uses by default, and LUCID's peer-to-peer port.
-open_tcp_ports "$SERVICE_PORT" "$LUCID_P2P_PORT" 443
+# Word splitting is meant: none, or the dashboard port and 443.
+# shellcheck disable=SC2046
+open_tcp_ports $(hub_tcp_ports) "$LUCID_P2P_PORT"
 
 configure_system_tuning
 
@@ -682,4 +710,8 @@ echo "towncompute: LUCID API port: $LUCID_PORT"
 echo "towncompute: LUCID peer-to-peer port: $LUCID_P2P_PORT"
 echo "towncompute: dashboard port: $SERVICE_PORT"
 echo "towncompute: web search port: $SEARXNG_PORT"
-echo "TownCompute configured. Open http://$address:$SERVICE_PORT/setup"
+case "$BIND_HOST" in
+0.0.0.0 | '[::]') open_host=$address ;;
+*) open_host=$LOCAL_HOST ;;
+esac
+echo "TownCompute configured. Open http://$open_host:$SERVICE_PORT/setup"

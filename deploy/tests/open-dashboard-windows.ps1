@@ -31,7 +31,7 @@ try {
     $listener.Start(); $port = $listener.LocalEndpoint.Port; $listener.Stop()
     Copy-Item (Join-Path $PSHOME 'powershell.exe') "$tmp\$name.exe"
     Set-Content -Path "$tmp\serve.ps1" -Encoding ASCII -Value @'
-param([int]$Port, [switch]$Tls)
+param([int]$Port, [switch]$Tls, [string]$Address = '127.0.0.1')
 if ($Tls) {
     # A certificate made in memory: nothing is added to a certificate store.
     $key = [Security.Cryptography.RSA]::Create(2048)
@@ -41,7 +41,7 @@ if ($Tls) {
     [byte[]]$pfx = $made.Export([Security.Cryptography.X509Certificates.X509ContentType]::Pfx, 'x')
     $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx, 'x')
 }
-$l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
+$l = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Parse($Address), $Port)
 $l.Start()
 while ($true) {
     $c = $l.AcceptTcpClient()
@@ -137,6 +137,16 @@ while ($true) {
     Check-Stranger 'a program outside the install folder is not opened' $session "$tmp\installed"
     Check-Stranger "a program in another session than the service's is not opened" ($session + 1) $tmp
 
+    Stop-Process -Id $standIn.Id -Force
+
+    # A hub an administrator closed to one address does not answer on localhost.
+    $standIn = Start-StandIn @('-Address', '127.0.0.2')
+    Remove-Item -LiteralPath "$tmp\url.txt" -ErrorAction SilentlyContinue
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Root "$tmp\data" -ServiceProcess $name `
+        -ServiceSession $session -InstallDir $tmp *> "$tmp\out.txt"
+    $url = if (Test-Path "$tmp\url.txt") { (Get-Content "$tmp\url.txt" -Raw).Trim() } else { '' }
+    Check 'a hub on one address is opened there' "http://127.0.0.2:$port/" $url
+    Check 'hubctl asks a hub on one address there' '/' (Get-DashboardPath 'http' $port '127.0.0.2')
     Stop-Process -Id $standIn.Id -Force
     $standIn.WaitForExit(10000) | Out-Null
     $standIn = Start-StandIn @('-Tls')

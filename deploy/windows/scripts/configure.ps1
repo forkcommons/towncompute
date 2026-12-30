@@ -209,6 +209,9 @@ $bootTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Sil
 Protect-DataFolder -Root $Root `
     -Installed:($null -ne $bootTask -and $bootTask.Principal.UserId -in @('SYSTEM', 'S-1-5-18'))
 
+# Get-BindHost and the like.
+. (Join-Path $PSScriptRoot 'dashboard-status.ps1')
+
 $existing = Read-EnvFile $EnvFile
 # The join command saves the hub's addresses here. A re-configure must keep
 # them, or the helper loses the hub it already joined.
@@ -288,7 +291,7 @@ function Get-SavedPort([string]$Key) {
 
 $savedServicePort = 0
 if ($existing.ContainsKey('BIND_ADDR')) {
-    try { $savedServicePort = ([Uri]('http://' + $existing['BIND_ADDR'])).Port } catch { }
+    if ([string]$existing['BIND_ADDR'] -match ':(\d{1,5})\s*$') { $savedServicePort = [int]$Matches[1] }
 }
 
 $LucidPort = Select-Port 'LUCID API' (Get-SavedPort 'LUCIDD_PORT') $DefaultLucidPort 11436 11455
@@ -498,13 +501,17 @@ if ($Mode -eq 'hub') {
         if ($bare -eq '') { $searchUrl = '' }
         elseif ($bare -ne "http://127.0.0.1:$savedPort") { $searchUrl = $saved }
     }
+    # Where the hub listens. An administrator may close it to this computer or
+    # to one network address. A first install listens on every address.
+    $BindHost = '0.0.0.0'
+    if ($existing.ContainsKey('BIND_ADDR')) { $BindHost = Get-BindHost $existing['BIND_ADDR'] }
     $envLines = @(
         'TOWNCOMPUTE_MODE=hub',
         "DATABASE_URL=postgres://towncompute:$dbPassword@127.0.0.1:$PgPort/towncompute",
         "PG_SUPERUSER_PASSWORD=$pgPassword",
         "PG_APP_PASSWORD=$dbPassword",
         "TOWNCOMPUTE_KEY_ENC_KEY=$encKey",
-        "BIND_ADDR=0.0.0.0:$ServicePort",
+        "BIND_ADDR=${BindHost}:$ServicePort",
         "TOWNCOMPUTE_COOKIE_SECURE=$cookieSecure",
         "TOWNCOMPUTE_DASHBOARD_DIR=$(Join-Path $InstallDir 'dashboard')",
         "TOWNCOMPUTE_DATA_DIR=$DataDir",
@@ -529,7 +536,7 @@ if ($Mode -eq 'hub') {
     foreach ($key in 'TOWNCOMPUTE_TRUSTED_PROXIES', 'TOWNCOMPUTE_TLS_DIRS', 'TLS_CERT_PATH',
         'TLS_KEY_PATH', 'TOWNCOMPUTE_DEFAULT_MODEL', 'TOWNCOMPUTE_LOCAL_ONLY',
         'TOWNCOMPUTE_SEARCH_PLAN_MODEL', 'TOWNCOMPUTE_RELEASES_URL') {
-        if ($existing.ContainsKey($key)) { $envLines += "$key=$($existing[$key])" }
+        if ($existing.ContainsKey($key)) { $envLines += "$key=$(([string]$existing[$key]).Trim())" }
     }
 }
 else {
@@ -669,7 +676,13 @@ function Get-SavedPublicPort {
     return 0
 }
 
-if ($Mode -eq 'hub') {
+if ($Mode -eq 'hub' -and (Test-LoopbackHost $BindHost)) {
+    # Only this computer reaches the dashboard: no port is opened for it, and
+    # rules an earlier version added go.
+    & netsh advfirewall firewall delete rule name="$FirewallRule" | Out-Null
+    & netsh advfirewall firewall delete rule name="$HubPublicFirewallRule" | Out-Null
+}
+elseif ($Mode -eq 'hub') {
     $firewallPorts = "$ServicePort,443"
     $savedHttpsPort = Get-SavedPublicPort
     if ($savedHttpsPort -ge 1 -and $savedHttpsPort -notin @($ServicePort, 443)) {
@@ -786,6 +799,8 @@ Write-Output "lucid_port=$LucidPort"
 Write-Output "lucid_p2p_port=$P2pPort"
 if ($Mode -eq 'hub') {
     Write-Output "dashboard_port=$ServicePort"
-    Write-Output ("dashboard_address=http://{0}:{1}/" -f $env:COMPUTERNAME, $ServicePort)
+    $shownHost = Get-LocalName $BindHost
+    if ($BindHost -in @('0.0.0.0', '[::]')) { $shownHost = $env:COMPUTERNAME }
+    Write-Output ("dashboard_address=http://{0}:{1}/" -f $shownHost, $ServicePort)
     Write-Output "postgres_port=$PgPort"
 }

@@ -47,10 +47,12 @@ configure() {
         SERVICE_PORT=8090 LUCID_PORT=11435 LUCID_P2P_PORT=4002 SEARXNG_PORT=${port:-18888}
         LLAMA_RUNTIME_FLAVOR=cpu LLAMA_SERVER_BINARY=/l PG_SUPER_PASSWORD=su
         chown() { :; }
+        die() { echo "towncompute: $*" >&2; exit 1; }
         # As in the scripts: a failing command ends the run.
         set -eu
         eval "$(reading "$1")"
         eval "$(writing "$1" "$2")"
+        ! command -v hub_tcp_ports >/dev/null || hub_tcp_ports >"$dir/ports"
     ) >"$dir/out" 2>&1
     # Not `( ) || ...`: that would switch set -e off inside.
     status=$?
@@ -62,8 +64,15 @@ value_of() {
     if [ "$os" = macos ]; then
         (cd "$dir" && set -a && . ./hub.env && eval "printf '%s' \"\${$1-unset}\"")
     else
-        line=$(grep "^$1=" "$dir/hub.env" | tail -n 1)
-        if [ -n "$line" ]; then printf '%s' "${line#*=}"; else printf 'unset'; fi
+        # As systemd reads an EnvironmentFile (tried with systemd-run): no CR
+        # or outer blanks, quotes taken off, a comment after a value stays.
+        line=$(tr -d '\r' <"$dir/hub.env" | sed -n "s/^[[:space:]]*$1=[[:space:]]*//p" | tail -n 1 | sed 's/[[:space:]]*$//')
+        if ! grep -q "^[[:space:]]*$1=" "$dir/hub.env"; then printf 'unset'; return; fi
+        case "$line" in
+        \"*\") line=${line#\"} line=${line%\"} ;;
+        \'*\') line=${line#\'} line=${line%\'} ;;
+        esac
+        printf '%s' "$line"
     fi
 }
 written() { grep -c "^$1=" "$dir/hub.env"; }
@@ -144,6 +153,86 @@ for os in linux macos; do
     search 'TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:18890' 'http://127.0.0.1:19000' 'bundled follows the port' 19000
     search 'TOWNCOMPUTE_SEARCH_URL="http://127.0.0.1:18890"' 'http://127.0.0.1:19000' 'bundled in quotes' 19000
     search '# no line' 'http://127.0.0.1:18890' 'a missing line gets the default'
+
+    # The service turns these on only for exactly "1". What it got from the old
+    # file through this system's loader, it gets from the new one.
+    cr=$(printf '\r')
+    for form in '1' '1 ' "1$cr" '1 # pin' '"1"' "'1'" '' '""'; do
+        printf '%s\n' 'TOWNCOMPUTE_MODE=hub' "TOWNCOMPUTE_LOCAL_ONLY=$form" "TOWNCOMPUTE_COOKIE_SECURE=$form" >"$dir/hub.env"
+        want=0
+        case "$os:$form" in
+        "linux:1 # pin") ;;
+        *:1* | *:'"1"' | *:"'1'") want=1 ;;
+        esac
+        configure "$script" hub
+        check "$os value [$form]: secure cookies" "$want" "$(value_of TOWNCOMPUTE_COOKIE_SECURE)"
+        got=0
+        [ "$(value_of TOWNCOMPUTE_LOCAL_ONLY)" != 1 ] || got=1
+        check "$os value [$form]: local only" "$want" "$got"
+    done
+    for form in ' ' "$cr" '"" # off' ' # off'; do
+        case "$os:$form" in
+        linux:*'#'*) continue ;;
+        esac
+        printf '%s\n' 'TOWNCOMPUTE_MODE=hub' "TOWNCOMPUTE_SEARCH_URL=$form" >"$dir/hub.env"
+        configure "$script" hub
+        check "$os search off [$form]" '' "$(value_of TOWNCOMPUTE_SEARCH_URL)"
+    done
+
+    # The address the hub listens on: <saved> <written> <opens the dashboard>
+    listen() {
+        printf '%s\n' 'TOWNCOMPUTE_MODE=hub' "$1" >"$dir/hub.env"
+        for run in first second; do
+            configure "$script" hub
+            check "$os listen $run [$1]" "$2" "$(value_of BIND_ADDR)"
+            check "$os listen $run [$1]: ports opened" "$3" "$(cat "$dir/ports")"
+        done
+    }
+    listen '# none' '0.0.0.0:8090' '8090 443'
+    listen 'BIND_ADDR=0.0.0.0:8090' '0.0.0.0:8090' '8090 443'
+    listen 'BIND_ADDR=127.0.0.1:8090' '127.0.0.1:8090' ''
+    listen 'BIND_ADDR=127.0.0.2:8090' '127.0.0.2:8090' ''
+    listen 'BIND_ADDR=[::1]:8090' '[::1]:8090' ''
+    listen 'BIND_ADDR=192.168.1.20:8090' '192.168.1.20:8090' '8090 443'
+    listen 'BIND_ADDR=[fd00::5]:8090' '[fd00::5]:8090' '8090 443'
+    listen "BIND_ADDR=127.0.0.1:8090 $cr" '127.0.0.1:8090' ''
+    # Not an address the service accepts: stay closed, never open it wider.
+    listen 'BIND_ADDR=localhost:8090' '127.0.0.1:8090' ''
+    listen 'BIND_ADDR=127.0.0.1' '127.0.0.1:8090' ''
+    # The last line counts, as for every loader.
+    listen "BIND_ADDR=0.0.0.0:8090
+BIND_ADDR=127.0.0.1:8090" '127.0.0.1:8090' ''
+    [ "$os" != macos ] || listen 'BIND_ADDR="127.0.0.1:8090" # behind the proxy' '127.0.0.1:8090' ''
+
+    if [ "$os" = macos ]; then
+        # Read as the shell reads it, running nothing.
+        printf '%s\n' 'TOWNCOMPUTE_MODE=hub' 'TOWNCOMPUTE_DEFAULT_MODEL=granite  # small' \
+            'export TOWNCOMPUTE_LOCAL_ONLY=1' 'TLS_CERT_PATH="/a b/c.pem" ' 'TLS_KEY_PATH=/a\ b/k.pem' >"$dir/hub.env"
+        configure "$script" hub
+        check "$os read: comment" granite "$(value_of TOWNCOMPUTE_DEFAULT_MODEL)"
+        check "$os read: export" 1 "$(value_of TOWNCOMPUTE_LOCAL_ONLY)"
+        check "$os read: quoted and a blank" '/a b/c.pem' "$(value_of TLS_CERT_PATH)"
+        check "$os read: escaped blank" '/a b/k.pem' "$(value_of TLS_KEY_PATH)"
+        # What cannot be read safely stops the run before anything changes.
+        for form in '$(touch ran)' '`touch ran`' '"open' "'open" 'a b' 'a;touch ran' '$HOME/x' '"$HOME"' ' 1'; do
+            for key in TOWNCOMPUTE_LOCAL_ONLY BIND_ADDR TOWNCOMPUTE_COOKIE_SECURE; do
+                printf '%s\n' 'TOWNCOMPUTE_MODE=hub' "$key=$form" >"$dir/hub.env"
+                cp "$dir/hub.env" "$dir/first"
+                (
+                    ENV_FILE=$dir/hub.env
+                    die() { echo "towncompute: $*" >&2; exit 1; }
+                    set -eu
+                    cd "$dir"
+                    eval "$(reading "$script")"
+                ) >"$dir/out" 2>&1
+                status=$?
+                check "$os stop [$key=$form]" 1 "$status"
+                check "$os stop [$key=$form]: names it" 1 "$(grep -c "$key" "$dir/out")"
+                check "$os stop [$key=$form]: not the value" 0 "$(grep -cF -- "$form" "$dir/out")"
+                check "$os stop [$key=$form]: file as before, nothing ran" yes "$(cmp -s "$dir/first" "$dir/hub.env" && [ ! -e "$dir/ran" ] && echo yes || echo no)"
+            done
+        done
+    fi
 done
 
 echo "$checks checks, $failures failed"

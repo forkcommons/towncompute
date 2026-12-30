@@ -50,22 +50,24 @@ function Find-RunningDashboard {
         # service, which refuses some users. A listening line is told by its
         # far address, because the state word follows the Windows language.
         $netstat = Join-Path $env:SystemRoot 'System32\netstat.exe'
-        $ports = @(foreach ($protocol in 'TCP', 'TCPv6') {
+        $listening = @(foreach ($protocol in 'TCP', 'TCPv6') {
                 foreach ($line in & $netstat -ano -p $protocol) {
                     $field = @("$line".Trim() -split '\s+')
                     if ($field.Count -ge 5 -and $field[0] -eq 'TCP' -and $field[2] -in @('0.0.0.0:0', '[::]:0') -and
                         $ids -contains $field[-1]) {
-                        [int]($field[1] -replace '^.*:', '')
+                        $field[1]
                     }
                 }
             }) | Sort-Object -Unique
-        foreach ($port in $ports) {
+        foreach ($local in $listening) {
+            $port = [int]($local -replace '^.*:', '')
+            $name = Get-LocalName ($local -replace ':\d+$', '')
             foreach ($scheme in 'https', 'http') {
                 # Only the dashboard answers this way.
-                $needsSetup = Get-SetupNeeded $scheme $port
+                $needsSetup = Get-SetupNeeded $scheme $port $name
                 if ($null -ne $needsSetup) {
                     $path = if ($needsSetup) { '/setup' } else { '/' }
-                    return "${scheme}://localhost:$port$path"
+                    return "${scheme}://${name}:$port$path"
                 }
             }
         }
@@ -85,7 +87,8 @@ $url = $fallback
 if ($mayRead) {
     foreach ($line in $settings) {
         if ($line -match '^BIND_ADDR=(.+)$') {
-            try { $fallback = "http://localhost:$(([Uri]('http://' + $Matches[1])).Port)/setup" } catch { }
+            $saved = $Matches[1]
+            try { $fallback = "http://$(Get-LocalName (Get-BindHost $saved)):$(([Uri]('http://' + $saved)).Port)/setup" } catch { }
         }
     }
     $url = $fallback

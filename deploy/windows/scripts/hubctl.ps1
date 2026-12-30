@@ -173,8 +173,14 @@ function Test-FirewallRuleCurrent {
 # firewall rule configure.ps1 wrote then no longer matches the port the service
 # binds, so make sure it names every port the hub uses. Idempotent; needs admin
 # (start has already asked for it). A rule that is already right is left alone.
-function Sync-HubFirewallRule([int]$BindPort, [int]$SavedHttpsPort) {
+function Sync-HubFirewallRule([int]$BindPort, [int]$SavedHttpsPort, [bool]$LocalOnly = $false) {
     if ($Mode -ne 'hub') { return }
+    if ($LocalOnly) {
+        # Only this computer reaches the dashboard: no port is opened for it.
+        & netsh advfirewall firewall delete rule name='TownCompute service' | Out-Null
+        & netsh advfirewall firewall delete rule name='TownCompute service (public network)' | Out-Null
+        return
+    }
     $ports = "$BindPort,443"
     if ($SavedHttpsPort -ge 1 -and $SavedHttpsPort -notin @($BindPort, 443)) {
         $ports += ",$SavedHttpsPort"
@@ -1024,9 +1030,9 @@ function Get-SavedHttpsPort {
 # The path the dashboard link should open: the wizard while setup is not
 # complete, the dashboard after it. A self-signed certificate is accepted for
 # this one loopback call; the browser still shows its own warning.
-function Get-DashboardPath([string]$Scheme, [int]$Port) {
+function Get-DashboardPath([string]$Scheme, [int]$Port, [string]$HostName = 'localhost') {
     # No answer counts as "not set up yet".
-    if ((Get-SetupNeeded $Scheme $Port) -eq $false) { return '/' }
+    if ((Get-SetupNeeded $Scheme $Port $HostName) -eq $false) { return '/' }
     return '/setup'
 }
 
@@ -1087,7 +1093,7 @@ switch ($Action) {
                 $savedPort = Get-SavedHttpsPort
                 if ($savedPort) { $ServicePort = $savedPort }
             }
-            Write-Output ("dashboard: " + $(if (Test-Listening $ServicePort) { 'listening' } else { 'down' }) + " on http://localhost:$ServicePort")
+            Write-Output ("dashboard: " + $(if (Test-Listening $ServicePort) { 'listening' } else { 'down' }) + " on http://$(Get-LocalName (Get-BindHost $envValues['BIND_ADDR'])):$ServicePort")
             Write-Output ("postgres:  " + $(if (Test-Listening $PgPort) { 'listening' } else { 'down' }) + " on 127.0.0.1:$PgPort")
             Write-Output ("task:      " + $(if ($task) { $task.State } else { 'missing' }))
             $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
@@ -1123,7 +1129,7 @@ switch ($Action) {
             $bindPort = ([Uri]('http://' + $envValues['BIND_ADDR'])).Port
             $savedHttpsPort = Get-SavedHttpsPort
             $ServicePort = Select-WaitPort $bindPort $savedHttpsPort
-            Sync-HubFirewallRule $bindPort $savedHttpsPort
+            Sync-HubFirewallRule $bindPort $savedHttpsPort (Test-LoopbackHost (Get-BindHost $envValues['BIND_ADDR']))
             if (Test-PortHeldByOther $ServicePort) {
                 throw ("port $ServicePort is already used by another program (" +
                     (Get-PortOwnerPath $ServicePort) +
@@ -1244,8 +1250,9 @@ switch ($Action) {
                 else { $env:PGCONNECT_TIMEOUT = $previousConnectTimeout }
             }
         }
-        $path = if (Test-Listening $endpointPort) { Get-DashboardPath $scheme $endpointPort } else { '/setup' }
-        Write-Output ("{0}://localhost:{1}{2}" -f $scheme, $endpointPort, $path)
+        $name = Get-LocalName (Get-BindHost $envValues['BIND_ADDR'])
+        $path = if (Test-Listening $endpointPort) { Get-DashboardPath $scheme $endpointPort $name } else { '/setup' }
+        Write-Output ("{0}://{1}:{2}{3}" -f $scheme, $name, $endpointPort, $path)
     }
     'update-prep' {
         # The same stop sequence the installer runs before it replaces files;

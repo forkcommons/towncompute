@@ -29,6 +29,7 @@ try {
     $reader = $ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
             $args[0].Name -eq 'Read-EnvFile' }, $true)
     . ([scriptblock]::Create($reader.Extent.Text))
+    . (Join-Path $root 'deploy\windows\scripts\dashboard-status.ps1')
 
     # The two places that build the lines, and the line that writes them.
     $hub = [regex]::Match($text, "(?ms)^    (# Off unless the administrator turned it on\..*?)?\`$envLines = @\(\r?\n        'TOWNCOMPUTE_MODE=hub'.*?(?=^}\r?\nelse \{)").Value
@@ -52,6 +53,7 @@ try {
         $existing = Read-EnvFile $EnvFile
         . ([scriptblock]::Create($Lines))
         . ([scriptblock]::Create($write))
+        $script:BindHost = $BindHost
     }
     function Get-Written([string]$Key) {
         $found = @(Get-Content -Path $EnvFile | Where-Object { $_ -cmatch "^$Key=" })
@@ -116,6 +118,38 @@ try {
     Check-Search 'TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:9999' 'http://127.0.0.1:9999' 'another local server stays'
     Check-Search 'TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:18890' 'http://127.0.0.1:19000' 'bundled follows the port' 19000
     Check-Search '# no line' 'http://127.0.0.1:18890' 'a missing line gets the default'
+    Check-Search 'TOWNCOMPUTE_SEARCH_URL=  ' '' 'off with blanks after it'
+
+    # hub-host.ps1 passes all text after "=". A blank after "1" left these off
+    # before the update; an update turns them on, as was meant. A comment is part
+    # of the value and stays so.
+    foreach ($form in @(@('1', 1), @('1 ', 1), @('1 # pin', 0), @('', 0))) {
+        Set-Content -Path $EnvFile -Encoding ASCII -Value 'TOWNCOMPUTE_MODE=hub',
+            "TOWNCOMPUTE_LOCAL_ONLY=$($form[0])", "TOWNCOMPUTE_COOKIE_SECURE=$($form[0])"
+        Invoke-Configure $hub
+        Check "value [$($form[0])]: secure cookies" $form[1] (Get-Written 'TOWNCOMPUTE_COOKIE_SECURE')
+        Check "value [$($form[0])]: local only" $form[1] ([int]((Get-Written 'TOWNCOMPUTE_LOCAL_ONLY') -ceq '1'))
+    }
+
+    # <saved lines> <written> <host to ask on this computer> <loopback only>
+    foreach ($case in @(
+            @('# none', '0.0.0.0:8090', 'localhost', $false),
+            @('BIND_ADDR=127.0.0.1:8090', '127.0.0.1:8090', 'localhost', $true),
+            @('BIND_ADDR=127.0.0.2:8090', '127.0.0.2:8090', '127.0.0.2', $true),
+            @('BIND_ADDR=[::1]:8090', '[::1]:8090', 'localhost', $true),
+            @('BIND_ADDR=[::]:8090', '[::]:8090', 'localhost', $false),
+            @('BIND_ADDR=192.168.1.20:8090 ', '192.168.1.20:8090', '192.168.1.20', $false),
+            @('BIND_ADDR=[fd00::5]:8090', '[fd00::5]:8090', '[fd00::5]', $false),
+            @('BIND_ADDR=localhost:8090', '127.0.0.1:8090', 'localhost', $true),
+            @('BIND_ADDR=127.0.0.1', '127.0.0.1:8090', 'localhost', $true))) {
+        Set-Content -Path $EnvFile -Encoding ASCII -Value 'TOWNCOMPUTE_MODE=hub', $case[0]
+        foreach ($run in 'first', 'second') {
+            Invoke-Configure $hub
+            Check "listen $run [$($case[0])]" $case[1] (Get-Written 'BIND_ADDR')
+        }
+        Check "listen [$($case[0])]: asked at" $case[2] (Get-LocalName $BindHost)
+        Check "listen [$($case[0])]: this computer only" $case[3] (Test-LoopbackHost $BindHost)
+    }
 }
 finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
