@@ -113,8 +113,10 @@ The easy way is in the browser. Install the package the normal way, then open
 `http://localhost:8090/setup` on this computer. On the first page choose **Make
 this computer a helper for an existing hub**, paste the code from the hub's
 **Your computers** page, and choose **Make this computer a helper**. The page
-says "This computer is now a helper. You can close this page." No terminal
-command is needed.
+says "This computer is now a helper. You can close this page." If it says
+instead that it lost contact with this computer, open **Your computers** on the
+main hub and check that the computer appears there. No terminal command is
+needed.
 
 Advanced: to choose at install time instead, skip the recommended PostgreSQL packages:
 

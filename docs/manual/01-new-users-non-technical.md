@@ -160,7 +160,9 @@ up the other computer. They install TownCompute on it and then:
   on that computer (`http://localhost:8090/setup`). Choose **Make this
   computer a helper for an existing hub**, paste the code, and choose
   **Make this computer a helper**. The page then says: "This computer is now
-  a helper. You can close this page."
+  a helper. You can close this page." If it says instead that it lost contact with
+  this computer, open **Your computers** on the main hub and check that the
+  computer appears there.
 
 Nothing needs to be typed in a terminal. Either way, TownCompute tells the other computer where the hub is,
 joins it to the hub, lets the hub use the helper's models, and offers every

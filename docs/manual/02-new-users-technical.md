@@ -361,7 +361,7 @@ values and keeps every other setting already in the file (`model_dirs`,
 approved model lists, `peer_labels`, cluster settings, `[[model_profiles]]`). That is what makes `GET /api/lucid/runtime`
 report the engine as `ready`; the `--llama-server-binary` flag alone does not.
 
-Commands added in this release:
+Commands for hubs and helpers:
 
 | Computer | Status | Join a hub | Models on a helper |
 | --- | --- | --- | --- |
@@ -604,7 +604,8 @@ again, refuses a computer that is already a helper, then runs
 `towncompute-configure --mode helper` and `towncompute-join`. It writes
 `/run/towncompute-role/role-result.json` (macOS `/var/run/towncompute-role`);
 the page polls it. Becoming a helper stops the hub service, so the page can lose
-contact when the change worked, and then shows the helper message. On Windows
+contact when the change worked; it then says so and asks you to check **Your
+computers** on the main hub. On Windows
 the service starts a one-shot SYSTEM task, `TownComputeRoleSwitch`, that runs
 `scripts\role-switch.ps1` (stop, `configure.ps1 -Mode helper -Join`, start); the
 result is `data\setup\role-result.json`. Log: `/var/log/towncompute-role.log`,
