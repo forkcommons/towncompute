@@ -495,6 +495,8 @@ mod stand_ins {
                     status.contains("Old backups are not cleaned up"),
                     "{status}"
                 );
+                // What the line already warned about is still said.
+                assert!(status.contains("turned off"), "{status}");
             }
             // The next clean-up that works takes the message away.
             let _tools = Tools::new(Some("exit 0"), "exit 0");

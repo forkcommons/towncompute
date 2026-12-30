@@ -590,17 +590,23 @@ async fn previous_disk_state(pool: &PgPool) -> PartState {
 }
 
 async fn backups_part(state: &AppState) -> HealthPart {
-    let part = backup_runs_part(state).await;
-    match crate::backups::cleanup_problem() {
-        Some(why) if part.state != PartState::Problem => HealthPart::new(
-            "backups",
-            "Backups",
-            PartState::Warning,
-            "Old backups are not cleaned up.",
-            Some(why),
-        ),
-        _ => part,
+    let mut part = backup_runs_part(state).await;
+    let Some(why) = crate::backups::cleanup_problem() else {
+        return part;
+    };
+    // Added to what the line already says, never in place of it.
+    if part.state == PartState::Ok {
+        part.state = PartState::Warning;
+        part.message = "Old backups are not cleaned up.".into();
+        part.detail = Some(why);
+    } else {
+        part.message.push_str(" Old backups are not cleaned up.");
+        part.detail = Some(match part.detail.take() {
+            Some(detail) => format!("{detail} {why}"),
+            None => why,
+        });
     }
+    part
 }
 
 async fn backup_runs_part(state: &AppState) -> HealthPart {
