@@ -18,6 +18,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use reqwest::Client;
 use serde_json::{json, Value};
+#[cfg(any(not(windows), feature = "test-installers"))]
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use towncompute_service::auth::create_staff;
@@ -109,6 +110,7 @@ async fn get_json(env: &Env, path: &str) -> (StatusCode, Value) {
     (status, value)
 }
 
+#[cfg(any(not(windows), feature = "test-installers"))]
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(64);
@@ -305,6 +307,9 @@ fn release_with_installer(installer: &[u8], sums: &str) -> Value {
     })
 }
 
+// The stand-in installer is unsigned: a Windows hub refuses it without the
+// test feature.
+#[cfg(any(not(windows), feature = "test-installers"))]
 #[test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 fn download_checks_the_sha256_and_keeps_the_installer() {
@@ -424,18 +429,22 @@ fn support_bundle_holds_the_listed_parts_and_no_secrets() {
         )
         .expect("write source");
         std::fs::create_dir_all(root.join("logs")).expect("logs dir");
+        // A Mac hub reads its logs from TOWNCOMPUTE_LOG_DIR, under fixed names.
+        let (service_log, lucid_log) = if cfg!(target_os = "macos") {
+            std::env::set_var("TOWNCOMPUTE_LOG_DIR", root.join("logs"));
+            ("service.log", "lucid.log")
+        } else {
+            ("service-20261205-120000.log", "lucid-20261205-120000.log")
+        };
         std::fs::write(
-            root.join("logs").join("service-20261205-120000.log"),
+            root.join("logs").join(service_log),
             "hello from the service, mail member@example.test\n",
         )
         .expect("write service log");
         std::fs::write(root.join("logs").join("supervisor.log"), "supervisor line\n")
             .expect("write supervisor log");
-        std::fs::write(
-            root.join("logs").join("lucid-20261205-120000.log"),
-            "lucid line\n",
-        )
-        .expect("write lucid log");
+        std::fs::write(root.join("logs").join(lucid_log), "lucid line\n")
+            .expect("write lucid log");
         // Automatic HTTPS keys: the bundle must never contain these.
         let acme_dir = env.data_dir.join("acme").join("production");
         std::fs::create_dir_all(&acme_dir).expect("acme dir");

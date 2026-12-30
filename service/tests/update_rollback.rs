@@ -278,7 +278,8 @@ fn revert_refuses_without_a_previous_installer() {
     });
 }
 
-#[cfg(windows)]
+// The stand-in installer is unsigned, so this needs the test feature.
+#[cfg(all(windows, feature = "test-installers"))]
 #[test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 fn revert_refuses_without_a_pre_update_backup() {
@@ -417,6 +418,283 @@ fn status_after_an_update_no_longer_offers_the_running_version() {
         let body = get_updates(addr, &cookie).await;
         assert_eq!(body["state"], "error", "{body}");
         assert_eq!(body["message"], "The release page did not answer.");
+        pool.close().await;
+    });
+}
+
+/// A release page holding one installer and its checksum list. `delay` slows
+/// the installer itself.
+async fn release_with(pool: &PgPool, bytes: &[u8], delay: Duration) -> wiremock::MockServer {
+    use wiremock::matchers::path;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    let name = installer_name("999.0.0");
+    let release = json!({
+        "tag_name": "v999.0.0",
+        "assets": [
+            {"name": name, "browser_download_url": format!("{}/installer", server.uri())},
+            {"name": "SHA256SUMS", "browser_download_url": format!("{}/sums", server.uri())},
+        ],
+    });
+    Mock::given(path("/releases/latest"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(release))
+        .mount(&server)
+        .await;
+    Mock::given(path("/sums"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(format!("{}  {name}\n", sha256_hex(bytes))),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(path("/installer"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_bytes(bytes.to_vec())
+                .set_delay(delay),
+        )
+        .mount(&server)
+        .await;
+    sqlx::query("UPDATE org_settings SET updates_source_url = $1")
+        .bind(format!("{}/releases/latest", server.uri()))
+        .execute(pool)
+        .await
+        .expect("source url");
+    server
+}
+
+/// Change one byte of a file that already has its checksum record.
+fn change_one_byte(path: &Path) {
+    let mut bytes = std::fs::read(path).expect("read installer");
+    bytes[0] ^= 1;
+    std::fs::write(path, bytes).expect("write installer");
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn install_refuses_an_installer_changed_after_the_download() {
+    common::runtime().block_on(async {
+        let (addr, pool, data_dir, cookie) = served_env().await;
+        let path = write_installer(&data_dir.join("updates"), "999.0.0", b"installer", 5);
+        change_one_byte(&path);
+
+        let (status, body) = post(addr, &cookie, "/admin/updates/install").await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("no longer matches its checksum"),
+            "{body}"
+        );
+        assert!(
+            !data_dir
+                .join("updates")
+                .join("install-request.json")
+                .exists(),
+            "nothing was handed to the installer"
+        );
+        pool.close().await;
+    });
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn revert_refuses_an_installer_changed_after_the_download() {
+    common::runtime().block_on(async {
+        let (addr, pool, data_dir, cookie) = served_env().await;
+        let path = write_installer(&data_dir.join("updates"), "0.1.3", b"installer", 5);
+        // No backup is recorded, so a go-back that missed the change would
+        // still stop there and never start anything.
+        sqlx::query(
+            "UPDATE org_settings SET previous_version = '0.1.3', previous_installer = $1, \
+                 previous_installer_sha256 = $2 WHERE id",
+        )
+        .bind(path.to_string_lossy().to_string())
+        .bind(sha256_hex(b"installer"))
+        .execute(&pool)
+        .await
+        .expect("settings");
+        change_one_byte(&path);
+
+        let (status, body) = post(addr, &cookie, "/admin/updates/revert").await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("no longer matches its checksum"),
+            "{body}"
+        );
+        pool.close().await;
+    });
+}
+
+/// A real program without a signature.
+#[cfg(all(windows, not(feature = "test-installers")))]
+fn unsigned_program() -> Vec<u8> {
+    let dir = temp_dir("unsigned");
+    let source = dir.join("p.cs");
+    std::fs::write(&source, "class P { static int Main() { return 0; } }").expect("source");
+    let windir = std::env::var("SystemRoot").expect("SystemRoot");
+    let program = dir.join("p.exe");
+    let built = std::process::Command::new(format!(
+        r"{windir}\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+    ))
+    .arg("/nologo")
+    .arg(format!("/out:{}", program.display()))
+    .arg(&source)
+    .status()
+    .expect("csc");
+    assert!(built.success());
+    let bytes = std::fs::read(&program).expect("program");
+    let _ = std::fs::remove_dir_all(&dir);
+    bytes
+}
+
+/// Windows cannot say anything about a file that is no program: nothing is
+/// started, and the publisher is not blamed.
+#[cfg(all(windows, not(feature = "test-installers")))]
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn install_says_try_again_when_the_signature_cannot_be_worked_out() {
+    common::runtime().block_on(async {
+        let (addr, pool, data_dir, cookie) = served_env().await;
+        write_installer(&data_dir.join("updates"), "999.0.0", b"no program", 5);
+
+        let (status, body) = post(addr, &cookie, "/admin/updates/install").await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let said = body["error"].as_str().unwrap_or_default();
+        assert!(said.contains("could not be checked"), "{body}");
+        pool.close().await;
+    });
+}
+
+// The checksum matches, so only the signature stands between these files and a
+// SYSTEM task.
+#[cfg(all(windows, not(feature = "test-installers")))]
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn install_refuses_an_unsigned_installer_with_a_matching_checksum() {
+    common::runtime().block_on(async {
+        let (addr, pool, data_dir, cookie) = served_env().await;
+        write_installer(&data_dir.join("updates"), "999.0.0", &unsigned_program(), 5);
+
+        let (status, body) = post(addr, &cookie, "/admin/updates/install").await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let said = body["error"].as_str().unwrap_or_default();
+        assert!(
+            said.contains("is not the TownCompute publisher's"),
+            "{body}"
+        );
+        pool.close().await;
+    });
+}
+
+#[cfg(all(windows, not(feature = "test-installers")))]
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn revert_refuses_an_unsigned_installer_with_a_matching_checksum() {
+    common::runtime().block_on(async {
+        let (addr, pool, data_dir, cookie) = served_env().await;
+        let bytes = unsigned_program();
+        let path = write_installer(&data_dir.join("updates"), "0.1.3", &bytes, 5);
+        sqlx::query(
+            "UPDATE org_settings SET previous_version = '0.1.3', previous_installer = $1, \
+                 previous_installer_sha256 = $2 WHERE id",
+        )
+        .bind(path.to_string_lossy().to_string())
+        .bind(sha256_hex(&bytes))
+        .execute(&pool)
+        .await
+        .expect("settings");
+
+        let (status, body) = post(addr, &cookie, "/admin/updates/revert").await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let said = body["error"].as_str().unwrap_or_default();
+        assert!(
+            said.contains("is not the TownCompute publisher's"),
+            "{body}"
+        );
+        pool.close().await;
+    });
+}
+
+/// The installer leaves `setup-failed.txt` when its setup step fails.
+#[cfg(windows)]
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn status_shows_that_the_setup_step_of_an_update_failed() {
+    common::runtime().block_on(async {
+        let (addr, pool, data_dir, cookie) = served_env().await;
+        assert!(get_updates(addr, &cookie).await["install_progress"].is_null());
+        std::fs::write(data_dir.join("setup-failed.txt"), "9").expect("marker");
+
+        let status = get_updates(addr, &cookie).await;
+
+        assert_eq!(status["install_progress"]["state"], "failed", "{status}");
+        let said = status["install_progress"]["message"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(said.contains("setup step failed"), "{status}");
+        pool.close().await;
+    });
+}
+
+/// Without the test feature, a Windows hub keeps no installer that is not
+/// signed, even when its checksum matches.
+#[cfg(all(windows, not(feature = "test-installers")))]
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn download_refuses_an_unsigned_installer() {
+    common::runtime().block_on(async {
+        let (addr, pool, data_dir, cookie) = served_env().await;
+        let _release = release_with(&pool, b"not a signed installer", Duration::ZERO).await;
+
+        let (status, body) = post(addr, &cookie, "/admin/updates/download").await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("signature"),
+            "{body}"
+        );
+        let kept: Vec<_> = std::fs::read_dir(data_dir.join("updates"))
+            .expect("updates dir")
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert!(kept.is_empty(), "nothing is kept: {kept:?}");
+        pool.close().await;
+    });
+}
+
+/// Two downloads at once would write the same part file.
+#[cfg(any(not(windows), feature = "test-installers"))]
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_second_download_waits_for_the_first() {
+    common::runtime().block_on(async {
+        let (addr, pool, _data_dir, cookie) = served_env().await;
+        let _release = release_with(&pool, b"installer", Duration::from_secs(2)).await;
+
+        let (first, second) = tokio::join!(post(addr, &cookie, "/admin/updates/download"), async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            post(addr, &cookie, "/admin/updates/download").await
+        });
+
+        assert_eq!(first.0, StatusCode::OK, "{}", first.1);
+        assert_eq!(second.0, StatusCode::CONFLICT, "{}", second.1);
+        // Once the first is done, the next one runs.
+        let (status, body) = post(addr, &cookie, "/admin/updates/download").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
         pool.close().await;
     });
 }

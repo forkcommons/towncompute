@@ -7,6 +7,7 @@ import { lockedUntil } from './securityHelpers'
 import { Drawer, Empty, LoadError, Modal, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
 import type { StaffInvite, StaffMember } from './types'
+import { copyText } from './clipboard'
 
 function inviteLink(base: string, token: string): string {
   return `${base}/accept-invite/${token}`
@@ -156,7 +157,10 @@ export function Staff() {
   const base = shareBase.data?.base ?? window.location.origin
   const noAddress = shareBase.data ? !shareBase.data.has_address : false
   const { me } = useAuth()
+  // Who has a sign-in an invite would reset. A paused or removed person is
+  // refused by the hub instead, so nothing is reset for them.
   const existingEmails = (allPeople.data ?? [])
+    .filter((person) => person.status !== 'suspended' && person.status !== 'removed')
     .map((person) => (person.email ?? '').trim().toLowerCase())
     .filter((email) => email !== '')
   const [inviting, setInviting] = useState(false)
@@ -165,6 +169,7 @@ export function Staff() {
   )
   const [pendingReset, setPendingReset] = useState<StaffMember | null>(null)
   const [copied, setCopied] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
   const [pendingRemove, setPendingRemove] = useState<StaffMember | null>(null)
   const [pendingTwoStep, setPendingTwoStep] = useState<StaffMember | null>(null)
   const [busy, setBusy] = useState(false)
@@ -208,6 +213,7 @@ export function Staff() {
       const created = await api.resetStaff(member.id)
       setPendingReset(null)
       setCopied(false)
+      setCopyFailed(false)
       setInvite({ invite: created, reset: true })
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : 'Could not reset')
@@ -230,12 +236,9 @@ export function Staff() {
 
   async function copyLink() {
     if (!invite) return
-    try {
-      await navigator.clipboard.writeText(inviteLink(base, invite.invite.token))
-      setCopied(true)
-    } catch {
-      setCopied(false)
-    }
+    const done = await copyText(inviteLink(base, invite.invite.token))
+    setCopied(done)
+    setCopyFailed(!done)
   }
 
   return (
@@ -367,6 +370,7 @@ export function Staff() {
           onClose={() => setInviting(false)}
           onInvited={(created) => {
             setCopied(false)
+      setCopyFailed(false)
             setInvite({ invite: created, reset: false })
           }}
         />
@@ -449,6 +453,9 @@ export function Staff() {
             <span className="sr-only" role="status" aria-live="polite">
               {copied ? 'Link copied' : ''}
             </span>
+            {copyFailed ? (
+              <p className="form-error" role="alert">Could not copy. Select the link and copy it yourself.</p>
+            ) : null}
           </div>
         </Modal>
       ) : null}
@@ -479,8 +486,11 @@ export function Staff() {
         >
           <p>
             <strong>{pendingRemove.display_name}</strong> will be signed out and
-            will not be able to sign in again. You cannot remove yourself or the
-            last admin.
+            will not be able to sign in again. Their chats and usage records are
+            kept; your Records rule still deletes old chats. Invite links and guest
+            codes they made and nobody used yet stop working. You can invite the
+            same email address again, which makes a new, empty account. You cannot
+            remove yourself or the last admin.
           </p>
           {removeError ? (
             <p className="form-error" role="alert">

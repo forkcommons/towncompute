@@ -3,6 +3,7 @@ import type { ComponentPropsWithoutRef } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useT } from './i18n'
+import { copyText } from './clipboard'
 
 /**
  * A fenced code block with a copy button.
@@ -18,13 +19,10 @@ function CodeBlock({ children }: ComponentPropsWithoutRef<'pre'>) {
 
   async function copy() {
     const text = ref.current?.textContent ?? ''
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1500)
-    } catch {
-      // Clipboard access can be refused; the text is still selectable.
-    }
+    // When nothing can be copied the text is still selectable.
+    if (!(await copyText(text))) return
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1500)
   }
 
   return (

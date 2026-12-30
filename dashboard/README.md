@@ -15,9 +15,9 @@ Open http://127.0.0.1:5173. The Vite dev server proxies `/auth`, `/admin`,
 `/setup`, `/me`, `/v1`, `/feedback` and `/guest/redeem` to the service, so the
 session cookie stays same-origin.
 
-Staff screens: Activity, People, Guest invites, Monthly allowance, Backup AI
-providers, Your machines, System status, Problem reports, Security, Staff,
-Staff activity, Records and Settings. Sign out is in the header; a 401 on any
+Staff screens: Activity, People, Guest invites, Problem reports, Sign-in
+security, Monthly allowance, Your computers, Backup AI services, System status,
+Staff, Staff activity and Settings (with the records log). Sign out is in the header; a 401 on any
 request returns to the sign-in screen.
 
 ## Checks
@@ -28,21 +28,17 @@ pnpm lint
 pnpm test
 ```
 
-## End-to-end (local only, needs the service and `towncompute_dev`)
+## End-to-end (local only)
 
-Create the test staff user once (password in the repo-root `.env` as
-`TC_E2E_STAFF_PASSWORD`):
-
-```sh
-TOWNCOMPUTE_NEW_STAFF_PASSWORD=... cargo run --manifest-path ../service/Cargo.toml -- \
-  create-staff --email e2e-staff@example.test --name "E2E Staff"
-```
-
-With the service and `pnpm dev` running:
+The suite starts its own service on port 8095, a stand-in for LUCID and the
+built dashboard. It needs a `towncompute_test` database: set `TEST_DATABASE_URL`
+in the repo-root `.env`. Then:
 
 ```sh
+pnpm build
 pnpm exec playwright install chromium
-pnpm exec playwright test e2e/screenshots.spec.ts
+pnpm test:e2e
 ```
 
-Screenshots are written to `C:\dev\phase-logs\s9\screens`.
+Screenshots go under the folder named in `TC_E2E_SCREENSHOT_DIR`; without it,
+`e2e/screens.ts` picks a folder.

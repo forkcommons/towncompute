@@ -440,6 +440,35 @@ fn file_name_for(now: NaiveDateTime) -> String {
     format!("{FILE_PREFIX}{}{FILE_SUFFIX}", now.format(DATE_FORMAT))
 }
 
+/// Make a new, empty backup file and return its name and path. Two hubs may
+/// share one folder and start in the same second: only one of them can make
+/// the file, the other one waits for the next second.
+async fn reserve_file(folder: &str) -> Result<(String, PathBuf), AppError> {
+    for _ in 0..10 {
+        let name = file_name_for(Local::now().naive_local());
+        let path = Path::new(folder).join(&name);
+        match tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .await
+        {
+            Ok(_) => return Ok((name, path)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                tokio::time::sleep(Duration::from_millis(1100)).await;
+            }
+            Err(error) => {
+                return Err(AppError::BadRequest(format!(
+                    "The backup file could not be made: {error}"
+                )))
+            }
+        }
+    }
+    Err(AppError::BadRequest(
+        "A backup with this name already exists. Wait a moment and try again.".into(),
+    ))
+}
+
 /// Parse the time out of a backup file name, or None when the name is not one
 /// this module wrote.
 fn name_time(name: &str) -> Option<NaiveDateTime> {
@@ -599,13 +628,7 @@ pub async fn run_backup_within(state: &AppState, stall: Duration) -> Result<Back
     tokio::fs::create_dir_all(&folder).await.map_err(|error| {
         AppError::BadRequest(format!("The backup folder could not be made: {error}"))
     })?;
-    let file_name = file_name_for(Local::now().naive_local());
-    let path = Path::new(&folder).join(&file_name);
-    if path.exists() {
-        return Err(AppError::BadRequest(
-            "A backup with this name already exists. Wait a moment and try again.".into(),
-        ));
-    }
+    let (file_name, path) = reserve_file(&folder).await?;
 
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO backups (file_name, started_at, ok) VALUES ($1, now(), false) RETURNING id",
@@ -622,7 +645,11 @@ pub async fn run_backup_within(state: &AppState, stall: Duration) -> Result<Back
                 .unwrap_or(0);
             (true, size, format!("Backup finished ({file_name})."))
         }
-        Err(error) => (false, 0, format!("Backup failed: {error}")),
+        Err(error) => {
+            // The name was reserved by this run, so the leftover is ours.
+            let _ = tokio::fs::remove_file(&path).await;
+            (false, 0, format!("Backup failed: {error}"))
+        }
     };
 
     sqlx::query(
@@ -1093,6 +1120,25 @@ pub async fn run_scheduler(state: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn two_hubs_in_one_folder_never_get_the_same_file() {
+        let folder = std::env::temp_dir().join(format!("tc-reserve-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let name = folder.to_string_lossy().to_string();
+        let (one, two, three) = tokio::join!(
+            reserve_file(&name),
+            reserve_file(&name),
+            reserve_file(&name)
+        );
+        let names: HashSet<String> = [one, two, three]
+            .into_iter()
+            .map(|made| made.unwrap().0)
+            .collect();
+        assert_eq!(names.len(), 3);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 3);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn only_our_file_names_have_a_time() {

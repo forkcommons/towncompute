@@ -275,11 +275,12 @@ test('1: first run, setup wizard and the empty organization', async ({ page, bro
   )
 
   await page.getByRole('button', { name: 'Create my account' }).click()
-  await expect(page).toHaveURL(/\/activity$/)
+  await expect(page).toHaveURL(/\/setup$/)
+  await expect(page.getByRole('heading', { name: 'Address' })).toBeVisible()
 
   await page.context().storageState({ path: 'e2e/.ux-admin.json' })
 
-  // Creating the account advances the wizard to step 2; go back so step 1 is
+  // Creating the account opens the wizard at step 2; go back so step 1 is
   // part of the tour too.
   await goto(page, '/setup', 'Address')
   await page.getByRole('button', { name: 'Back' }).click()

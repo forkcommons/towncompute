@@ -7,7 +7,7 @@
   --color-surface: #ffffff;
   --color-surface-2: #eef2f7;
   --color-border: #d3dae3;
-  --color-border-strong: #aab6c5;
+  --color-border-strong: #7b8798;
   --color-text: #17212f;
   --color-muted: #4b596b;
   --color-primary: #1f3a5f;
@@ -563,6 +563,10 @@ select[aria-invalid='true'] {
 
 /* Key field: a normal text input so paste and password managers behave, shown
    as dots by CSS. */
+.no-https {
+  margin-bottom: 1rem;
+}
+
 .secret-input {
   -webkit-text-security: disc;
   text-security: disc;
@@ -1538,9 +1542,7 @@ td.actions .btn + .btn {
 }
 
 .row-menu-list {
-  position: absolute;
-  right: 0;
-  z-index: 5;
+  /* In the row, not over it: the table card would cut off the last row's list. */
   margin-top: var(--space-1);
   display: flex;
   flex-direction: column;
@@ -2363,4 +2365,9 @@ td.actions .btn + .btn {
 /* The heading gets focus so a screen reader reads it; it is not a control. */
 .auth-card h1:focus {
   outline: none;
+}
+
+/* Long file paths wrap instead of widening a phone screen. */
+.notice code {
+  overflow-wrap: anywhere;
 }

@@ -52,7 +52,7 @@ source_ref=${SOURCE_REF:-${GITHUB_REF:-local}}
 echo "build-hosted: version=$version commit=$source_commit ref=$source_ref"
 
 echo "build-hosted: building the service"
-cargo build --release --manifest-path "$repo_root/service/Cargo.toml" \
+cargo build --release --locked --manifest-path "$repo_root/service/Cargo.toml" \
     --target-dir "$repo_root/target/service"
 
 echo "build-hosted: building the dashboard"

@@ -186,12 +186,23 @@ function Wait-LucidStart {
 
 # One `--bootstrap-peer` per hub address the join code saved. Without these
 # LUCID waits for local-network discovery and a helper may never find the hub.
+# The same address rule as hubctl.ps1: anything else (a quote, a space) must not
+# become part of the engine's command line.
+function Test-BootstrapAddress([string]$Address) {
+    return $Address -cmatch '\A/(ip4/[0-9]{1,3}(\.[0-9]{1,3}){3}|ip6/[0-9A-Fa-f:]+|dns[46]?/[A-Za-z0-9.-]+)/tcp/[0-9]{1,5}(/p2p/[1-9A-HJ-NP-Za-km-z]+)?\z'
+}
+
 function Get-BootstrapArguments {
     if (-not $env:LUCIDD_BOOTSTRAP_PEERS) { return @() }
     $arguments = @()
     foreach ($address in ($env:LUCIDD_BOOTSTRAP_PEERS -split ',')) {
         $address = $address.Trim()
-        if ($address) { $arguments += @('--bootstrap-peer', "`"$address`"") }
+        if (-not $address) { continue }
+        if (-not (Test-BootstrapAddress $address)) {
+            Add-Content -Path $SupervisorLog -Value ("[{0}] ignored a bootstrap address in hub.env that is not a plain address" -f (Get-Date -Format o)) -ErrorAction SilentlyContinue
+            continue
+        }
+        $arguments += @('--bootstrap-peer', "`"$address`"")
     }
     return $arguments
 }

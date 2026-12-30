@@ -18,7 +18,7 @@ product uses the word "organization" and calls non-staff people "members".
 **Is it finished?**
 Not fully. Version 0.1.15 is the latest release (0.1.2 was the first public one).
 The service, staff dashboard, member chat page, setup wizard, nightly backups
-and the installers work. Its [known limits](../../README.md#known-limits-in-0115)
+and the installers work. Its [known limits](../../README.md#known-limits)
 are listed in the README, and the [pilot kit](../pilot/README.md) lists what is
 still coming.
 
@@ -51,7 +51,10 @@ the chat page; only staff reach the dashboard.
 **Can staff read a member's chats?**
 Not the saved ones. They are locked with a key only the member holds. Staff
 cannot read them, export them or get them from a backup made after they were
-locked. While the AI answers, the organization's computer reads the question.
+locked. While the AI answers, the computer that answers reads the question: the
+main computer, a helper computer, a backup service, a computer of another
+organization whose group yours has joined, or an extra AI server (Strata) on
+another computer.
 Backups made before the chats were locked still hold the old text until they are
 deleted. Staff chats are not locked: the organization can read and export them.
 See [Your chats are locked](01-new-users-non-technical.md#your-chats-are-locked).
@@ -68,7 +71,8 @@ the member chooses a new password.
 
 **What is a tool key?**
 An optional `tc_` code that lets one app, such as the VS Code plugin, use a
-person's account. It is shown once and stored encrypted. A member who signs in
+person's account. It is shown once; TownCompute keeps only a fingerprint of it. A
+member who signs in
 on the chat page does not need one.
 
 **Can two people share one account?**
@@ -127,7 +131,7 @@ More private than a public search site, but not secret. The hub's own search
 server sends short phrases taken from the question to public search engines, so
 they see your hub's internet address, not the member's name. Local-only mode turns web
 search off, so nothing is searched then. To run a hub with no web search at all,
-an operator leaves `TOWNCOMPUTE_SEARCH_URL` empty. See the
+an operator keeps a `TOWNCOMPUTE_SEARCH_URL=` line with nothing after it. See the
 [technical guide](02-new-users-technical.md#web-search).
 
 **I updated my NVIDIA driver. Why is the engine still Vulkan?**
@@ -153,9 +157,10 @@ town today?". The answer should list sources. If not, an operator follows
 Receipt verification appears only when LUCID routes a request to another
 machine. A local answer has no receipt to verify.
 
-**Why does a certain app fail against LUCID?**
-LUCID rejects some Ollama-only fields (`think`, `keep_alive`, `num_ctx`). Apps
-that always send them, such as CivicCast Brief, are not usable today.
+**Why does an app made for Ollama not work?**
+TownCompute accepts the Ollama fields `think`, `keep_alive` and `num_ctx` on its
+OpenAI-style address (`/v1/chat/completions`). It does not serve Ollama's own
+`/api/chat` address. Point the app at the OpenAI-style one.
 
 **Can I use Ollama, LM Studio or Azure as a backup?**
 Yes. Add an Ollama, OpenAI-compatible or Azure OpenAI provider. Save it, then use
@@ -169,7 +174,10 @@ OpenAI-compatible servers do not.
 Yes. The chat and its messages are deleted from the database and left out of
 records exports. Two things are kept on purpose: the usage receipt (the
 organization's billing record) and any nightly database backup taken before
-the delete, until that backup ages out under the backup setting.
+the delete, until that backup is deleted. Once a day TownCompute deletes the
+backups it made that are older than your **Keep backups for** setting. It always keeps the newest backup
+that can be read, and any newer one, and it does not touch a folder you no
+longer use.
 
 ## Guests
 
@@ -178,14 +186,15 @@ Yes. A staff member makes a code, and the guest redeems it on the sign-in page.
 Each staff member can make one invite every 30 days.
 
 **How long does a guest code last?**
-The code works for 30 days. It is shown once. After it is redeemed, the guest
+The code works for 30 days, as long as the person who made it is still staff. It
+is shown once. After it is redeemed, the guest
 gets up to $2.00 (200 credits) for 60 days.
 
 ## Operations
 
 **Where are the logs?**
 The service logs to standard output. In the dev setup the start script writes
-Postgres and LUCID logs to `C:\dev\phase-logs\s2gw`. The Windows installer writes
+Postgres and LUCID logs to `%LOCALAPPDATA%\towncompute-dev\logs`. The Windows installer writes
 logs under `C:\ProgramData\TownCompute\logs`, including the web search log
 (only administrators can open that folder);
 Linux uses `journalctl`, and macOS uses `/Library/Logs/TownCompute`. See the
@@ -194,23 +203,22 @@ technical guide.
 **How do I back up?**
 Open **Settings → Backups**, choose a folder, and turn on nightly backups. Click
 **Back up now** for a copy at once, and **Check this backup** to test one. Keep a
-copy of `TOWNCOMPUTE_KEY_ENC_KEY` and the `.env` file separately. See the
+copy of the key file `hub.env` separately; it holds `TOWNCOMPUTE_KEY_ENC_KEY`, and
+backups do not include it. See the
 technical guide to restore.
-
-**Why does the developer start script hang when I pipe it?**
-Redirect its output to a file instead. An extra gateway process it starts
-prints a Unicode banner and needs UTF-8, and piping can lose that setup.
 
 **Can I run two dashboard dev servers?**
 Vite 8 allows one per folder. Start the second with `--bypass-lock`.
 
 **Is it safe to expose the dashboard to the internet?**
 Not without care. The Windows installer listens on port 8090 (443 once HTTPS is
-on) and adds a firewall rule for private and domain networks only. To reach members beyond your network,
-turn on HTTPS in the setup wizard (a real certificate, not the test one) or set
-the TLS paths, and do not forward the port to the internet until you have done
-that. Two-factor sign-in and a staff audit log are built, but they are not on
-unless you turn them on.
+on) unless the operator set another address. Its firewall rules cover private and domain networks, and also networks
+Windows marks Public, but there only computers on the same local network can
+connect. To reach members beyond your network, turn on HTTPS in the setup wizard
+(a real certificate, not the test one) or set the TLS paths, and do not forward
+the port to the internet until you have done that. The staff activity log is
+always on. Two-step sign-in for staff is built, but it is off unless you turn it
+on.
 
 ## Still unsure?
 

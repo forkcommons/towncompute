@@ -15,6 +15,8 @@ export function actionLabel(action: RecordsAction | string): string {
       return 'Person started over'
     case 'delete_unlocked':
       return 'Unlocked chats deleted'
+    case 'staff_removed':
+      return 'Staff member removed'
     default:
       return action
   }
@@ -31,7 +33,7 @@ export function retentionSummary(
   if (days === null) {
     return 'Chats are kept until a person deletes them.'
   }
-  return `Chats are deleted automatically after ${days} ${days === 1 ? 'day' : 'days'}.`
+  return `Chats are deleted automatically after ${days} ${days === 1 ? 'day' : 'days'} with no new question.`
 }
 
 /** Who can read saved chats, and whose chats the next sign-in will lock. */

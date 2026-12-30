@@ -36,8 +36,9 @@ contraseña.
 ¿Olvidaste tu contraseña? Haz clic en **¿Olvidaste tu contraseña?** en la página
 de inicio de sesión. Si el correo está configurado, recibirás un enlace para
 restablecerla, válido por una hora. Si el correo no está configurado, pide ayuda
-a una persona del personal; todavía no hay un botón para restablecer la
-contraseña de un miembro.
+a una persona del personal; un administrador puede crear un enlace para
+restablecerla. Ábrelo, elige una contraseña nueva y ten a mano tu código de
+respaldo.
 
 ## Haz una pregunta
 
@@ -96,8 +97,11 @@ No escribas ni pegues:
 
 Tus chats guardados están bloqueados con una clave que solo tienes tú. El
 personal no puede leerlos, exportarlos ni sacarlos de una copia de seguridad
-hecha después de bloquearlos. Mientras la IA responde, la computadora de la
-organización lee tu pregunta. Tu organización decide si los chats se guardan y
+hecha después de bloquearlos. Mientras la IA responde, la computadora que
+responde lee tu pregunta. Puede ser una computadora ayudante de la organización,
+un servicio de IA de respaldo si el personal activó uno, o una computadora de
+otra organización a cuyo grupo se haya unido el personal, o un servidor de IA
+adicional en otra computadora que el personal haya configurado. Tu organización decide si los chats se guardan y
 por cuánto tiempo. Los chats guardados antes de que existiera el bloqueo pueden
 seguir en copias de seguridad anteriores; pregunta al personal si no estás
 seguro.

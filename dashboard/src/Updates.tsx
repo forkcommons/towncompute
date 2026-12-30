@@ -229,7 +229,11 @@ function UpdatesBody({ status }: { status: UpdateStatus }) {
         </p>
       ) : null}
       {installProgressText(status) ? (
-        <p className="small" role="status" data-testid="update-progress">
+        <p
+          className={status.install_progress?.state === 'failed' ? 'form-error' : 'small'}
+          role={status.install_progress?.state === 'failed' ? 'alert' : 'status'}
+          data-testid="update-progress"
+        >
           {installProgressText(status)}
         </p>
       ) : null}

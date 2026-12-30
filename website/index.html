@@ -111,7 +111,7 @@
             <li>Free software, AGPL-3.0.</li>
           </ul>
         </section>
-        <p class="release"><span class="stamp-line">A Fork Commons project<span class="sep" aria-hidden="true">&nbsp;·</span> built on LUCID</span> <span class="stamp-line">Release 0.1.15<span class="sep" aria-hidden="true">&nbsp;·</span> 2026-12-26</span></p>
+        <p class="release"><span class="stamp-line">A Fork Commons project<span class="sep" aria-hidden="true">&nbsp;·</span> built on LUCID</span> <span class="stamp-line">Release 0.1.15<span class="sep" aria-hidden="true">&nbsp;·</span> 2026-12-27</span></p>
       </aside>
     </div>
   </section>
@@ -396,9 +396,9 @@
           <li><h3>Web search with sources</h3><p>When a question needs current facts, the hub searches with its own private SearXNG server and shows a Sources list under the answer. At most 30 searches a minute.</p></li>
           <li><h3>Usage and energy reports</h3><p>See who answered what and what it cost, with a daily energy estimate from a published measurement (0.525 Wh per 1,000 answer tokens), not a reading from your machines. Staff screens show counts, not chat text.</p></li>
           <li><h3>A staff dashboard</h3><p>First-run setup, a guided tour, people and invites, allowances, your machines, system status and problem reports in one calm place.</p></li>
-          <li><h3>English and Spanish</h3><p>The chat page, the privacy notice and the pilot quick-starts come in English and Spanish.</p></li>
+          <li><h3>English and Spanish</h3><p>The chat page, the privacy notice and the member quick-start come in English and Spanish.</p></li>
           <li><h3>Backups and restore</h3><p>A nightly backup, Back up now, and Check this backup, which restores a copy into a scratch database and tells you in plain words whether it works.</p></li>
-          <li><h3>Updates and Go back</h3><p>Check for updates and download from the dashboard, with the checksum verified. On Windows, Install update makes a backup first and Go back returns to the previous version.</p></li>
+          <li><h3>Updates and Go back</h3><p>Check for updates and download from the dashboard, with the checksum verified (on Windows also the publisher's signature). On Windows, Install update makes a backup first and Go back returns to the previous version.</p></li>
           <li><h3>Automatic HTTPS</h3><p>Certificates from Let's Encrypt over port 80 or Hostinger DNS, or your own certificate, set in the setup wizard.</p></li>
           <li><h3>Two-step sign-in and an audit log</h3><p>Staff can turn on two-step sign-in. Failed sign-ins lock an account for a while, and a staff activity log records changes.</p></li>
           <li><h3>Records and retention</h3><p>Set how long chats are kept, export a person's records (members' chats stay locked), delete on request, and read a records log. Built with clerks and records officers in mind.</p></li>
@@ -416,8 +416,8 @@
       </header>
       <div>
         <ul class="facts" role="list">
-          <li class="plate blue fact"><p><strong>Chat requests stay on your machines</strong> by default. A backup provider only sees a request when your own machines cannot answer and staff have enabled that provider. Web search is the one other way out: when a question needs current facts, short search phrases go to public search engines from your hub's own address. It is automatic and makes at most 30 searches a minute. Local-only mode turns it off.</p></li>
-          <li class="plate blue fact"><p><strong>Chat history stays on your computer.</strong> Members' saved chats are locked with a key only the member holds. Staff cannot read them, export them or get them from a backup made after they were locked. While the AI answers, your organization's computer reads the question. Staff chats are not locked. You choose how long chats are kept.</p></li>
+          <li class="plate blue fact"><p><strong>Chat requests stay on your machines</strong> by default. A backup provider only sees a request when your own machines cannot answer and staff have enabled that provider. If staff join another organization's group, its computers may answer and can read the question. Web search is another way out: when a question needs current facts, short search phrases go to public search engines from your hub's own address. It is automatic and makes at most 30 searches a minute. Local-only mode turns it off.</p></li>
+          <li class="plate blue fact"><p><strong>Chat history stays on your computer.</strong> Members' saved chats are locked with a key only the member holds. Staff cannot read them, export them or get them from a backup made after they were locked. While the AI answers, the computer that answers reads the question. Staff chats are not locked. You choose how long chats are kept.</p></li>
           <li class="plate blue fact"><p><strong>One hub serves one organization.</strong> Staff of a hub see its whole list of people and their usage. Groups that need walls between them should each run their own hub.</p></li>
           <li class="plate blue fact"><p><strong>Secrets are protected.</strong> Optional tool keys are stored as a one-way hash and shown once. Provider keys and email passwords are sealed with AES-256-GCM. Members sign in with a password; staff can add two-step sign-in, with lockout after repeated failures and a staff activity log.</p></li>
           <li class="plate blue fact"><p><strong>Routed answers carry a signed receipt</strong> from the machine that answered, so you can check that an answer came from where it claims. Local answers record where they ran.</p></li>
@@ -532,7 +532,7 @@
         </details>
         <details>
           <summary>Where does the AI actually run?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
-          <p>On the computer your organization owns or borrows, through LUCID, Michael Sitarzewski's open-source local AI engine. More computers can join later. Chats do not leave your network unless your own machine cannot answer and staff have enabled a backup provider. The one other exception is web search: a hub with the bundled search server sends short search phrases to public search engines when a question needs current facts. Local-only mode turns web search off.</p>
+          <p>On the computer your organization owns or borrows, through LUCID, Michael Sitarzewski's open-source local AI engine. More computers can join later. Chats do not leave your network unless your own machines cannot answer and staff have enabled a backup provider, or staff have joined another organization's group. The other exception is web search: a hub with the bundled search server sends short search phrases to public search engines when a question needs current facts. Local-only mode turns web search off.</p>
         </details>
         <details>
           <summary>Can it search the web?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
@@ -540,11 +540,11 @@
         </details>
         <details>
           <summary>What is a receipt?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
-          <p>A short record attached to each answer showing where it ran. Answers routed to another computer in your circle also carry a signed receipt, so you can check the signature. Local answers record where they ran but have no signature to verify.</p>
+          <p>A short record attached to each answer showing where it ran. Answers routed to another computer in your group also carry a signed receipt, so you can check the signature. Local answers record where they ran but have no signature to verify.</p>
         </details>
         <details>
           <summary>Do you read our conversations?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
-          <p>No. Members' saved chats stay on your organization's computer, locked with a key only the member holds. Staff cannot read them, export them or get them from a backup made after they were locked. While the AI answers, the organization's computer reads the question. Staff screens show usage: counts and cost per request, plus a rough daily energy estimate. Staff chats are not locked: the organization can read and export them.</p>
+          <p>No. Members' saved chats stay on your organization's computer, locked with a key only the member holds. Staff cannot read them, export them or get them from a backup made after they were locked. While the AI answers, the computer that answers reads the question. Staff screens show usage: counts and cost per request, plus a rough daily energy estimate. Staff chats are not locked: the organization can read and export them.</p>
         </details>
         <details>
           <summary>What if our machines are busy or down?<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>

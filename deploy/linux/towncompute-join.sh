@@ -9,9 +9,9 @@
 
 set -eu
 
-ENV_FILE=/etc/towncompute/hub.env
+ENV_FILE=${TOWNCOMPUTE_ENV_FILE:-/etc/towncompute/hub.env}
 UNIT_NAME=towncompute-lucid.service
-DROP_IN_DIR=/etc/systemd/system/$UNIT_NAME.d
+DROP_IN_DIR=${TOWNCOMPUTE_DROP_IN_DIR:-/etc/systemd/system/$UNIT_NAME.d}
 DROP_IN=$DROP_IN_DIR/bootstrap.conf
 
 usage() {
@@ -63,12 +63,40 @@ HUB_URL=$(json_field hub_url)
 [ -n "$BACK_TOKEN" ] || die "That join code is incomplete. Ask the hub for a new one."
 [ -n "$HUB_URL" ] || die "That join code is incomplete. Ask the hub for a new one."
 
+# Every value comes from an untrusted code and ends up in hub.env, in a service
+# definition or in a request: each must have exactly the shape a hub gives it.
+# The same rules as the service; deploy/tests/join-values.tsv lists cases.
+matches() {
+    case "$1" in *[[:cntrl:]]*) return 1 ;; esac
+    printf '%s\n' "$1" | LC_ALL=C grep -Eq "^($2)$"
+}
+valid_multiaddr() {
+    matches "$1" '/(ip4/[0-9]{1,3}(\.[0-9]{1,3}){3}|ip6/[0-9A-Fa-f:]+|dns[46]?/[A-Za-z0-9.-]+)/tcp/[0-9]{1,5}(/p2p/[1-9A-HJ-NP-Za-km-z]+)?'
+}
+refused() {
+    die "That join code holds something TownCompute does not accept. Ask the hub for a new one."
+}
+matches "$INVITATION" 'lucid://join/[A-Za-z0-9_-]+' || refused
+matches "$BACK_TOKEN" '[A-Za-z0-9_-]+' || refused
+matches "$HUB_URL" 'https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?/*' || refused
+
 BOOTSTRAP=$(printf '%s' "$JSON" | sed -n 's/.*"bootstrap":\[\([^]]*\)\].*/\1/p' | sed 's/"//g; s/ //g')
 [ -n "$BOOTSTRAP" ] || die "That join code has no hub address. Ask the hub for a new one."
 # One `--bootstrap-peer` flag per address.
-BOOTSTRAP_FLAGS=$(printf '%s' "$BOOTSTRAP" | awk -F, '{
-    for (i = 1; i <= NF; i++) if ($i != "") printf " --bootstrap-peer %s", $i
-}')
+BOOTSTRAP_FLAGS=""
+case "$BOOTSTRAP" in *[[:cntrl:]]*) refused ;; esac
+set -f
+OLD_IFS=$IFS
+IFS=','
+for address in $BOOTSTRAP; do
+    IFS=$OLD_IFS
+    [ -n "$address" ] || continue
+    valid_multiaddr "$address" || refused
+    BOOTSTRAP_FLAGS="$BOOTSTRAP_FLAGS --bootstrap-peer $address"
+done
+IFS=$OLD_IFS
+set +f
+[ -n "$BOOTSTRAP_FLAGS" ] || die "That join code has no hub address. Ask the hub for a new one."
 
 if [ ! -f "$ENV_FILE" ]; then
     die "TownCompute is not configured on this computer."
@@ -112,8 +140,8 @@ ENV_BACKUP=$(mktemp)
 cp "$ENV_FILE" "$ENV_BACKUP"
 ENV_CHANGED=0
 TMP_ENV=$(mktemp)
-awk -v k=LUCIDD_BOOTSTRAP_PEERS -v v="$BOOTSTRAP" '
-    BEGIN { done = 0 }
+NEW_VALUE="$BOOTSTRAP" awk -v k=LUCIDD_BOOTSTRAP_PEERS '
+    BEGIN { done = 0; v = ENVIRON["NEW_VALUE"] }
     $0 ~ "^" k "=" { print k "=" v; done = 1; next }
     { print }
     END { if (!done) print k "=" v }
@@ -124,20 +152,11 @@ rm -f "$TMP_ENV"
 
 # Save the hub's web address too, for the helper's update agent. It is always
 # https (the agent accepts the hub's certificate for its version call only).
-# The value comes from the join code, so only plain address characters are kept.
 SAVED_HUB_URL=$(printf '%s' "$HUB_URL" | sed 's|^http://|https://|; s|/*$||')
-case "$SAVED_HUB_URL" in
-https://?*)
-    case "${SAVED_HUB_URL#https://}" in
-    *[!A-Za-z0-9.:_\[\]-]*) SAVED_HUB_URL= ;;
-    esac
-    ;;
-*) SAVED_HUB_URL= ;;
-esac
 if [ -n "$SAVED_HUB_URL" ]; then
     TMP_ENV=$(mktemp)
-    awk -v k=TOWNCOMPUTE_HUB_URL -v v="$SAVED_HUB_URL" '
-        BEGIN { done = 0 }
+    NEW_VALUE="$SAVED_HUB_URL" awk -v k=TOWNCOMPUTE_HUB_URL '
+        BEGIN { done = 0; v = ENVIRON["NEW_VALUE"] }
         $0 ~ "^" k "=" { print k "=" v; done = 1; next }
         { print }
         END { if (!done) print k "=" v }

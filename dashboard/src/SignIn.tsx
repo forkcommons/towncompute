@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { api, ApiError } from './api'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { api, ApiError, UnauthorizedError } from './api'
 import { useAuth } from './auth'
 import { LockWarning, useGuestKeyWarning } from './lockWarnings'
 import { LanguageSwitch, serviceError, useT } from './i18n'
@@ -13,7 +13,7 @@ import type { Me } from './types'
  * guests land on the chat page (or the welcome page until they accept the
  * notice). */
 export function SignIn() {
-  const { signIn, finishTwoStep, setup, forgotPassword } = useAuth()
+  const { signIn, finishTwoStep, setup, forgotPassword, unreachable } = useAuth()
   const { t } = useT()
   const orgTitle = setup?.org_name?.trim() || t('signin.title')
   const navigate = useNavigate()
@@ -22,7 +22,9 @@ export function SignIn() {
   const [password, setPassword] = useState('')
   const [guestOpen, setGuestOpen] = useState(false)
   const [code, setCode] = useState('')
-  const [challenge, setChallenge] = useState<string | null>(null)
+  // An accepted staff invite can arrive here still owing the second step.
+  const arrived = useLocation().state as { challenge?: string } | null
+  const [challenge, setChallenge] = useState<string | null>(arrived?.challenge ?? null)
   const [twoStepCode, setTwoStepCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [twoStepError, setTwoStepError] = useState<string | null>(null)
@@ -56,6 +58,13 @@ export function SignIn() {
     if (!busy) void guard(email, passwordStep)
   }
 
+  /** A refusal keeps its own words; no answer at all is said as that. */
+  function failureText(cause: unknown): string {
+    return cause instanceof ApiError && cause.status < 500
+      ? serviceError(t, cause.code)
+      : t('error.unreachable')
+  }
+
   async function passwordStep() {
     setBusy(true)
     setError(null)
@@ -75,9 +84,11 @@ export function SignIn() {
         setError(lockedMessage(cause))
       } else if (cause instanceof ApiError && cause.status === 403) {
         // A paused account carries a stable code; the page shows its own words.
-        setError(serviceError(t, cause.code, cause.message))
-      } else {
+        setError(serviceError(t, cause.code))
+      } else if (cause instanceof UnauthorizedError) {
         setError(t('signin.badCredentials'))
+      } else {
+        setError(failureText(cause))
       }
     } finally {
       setBusy(false)
@@ -96,12 +107,12 @@ export function SignIn() {
       if (cause instanceof ApiError && cause.code === 'locked') {
         setTwoStepError(lockedMessage(cause))
       } else if (cause instanceof ApiError && cause.status === 403) {
-        setTwoStepError(serviceError(t, cause.code, cause.message))
-      } else if (cause instanceof ApiError && cause.status === 401) {
+        setTwoStepError(serviceError(t, cause.code))
+      } else if (cause instanceof ApiError && cause.status === 400) {
         setTwoStepError(t('signin.twoStepExpired'))
         setChallenge(null)
       } else {
-        setTwoStepError(t('signin.twoStepBad'))
+        setTwoStepError(failureText(cause))
       }
     } finally {
       setBusy(false)
@@ -204,6 +215,11 @@ export function SignIn() {
             <h1>{orgTitle}</h1>
             <p className="intro">{t('signin.intro')}</p>
           </div>
+          {unreachable && !error ? (
+            <p className="form-error" role="alert">
+              {t('error.unreachable')}
+            </p>
+          ) : null}
 
           <div className="field">
             <label htmlFor="signin-email">{t('signin.email')}</label>

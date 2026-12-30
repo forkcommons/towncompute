@@ -6,8 +6,8 @@ service (dashboard and chat page), LUCID (`lucidd` plus the llama.cpp
 service, LUCID and web search), and the configuration. A hub needs nothing else
 installed: no Homebrew and no command to type after the installer finishes.
 
-The release file, `TownCompute-0.1.2-arm64.pkg` on the
-[v0.1.2 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.2),
+The release file, `TownCompute-0.1.15-arm64.pkg` on the
+[v0.1.15 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.15),
 is Developer ID signed and notarized by Apple. The `.pkg` this repository's
 build script makes is **unsigned and not notarized**, so Gatekeeper warns on
 it. Signing and notarization run in a separate public
@@ -135,7 +135,7 @@ the job; the data stays in `pgdata` until `uninstall.sh --purge`.
 ## Install
 
 ```sh
-sudo installer -pkg TownCompute-0.1.2-arm64.pkg -target /
+sudo installer -pkg TownCompute-0.1.15-arm64.pkg -target /
 ```
 
 The post-install script creates the `_towncompute` user, writes
@@ -146,6 +146,13 @@ prints the address to open:
 ```
 TownCompute configured. Open http://<this computer>:8090/setup
 ```
+
+Do the first setup on the main computer itself (`http://localhost:8090/setup`)
+or from a computer on the same local network. From the internet or over
+Tailscale it is refused.
+
+A re-configure (every update runs one) keeps the settings listed under
+[Settings that updates keep](../../docs/manual/02-new-users-technical.md#settings-that-updates-keep).
 
 The database password and encryption key are generated on the machine and never
 printed. If you installed a package you built yourself, it is unsigned, and macOS may
@@ -162,8 +169,10 @@ The easy way is in the browser. Install the package the normal way, then open
 `http://localhost:8090/setup` on this computer. On the first page choose **Make
 this computer a helper for an existing hub**, paste the code from the hub's
 **Your computers** page, and choose **Make this computer a helper**. The page
-says "This computer is now a helper. You can close this page." No terminal
-command is needed.
+says "This computer is now a helper. You can close this page." If it says
+instead that it lost contact with this computer, open **Your computers** on the
+main hub and check that the computer appears there. No terminal command is
+needed.
 
 Advanced: to choose at install time instead, the macOS installer does not
 forward the caller's environment, so choose the mode with a file written just
@@ -171,7 +180,7 @@ before the install:
 
 ```sh
 printf '%s\n' helper | sudo tee /var/tmp/towncompute-install-mode
-sudo installer -pkg TownCompute-0.1.2-arm64.pkg -target /
+sudo installer -pkg TownCompute-0.1.15-arm64.pkg -target /
 ```
 
 The post-install script then runs `towncompute-configure --mode helper`, writes
@@ -202,7 +211,8 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/org.towncompute.service.p
 ```
 
 Both jobs restart on a failed exit with a five-second throttle. LUCID listens on
-127.0.0.1:11435; the service listens on `0.0.0.0:8090`. The service retries if
+127.0.0.1:11435; the service listens on `0.0.0.0:8090` by default
+(another `BIND_ADDR` in `hub.env` is kept). The service retries if
 PostgreSQL or LUCID is not ready yet; launchd has no cross-job ordering.
 
 ## Uninstall
@@ -310,7 +320,8 @@ its sources. The service plans each search with one model line (`NO_SEARCH` or
 lines. The technical manual's
 [Web search](../../docs/manual/02-new-users-technical.md#web-search) section has
 the details. Local-only mode turns web search off (no plan call, no search, no page
-fetch); leave `TOWNCOMPUTE_SEARCH_URL` empty to run without it at all.
+fetch). To run without it at all, set `TOWNCOMPUTE_SEARCH_URL=` with nothing
+after it in `hub.env` and keep the line.
 
 ## Make web search lighter
 
@@ -320,7 +331,7 @@ member's own model, so planning shares its queue with answers. Add
 to `/usr/local/etc/towncompute/hub.env` and a re-configure keeps it; unset or
 empty keeps the member's model.
 In a load test that sent every question through the planning step (the
-search itself was simulated), a small planner kept 72 members answered (p95
-47 s) where planning on the big model failed about 9% of questions. The hub
-runs at most 30 web searches per minute in total; a question over that limit
-is answered without search.
+search itself was simulated; a hub with helper computers), a small planner
+kept 72 members answered (p95 47 s) where planning on the big model failed
+about 9% of questions. The hub runs at most 30 web searches per minute in
+total; a question over that limit is answered without search.

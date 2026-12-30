@@ -64,26 +64,37 @@ HUB_URL=$(json_field hub_url)
 [ -n "$BACK_TOKEN" ] || die "That join code is incomplete. Ask the hub for a new one."
 [ -n "$HUB_URL" ] || die "That join code is incomplete. Ask the hub for a new one."
 
+# Every value comes from an untrusted code and ends up in hub.env, in a service
+# definition or in a request: each must have exactly the shape a hub gives it.
+# The same rules as the service; deploy/tests/join-values.tsv lists cases.
+matches() {
+    case "$1" in *[[:cntrl:]]*) return 1 ;; esac
+    printf '%s\n' "$1" | LC_ALL=C grep -Eq "^($2)$"
+}
+valid_multiaddr() {
+    matches "$1" '/(ip4/[0-9]{1,3}(\.[0-9]{1,3}){3}|ip6/[0-9A-Fa-f:]+|dns[46]?/[A-Za-z0-9.-]+)/tcp/[0-9]{1,5}(/p2p/[1-9A-HJ-NP-Za-km-z]+)?'
+}
+refused() {
+    die "That join code holds something TownCompute does not accept. Ask the hub for a new one."
+}
+matches "$INVITATION" 'lucid://join/[A-Za-z0-9_-]+' || refused
+matches "$BACK_TOKEN" '[A-Za-z0-9_-]+' || refused
+matches "$HUB_URL" 'https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?/*' || refused
+
 BOOTSTRAP=$(printf '%s' "$JSON" | sed -n 's/.*"bootstrap":\[\([^]]*\)\].*/\1/p' | sed 's/"//g; s/ //g')
 [ -n "$BOOTSTRAP" ] || die "That join code has no hub address. Ask the hub for a new one."
 
-# Every address comes from an untrusted code and ends up in hub.env and in the
-# launchd plist, which launchd runs through /bin/sh -c. Accept only a libp2p
-# multiaddr with a host, a TCP port and, optionally, the hub's peer ID
-# (/p2p/<base58>, which every real join code carries); anything else is
-# rejected before a file is touched.
-valid_multiaddr() {
-    printf '%s' "$1" | grep -Eq \
-        '^/(ip4/[0-9]{1,3}(\.[0-9]{1,3}){3}|ip6/[0-9A-Fa-f:]+|dns4?/[A-Za-z0-9.-]+|dns6/[A-Za-z0-9.-]+)/tcp/[0-9]{1,5}(/p2p/[1-9A-HJ-NP-Za-km-z]+)?$'
-}
+# The addresses also reach the launchd plist, which launchd runs through
+# /bin/sh -c.
 BOOTSTRAP_FLAGS=""
+case "$BOOTSTRAP" in *[[:cntrl:]]*) refused ;; esac
 set -f
 OLD_IFS=$IFS
 IFS=','
 for address in $BOOTSTRAP; do
     IFS=$OLD_IFS
     [ -n "$address" ] || continue
-    valid_multiaddr "$address" || die "That join code has an invalid hub address. Ask the hub for a new one."
+    valid_multiaddr "$address" || refused
     BOOTSTRAP_FLAGS="$BOOTSTRAP_FLAGS --bootstrap-peer \"$address\""
     BOOTSTRAP_OK="${BOOTSTRAP_OK:+$BOOTSTRAP_OK,}$address"
 done
@@ -124,8 +135,8 @@ restore_on_failure() {
 trap restore_on_failure EXIT
 
 TMP_ENV=$(mktemp)
-awk -v k=LUCIDD_BOOTSTRAP_PEERS -v v="$BOOTSTRAP" '
-    BEGIN { done = 0 }
+NEW_VALUE="$BOOTSTRAP" awk -v k=LUCIDD_BOOTSTRAP_PEERS '
+    BEGIN { done = 0; v = ENVIRON["NEW_VALUE"] }
     $0 ~ "^" k "=" { print k "=" v; done = 1; next }
     { print }
     END { if (!done) print k "=" v }
@@ -136,20 +147,11 @@ rm -f "$TMP_ENV"
 
 # Save the hub's web address too, for the helper's update agent. It is always
 # https (the agent accepts the hub's certificate for its version call only).
-# The value comes from the join code, so only plain address characters are kept.
 SAVED_HUB_URL=$(printf '%s' "$HUB_URL" | sed 's|^http://|https://|; s|/*$||')
-case "$SAVED_HUB_URL" in
-https://?*)
-    case "${SAVED_HUB_URL#https://}" in
-    *[!A-Za-z0-9.:_\[\]-]*) SAVED_HUB_URL= ;;
-    esac
-    ;;
-*) SAVED_HUB_URL= ;;
-esac
 if [ -n "$SAVED_HUB_URL" ]; then
     TMP_ENV=$(mktemp)
-    awk -v k=TOWNCOMPUTE_HUB_URL -v v="$SAVED_HUB_URL" '
-        BEGIN { done = 0 }
+    NEW_VALUE="$SAVED_HUB_URL" awk -v k=TOWNCOMPUTE_HUB_URL '
+        BEGIN { done = 0; v = ENVIRON["NEW_VALUE"] }
         $0 ~ "^" k "=" { print k "=" v; done = 1; next }
         { print }
         END { if (!done) print k "=" v }

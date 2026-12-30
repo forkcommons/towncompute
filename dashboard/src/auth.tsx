@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react'
 import type { ReactNode } from 'react'
-import { api, UnauthorizedError } from './api'
+import { api, MUST_ENROL_EVENT, UnauthorizedError } from './api'
 import {
   anyChatKey,
   anyOnlyHereKey,
@@ -21,6 +21,8 @@ import { isTwoStepChallenge } from './types'
 import type { LoginResult, Me, SetupStatus } from './types'
 
 interface AuthValue {
+  /** The hub did not answer when this page opened. */
+  unreachable: boolean
   /** `undefined` while the session is being checked, `null` when signed out. */
   me: Me | null | undefined
   setup: SetupStatus | null
@@ -50,7 +52,8 @@ interface AuthValue {
     email: string
     password: string
   }) => Promise<void>
-  acceptInvite: (token: string, name: string, password: string) => Promise<void>
+  /** A person who already has two-step sign-in gets a challenge back. */
+  acceptInvite: (token: string, name: string, password: string) => Promise<LoginResult>
   acceptMemberInvite: (token: string, name: string, password: string) => Promise<void>
   /** Drop the local session after a 401 from any screen. */
   expire: () => void
@@ -72,6 +75,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
   const [setup, setSetup] = useState<SetupStatus | null>(null)
   const [ready, setReady] = useState(false)
+  const [unreachable, setUnreachable] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const [personChanged, setPersonChanged] = useState(false)
   const [forgotPassword, setForgotPassword] = useState(false)
   const passwordRef = useRef<{ personId: string; password: string } | null>(null)
@@ -124,6 +129,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .setupStatus()
       .then(async (status) => {
         if (!live) return
+        setUnreachable(false)
         setSetup(status)
         if (status.needs_setup || isAuthScreen) {
           // A chat key is still here: delete it if its session has ended, for
@@ -155,6 +161,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch(() => {
         if (!live) return
         setSetup({ needs_setup: false, org_name: 'TownCompute' })
+        setUnreachable(true)
         setMe(null)
         setReady(true)
       })
@@ -162,7 +169,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       live = false
     }
-  }, [enter, leave])
+  }, [enter, leave, attempt])
+
+  // A hub that did not answer is asked again: every few seconds, and when the
+  // person comes back to the page.
+  useEffect(() => {
+    if (!unreachable) return
+    const again = () => setAttempt((n) => n + 1)
+    const timer = window.setInterval(again, 5000)
+    window.addEventListener('focus', again)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', again)
+    }
+  }, [unreachable])
+
+  useEffect(() => {
+    const mustEnrol = () =>
+      setMe((current) =>
+        current && !current.two_step_required_setup
+          ? { ...current, two_step_required_setup: true }
+          : current,
+      )
+    window.addEventListener(MUST_ENROL_EVENT, mustEnrol)
+    return () => window.removeEventListener(MUST_ENROL_EVENT, mustEnrol)
+  }, [])
 
   const signIn = useCallback(async (email: string, password: string) => {
     const result = await api.login(email, password)
@@ -183,8 +214,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       enter(user)
       setPersonChanged(meRef.current != null && meRef.current.id !== user.id)
     } catch (cause) {
+      // Anything else (a busy or restarting hub) does not sign anyone out.
       if (cause instanceof UnauthorizedError) leave()
-      else setMe(null)
     }
   }, [enter, leave])
 
@@ -241,8 +272,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const acceptInvite = useCallback(
     async (token: string, name: string, password: string) => {
-      const user = await api.acceptInvite({ token, name, password })
-      enter(user)
+      const result = await api.acceptInvite({ token, name, password })
+      if (!isTwoStepChallenge(result)) enter(result)
+      return result
     },
     [enter],
   )
@@ -276,6 +308,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       me,
       setup,
       ready,
+      unreachable,
       signIn,
       finishTwoStep,
       signOut,
@@ -295,6 +328,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       me,
       setup,
       ready,
+      unreachable,
       signIn,
       finishTwoStep,
       signOut,
