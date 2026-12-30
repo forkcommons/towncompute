@@ -9,7 +9,9 @@
 - Windows 10 or 11, 64-bit: signed .exe installer
 - Linux: Ubuntu 24.04 or Debian 12, x86-64, .deb package
 - macOS: Apple silicon, signed and notarized .pkg
-- After installing, open http://localhost:8090/setup on the main computer and follow the setup wizard.
+- Install on one computer as the main hub. On Windows, choose Main hub. Linux and macOS install a main hub by default.
+- On Windows, leave Open TownCompute ticked at the end of the install. On Linux, open the setup address shown in the terminal. On macOS, open http://localhost:8090/setup on that Mac (the port differs if 8090 is busy).
+- Then follow the seven-step setup wizard.
 - [Install steps and known limits](https://github.com/forkcommons/towncompute#readme)
 
 ## Pages
