@@ -35,6 +35,7 @@ param(
     [Parameter(Mandatory = $true)][string]$BackupFile,
     [Parameter(Mandatory = $true)][string]$InstallerSha256,
     [string]$Root = (Join-Path $env:ProgramData 'TownCompute'),
+    [int]$SignatureSeconds = 60,
     [switch]$DryRun
 )
 
@@ -193,11 +194,29 @@ try {
     if ((Get-FileHash -LiteralPath $InstallerPath -Algorithm SHA256).Hash -ne $InstallerSha256) {
         throw 'the previous installer no longer matches its checksum, so it was not started'
     }
-    $signature = Get-AuthenticodeSignature -LiteralPath $InstallerPath
-    if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or
-        -not $signature.TimeStamperCertificate -or $signature.SignerCertificate.GetNameInfo(
-            [Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne 'Scott Converse') {
-        throw 'the previous installer is not signed by the TownCompute publisher, so it was not started'
+    # The check runs on its own with a time limit: the hub is stopped now, and a
+    # hanging check would leave it that way.
+    $answerFile = Join-Path $LogDir 'signature-answer.txt'
+    $env:TOWNCOMPUTE_SIGNED_FILE = $InstallerPath
+    $check = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput $answerFile -ArgumentList @('-NoProfile', '-NonInteractive',
+        '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $PSScriptRoot 'check-signature.ps1')`"")
+    $answer = ''
+    if ($check.WaitForExit($SignatureSeconds * 1000)) {
+        $answer = "$(Get-Content -LiteralPath $answerFile -ErrorAction SilentlyContinue | Select-Object -Last 1)".Trim()
+    }
+    else {
+        # Only the program started here.
+        Stop-Process -Id $check.Id -Force -ErrorAction SilentlyContinue
+        $check.WaitForExit(10000) | Out-Null
+    }
+    Remove-Item Env:\TOWNCOMPUTE_SIGNED_FILE -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $answerFile -Force -ErrorAction SilentlyContinue
+    if ($answer -cne 'OK') {
+        if ($answer -clike 'BAD *' -and $answer -cne 'BAD status UnknownError') {
+            throw "the previous installer is not signed by the TownCompute publisher ($answer), so it was not started"
+        }
+        throw "the previous installer's signature could not be checked ($answer), so it was not started. Try again"
     }
     $setup = Start-Process -FilePath $InstallerPath -PassThru -Wait -ArgumentList @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$InstallLog`"")

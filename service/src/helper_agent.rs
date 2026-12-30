@@ -908,12 +908,20 @@ pub(crate) fn check_authenticode(file: &Path) -> Result<(), SignatureProblem> {
         .env_remove("PSModulePath");
     let out = run_limited(command, SIGNATURE_LIMIT)
         .map_err(|e| SignatureProblem::NotChecked(format!("powershell: {e}")))?;
-    match String::from_utf8_lossy(&out.stdout).trim() {
+    signature_verdict(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        String::from_utf8_lossy(&out.stderr).trim(),
+    )
+}
+
+/// What the check script's answer means. Only `OK` lets a file run.
+fn signature_verdict(said: &str, errors: &str) -> Result<(), SignatureProblem> {
+    match said {
         "OK" => Ok(()),
+        // Windows could not work it out, for one without the network.
+        "BAD status UnknownError" => Err(SignatureProblem::NotChecked(said.to_string())),
         said if said.starts_with("BAD ") => Err(SignatureProblem::Refused(said.to_string())),
-        _ => Err(SignatureProblem::NotChecked(
-            String::from_utf8_lossy(&out.stderr).trim().to_string(),
-        )),
+        _ => Err(SignatureProblem::NotChecked(errors.to_string())),
     }
 }
 
@@ -985,6 +993,33 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// `UnknownError` is what Windows says when it could not work a signature
+    /// out, for one without the network: that is not another publisher.
+    #[test]
+    fn only_a_clear_answer_names_the_publisher() {
+        assert_eq!(signature_verdict("OK", ""), Ok(()));
+        for said in ["BAD status UnknownError", "", "OK but", "ok"] {
+            let answer = signature_verdict(said, "");
+            assert!(
+                matches!(answer, Err(SignatureProblem::NotChecked(_))),
+                "{said:?} {answer:?}"
+            );
+        }
+        for said in [
+            "BAD status NotSigned",
+            "BAD status HashMismatch",
+            "BAD status NotTrusted",
+            "BAD signer",
+            "BAD timestamp",
+        ] {
+            let answer = signature_verdict(said, "");
+            assert!(
+                matches!(answer, Err(SignatureProblem::Refused(_))),
+                "{said:?} {answer:?}"
+            );
+        }
     }
 
     #[cfg(windows)]

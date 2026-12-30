@@ -532,6 +532,47 @@ fn revert_refuses_an_installer_changed_after_the_download() {
     });
 }
 
+/// A real program without a signature.
+#[cfg(all(windows, not(feature = "test-installers")))]
+fn unsigned_program() -> Vec<u8> {
+    let dir = temp_dir("unsigned");
+    let source = dir.join("p.cs");
+    std::fs::write(&source, "class P { static int Main() { return 0; } }").expect("source");
+    let windir = std::env::var("SystemRoot").expect("SystemRoot");
+    let program = dir.join("p.exe");
+    let built = std::process::Command::new(format!(
+        r"{windir}\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+    ))
+    .arg("/nologo")
+    .arg(format!("/out:{}", program.display()))
+    .arg(&source)
+    .status()
+    .expect("csc");
+    assert!(built.success());
+    let bytes = std::fs::read(&program).expect("program");
+    let _ = std::fs::remove_dir_all(&dir);
+    bytes
+}
+
+/// Windows cannot say anything about a file that is no program: nothing is
+/// started, and the publisher is not blamed.
+#[cfg(all(windows, not(feature = "test-installers")))]
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn install_says_try_again_when_the_signature_cannot_be_worked_out() {
+    common::runtime().block_on(async {
+        let (addr, pool, data_dir, cookie) = served_env().await;
+        write_installer(&data_dir.join("updates"), "999.0.0", b"no program", 5);
+
+        let (status, body) = post(addr, &cookie, "/admin/updates/install").await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let said = body["error"].as_str().unwrap_or_default();
+        assert!(said.contains("could not be checked"), "{body}");
+        pool.close().await;
+    });
+}
+
 // The checksum matches, so only the signature stands between these files and a
 // SYSTEM task.
 #[cfg(all(windows, not(feature = "test-installers")))]
@@ -540,7 +581,7 @@ fn revert_refuses_an_installer_changed_after_the_download() {
 fn install_refuses_an_unsigned_installer_with_a_matching_checksum() {
     common::runtime().block_on(async {
         let (addr, pool, data_dir, cookie) = served_env().await;
-        write_installer(&data_dir.join("updates"), "999.0.0", b"unsigned", 5);
+        write_installer(&data_dir.join("updates"), "999.0.0", &unsigned_program(), 5);
 
         let (status, body) = post(addr, &cookie, "/admin/updates/install").await;
 
@@ -560,13 +601,14 @@ fn install_refuses_an_unsigned_installer_with_a_matching_checksum() {
 fn revert_refuses_an_unsigned_installer_with_a_matching_checksum() {
     common::runtime().block_on(async {
         let (addr, pool, data_dir, cookie) = served_env().await;
-        let path = write_installer(&data_dir.join("updates"), "0.1.3", b"unsigned", 5);
+        let bytes = unsigned_program();
+        let path = write_installer(&data_dir.join("updates"), "0.1.3", &bytes, 5);
         sqlx::query(
             "UPDATE org_settings SET previous_version = '0.1.3', previous_installer = $1, \
                  previous_installer_sha256 = $2 WHERE id",
         )
         .bind(path.to_string_lossy().to_string())
-        .bind(sha256_hex(b"unsigned"))
+        .bind(sha256_hex(&bytes))
         .execute(&pool)
         .await
         .expect("settings");

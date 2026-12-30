@@ -77,6 +77,14 @@ fn install_refuses_an_installer_changed_during_the_backup() {
             .execute(&pool)
             .await
             .expect("backup folder");
+        // What "Go back" knew before this update was tried.
+        sqlx::query(
+            "UPDATE org_settings SET previous_version = '0.1.1', \
+                 previous_installer = 'kept.exe', previous_installer_sha256 = 'abc' WHERE id",
+        )
+        .execute(&pool)
+        .await
+        .expect("go back");
         let mut state = common::state(&pool, "http://127.0.0.1:1/v1");
         state.data_dir = data_dir.clone();
         state.database_url = Some(db_url);
@@ -116,6 +124,19 @@ fn install_refuses_an_installer_changed_during_the_backup() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         let said = body["error"].as_str().unwrap_or_default();
         assert!(said.contains("no longer matches its checksum"), "{body}");
+        // The update never started, so "Go back" is as it was.
+        let kept: (Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT previous_version, previous_installer, previous_installer_sha256 \
+             FROM org_settings WHERE id",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("go back");
+        let before = ("0.1.1", "kept.exe", "abc");
+        assert_eq!(
+            (kept.0.as_deref(), kept.1.as_deref(), kept.2.as_deref()),
+            (Some(before.0), Some(before.1), Some(before.2))
+        );
         pool.close().await;
         let _ = std::fs::remove_dir_all(&root);
     });

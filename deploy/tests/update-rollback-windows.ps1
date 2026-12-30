@@ -100,15 +100,18 @@ try {
         function Start-Service { param($Name) Add-Content -Path $callLog -Value "start-service $Name" }
         function Start-ScheduledTask { param($TaskName) Add-Content -Path $callLog -Value "start-task $TaskName" }
         function Get-NetTCPConnection { param($LocalPort, $State) [pscustomobject]@{ LocalPort = $LocalPort } }
-        # The fake installers are not signed; this says what Windows would.
-        $signerFile = Join-Path $tmp 'signer.txt'
-        Set-Content -Path $signerFile -Value 'Scott Converse' -Encoding ASCII
-        function Get-AuthenticodeSignature {
-            param($LiteralPath)
-            $signer = [pscustomobject]@{ Signer = (Get-Content -LiteralPath $signerFile -Raw).Trim() }
-            $signer | Add-Member -MemberType ScriptMethod -Name GetNameInfo -Value { $this.Signer }
-            [pscustomobject]@{ Status = 'Valid'; SignerCertificate = $signer; TimeStamperCertificate = 'stamp' }
-        }
+        # The fake installers are not signed. The script is run from a copy of
+        # its folder whose signature check says what this file holds.
+        $answerFile = Join-Path $tmp 'answer.txt'
+        Set-Content -Path $answerFile -Value 'OK' -Encoding ASCII
+        $underTest = Join-Path $tmp 'under-test'
+        New-Item -ItemType Directory -Path $underTest | Out-Null
+        Copy-Item -LiteralPath $scriptPath -Destination $underTest
+        Set-Content -Path (Join-Path $underTest 'check-signature.ps1') -Encoding ASCII -Value @(
+            "`$answer = (Get-Content -LiteralPath '$answerFile' -Raw).Trim()"
+            "if (`$answer -eq 'hang') { Start-Sleep -Seconds 120; `$answer = 'OK' }"
+            '$answer')
+        $underTest = Join-Path $underTest 'update-rollback.ps1'
 
         Set-Content -Path (Join-Path $installDir 'scripts\update-prep.ps1') -Encoding ASCII -Value @(
             'param([string]$InstallDir, [string]$Root)', 'exit 0')
@@ -144,8 +147,8 @@ try {
                 $fake = Join-Path $tmp "installer-$InstallerCode.cmd"
                 Set-Content -Path $fake -Encoding ASCII -Value @('@echo off', "exit /b $InstallerCode")
                 if (-not $Sha256) { $Sha256 = (Get-FileHash -LiteralPath $fake -Algorithm SHA256).Hash.ToLower() }
-                & $scriptPath -InstallDir $installDir -InstallerPath $fake -BackupFile $Backup -Root $tmp `
-                    -InstallerSha256 $Sha256 | Out-Null
+                & $underTest -InstallDir $installDir -InstallerPath $fake -BackupFile $Backup -Root $tmp `
+                    -InstallerSha256 $Sha256 -SignatureSeconds 8 | Out-Null
                 return $LASTEXITCODE
             }
             function Check([string]$Label, $Expected, $Actual) {
@@ -176,17 +179,42 @@ try {
 
             # The installer is checked right before it runs; a refused one is
             # not started and the hub comes back on the newer version.
-            foreach ($case in @{ label = 'a changed installer'; sha = ('0' * 64); signer = 'Scott Converse' },
-                    @{ label = 'an installer of another publisher'; sha = ''; signer = 'Scott Converse Something' }) {
+            $unchecked = 'could not be checked'
+            foreach ($case in @(
+                    @{ label = 'a changed installer'; sha = ('0' * 64); answer = 'OK'; said = 'checksum' },
+                    @{ label = 'an installer of another publisher'; sha = ''; answer = 'BAD signer'; said = 'publisher' },
+                    @{ label = 'an unsigned installer'; sha = ''; answer = 'BAD status NotSigned'; said = 'publisher' },
+                    @{ label = 'a signature Windows cannot work out'; sha = ''; answer = 'BAD status UnknownError'; said = $unchecked },
+                    @{ label = 'a signature check that answers nothing'; sha = ''; answer = ''; said = $unchecked },
+                    @{ label = 'a signature check that hangs'; sha = ''; answer = 'hang'; said = $unchecked })) {
                 Reset-Database
                 Set-Content -Path $callLog -Value 'nothing' -Encoding ASCII
-                Set-Content -Path $signerFile -Value $case.signer -Encoding ASCII
+                Set-Content -Path $answerFile -Value $case.answer -Encoding ASCII
+                Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
+                $clock = [Diagnostics.Stopwatch]::StartNew()
                 # This one would exit 0 if it ran.
                 Check "$($case.label) exits 1" 1 (Invoke-Rollback 0 $dump $case.sha)
+                Check "$($case.label): no long wait" 'True' ($clock.Elapsed.TotalSeconds -lt 60)
                 Check "$($case.label) leaves the newer database" 'after' (Sql 'towncompute' 'SELECT v FROM marker')
                 Check "$($case.label): the hub is started again" 'start-task TownComputeHub' (@(Get-Content -LiteralPath $callLog)[-1])
+                Check "$($case.label): the log says why" 'True' ((Get-Content -LiteralPath $log -Raw) -match $case.said)
             }
-            Set-Content -Path $signerFile -Value 'Scott Converse' -Encoding ASCII
+            Set-Content -Path $answerFile -Value 'OK' -Encoding ASCII
+
+            # The real check, on files Windows can really judge.
+            $checkScript = Join-Path (Split-Path -Parent $scriptPath) 'check-signature.ps1'
+            Add-Type -TypeDefinition 'class P { static void Main() { } }' `
+                -OutputType ConsoleApplication -OutputAssembly (Join-Path $tmp 'unsigned.exe')
+            $env:TOWNCOMPUTE_SIGNED_FILE = Join-Path $tmp 'unsigned.exe'
+            Check 'the check refuses an unsigned program' 'BAD status NotSigned' (& $checkScript)
+            $env:TOWNCOMPUTE_SIGNED_FILE = $installer
+            Check 'the check cannot judge a file that is no program' 'BAD status UnknownError' (& $checkScript)
+            Remove-Item Env:TOWNCOMPUTE_SIGNED_FILE
+            if ($env:TC_RELEASED_INSTALLER) {
+                $env:TOWNCOMPUTE_SIGNED_FILE = $env:TC_RELEASED_INSTALLER
+                Check 'the check accepts a released installer' 'OK' (& $checkScript)
+                Remove-Item Env:TOWNCOMPUTE_SIGNED_FILE
+            }
 
             Reset-Database
             $broken = Join-Path $tmp 'broken.dump'

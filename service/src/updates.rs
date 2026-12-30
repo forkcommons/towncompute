@@ -95,6 +95,10 @@ struct StatusRow {
     pre_update_backup_id: Option<Uuid>,
 }
 
+/// What "Go back" uses.
+const ROLLBACK_ROW: &str = "SELECT previous_version, previous_installer, \
+     previous_installer_sha256, pre_update_backup_id FROM org_settings WHERE id";
+
 #[derive(Debug, Default, sqlx::FromRow)]
 struct RollbackRow {
     previous_version: Option<String>,
@@ -935,6 +939,21 @@ pub async fn download(
 
 /// What an update records before it installs: the backup taken right before,
 /// and the older verified installer that "Go back" will reinstall.
+async fn restore_rollback_row(pool: &PgPool, row: RollbackRow) -> Result<(), AppError> {
+    sqlx::query(
+        "UPDATE org_settings SET previous_version = $1, previous_installer = $2, \
+             previous_installer_sha256 = $3, pre_update_backup_id = $4, updated_at = now() \
+         WHERE id",
+    )
+    .bind(row.previous_version)
+    .bind(row.previous_installer)
+    .bind(row.previous_installer_sha256)
+    .bind(row.pre_update_backup_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct PreparedUpdate {
     pub version: String,
@@ -1387,77 +1406,89 @@ pub async fn install(
     if cfg!(windows) {
         // Keep the previous installer and take the pre-update backup before
         // the installer is scheduled; "Go back" needs both.
+        let before: Option<RollbackRow> = sqlx::query_as(ROLLBACK_ROW)
+            .fetch_optional(&state.pool)
+            .await?;
         prepare_for_update(&state, &path).await?;
-        // The backup can take minutes: check again, directly before the task
-        // that runs the file.
-        verify_installer(
-            &path,
-            &verified.sha256,
-            "The downloaded update no longer matches its checksum, so it was not started. Press Download again.",
-        )
-        .await?;
-        let time = (chrono::Local::now() + chrono::Duration::minutes(5))
-            .format("%H:%M")
-            .to_string();
-        // Name the installer log after the version being installed, so two
-        // updates on the same day leave two logs.
-        let version = latest_version(&state.pool)
-            .await
-            .unwrap_or_else(current_version);
-        let log_path = updates_dir(&state.data_dir)
-            .join(format!("install-{}.log", version_for_file(&version)));
-        let (create, run) = install_task_args(&path, &time, &log_path);
-        off_thread(move || -> Result<(), AppError> {
-            let created = std::process::Command::new("schtasks")
-                .args(&create)
-                .output();
-            match created {
-                Ok(out) if out.status.success() => {}
-                Ok(out) => {
-                    log_schtasks_failure("create", &out);
+        let started = async {
+            // The backup can take minutes: check again, directly before the task
+            // that runs the file.
+            verify_installer(
+                &path,
+                &verified.sha256,
+                "The downloaded update no longer matches its checksum, so it was not started. Press Download again.",
+            )
+            .await?;
+            let time = (chrono::Local::now() + chrono::Duration::minutes(5))
+                .format("%H:%M")
+                .to_string();
+            // Name the installer log after the version being installed, so two
+            // updates on the same day leave two logs.
+            let version = latest_version(&state.pool)
+                .await
+                .unwrap_or_else(current_version);
+            let log_path = updates_dir(&state.data_dir)
+                .join(format!("install-{}.log", version_for_file(&version)));
+            let (create, run) = install_task_args(&path, &time, &log_path);
+            off_thread(move || -> Result<(), AppError> {
+                let created = std::process::Command::new("schtasks")
+                    .args(&create)
+                    .output();
+                match created {
+                    Ok(out) if out.status.success() => {}
+                    Ok(out) => {
+                        log_schtasks_failure("create", &out);
+                        return Err(AppError::PlainBadRequest(format!(
+                            "Windows could not schedule the update. Open the downloaded file by hand.{}",
+                            windows_said(&out)
+                        )));
+                    }
+                    Err(err) => {
+                        tracing::warn!(action = "create", error = %err, "schtasks could not run");
+                        return Err(AppError::PlainBadRequest(
+                            "Windows could not schedule the update. Open the downloaded file by hand."
+                                .into(),
+                        ));
+                    }
+                }
+                let started = std::process::Command::new("schtasks").args(&run).output();
+                let mut said = String::new();
+                let start_ok = match started {
+                    Ok(out) if out.status.success() => true,
+                    Ok(out) => {
+                        log_schtasks_failure("run", &out);
+                        said = windows_said(&out);
+                        false
+                    }
+                    Err(err) => {
+                        tracing::warn!(action = "run", error = %err, "schtasks could not run");
+                        false
+                    }
+                };
+                // `/Run` only asks Task Scheduler to start the task. Wait until it
+                // reports the task running; deleting it too soon stops the installer
+                // before it ever starts.
+                let running = start_ok && wait_for_task_start("TownComputeUpdate");
+                // The task is one-time; remove it so it cannot run again later.
+                let _ = std::process::Command::new("schtasks")
+                    .args(["/Delete", "/TN", "TownComputeUpdate", "/F"])
+                    .output();
+                if !running {
                     return Err(AppError::PlainBadRequest(format!(
-                        "Windows could not schedule the update. Open the downloaded file by hand.{}",
-                        windows_said(&out)
+                        "Windows could not start the update. Open the downloaded file by hand.{said}"
                     )));
                 }
-                Err(err) => {
-                    tracing::warn!(action = "create", error = %err, "schtasks could not run");
-                    return Err(AppError::PlainBadRequest(
-                        "Windows could not schedule the update. Open the downloaded file by hand."
-                            .into(),
-                    ));
-                }
-            }
-            let started = std::process::Command::new("schtasks").args(&run).output();
-            let mut said = String::new();
-            let start_ok = match started {
-                Ok(out) if out.status.success() => true,
-                Ok(out) => {
-                    log_schtasks_failure("run", &out);
-                    said = windows_said(&out);
-                    false
-                }
-                Err(err) => {
-                    tracing::warn!(action = "run", error = %err, "schtasks could not run");
-                    false
-                }
-            };
-            // `/Run` only asks Task Scheduler to start the task. Wait until it
-            // reports the task running; deleting it too soon stops the installer
-            // before it ever starts.
-            let running = start_ok && wait_for_task_start("TownComputeUpdate");
-            // The task is one-time; remove it so it cannot run again later.
-            let _ = std::process::Command::new("schtasks")
-                .args(["/Delete", "/TN", "TownComputeUpdate", "/F"])
-                .output();
-            if !running {
-                return Err(AppError::PlainBadRequest(format!(
-                    "Windows could not start the update. Open the downloaded file by hand.{said}"
-                )));
-            }
-            Ok(())
-        })
-        .await??;
+                Ok(())
+            })
+            .await??;
+            Ok::<(), AppError>(())
+        }
+        .await;
+        if let Err(error) = started {
+            // No update started: "Go back" stays as it was.
+            restore_rollback_row(&state.pool, before.unwrap_or_default()).await?;
+            return Err(error);
+        }
         return Ok(Json(InstallResult {
             state: "starting".into(),
             message: "TownCompute will stop for about a minute while it updates. Members' chats in progress will stop.".into(),
@@ -1571,13 +1602,9 @@ pub async fn revert(
             "Going back is only available on Windows for now.".into(),
         ));
     }
-    let row: Option<RollbackRow> = sqlx::query_as(
-        "SELECT previous_version, previous_installer, previous_installer_sha256, \
-                pre_update_backup_id \
-         FROM org_settings WHERE id",
-    )
-    .fetch_optional(&state.pool)
-    .await?;
+    let row: Option<RollbackRow> = sqlx::query_as(ROLLBACK_ROW)
+        .fetch_optional(&state.pool)
+        .await?;
     let row = row.unwrap_or_default();
 
     let version = row.previous_version.ok_or_else(|| {

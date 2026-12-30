@@ -109,6 +109,22 @@ while ($true) {
     }
     Check-Shortcut 'http'
 
+    # A standard user can be refused the commands that ask Windows' management
+    # service. The shortcut does not need them, and whatever else fails in the
+    # search, the usual address still opens.
+    function Check-Refused([string]$Label, [string]$Command, [string]$Expected) {
+        Remove-Item -LiteralPath "$tmp\url.txt" -ErrorAction SilentlyContinue
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command ("function $Command { throw 'Access denied' }; " +
+            "& '$script' -Root '$tmp\data' -ServiceProcess '$name' -ServiceSession $session -InstallDir '$tmp'; exit `$LASTEXITCODE") *> "$tmp\out.txt"
+        $ErrorActionPreference = $previous
+        $url = if (Test-Path "$tmp\url.txt") { (Get-Content "$tmp\url.txt" -Raw).Trim() } else { '' }
+        Check $Label $Expected $url
+    }
+    Check-Refused 'the dashboard is found without Get-NetTCPConnection' 'Get-NetTCPConnection' "http://localhost:$port/"
+    Check-Refused 'a failed search still opens the usual address' 'Get-Process' 'http://localhost:8090/setup'
+
     # Another user can start a program with the same name, to be opened as the
     # sign-in page. It is not the installed service.
     function Check-Stranger([string]$Label, [int]$InSession, [string]$Folder) {
