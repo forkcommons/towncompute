@@ -226,13 +226,9 @@ test('an invite for a paused or removed member is refused and says why', async (
     const other = await browser.newContext({ locale })
     const visitor = await other.newPage()
     await visitor.goto(`${origin}/accept-member-invite/${link.token}`)
-    const form = visitor.locator('#member-invite-name')
-    const invalid = visitor.locator('h1')
-    await expect(form.or(invalid).first()).toBeVisible()
-    if (await form.isVisible()) {
-      await fill(visitor, 'member-invite', 'member-password-456')
-      await expect(visitor.getByRole('alert')).toContainText(SHUT_OUT[locale])
-    }
+    // The link check still accepts the link: the refusal comes on using it.
+    await fill(visitor, 'member-invite', 'member-password-456')
+    await expect(visitor.getByRole('alert')).toContainText(SHUT_OUT[locale])
     await shot(visitor, name)
     await other.close()
   }
