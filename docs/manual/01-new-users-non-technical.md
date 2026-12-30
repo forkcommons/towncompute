@@ -14,21 +14,21 @@ If you will install or repair the parts, read the
 
 ## Where to download TownCompute
 
-Version 0.1.15 is the latest release. (0.1.2 was the first public release.)
+Version 0.2.0 is the latest release. (0.1.2 was the first public release.)
 Whoever sets up your computer downloads one file from the
-[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.15).
+[release page](https://github.com/forkcommons/towncompute/releases/tag/v0.2.0).
 Which file to pick depends on the computer:
 
 | The computer is... | Download this file |
 | --- | --- |
-| A Windows 10 or 11 PC (64-bit) | [TownCompute-Setup-0.1.15.exe](https://github.com/forkcommons/towncompute/releases/download/v0.1.15/TownCompute-Setup-0.1.15.exe) |
-| A Linux computer running Ubuntu 24.04 or Debian 12 | [towncompute_0.1.15_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.1.15/towncompute_0.1.15_amd64.deb) |
-| A Mac with an Apple silicon chip (M1 or newer) | [TownCompute-0.1.15-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.1.15/TownCompute-0.1.15-arm64.pkg) |
+| A Windows 10 or 11 PC (64-bit) | [TownCompute-Setup-0.2.0.exe](https://github.com/forkcommons/towncompute/releases/download/v0.2.0/TownCompute-Setup-0.2.0.exe) |
+| A Linux computer running Ubuntu 24.04 or Debian 12 | [towncompute_0.2.0_amd64.deb](https://github.com/forkcommons/towncompute/releases/download/v0.2.0/towncompute_0.2.0_amd64.deb) |
+| A Mac with an Apple silicon chip (M1 or newer) | [TownCompute-0.2.0-arm64.pkg](https://github.com/forkcommons/towncompute/releases/download/v0.2.0/TownCompute-0.2.0-arm64.pkg) |
 
 If you are not sure, a Windows PC is the simplest start. There is also a
-[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.15/SHA256SUMS.txt) file on the release page; your technical
+[SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.2.0/SHA256SUMS.txt) file on the release page; your technical
 helper uses it to check that the download is the real one. The
-[release notes](../releases/v0.1.15.md) say what is in this version and what it
+[release notes](../releases/v0.2.0.md) say what is in this version and what it
 cannot do yet.
 
 ## What TownCompute does
@@ -83,7 +83,7 @@ the **Take the tour** link at the bottom of the staff menu.
 
 ## Installing on Windows
 
-Download `TownCompute-Setup-0.1.15.exe` from the release page (see
+Download `TownCompute-Setup-0.2.0.exe` from the release page (see
 [Where to download](#where-to-download-towncompute)). It is signed by Scott
 Converse, so Windows shows the publisher's name. On the computer that will run
 the hub, double-click it. Windows asks for permission; allow it. The installer asks whether this computer is the **Main hub** or a
@@ -123,7 +123,7 @@ organization's data. Answer **No** to keep the data for a later reinstall.
 
 ## Installing on Linux
 
-Someone technical downloads `towncompute_0.1.15_amd64.deb` from the release page
+Someone technical downloads `towncompute_0.2.0_amd64.deb` from the release page
 (Ubuntu 24.04 or Debian 12, x86-64) and installs it on the computer that will
 run the hub. It sets up everything the same way the
 Windows installer does: the database, the TownCompute service and the local AI
@@ -133,7 +133,7 @@ place if you remove and reinstall; it is removed only if the package is purged.
 
 ## Installing on a Mac
 
-Someone technical downloads `TownCompute-0.1.15-arm64.pkg` from the release page
+Someone technical downloads `TownCompute-0.2.0-arm64.pkg` from the release page
 (Macs with an Apple silicon chip only). Apple has checked and notarized the
 package, so the Mac opens it without a warning. The package carries its own
 database program (PostgreSQL), so nothing else needs to be installed first.
@@ -540,7 +540,7 @@ usage history are kept. The text of a member's chats stays locked (see
 [Records](#records)). An admin can
 delete the chats separately under **Actions > Delete chat history**. Removed
 people are hidden from the list; tick **Show removed** to see them. Such a row
-says **Old account, removed** and shows the address the account had. You can
+says **Old account, removed**; an admin also sees the address the account had. You can
 invite the same email address again; the person gets a new, empty account.
 
 **Advanced: keys for tools** (admins only) is a collapsed section at the bottom
@@ -1222,11 +1222,11 @@ Each staff member can make one invite every 30 days. The code works for 30 days.
 After redeeming it, the guest gets up to $2.00 (200 credits) for 60 days.
 
 **Is there an installer?**
-Yes. Version 0.1.15 has a signed `TownCompute-Setup-0.1.15.exe` for Windows 10 and
-11, a `towncompute_0.1.15_amd64.deb` package for Ubuntu and Debian, and a
-`TownCompute-0.1.15-arm64.pkg` for Macs with Apple silicon, signed and notarized
+Yes. Version 0.2.0 has a signed `TownCompute-Setup-0.2.0.exe` for Windows 10 and
+11, a `towncompute_0.2.0_amd64.deb` package for Ubuntu and Debian, and a
+`TownCompute-0.2.0-arm64.pkg` for Macs with Apple silicon, signed and notarized
 by Apple. Each installs the database, the service and LUCID. Download them from
-the [release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.15).
+the [release page](https://github.com/forkcommons/towncompute/releases/tag/v0.2.0).
 
 ## Glossary
 

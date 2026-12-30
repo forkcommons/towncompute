@@ -2,7 +2,7 @@
 
 This document describes how the parts fit together, how a request moves through
 them, what data is stored, and what is not built yet. It matches the code of
-release 0.1.15.
+release 0.2.0.
 
 > **R1 change:** the external LiteLLM gateway is gone. The service now routes
 > chats itself, prices tokens from its own `prices` table, issues and checks its
