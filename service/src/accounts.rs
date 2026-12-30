@@ -4,8 +4,8 @@
 //! create the admin account. After that every new staff member joins through a
 //! one-time invite link; only its SHA-256 hash is stored.
 
-use axum::extract::{Path, State};
-use axum::http::header;
+use axum::extract::{ConnectInfo, Path, State};
+use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use chrono::{DateTime, Duration, Utc};
@@ -175,11 +175,18 @@ pub struct SetupRequest {
     pub password: String,
 }
 
-/// `POST /setup`: create the first admin, once, and sign them in.
+/// `POST /setup`: create the first admin, once, and sign them in. Like the
+/// first-run role routes, only for this computer and the local network.
 pub async fn setup(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
     Json(body): Json<SetupRequest>,
 ) -> Result<Response, AppError> {
+    let visitor = crate::lockout::request_ip(&headers, Some(peer.ip()), &state.trusted_proxies);
+    if !visitor.parse().is_ok_and(crate::role::peer_allowed) {
+        return Err(crate::lockout::local_refusal(&visitor));
+    }
     let org_name = body.org_name.trim();
     let name = body.name.trim();
     let email = normalize_email(&body.email);
@@ -355,6 +362,7 @@ pub async fn invite(
         return Err(AppError::BadRequest("enter a valid email address".into()));
     }
     let role = clean_role(body.role)?;
+    refuse_shut_out(&state.pool, &email).await?;
     let mut invite = insert_invite(&state.pool, &email, &role, staff.id).await?;
     if let Some(base) = body.invite_base.as_deref() {
         crate::email::remember_origin(&state.pool, base).await?;
@@ -452,8 +460,76 @@ pub async fn unlock(
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
+/// Stop every other open invite for an address: its link no longer works.
+/// `keep` is the invite being accepted. The expiry is set far in the past so
+/// that an accept already running sees it as closed too.
+pub(crate) async fn close_open_invites(
+    tx: &mut sqlx::PgConnection,
+    email: &str,
+    keep: Uuid,
+) -> Result<(), sqlx::Error> {
+    for statement in [
+        "UPDATE member_invites SET cancelled_at = now() \
+         WHERE lower(email) = lower($1) AND id <> $2 AND used_at IS NULL \
+           AND cancelled_at IS NULL",
+        "UPDATE staff_invites SET expires_at = 'epoch' \
+         WHERE lower(email) = lower($1) AND id <> $2 AND used_at IS NULL",
+    ] {
+        sqlx::query(statement)
+            .bind(email)
+            .bind(keep)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// A paused or removed person cannot be invited: the invite would delete their
+/// unlocked chats and they still could not sign in.
+pub(crate) async fn refuse_shut_out<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    email: &str,
+) -> Result<(), AppError> {
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM people WHERE lower(email) = lower($1)")
+            .bind(email)
+            .fetch_optional(db)
+            .await?;
+    let why = match status.as_deref() {
+        Some("suspended") => {
+            "This person is paused. Restore them on the People screen first. Nothing was changed."
+        }
+        Some("removed") => {
+            "This person was removed and cannot be invited again. Nothing was changed."
+        }
+        _ => return Ok(()),
+    };
+    Err(AppError::Conflict(why.into()))
+}
+
+/// The one rule for an invite link at accept time: its maker is still staff
+/// here and may still make such a link. A link with no known maker is refused.
+pub(crate) async fn maker_may<'e>(
+    db: impl sqlx::PgExecutor<'e>,
+    created_by: Option<Uuid>,
+    admin_only: bool,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM people p \
+             JOIN staff_credentials c ON c.person_id = p.id \
+             WHERE p.id = $1 AND p.role = 'staff' AND p.status = 'active' \
+               AND (NOT $2 OR p.staff_role = 'admin'))",
+    )
+    .bind(created_by)
+    .bind(admin_only)
+    .fetch_one(db)
+    .await
+}
+
 /// `DELETE /admin/staff/:id` (admin session). Refuses to remove you or the
-/// last admin.
+/// last admin. The person is kept as removed, with their chats and receipts
+/// (the retention rule still applies to the chats); every way in is deleted.
+/// Their address is moved aside so it can be used for a new account.
 pub async fn remove(
     State(state): State<AppState>,
     staff: StaffSession,
@@ -465,87 +541,92 @@ pub async fn remove(
             "you cannot remove your own account".into(),
         ));
     }
-    let target: Option<(String, Option<String>)> =
-        sqlx::query_as("SELECT display_name, staff_role FROM people WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&state.pool)
-            .await?;
-    let (target_name, target_role) = target.ok_or(AppError::PersonNotFound)?;
+    let mut tx = state.pool.begin().await?;
+    // One removal at a time, so that the counts below stay true until commit.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('staff-removal')::bigint)")
+        .execute(&mut *tx)
+        .await?;
+    // Again here: the caller may have been removed while waiting.
+    if !maker_may(&mut *tx, Some(staff.id), true).await? {
+        return Err(AppError::Forbidden);
+    }
+    let target: Option<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT display_name, staff_role, email FROM people \
+         WHERE id = $1 AND status <> 'removed'",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (target_name, target_role, email) = target.ok_or(AppError::PersonNotFound)?;
     if target_role.as_deref() == Some("admin") {
         let admins: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM people p JOIN staff_credentials c ON c.person_id = p.id \
              WHERE p.staff_role = 'admin'",
         )
-        .fetch_one(&state.pool)
+        .fetch_one(&mut *tx)
         .await?;
         if admins <= 1 {
-            return Err(AppError::Conflict(
+            return Err(AppError::BadRequest(
                 "you cannot remove the last admin".into(),
             ));
         }
     }
-    let mut tx = state.pool.begin().await?;
-    // A person who created a guest invite or acted in the guest ledger is kept
-    // by history: both columns reference `people(id)` with no cascade, and the
-    // rows are audit evidence. Refuse with plain words rather than let the
-    // delete fail on the constraint.
-    let keeps_history: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM guests WHERE invited_by = $1) \
-             OR EXISTS (SELECT 1 FROM guest_ledger WHERE actor = $1)",
-    )
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await?;
-    if keeps_history {
-        return Err(AppError::Conflict(
-            "This person created guest invites. Their history is kept, so they cannot be \
-             removed; turn off their access instead."
-                .into(),
-        ));
-    }
-    sqlx::query("DELETE FROM sessions WHERE person_id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM staff_credentials WHERE person_id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    // A guest invite keeps its own row after the person who used it goes, so
-    // drop the links first. Both FKs are optional; without this an account or
-    // person that a guest used cannot be deleted.
-    sqlx::query(
-        "UPDATE guests SET account_id = NULL \
-         WHERE account_id IN (SELECT id FROM accounts WHERE person_id = $1)",
+    let changed = sqlx::query(
+        "UPDATE people SET status = 'removed', former_email = email, email = NULL \
+         WHERE id = $1 AND status <> 'removed'",
     )
     .bind(id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE guests SET guest_person_id = NULL WHERE guest_person_id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    // Staff who have chatted have an account and its records. Remove those
-    // first so the person row can go.
+    if changed.rows_affected() == 0 {
+        return Err(AppError::PersonNotFound);
+    }
+    // What they made and nobody has used yet stops working with them. A guest
+    // who already joined keeps their access.
     for statement in [
-        "DELETE FROM usage_receipts WHERE account_id IN \
-             (SELECT id FROM accounts WHERE person_id = $1)",
-        "DELETE FROM allowance_log WHERE account_id IN \
-             (SELECT id FROM accounts WHERE person_id = $1)",
-        "DELETE FROM credit_ledger WHERE account_id IN \
-             (SELECT id FROM accounts WHERE person_id = $1)",
-        "DELETE FROM allowance_decisions WHERE account_id IN \
-             (SELECT id FROM accounts WHERE person_id = $1)",
-        "DELETE FROM encrypted_keys WHERE account_id IN \
-             (SELECT id FROM accounts WHERE person_id = $1)",
-        "DELETE FROM accounts WHERE person_id = $1",
+        "UPDATE staff_invites SET expires_at = 'epoch' \
+         WHERE created_by = $1 AND used_at IS NULL",
+        "UPDATE member_invites SET cancelled_at = now() \
+         WHERE created_by = $1 AND used_at IS NULL AND cancelled_at IS NULL",
+        "UPDATE guests SET expires_at = 'epoch' \
+         WHERE invited_by = $1 AND redeemed_at IS NULL",
     ] {
         sqlx::query(statement).bind(id).execute(&mut *tx).await?;
     }
-    sqlx::query("DELETE FROM people WHERE id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    if let Some(email) = email.as_deref() {
+        close_open_invites(&mut tx, email, Uuid::nil()).await?;
+    }
+    for statement in [
+        "DELETE FROM sessions WHERE person_id = $1",
+        "DELETE FROM staff_credentials WHERE person_id = $1",
+        "DELETE FROM member_credentials WHERE person_id = $1",
+        "DELETE FROM staff_two_step WHERE person_id = $1",
+        "DELETE FROM staff_recovery_codes WHERE person_id = $1",
+        "DELETE FROM login_challenges WHERE person_id = $1",
+        "DELETE FROM password_resets WHERE person_id = $1",
+        "DELETE FROM tool_api_keys WHERE person_id = $1",
+        "UPDATE encrypted_keys SET revoked_at = now() WHERE revoked_at IS NULL \
+             AND account_id IN (SELECT id FROM accounts WHERE person_id = $1)",
+    ] {
+        sqlx::query(statement).bind(id).execute(&mut *tx).await?;
+    }
+    let reason = match email.as_deref() {
+        Some(email) => format!("removed from staff; address was {email}"),
+        None => "removed from staff".into(),
+    };
+    sqlx::query(
+        "INSERT INTO records_log \
+         (action, person_id, person_name, staff_id, staff_name, reason, chat_count) \
+         VALUES ('staff_removed', $1, $2, $3, $4, $5, \
+                 (SELECT count(*) FROM chats WHERE person_id = $1))",
+    )
+    .bind(id)
+    .bind(&target_name)
+    .bind(staff.id)
+    .bind(&staff.display_name)
+    .bind(&reason)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     crate::audit::record_staff(
         &state.pool,
@@ -566,7 +647,8 @@ pub struct AcceptInviteRequest {
     pub password: String,
 }
 
-/// `POST /auth/accept-invite`: set a name and password, then sign in.
+/// `POST /auth/accept-invite`: set a name and password, then sign in. A person
+/// with two-step sign-in on gets the second step instead of a session.
 pub async fn accept_invite(
     State(state): State<AppState>,
     Json(body): Json<AcceptInviteRequest>,
@@ -593,10 +675,16 @@ pub async fn accept_invite(
     .await?;
     let (invite_id, email, role, created_by) = invite
         .ok_or_else(|| AppError::BadRequest("this invite link is invalid or has expired".into()))?;
+    if !maker_may(&mut *tx, created_by, true).await? {
+        return Err(AppError::BadRequest(
+            "this invite link is invalid or has expired".into(),
+        ));
+    }
     sqlx::query("UPDATE staff_invites SET used_at = now() WHERE id = $1")
         .bind(invite_id)
         .execute(&mut *tx)
         .await?;
+    close_open_invites(&mut tx, &email, invite_id).await?;
 
     // Find out whether this email already belongs to a person before the
     // upsert rewrites the row. Accepting a staff invite or staff reset for an
@@ -606,6 +694,23 @@ pub async fn accept_invite(
             .bind(&email)
             .fetch_optional(&mut *tx)
             .await?;
+    refuse_shut_out(&mut *tx, &email).await?;
+    // Only a link made after this person existed may set their password.
+    if let Some(person_id) = existing {
+        let made_after: bool = sqlx::query_scalar(
+            "SELECT i.created_at >= p.created_at FROM staff_invites i, people p \
+             WHERE i.id = $1 AND p.id = $2",
+        )
+        .bind(invite_id)
+        .bind(person_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !made_after {
+            return Err(AppError::BadRequest(
+                "this invite link is invalid or has expired".into(),
+            ));
+        }
+    }
     crate::chat_lock::mark_before_staff(&mut tx, &email).await?;
 
     let person_id: Uuid = sqlx::query_scalar(
@@ -643,6 +748,10 @@ pub async fn accept_invite(
     .await?;
     tx.commit().await?;
 
+    if crate::two_step::enabled(&state.pool, person_id).await {
+        let challenge = crate::two_step::create_challenge(&state.pool, person_id).await?;
+        return Ok(crate::two_step::challenge_response(&challenge));
+    }
     let token = auth::create_session(&state.pool, person_id)
         .await
         .map_err(|_| AppError::Forbidden)?;

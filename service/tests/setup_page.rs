@@ -51,7 +51,12 @@ async fn get_setup_serves_the_dashboard_and_post_still_works() {
     let addr = listener.local_addr().expect("addr");
     let app = build_app(test_state(dir.clone()));
     tokio::spawn(async move {
-        axum::serve(listener, app).await.expect("serve");
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .expect("serve");
     });
 
     let get = reqwest::get(format!("http://{addr}/setup"))

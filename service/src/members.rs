@@ -103,6 +103,7 @@ pub async fn invite(
             .await?;
     if existing.is_some() {
         require_admin(&state.pool, &staff).await?;
+        crate::accounts::refuse_shut_out(&state.pool, &email).await?;
     }
     let display_name = body
         .display_name
@@ -311,11 +312,25 @@ pub async fn resend_invite(
         ),
         None => None,
     };
+    // The new token is returned to the caller, so the rule of `invite` holds
+    // here too: an address that belongs to a person needs an admin.
+    let person_email: Option<String> = sqlx::query_scalar(
+        "SELECT i.email FROM member_invites i \
+         JOIN people p ON lower(p.email) = lower(i.email) WHERE i.id = $1",
+    )
+    .bind(invite_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    if let Some(address) = person_email {
+        require_admin(&state.pool, &staff).await?;
+        crate::accounts::refuse_shut_out(&state.pool, &address).await?;
+    }
     let (token, hash) = new_invite_token();
     let expires_at = Utc::now() + Duration::days(INVITE_TTL_DAYS);
+    // `created_by` and `created_at` say who made the current link, and when.
     let row: Option<(String,)> = sqlx::query_as(
         "UPDATE member_invites SET token_hash = $2, created_at = now(), \
-             expires_at = $3, emailed_at = NULL \
+             expires_at = $3, emailed_at = NULL, created_by = $4 \
          WHERE id = $1 AND used_at IS NULL AND cancelled_at IS NULL \
            AND expires_at > now() \
          RETURNING email",
@@ -323,6 +338,7 @@ pub async fn resend_invite(
     .bind(invite_id)
     .bind(&hash)
     .bind(expires_at)
+    .bind(staff.id)
     .fetch_optional(&state.pool)
     .await?;
     let (email_address,) = row.ok_or_else(|| {
@@ -690,6 +706,11 @@ pub async fn accept_invite(
     .await?;
     let (invite_id, email, invited_name, created_by) = invite
         .ok_or_else(|| AppError::BadRequest("this invite link is invalid or has expired".into()))?;
+    if !crate::accounts::maker_may(&mut *tx, created_by, false).await? {
+        return Err(AppError::BadRequest(
+            "this invite link is invalid or has expired".into(),
+        ));
+    }
     sqlx::query("UPDATE member_invites SET used_at = now() WHERE id = $1")
         .bind(invite_id)
         .execute(&mut *tx)
@@ -712,6 +733,22 @@ pub async fn accept_invite(
             ));
         }
         Some((person_id, _)) => {
+            crate::accounts::refuse_shut_out(&mut *tx, &email).await?;
+            // Only a link an admin made, or made again, after this person
+            // existed may set their password.
+            let made_after: bool = sqlx::query_scalar(
+                "SELECT i.created_at >= p.created_at FROM member_invites i, people p \
+                 WHERE i.id = $1 AND p.id = $2",
+            )
+            .bind(invite_id)
+            .bind(person_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !made_after || !crate::accounts::maker_may(&mut *tx, created_by, true).await? {
+                return Err(AppError::BadRequest(
+                    "this invite link is invalid or has expired".into(),
+                ));
+            }
             // Keep the role and staff role exactly as they were.
             sqlx::query("UPDATE people SET display_name = $2 WHERE id = $1")
                 .bind(person_id)
@@ -742,6 +779,8 @@ pub async fn accept_invite(
             .await?
         }
     };
+
+    crate::accounts::close_open_invites(&mut tx, &email, invite_id).await?;
 
     let has_account: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM accounts WHERE person_id = $1 LIMIT 1")
