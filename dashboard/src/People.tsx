@@ -203,6 +203,10 @@ function RemoveMemberModal({
         Remove {person.display_name}? They can no longer sign in. Their usage
         history is kept.
       </p>
+      <p>
+        You can invite the same email address again. They then start with a new,
+        empty account, and the old chats do not come back.
+      </p>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
     </Modal>
   )
@@ -513,8 +517,8 @@ export function People() {
   const [cancelBusy, setCancelBusy] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
   const [inviteBusy, setInviteBusy] = useState<string | null>(null)
-  // Who has a sign-in an invite would reset. A paused or removed person is
-  // refused by the hub instead, so nothing is reset for them.
+  // Who has a sign-in an invite would reset. A paused person is refused by the
+  // hub, and a removed one gets a new, empty account: nothing is reset for them.
   const existingEmails = (allPeople.data ?? [])
     .filter((person) => person.status !== 'suspended' && person.status !== 'removed')
     .map((person) => (person.email ?? '').trim().toLowerCase())
@@ -729,10 +733,13 @@ export function People() {
                 {invites.data.map((invite) => (
                   <tr key={invite.id}>
                     <td data-label="Name">
-                      {invite.display_name ?? '—'}
-                      <span className="muted small block">
-                        {invite.emailed ? 'Emailed' : 'Link copied, not emailed'}
-                      </span>
+                      {/* One block, so a phone does not pull the two lines apart. */}
+                      <div>
+                        {invite.display_name ?? '—'}
+                        <span className="muted small block">
+                          {invite.emailed ? 'Emailed' : 'Link copied, not emailed'}
+                        </span>
+                      </div>
                     </td>
                     <td data-label="Email">{invite.email}</td>
                     <td data-label="Sent">{when(invite.sent_at)}</td>
@@ -812,12 +819,25 @@ export function People() {
                 </thead>
                 <tbody>
                   {data.map((person) => (
-                    <tr key={person.id}>
+                    <tr
+                      key={person.id}
+                      className={person.status === 'removed' ? 'removed-row' : undefined}
+                    >
                       <td data-label="Name">
-                        {person.display_name}
-                        <span className="muted small"> · {roleLabel(person)}</span>
+                        {/* One block, so a phone does not pull the parts apart. */}
+                        <div>
+                          <span className="person-name">{person.display_name}</span>
+                          <span className="muted small person-role"> · {roleLabel(person)}</span>
+                          {person.status === 'removed' ? (
+                            <span className="muted small block">
+                              Old account, removed. It cannot sign in.
+                            </span>
+                          ) : null}
+                        </div>
                       </td>
-                      <td data-label="Email">{person.email ?? '—'}</td>
+                      <td data-label="Email">
+                        {person.former_email ? `was ${person.former_email}` : (person.email ?? '—')}
+                      </td>
                       <td data-label="Status">
                         <StatusChip status={person.status} />
                       </td>
@@ -866,6 +886,7 @@ export function People() {
                               {admin &&
                               person.role === 'member' &&
                               person.status !== 'removed' &&
+                              person.status !== 'suspended' &&
                               person.email ? (
                                 <button
                                   type="button"

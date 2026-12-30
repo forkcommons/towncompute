@@ -1529,6 +1529,24 @@ td.actions .btn + .btn {
   align-self: flex-start;
 }
 
+tr.removed-row td {
+  background: var(--color-surface-2);
+}
+
+/* The stacked phone layout gives each row a card: colour all of it. */
+@media (max-width: 820px) {
+  table.responsive-table tr.removed-row {
+    background: var(--color-surface-2);
+  }
+}
+
+.bare {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
 .row-menu {
   position: relative;
 }

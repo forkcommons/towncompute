@@ -116,6 +116,7 @@ test('removing a staff member: the dialog, the records log and the People page',
   await row.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('chats and usage records are kept')
   await expect(page.getByRole('dialog')).toContainText('nobody used yet stop working')
+  await expect(page.getByRole('dialog')).toContainText('old chats do not come back')
   await page.getByRole('button', { name: 'Remove staff member' }).click()
   await expect(row).toHaveCount(0)
 
@@ -184,6 +185,10 @@ test('a removed member is not offered a password reset', async ({ page, browser 
   await expect(row.getByRole('button', { name: 'Reset password' })).toBeVisible()
   await row.getByRole('button', { name: 'Remove', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
+  // Box empty: the removed row is gone from the list.
+  await expect(page.getByLabel('Show removed')).not.toBeChecked()
+  await expect(page.getByTestId('people-table').locator('tbody tr').first()).toBeVisible()
+  await expect(row).toHaveCount(0)
   await page.getByLabel('Show removed').check()
   await expect(row).toContainText('Removed')
   await row.locator('summary').click()
@@ -258,6 +263,13 @@ test('a saved HTTPS choice asks for the restart, also after a reload', async ({ 
   }
   await put('/admin/setup', { step: 4 })
   await put('/admin/setup/tls', { mode: 'self_signed' })
+  // Open the wizard at the model step also when an earlier spec has finished it
+  // (a finished wizard starts at step 1). What the hub says about HTTPS is real.
+  await page.route('**/admin/setup', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), step: 4, completed: false } })
+  })
   try {
     await page.goto('/setup')
     await expect(page.getByTestId('restart-needed')).toContainText('A restart is needed')
@@ -268,6 +280,37 @@ test('a saved HTTPS choice asks for the restart, also after a reload', async ({ 
     await put('/admin/setup/tls', { mode: 'none' })
     await put('/admin/setup', { step: 2 })
   }
+})
+
+test('a session that ended on the welcome page leads to sign-in, and agreeing then works', async ({
+  page,
+  browser,
+}) => {
+  const email = `e2e-welcome-${Date.now()}@example.test`
+  await page.goto('/people')
+  const origin = new URL(page.url()).origin
+  const invite = await post(page, '/admin/members/invite', { email })
+  const context = await browser.newContext()
+  const member = await context.newPage()
+  await member.goto(`${origin}/accept-member-invite/${invite.token}`)
+  await member.locator('#member-invite-name').fill('E2E welcome')
+  await member.locator('#member-invite-password').fill('member-password-123')
+  await member.locator('#member-invite-confirm').fill('member-password-123')
+  await member.getByRole('button', { name: 'Create my account' }).click()
+  await expect(member).toHaveURL(/\/welcome$/, { timeout: 30_000 })
+  const agree = member.getByRole('button', { name: 'I agree' })
+  await expect(agree).toBeEnabled()
+
+  await context.clearCookies()
+  await agree.click()
+  await expect(member).toHaveURL(/\/signin$/)
+  await member.locator('#signin-email').fill(email)
+  await member.locator('#signin-password').fill('member-password-123')
+  await member.locator('form').getByRole('button', { name: 'Sign in' }).click()
+  await expect(member).toHaveURL(/\/welcome$/, { timeout: 30_000 })
+  await agree.click()
+  await expect(member).toHaveURL(/\/chat$/)
+  await context.close()
 })
 
 test('the records rule says days count from the last question', async ({ page }) => {

@@ -893,7 +893,11 @@ test('wizard_https: an automatic certificate asks for the restart too', async ({
     )
   })
   await page.goto('/setup')
+  // The form fills itself from the hub first; typing before that is overwritten.
+  const loaded = page.waitForResponse((response) => response.url().endsWith('/admin/https/acme/settings'))
   await page.getByRole('radio', { name: /Automatic certificate/ }).check()
+  await loaded
+  await expect(page.locator('#acme-challenge')).toHaveValue('dns-01')
   await expect(page.getByTestId('restart-needed')).toHaveCount(0)
   await page.locator('#acme-domain').fill('hub.example.org')
   await page.locator('#acme-email').fill('a@example.org')
@@ -974,6 +978,8 @@ test('settings: HTTPS that is already off is not offered to turn off', async ({ 
     await route.fulfill(json({ ...(await response.json()), tls_mode: 'none' }))
   })
   await page.goto('/settings')
+  // The choices open once the saved setting is in.
+  await expect(page.getByRole('radio', { name: /Not now/ })).toBeEnabled()
   await expect(page.getByRole('radio', { name: /Not now/ })).toBeChecked()
   await expect(page.getByRole('button', { name: 'Turn HTTPS off' })).toBeDisabled()
 })
@@ -1012,7 +1018,190 @@ test('staff invite: a paused or removed account is said in plain words', async (
   await expect(visitor.getByRole('alert')).toContainText(
     'This invite cannot be used because the account is paused or removed.',
   )
+  await expect(visitor.getByRole('alert')).toContainText('a new, empty account')
   await context.close()
+})
+
+test('settings: after the automatic certificate is saved HTTPS can be turned off', async ({ page }) => {
+  await page.route('**/admin/setup', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const response = await route.fetch()
+    await route.fulfill(json({ ...(await response.json()), tls_mode: 'none' }))
+  })
+  await page.route('**/admin/https/acme/settings', (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback()
+    return route.fulfill(
+      json({ domain: 'hub.example.org', email: 'a@example.org', challenge: 'http-01', staging: true, dns_provider: null, dns_zone: null, dns_token_set: false, restart_required: true }),
+    )
+  })
+  await page.goto('/settings')
+  await expect(page.getByRole('radio', { name: /Not now/ })).toBeChecked()
+  // The form fills itself from the hub first; typing before that is overwritten.
+  const loaded = page.waitForResponse((response) => response.url().endsWith('/admin/https/acme/settings'))
+  await page.getByRole('radio', { name: /Automatic certificate/ }).check()
+  await loaded
+  await expect(page.locator('#acme-challenge')).toHaveValue('dns-01')
+  await page.locator('#acme-domain').fill('hub.example.org')
+  await page.locator('#acme-email').fill('a@example.org')
+  await page.getByTestId('acme-save').click()
+  await expect(page.getByText(/Saved. A restart is needed/)).toBeVisible()
+  await page.getByRole('radio', { name: /Not now/ }).check()
+  await expect(page.getByRole('button', { name: 'Turn HTTPS off' })).toBeEnabled()
+})
+
+test('people: a paused member is not offered a password reset', async ({ page }) => {
+  const email = `paused-${Date.now()}@example.test`
+  await page.route('**/admin/people', async (route) => {
+    const response = await route.fetch()
+    const rows = await response.json()
+    await route.fulfill(
+      json([...rows, { id: 'p1', display_name: 'Pat Paused', email, role: 'member', staff_role: null, status: 'suspended', account_id: null, has_active_key: false, key_created_at: null, has_tool_key: false, last_used: null }]),
+    )
+  })
+  await page.goto('/people')
+  const row = page.locator('tbody tr').filter({ hasText: email })
+  await row.locator('summary').click()
+  await expect(row.getByRole('button', { name: 'Restore' })).toBeVisible()
+  await expect(row.getByRole('button', { name: 'Reset password' })).toHaveCount(0)
+})
+
+test('welcome: an answered error is not called silence', async ({ page }) => {
+  const me = await (await page.request.get('/auth/me')).json()
+  await page.route('**/auth/me', (route) =>
+    route.fulfill(json({ ...me, role: 'member', staff_role: null, notice_required: true })),
+  )
+  let answer = true
+  await page.route('**/me/notice', (route) =>
+    answer ? route.fulfill({ ...json({ error: 'internal error' }), status: 500 }) : route.abort(),
+  )
+  await page.goto('/welcome')
+  const alert = page.getByRole('alert')
+  await expect(alert).toHaveText('Something went wrong. Please try again.')
+  await page.getByRole('button', { name: 'Español' }).click()
+  await expect(alert).toHaveText('Algo salió mal. Inténtalo de nuevo.')
+  await page.getByRole('button', { name: 'English' }).click()
+  // No answer at all is still said as that.
+  answer = false
+  await page.reload()
+  await expect(alert).toContainText('TownCompute did not answer')
+})
+
+for (const [locale, words] of [
+  ['en-US', 'This is the only admin. Make another admin first.'],
+  ['es-ES', 'Esta es la única cuenta de administrador.'],
+] as const) {
+  test(`staff invite ${locale}: the only admin is not called paused or removed`, async ({ page, browser }) => {
+    const invite = await page.request.post('/admin/staff', {
+      data: { email: `only-${locale}-${Date.now()}@example.test`, role: 'staff' },
+      headers: browserRequestHeaders(),
+    })
+    const { token } = await invite.json()
+    await page.goto('/people')
+    const context = await browser.newContext({ locale })
+    const visitor = await context.newPage()
+    // The hub's own sentence (service/src/accounts.rs).
+    await visitor.route('**/auth/accept-invite', (route) =>
+      route.fulfill({ ...json({ error: 'This is the only admin. Make another admin first. Nothing was changed.' }), status: 409 }),
+    )
+    await visitor.goto(`${new URL(page.url()).origin}/accept-invite/${token}`)
+    await visitor.locator('#invite-name').fill('Only Admin')
+    await visitor.locator('#invite-password').fill('another-password-123')
+    await visitor.locator('#invite-confirm').fill('another-password-123')
+    await visitor.locator('button[type="submit"]').click()
+    await expect(visitor.getByRole('alert')).toContainText(words)
+    await context.close()
+  })
+}
+
+test('people: a removed account and the new one with the same address are told apart', async ({ page }) => {
+  const person = { display_name: 'Rae Return', email: 'rae@example.test', role: 'member', staff_role: null, account_id: null, has_active_key: false, key_created_at: null, has_tool_key: false, last_used: null }
+  await page.route('**/admin/people*', async (route) => {
+    const response = await route.fetch()
+    const rows = await response.json()
+    const old = { ...person, id: 'old1', status: 'removed', email: null, former_email: 'rae@example.test' }
+    // As the hub does: removed people only when they are asked for.
+    const all = route.request().url().includes('include_removed=true')
+    const staff = { ...old, id: 'old2', display_name: 'Sam Former', role: 'staff', staff_role: 'staff', former_email: 'sam@example.test' }
+    await route.fulfill(json([...rows, { ...person, id: 'new1', status: 'active' }, ...(all ? [old, staff] : [])]))
+  })
+  await page.goto('/people')
+  const rows = page.getByTestId('people-table').locator('tbody tr').filter({ hasText: 'Rae Return' })
+  await expect(rows).toHaveCount(1)
+  await page.getByLabel('Show removed').check()
+  await expect(rows).toHaveCount(2)
+  const old = rows.filter({ hasText: 'Old account, removed' })
+  await expect(old).toHaveCount(1)
+  await expect(old).toHaveClass(/removed-row/)
+  await expect(old).toContainText('was rae@example.test')
+  await expect(page.getByTestId('people-table').locator('tbody tr').filter({ hasText: 'Sam Former' })).toContainText('was sam@example.test')
+  const colour = (element: Element) => getComputedStyle(element).backgroundColor
+  // The whole row, the actions cell too.
+  const cells = await old.locator('td').evaluateAll((all) => all.map((cell) => getComputedStyle(cell).backgroundColor))
+  expect(new Set(cells).size).toBe(1)
+  await shot(page, 'people-removed-and-new')
+  await page.setViewportSize({ width: 390, height: 844 })
+  // The whole card on a phone.
+  expect(await old.evaluate(colour)).toBe(cells[0])
+  // Name and role together, the note below them.
+  for (const row of [old, rows.filter({ hasNotText: 'Old account' })]) {
+    const name = await row.locator('.person-name').boundingBox()
+    const role = await row.locator('.person-role').boundingBox()
+    expect(Math.abs(role!.y - name!.y)).toBeLessThan(8)
+    expect(role!.x - (name!.x + name!.width)).toBeLessThan(12)
+  }
+  const role = await old.locator('.person-role').boundingBox()
+  const note = await old.getByText('Old account, removed').boundingBox()
+  expect(note!.y).toBeGreaterThanOrEqual(role!.y + role!.height - 2)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await rows.filter({ hasNotText: 'Old account, removed' }).locator('summary').click()
+  await page.getByRole('button', { name: 'Remove', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('invite the same email address again')
+  await expect(dialog).toContainText('new, empty account')
+  await expect(dialog).toContainText('old chats do not come back')
+  await shot(page, 'people-remove-dialog')
+})
+
+/** Hold back one read until the test lets it through. */
+async function heldBack(page: Page, url: string, values: (saved: object) => object) {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route(url, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const response = await route.fetch()
+    await held
+    await route.fulfill({ response, json: { ...(await response.json()), ...values({}) } })
+  })
+  return () => release()
+}
+
+test('settings: the automatic certificate form takes no typing until its saved values are there', async ({ page }) => {
+  const release = await heldBack(page, '**/admin/https/acme/settings', () => ({
+    domain: 'saved.example.org', email: 'saved@example.org', challenge: 'http-01', staging: true, dns_zone: null, dns_token_set: false,
+  }))
+  await page.goto('/settings')
+  await page.getByRole('radio', { name: /Automatic certificate/ }).check()
+  await expect(page.locator('#acme-domain')).toBeDisabled()
+  await expect(page.locator('#acme-email')).toBeDisabled()
+  await expect(page.locator('#acme-challenge')).toBeDisabled()
+  await expect(page.getByTestId('acme-save')).toBeDisabled()
+  release()
+  await expect(page.locator('#acme-domain')).toBeEnabled()
+  await expect(page.locator('#acme-domain')).toHaveValue('saved.example.org')
+  await page.locator('#acme-domain').fill('typed.example.org')
+  await expect(page.locator('#acme-domain')).toHaveValue('typed.example.org')
+})
+
+test('settings: the HTTPS choice cannot be made before the saved one is shown', async ({ page }) => {
+  const release = await heldBack(page, '**/admin/setup', () => ({ tls_mode: 'self_signed' }))
+  await page.goto('/settings')
+  await expect(page.getByRole('radio', { name: 'Not now' })).toBeDisabled()
+  await expect(page.getByRole('radio', { name: /I already have a certificate/ })).toBeDisabled()
+  release()
+  await expect(page.getByRole('radio', { name: 'Make a test certificate' })).toBeChecked()
+  await expect(page.getByRole('radio', { name: 'Not now' })).toBeEnabled()
 })
 
 test('helper_setup: a lost page is not called Helper ready', async ({ page }) => {

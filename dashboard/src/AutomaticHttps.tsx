@@ -43,6 +43,8 @@ export function AutomaticHttpsForm({
   const [note, setNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'save' | 'issue' | null>(null)
+  // Nothing may be typed before the saved values are in: they would overwrite it.
+  const [loaded, setLoaded] = useState(false)
 
   const loadStatus = useCallback(async () => {
     try {
@@ -72,6 +74,9 @@ export function AutomaticHttpsForm({
       })
       .catch(() => {
         // The form still works; a save will report the problem.
+      })
+      .finally(() => {
+        if (live) setLoaded(true)
       })
     // Loading the saved status is an external read that lands in state.
     // oxlint-disable-next-line react/set-state-in-effect
@@ -132,7 +137,7 @@ export function AutomaticHttpsForm({
   }
 
   return (
-    <div className="stack acme-form">
+    <fieldset className="stack acme-form bare" disabled={!loaded}>
       <div className="field">
         <label htmlFor="acme-domain">Web address</label>
         <input
@@ -280,6 +285,6 @@ export function AutomaticHttpsForm({
             : 'No certificate saved yet.'}
         </p>
       </div>
-    </div>
+    </fieldset>
   )
 }
