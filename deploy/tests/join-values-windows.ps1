@@ -55,6 +55,11 @@ try {
     }
     catch { Fail "a code with two addresses is accepted: $($_.Exception.Message)" }
 
+    # A hub always sends an address; an empty list would blank the saved ones.
+    $none = '{"invitation":"lucid://join/abc","bootstrap":[],"hub_url":"http://10.0.0.5:8090","back_token":"tok"}'
+    try { [void](Read-JoinCode (New-Code $none)); Fail 'a code with no address is refused' }
+    catch { }
+
     # Set-HubEnvValue, for every caller.
     $script:EnvFile = Join-Path $tmp 'hub.env'
     foreach ($bad in @("a`nB=1", "a`rB=1", "a`0b", "a`tb")) {

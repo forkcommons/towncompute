@@ -120,7 +120,8 @@ pub struct UpdateStatus {
     pub can_go_back: bool,
     /// Windows only; other systems say going back is not available yet.
     pub rollback_supported: bool,
-    /// Linux and macOS: how an install started from the dashboard is going.
+    /// How an install started from the dashboard is going. On Windows only a
+    /// failed setup step is reported.
     pub install_progress: Option<InstallProgress>,
 }
 
@@ -218,7 +219,7 @@ pub async fn status(
         can_go_back,
         rollback_supported: cfg!(windows),
         install_progress: if cfg!(windows) {
-            None
+            read_setup_failure(&state.data_dir)
         } else {
             read_install_progress(&install_status_dir(), &updates_dir(&state.data_dir))
         },
@@ -1293,6 +1294,24 @@ pub struct InstallProgress {
     pub version: String,
 }
 
+/// Written by the Windows installer (towncompute.iss) when its setup step
+/// fails; the next run that succeeds removes it.
+pub const SETUP_FAILED_FILE: &str = "setup-failed.txt";
+
+fn read_setup_failure(data_dir: &Path) -> Option<InstallProgress> {
+    data_dir
+        .join(SETUP_FAILED_FILE)
+        .is_file()
+        .then(|| InstallProgress {
+            state: "failed".into(),
+            message: "The last update copied its files, but its setup step failed, so parts of \
+                      TownCompute may not work. Run the installer again on this computer. The \
+                      reason is in TownCompute-configure.log in the ProgramData folder."
+                .into(),
+            version: String::new(),
+        })
+}
+
 /// Read the progress: a request still sitting in the updates folder means
 /// `waiting`; otherwise the root script's result file, when there is one.
 pub fn read_install_progress(status_dir: &Path, updates: &Path) -> Option<InstallProgress> {
@@ -1369,6 +1388,14 @@ pub async fn install(
         // Keep the previous installer and take the pre-update backup before
         // the installer is scheduled; "Go back" needs both.
         prepare_for_update(&state, &path).await?;
+        // The backup can take minutes: check again, directly before the task
+        // that runs the file.
+        verify_installer(
+            &path,
+            &verified.sha256,
+            "The downloaded update no longer matches its checksum, so it was not started. Press Download again.",
+        )
+        .await?;
         let time = (chrono::Local::now() + chrono::Duration::minutes(5))
             .format("%H:%M")
             .to_string();
@@ -1483,14 +1510,16 @@ pub fn rollback_command_line(
     install_dir: &Path,
     installer: &Path,
     backup: &Path,
+    sha256: &str,
 ) -> String {
     format!(
         "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{}\" \
-         -InstallDir \"{}\" -InstallerPath \"{}\" -BackupFile \"{}\"",
+         -InstallDir \"{}\" -InstallerPath \"{}\" -BackupFile \"{}\" -InstallerSha256 \"{}\"",
         script.display(),
         install_dir.display(),
         installer.display(),
-        backup.display()
+        backup.display(),
+        sha256
     )
 }
 
@@ -1627,7 +1656,7 @@ pub async fn revert(
     let cmd_file = updates_dir(&state.data_dir).join("go-back.cmd");
     let cmd_text = format!(
         "@echo off\r\n{}\r\n",
-        rollback_command_line(&script, &install_dir, &installer_path, &backup_path)
+        rollback_command_line(&script, &install_dir, &installer_path, &backup_path, &hash)
     );
     if let Err(error) = std::fs::write(&cmd_file, cmd_text) {
         tracing::warn!(action = "write rollback script", error = %error, "rollback script could not be written");
@@ -1860,7 +1889,9 @@ mod tests {
             Path::new(LONG_INSTALL),
             Path::new(LONG_INSTALLER),
             Path::new(LONG_BACKUP),
+            "0123abcd",
         );
+        assert!(line.contains(r#"-InstallerSha256 "0123abcd""#), "{line}");
         assert!(
             line.contains(r#"-File "C:\Program Files\TownCompute\scripts\update-rollback.ps1""#),
             "{line}"

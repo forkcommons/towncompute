@@ -71,6 +71,8 @@ if ($Action -in @('status', 'join', 'models', 'get-model', 'offer') -and
     exit 1
 }
 
+. (Join-Path $PSScriptRoot 'dashboard-status.ps1')
+
 $TaskName = 'TownComputeHub'
 $ServiceName = 'TownComputePostgres'
 $EnvFile = Join-Path $Root 'config\hub.env'
@@ -490,7 +492,10 @@ function Test-JoinValues($Parsed) {
     if (-not (Test-JoinText $Parsed.invitation 'lucid://join/[A-Za-z0-9_-]+')) { return $false }
     if (-not (Test-JoinText $Parsed.back_token '[A-Za-z0-9_-]+')) { return $false }
     if (-not (Test-JoinText $Parsed.hub_url 'https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?/*')) { return $false }
-    foreach ($address in @($Parsed.bootstrap | Where-Object { $null -ne $_ })) {
+    # A hub always sends an address; none would blank the saved ones.
+    $addresses = @($Parsed.bootstrap | Where-Object { $null -ne $_ })
+    if ($addresses.Count -eq 0) { return $false }
+    foreach ($address in $addresses) {
         if (-not (Test-JoinText $address '/(ip4/[0-9]{1,3}(\.[0-9]{1,3}){3}|ip6/[0-9A-Fa-f:]+|dns[46]?/[A-Za-z0-9.-]+)/tcp/[0-9]{1,5}(/p2p/[1-9A-HJ-NP-Za-km-z]+)?')) { return $false }
     }
     return $true
@@ -1020,19 +1025,9 @@ function Get-SavedHttpsPort {
 # complete, the dashboard after it. A self-signed certificate is accepted for
 # this one loopback call; the browser still shows its own warning.
 function Get-DashboardPath([string]$Scheme, [int]$Port) {
-    $previous = [System.Net.ServicePointManager]::ServerCertificateValidationCallback
-    try {
-        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
-        $status = Invoke-RestMethod -Uri "${Scheme}://localhost:$Port/setup/status" -TimeoutSec 5 -UseBasicParsing
-        if ($status -and $status.needs_setup) { return '/setup' }
-        return '/'
-    }
-    catch {
-        return '/setup'
-    }
-    finally {
-        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $previous
-    }
+    # No answer counts as "not set up yet".
+    if ((Get-SetupNeeded $Scheme $Port) -eq $false) { return '/' }
+    return '/setup'
 }
 
 switch ($Action) {

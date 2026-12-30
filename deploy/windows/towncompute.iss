@@ -264,6 +264,11 @@ begin
   Result := IsHubMode and not ConfigureFailed;
 end;
 
+function SetupFailedDir: String;
+begin
+  Result := ExpandConstant('{commonappdata}\TownCompute\data');
+end;
+
 function ConfigureLog: String;
 begin
   Result := ExpandConstant('{commonappdata}\TownCompute-configure.log');
@@ -287,6 +292,15 @@ begin
     '-Mode "' + GetMode('') + '" -Join "' + GetJoin('') + '"', '', SW_HIDE,
     ewWaitUntilTerminated, ResultCode) then ResultCode := -1;
   ConfigureFailed := ResultCode <> 0;
+  { The hub's update status shows this file: after an update from the
+    dashboard nobody sees this wizard. A run that succeeds removes it. }
+  if ConfigureFailed then
+  begin
+    if DirExists(SetupFailedDir) then
+      SaveStringToFile(SetupFailedDir + '\setup-failed.txt', 'configure failed', False);
+  end
+  else
+    DeleteFile(SetupFailedDir + '\setup-failed.txt');
   { Start runs either way: an upgrade may still be able to run. }
   WizardForm.StatusLabel.Caption := 'Starting TownCompute...';
   if not Exec(ExpandConstant('{app}\scripts\hubctl-and-log.cmd'), '', '', SW_HIDE,

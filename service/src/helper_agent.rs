@@ -825,6 +825,59 @@ impl std::fmt::Display for SignatureProblem {
     }
 }
 
+const PUBLISHER_FUNCTION: &str = "function Test-Publisher($Certificate) { \
+     return $Certificate.GetNameInfo(\
+         [Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ceq 'Scott Converse' }";
+
+/// How long Windows may take over one signature.
+const SIGNATURE_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Runs a program and waits at most `limit` for it.
+fn run_limited(
+    mut command: std::process::Command,
+    limit: std::time::Duration,
+) -> std::io::Result<std::process::Output> {
+    use std::io::Read;
+    let mut child = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    // Read while it runs: a full pipe would stop the program.
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut said = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut said);
+            }
+            said
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
+    let until = std::time::Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if std::time::Instant::now() >= until {
+            // Only the program started here.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "no answer in time",
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
 /// The installer must be signed by us, with a timestamp. The helper's update
 /// and the hub's update both use this one check.
 pub(crate) fn check_authenticode(file: &Path) -> Result<(), SignatureProblem> {
@@ -833,24 +886,27 @@ pub(crate) fn check_authenticode(file: &Path) -> Result<(), SignatureProblem> {
         return Ok(());
     }
     // The path goes in a variable, so no character in it is read as script.
-    let script = "$ErrorActionPreference = 'Stop'; \
+    let script = format!(
+        "$ErrorActionPreference = 'Stop'; {PUBLISHER_FUNCTION}; \
          $s=Get-AuthenticodeSignature -LiteralPath $env:TOWNCOMPUTE_SIGNED_FILE; \
-         if ($s.Status -ne 'Valid') { 'BAD status ' + $s.Status; exit 0 }; \
-         if (-not $s.SignerCertificate -or $s.SignerCertificate.Subject -notlike '*CN=Scott Converse*') { 'BAD signer'; exit 0 }; \
-         if (-not $s.TimeStamperCertificate) { 'BAD timestamp'; exit 0 }; 'OK'";
-    let out = quiet(std::process::Command::new("powershell.exe"))
+         if ($s.Status -ne 'Valid') {{ 'BAD status ' + $s.Status; exit 0 }}; \
+         if (-not $s.SignerCertificate -or -not (Test-Publisher $s.SignerCertificate)) {{ 'BAD signer'; exit 0 }}; \
+         if (-not $s.TimeStamperCertificate) {{ 'BAD timestamp'; exit 0 }}; 'OK'"
+    );
+    let mut command = quiet(std::process::Command::new("powershell.exe"));
+    command
         .args([
             "-NoProfile",
             "-NonInteractive",
             "-ExecutionPolicy",
             "Bypass",
             "-Command",
-            script,
+            &script,
         ])
         .env("TOWNCOMPUTE_SIGNED_FILE", file)
         // A PowerShell 7 module path would hide the signature command.
-        .env_remove("PSModulePath")
-        .output()
+        .env_remove("PSModulePath");
+    let out = run_limited(command, SIGNATURE_LIMIT)
         .map_err(|e| SignatureProblem::NotChecked(format!("powershell: {e}")))?;
     match String::from_utf8_lossy(&out.stdout).trim() {
         "OK" => Ok(()),
@@ -901,6 +957,50 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    /// Certificates made in memory: nothing is added to a certificate store.
+    #[cfg(windows)]
+    #[test]
+    fn the_publisher_is_the_whole_name() {
+        let script = format!(
+            "$ErrorActionPreference = 'Stop'; {PUBLISHER_FUNCTION} \
+             foreach ($name in 'CN=Scott Converse, O=Scott Converse', 'CN=Scott Converse Something', \
+                 'CN=Not Scott Converse', 'CN=Someone, O=CN=Scott Converse') {{ \
+               $key = [Security.Cryptography.RSA]::Create(2048); \
+               $request = New-Object Security.Cryptography.X509Certificates.CertificateRequest($name, $key, \
+                   [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1); \
+               $cert = $request.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddDays(1)); \
+               [string](Test-Publisher $cert) }}"
+        );
+        let out = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .env_remove("PSModulePath")
+            .output()
+            .expect("powershell");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            said.split_whitespace().collect::<Vec<_>>(),
+            ["True", "False", "False", "False"],
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_signature_check_that_hangs_ends() {
+        let mut hangs = std::process::Command::new("powershell.exe");
+        hangs.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Start-Sleep 20",
+        ]);
+        let started = std::time::Instant::now();
+        let answer = run_limited(hangs, std::time::Duration::from_secs(2));
+        assert!(answer.is_err(), "{answer:?}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
 
     /// Against a real released installer (TC_RELEASED_INSTALLER), on Windows.

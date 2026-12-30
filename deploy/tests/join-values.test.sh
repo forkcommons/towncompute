@@ -106,6 +106,37 @@ for os in linux macos; do
     if ! join "$script" "$json" || ! grep -qxF "LUCIDD_BOOTSTRAP_PEERS=$two" "$dir/hub.env"; then
         fail "$os: a code with two addresses is saved"
     fi
+
+    # A raw line break inside the decoded text, and two address lists on two
+    # lines: nothing of either may reach hub.env.
+    nl='
+'
+    two_lists="{\"invitation\":\"$good_invitation\",\"back_token\":\"$good_token\",\"hub_url\":\"$good_hub\",$nl\"bootstrap\":[\"$good_bootstrap\"],$nl\"bootstrap\":[\"$good_bootstrap\"]}"
+    no_list="{\"invitation\":\"$good_invitation\",\"back_token\":\"$good_token\",\"hub_url\":\"$good_hub\",\"bootstrap\":[]}"
+    for case in invitation back_token hub_url bootstrap two_lists no_list; do
+        hub=$good_hub
+        bootstrap=$good_bootstrap
+        invitation=$good_invitation
+        token=$good_token
+        case "$case" in
+        hub_url) hub="$good_hub${nl}TOWNCOMPUTE_X=1" ;;
+        bootstrap) bootstrap="$good_bootstrap${nl}TOWNCOMPUTE_X=1" ;;
+        invitation) invitation="$good_invitation${nl}x" ;;
+        back_token) token="$good_token${nl}x" ;;
+        esac
+        case "$case" in
+        two_lists) json=$two_lists ;;
+        no_list) json=$no_list ;;
+        *) json=$(printf '{"invitation":"%s","bootstrap":["%s"],"hub_url":"%s","back_token":"%s"}' \
+            "$invitation" "$bootstrap" "$hub" "$token") ;;
+        esac
+        checks=$((checks + 1))
+        if join "$script" "$json"; then
+            fail "$os $case: a raw line break or a missing address is refused"
+        elif ! cmp -s "$dir/hub.env" "$dir/hub.env.before"; then
+            fail "$os $case: a refused code changed hub.env"
+        fi
+    done
 done
 
 echo "$checks checks, $failures failed"

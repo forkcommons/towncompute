@@ -15,6 +15,7 @@ New-Item -ItemType Directory -Path "$tmp\data\config" | Out-Null
 $name = 'tc-test-dashboard-' + $PID
 $standIn = $null
 $failures = 0
+$session = (Get-Process -Id $PID).SessionId
 $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 
 function Check([string]$Label, $Expected, $Actual) {
@@ -81,20 +82,44 @@ while ($true) {
     catch { $denied = $true }
     Check 'this account cannot read the settings' $true $denied
 
+    # hubctl.ps1 picks the page for an administrator's shortcut.
+    $scripts = Split-Path -Parent $script
+    $shared = Join-Path $scripts 'dashboard-status.ps1'
+    if (Test-Path $shared) { . $shared }
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+        (Join-Path $scripts 'hubctl.ps1'), [ref]$null, [ref]$null)
+    $fn = $ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $args[0].Name -eq 'Get-DashboardPath' }, $true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+
     $env:TOWNCOMPUTE_OPEN_DASHBOARD_PRINT_URL = "$tmp\url.txt"
     function Check-Shortcut([string]$Scheme) {
         Remove-Item -LiteralPath "$tmp\url.txt" -ErrorAction SilentlyContinue
         $previous = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Root "$tmp\data" -ServiceProcess $name *> "$tmp\out.txt"
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Root "$tmp\data" -ServiceProcess $name `
+            -ServiceSession $session -InstallDir $tmp *> "$tmp\out.txt"
         $exit = $LASTEXITCODE
         $ErrorActionPreference = $previous
         Check "the shortcut ends well ($Scheme)" 0 $exit
         if ($exit -ne 0) { Get-Content "$tmp\out.txt" | Select-Object -First 4 }
         $url = if (Test-Path "$tmp\url.txt") { (Get-Content "$tmp\url.txt" -Raw).Trim() } else { '' }
         Check "it opens the running dashboard ($Scheme)" "${Scheme}://localhost:$port/" $url
+        Check "hubctl opens a set-up hub at its start page ($Scheme)" '/' (Get-DashboardPath $Scheme $port)
     }
     Check-Shortcut 'http'
+
+    # Another user can start a program with the same name, to be opened as the
+    # sign-in page. It is not the installed service.
+    function Check-Stranger([string]$Label, [int]$InSession, [string]$Folder) {
+        Remove-Item -LiteralPath "$tmp\url.txt" -ErrorAction SilentlyContinue
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Root "$tmp\data" -ServiceProcess $name `
+            -ServiceSession $InSession -InstallDir $Folder *> "$tmp\out.txt"
+        $url = if (Test-Path "$tmp\url.txt") { (Get-Content "$tmp\url.txt" -Raw).Trim() } else { '' }
+        Check $Label 'http://localhost:8090/setup' $url
+    }
+    Check-Stranger 'a program outside the install folder is not opened' $session "$tmp\installed"
+    Check-Stranger "a program in another session than the service's is not opened" ($session + 1) $tmp
 
     Stop-Process -Id $standIn.Id -Force
     $standIn.WaitForExit(10000) | Out-Null

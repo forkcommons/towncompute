@@ -18,6 +18,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use reqwest::Client;
 use serde_json::{json, Value};
+#[cfg(any(not(windows), feature = "test-installers"))]
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use towncompute_service::auth::create_staff;
@@ -109,6 +110,7 @@ async fn get_json(env: &Env, path: &str) -> (StatusCode, Value) {
     (status, value)
 }
 
+#[cfg(any(not(windows), feature = "test-installers"))]
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(64);
@@ -305,6 +307,9 @@ fn release_with_installer(installer: &[u8], sums: &str) -> Value {
     })
 }
 
+// The stand-in installer is unsigned: a Windows hub refuses it without the
+// test feature.
+#[cfg(any(not(windows), feature = "test-installers"))]
 #[test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
 fn download_checks_the_sha256_and_keeps_the_installer() {

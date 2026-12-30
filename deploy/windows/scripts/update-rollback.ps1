@@ -26,12 +26,14 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File update-rollback.ps1 `
 #       -InstallDir "C:\Program Files\TownCompute" `
 #       -InstallerPath "C:\ProgramData\TownCompute\data\updates\TownCompute-0.1.4.exe" `
-#       -BackupFile "C:\Backups\towncompute-20261206-120000.dump"
+#       -BackupFile "C:\Backups\towncompute-20261206-120000.dump" `
+#       -InstallerSha256 "<the hex SHA-256 recorded at download>"
 
 param(
     [Parameter(Mandatory = $true)][string]$InstallDir,
     [Parameter(Mandatory = $true)][string]$InstallerPath,
     [Parameter(Mandatory = $true)][string]$BackupFile,
+    [Parameter(Mandatory = $true)][string]$InstallerSha256,
     [string]$Root = (Join-Path $env:ProgramData 'TownCompute'),
     [switch]$DryRun
 )
@@ -186,6 +188,17 @@ try {
     Write-Step ("update-rollback: installing the previous version from {0}" -f $InstallerPath)
     # Start-Process -Wait: PowerShell does not wait for a windowed program that
     # it starts with "&".
+    # Checked again here, directly before it runs as SYSTEM: the restore can
+    # take minutes. The same rule as the service (helper_agent.rs).
+    if ((Get-FileHash -LiteralPath $InstallerPath -Algorithm SHA256).Hash -ne $InstallerSha256) {
+        throw 'the previous installer no longer matches its checksum, so it was not started'
+    }
+    $signature = Get-AuthenticodeSignature -LiteralPath $InstallerPath
+    if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or
+        -not $signature.TimeStamperCertificate -or $signature.SignerCertificate.GetNameInfo(
+            [Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne 'Scott Converse') {
+        throw 'the previous installer is not signed by the TownCompute publisher, so it was not started'
+    }
     $setup = Start-Process -FilePath $InstallerPath -PassThru -Wait -ArgumentList @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$InstallLog`"")
     # 9 (towncompute.iss): the files are in place but the setup step failed. The

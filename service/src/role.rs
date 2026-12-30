@@ -75,6 +75,8 @@ fn values_allowed(code: &JoinCode) -> bool {
         .is_some_and(token)
         && token(&code.back_token)
         && is_hub_url(&code.hub_url)
+        // A hub always sends one; none would blank the saved addresses.
+        && !code.bootstrap.is_empty()
         && code.bootstrap.iter().all(|a| is_bootstrap_address(a))
 }
 
@@ -521,6 +523,12 @@ mod tests {
         code.bootstrap.push("/ip6/fd00::5/tcp/4002".into());
         code.bootstrap.push("/dns4/town-hub.local/tcp/4002".into());
         assert!(validate_code(&code.encode()).is_ok());
+        let mut none = code.clone();
+        none.bootstrap.clear();
+        assert!(
+            validate_code(&none.encode()).is_err(),
+            "a hub always sends an address"
+        );
         code.bootstrap.push("not an address".into());
         assert!(
             validate_code(&code.encode()).is_err(),

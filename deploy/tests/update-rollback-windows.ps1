@@ -38,7 +38,7 @@ try {
     $log = Join-Path $tmp 'logs\update-rollback.log'
 
     $code = & $scriptPath -InstallDir $installDir -InstallerPath $installer -BackupFile $backup `
-        -Root $tmp -DryRun 6>&1 | Out-Null
+        -Root $tmp -DryRun -InstallerSha256 ('0' * 64) 6>&1 | Out-Null
     $exit = $LASTEXITCODE
     if ($exit -eq 0) { Ok 'dry run exits 0' } else { Not-Ok 'dry run exits 0' "exit=$exit" }
 
@@ -53,7 +53,7 @@ try {
 
     $missing = Join-Path $tmp 'missing.exe'
     & $scriptPath -InstallDir $installDir -InstallerPath $missing -BackupFile $backup `
-        -Root $tmp -DryRun 6>&1 | Out-Null
+        -Root $tmp -DryRun -InstallerSha256 ('0' * 64) 6>&1 | Out-Null
     $exit = $LASTEXITCODE
     if ($exit -eq 2) { Ok 'a missing installer exits 2' } else { Not-Ok 'a missing installer exits 2' "exit=$exit" }
 
@@ -100,6 +100,15 @@ try {
         function Start-Service { param($Name) Add-Content -Path $callLog -Value "start-service $Name" }
         function Start-ScheduledTask { param($TaskName) Add-Content -Path $callLog -Value "start-task $TaskName" }
         function Get-NetTCPConnection { param($LocalPort, $State) [pscustomobject]@{ LocalPort = $LocalPort } }
+        # The fake installers are not signed; this says what Windows would.
+        $signerFile = Join-Path $tmp 'signer.txt'
+        Set-Content -Path $signerFile -Value 'Scott Converse' -Encoding ASCII
+        function Get-AuthenticodeSignature {
+            param($LiteralPath)
+            $signer = [pscustomobject]@{ Signer = (Get-Content -LiteralPath $signerFile -Raw).Trim() }
+            $signer | Add-Member -MemberType ScriptMethod -Name GetNameInfo -Value { $this.Signer }
+            [pscustomobject]@{ Status = 'Valid'; SignerCertificate = $signer; TimeStamperCertificate = 'stamp' }
+        }
 
         Set-Content -Path (Join-Path $installDir 'scripts\update-prep.ps1') -Encoding ASCII -Value @(
             'param([string]$InstallDir, [string]$Root)', 'exit 0')
@@ -131,10 +140,12 @@ try {
             function Databases {
                 Sql 'postgres' "SELECT datname FROM pg_database WHERE datname LIKE 'towncompute%' ORDER BY 1"
             }
-            function Invoke-Rollback([int]$InstallerCode, [string]$Backup) {
+            function Invoke-Rollback([int]$InstallerCode, [string]$Backup, [string]$Sha256) {
                 $fake = Join-Path $tmp "installer-$InstallerCode.cmd"
                 Set-Content -Path $fake -Encoding ASCII -Value @('@echo off', "exit /b $InstallerCode")
-                        & $scriptPath -InstallDir $installDir -InstallerPath $fake -BackupFile $Backup -Root $tmp | Out-Null
+                if (-not $Sha256) { $Sha256 = (Get-FileHash -LiteralPath $fake -Algorithm SHA256).Hash.ToLower() }
+                & $scriptPath -InstallDir $installDir -InstallerPath $fake -BackupFile $Backup -Root $tmp `
+                    -InstallerSha256 $Sha256 | Out-Null
                 return $LASTEXITCODE
             }
             function Check([string]$Label, $Expected, $Actual) {
@@ -162,6 +173,20 @@ try {
             $names = Databases
             Check 'a failed setup step keeps the newer database' 'True' ($names -cmatch '\Atowncompute,towncompute_newer_[0-9]+\z')
             if ($names -cmatch '(towncompute_newer_[0-9]+)') { Sql 'postgres' "DROP DATABASE $($Matches[1])" | Out-Null }
+
+            # The installer is checked right before it runs; a refused one is
+            # not started and the hub comes back on the newer version.
+            foreach ($case in @{ label = 'a changed installer'; sha = ('0' * 64); signer = 'Scott Converse' },
+                    @{ label = 'an installer of another publisher'; sha = ''; signer = 'Scott Converse Something' }) {
+                Reset-Database
+                Set-Content -Path $callLog -Value 'nothing' -Encoding ASCII
+                Set-Content -Path $signerFile -Value $case.signer -Encoding ASCII
+                # This one would exit 0 if it ran.
+                Check "$($case.label) exits 1" 1 (Invoke-Rollback 0 $dump $case.sha)
+                Check "$($case.label) leaves the newer database" 'after' (Sql 'towncompute' 'SELECT v FROM marker')
+                Check "$($case.label): the hub is started again" 'start-task TownComputeHub' (@(Get-Content -LiteralPath $callLog)[-1])
+            }
+            Set-Content -Path $signerFile -Value 'Scott Converse' -Encoding ASCII
 
             Reset-Database
             $broken = Join-Path $tmp 'broken.dump'

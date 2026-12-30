@@ -532,6 +532,78 @@ fn revert_refuses_an_installer_changed_after_the_download() {
     });
 }
 
+// The checksum matches, so only the signature stands between these files and a
+// SYSTEM task.
+#[cfg(all(windows, not(feature = "test-installers")))]
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn install_refuses_an_unsigned_installer_with_a_matching_checksum() {
+    common::runtime().block_on(async {
+        let (addr, pool, data_dir, cookie) = served_env().await;
+        write_installer(&data_dir.join("updates"), "999.0.0", b"unsigned", 5);
+
+        let (status, body) = post(addr, &cookie, "/admin/updates/install").await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let said = body["error"].as_str().unwrap_or_default();
+        assert!(
+            said.contains("is not the TownCompute publisher's"),
+            "{body}"
+        );
+        pool.close().await;
+    });
+}
+
+#[cfg(all(windows, not(feature = "test-installers")))]
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn revert_refuses_an_unsigned_installer_with_a_matching_checksum() {
+    common::runtime().block_on(async {
+        let (addr, pool, data_dir, cookie) = served_env().await;
+        let path = write_installer(&data_dir.join("updates"), "0.1.3", b"unsigned", 5);
+        sqlx::query(
+            "UPDATE org_settings SET previous_version = '0.1.3', previous_installer = $1, \
+                 previous_installer_sha256 = $2 WHERE id",
+        )
+        .bind(path.to_string_lossy().to_string())
+        .bind(sha256_hex(b"unsigned"))
+        .execute(&pool)
+        .await
+        .expect("settings");
+
+        let (status, body) = post(addr, &cookie, "/admin/updates/revert").await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let said = body["error"].as_str().unwrap_or_default();
+        assert!(
+            said.contains("is not the TownCompute publisher's"),
+            "{body}"
+        );
+        pool.close().await;
+    });
+}
+
+/// The installer leaves `setup-failed.txt` when its setup step fails.
+#[cfg(windows)]
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn status_shows_that_the_setup_step_of_an_update_failed() {
+    common::runtime().block_on(async {
+        let (addr, pool, data_dir, cookie) = served_env().await;
+        assert!(get_updates(addr, &cookie).await["install_progress"].is_null());
+        std::fs::write(data_dir.join("setup-failed.txt"), "9").expect("marker");
+
+        let status = get_updates(addr, &cookie).await;
+
+        assert_eq!(status["install_progress"]["state"], "failed", "{status}");
+        let said = status["install_progress"]["message"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(said.contains("setup step failed"), "{status}");
+        pool.close().await;
+    });
+}
+
 /// Without the test feature, a Windows hub keeps no installer that is not
 /// signed, even when its checksum matches.
 #[cfg(all(windows, not(feature = "test-installers")))]

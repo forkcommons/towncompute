@@ -37,3 +37,7 @@ accept	back_token	k3Jv9_token-value
 refuse	back_token	abc\"}x
 refuse	back_token	abc\ndef
 refuse	back_token	abc def
+refuse	invitation	lucid://join/abc\n
+refuse	back_token	tok\n
+refuse	hub_url	http://hub:8090\n
+refuse	bootstrap	/ip4/10.0.0.5/tcp/4002\n
