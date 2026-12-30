@@ -434,9 +434,9 @@ if (-not $SkipService) {
 }
 # The helper's update task starts the service program directly, without the
 # PATH that hub-host.ps1 sets: its Visual C++ runtime has to lie beside it.
-foreach ($folder in @($ServiceOut, $LucidOut)) {
+foreach ($programDir in @($ServiceOut, $LucidOut)) {
     foreach ($dll in 'vcruntime140.dll', 'vcruntime140_1.dll') {
-        Copy-Item (Join-Path $CrtDir $dll) (Join-Path $folder $dll) -Force
+        Copy-Item (Join-Path $CrtDir $dll) (Join-Path $programDir $dll) -Force
     }
 }
 

@@ -27,15 +27,56 @@ async fn env() -> (PgPool, SocketAddr, String) {
         .connect(&url)
         .await
         .expect("test database");
+    POOLS
+        .try_with(|pools| pools.borrow_mut().push(pool.clone()))
+        .ok();
     let addr = common::serve(common::state(&pool, "http://127.0.0.1:1/v1")).await;
     (pool, addr, url)
+}
+
+/// Each test holds up to ten connections, and a stock PostgreSQL allows 100.
+static AT_ONCE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
+
+tokio::task_local! {
+    /// The pools a test opened. Its server outlives it and would keep them.
+    static POOLS: std::cell::RefCell<Vec<PgPool>>;
 }
 
 /// Run one test on the shared runtime, so the server outlives the call.
 fn run<F: std::future::Future<Output = ()> + Send + 'static>(test: F) {
     common::runtime()
-        .block_on(async { common::runtime().spawn(test).await })
+        .block_on(async {
+            let _turn = AT_ONCE.acquire().await.expect("open");
+            let closing = async {
+                test.await;
+                for pool in POOLS.with(|pools| pools.take()) {
+                    let wait = std::time::Duration::from_secs(5);
+                    tokio::time::timeout(wait, pool.close()).await.ok();
+                }
+            };
+            common::runtime()
+                .spawn(POOLS.scope(Default::default(), closing))
+                .await
+        })
         .expect("test");
+}
+
+/// Wait until `count` requests of this test's own database wait for a lock.
+async fn wait_for_blocked(pool: &PgPool, count: i64) {
+    for _ in 0..300 {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if blocked >= count {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("{count} requests should wait for a lock");
 }
 
 async fn send(
@@ -1702,10 +1743,10 @@ async fn during_a_staff_accept(action: &str) {
         .await
         .unwrap();
     let accept = tokio::spawn(async move { accept_staff(addr, &token).await });
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    wait_for_blocked(&pool, 1).await;
     let path = format!("/admin/people/{id}/{action}");
     let other = tokio::spawn(async move { post(addr, &path, &boss, json!({})).await });
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    wait_for_blocked(&pool, 2).await;
     hold.commit().await.unwrap();
     assert_eq!(accept.await.unwrap().0, 200);
     let (status, body) = other.await.unwrap();
