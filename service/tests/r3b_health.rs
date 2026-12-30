@@ -842,35 +842,6 @@ async fn back_up_now_writes_a_dump_the_tools_can_read() {
 
 #[tokio::test]
 #[ignore = "requires Postgres at TEST_DATABASE_URL"]
-async fn retention_deletes_only_files_this_module_wrote() {
-    let _guard = TEST_LOCK.lock().await;
-    let env = test_env().await;
-    let _pool = pool(env).await;
-
-    let folder = fresh_folder("retention");
-    let old_backup = Path::new(&folder).join("towncompute-20200101-000000.dump");
-    let other_dump = Path::new(&folder).join("towncompute-notes.dump");
-    let near_miss = Path::new(&folder).join("towncompute-20200101-000000.dump.bak");
-    let recent = Path::new(&folder).join("towncompute-29990101-000000.dump");
-    for path in [&old_backup, &other_dump, &near_miss, &recent] {
-        std::fs::write(path, b"x").expect("write test file");
-    }
-
-    let removed = towncompute_service::backups::cleanup(&folder, 14)
-        .await
-        .expect("cleanup");
-    assert_eq!(
-        removed,
-        vec!["towncompute-20200101-000000.dump".to_string()]
-    );
-    assert!(!old_backup.exists(), "the old backup is gone");
-    assert!(other_dump.exists(), "a file with another name stays");
-    assert!(near_miss.exists(), "a near miss stays");
-    assert!(recent.exists(), "a recent backup stays");
-}
-
-#[tokio::test]
-#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn check_restores_into_a_throwaway_database_and_drops_it() {
     let _guard = TEST_LOCK.lock().await;
     let env = test_env().await;

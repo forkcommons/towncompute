@@ -74,7 +74,7 @@ async fn post(
     cookie: Option<&str>,
     body: Value,
 ) -> reqwest::Response {
-    let mut request = client().post(format!("http://{addr}{path}")).json(&body);
+    let mut request = common::from_here(client().post(format!("http://{addr}{path}"))).json(&body);
     if let Some(cookie) = cookie {
         request = request.header(reqwest::header::COOKIE, cookie);
     }

@@ -254,6 +254,9 @@ pub struct RedeemResponse {
     pub guest_person_id: Uuid,
 }
 
+/// id, expires_at, redeemed_at, invited_by.
+type GuestCode = (Uuid, DateTime<Utc>, Option<DateTime<Utc>>, Uuid);
+
 /// `POST /guest/redeem` (public): turn an invite code into a capped guest and
 /// sign them in.
 pub async fn redeem(
@@ -288,13 +291,14 @@ pub async fn redeem(
     let hash = code_hash(code);
     let now = Utc::now();
     let mut tx = state.pool.begin().await?;
-    let guest: Option<(Uuid, DateTime<Utc>, Option<DateTime<Utc>>)> = sqlx::query_as(
-        "SELECT id, expires_at, redeemed_at FROM guests WHERE code_hash = $1 FOR UPDATE",
+    let guest: Option<GuestCode> = sqlx::query_as(
+        "SELECT id, expires_at, redeemed_at, invited_by FROM guests \
+         WHERE code_hash = $1 FOR UPDATE",
     )
     .bind(&hash)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((guest_id, expires_at, redeemed_at)) = guest else {
+    let Some((guest_id, expires_at, redeemed_at, invited_by)) = guest else {
         return Err(AppError::BadRequest(
             "This invite link is not valid.".into(),
         ));
@@ -306,6 +310,10 @@ pub async fn redeem(
         return Err(unusable());
     }
     if expires_at <= now {
+        return Err(unusable());
+    }
+    // A code holds only while the person who made it is still staff.
+    if !crate::accounts::maker_may(&mut *tx, Some(invited_by), false).await? {
         return Err(unusable());
     }
 

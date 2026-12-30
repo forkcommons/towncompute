@@ -520,35 +520,35 @@ pub async fn plan(
         "max_tokens": 80,
     });
     let call_deadline = deadline.min(Instant::now() + PLAN_TIMEOUT);
-    let reply = match tokio::time::timeout_at(
-        call_deadline,
-        router::chat(state, request, local_only),
-    )
-    .await
-    {
-        Ok(Ok(routed)) => {
-            tracing::info!(
-                model,
-                tokens_in = routed.tokens_in,
-                tokens_out = routed.tokens_out,
-                "web search plan"
-            );
-            reply_text(&routed.body)
-        }
-        Ok(Err(error)) => {
-            let (kind, status) = match &error {
-                router::RouteFailure::Unreachable => ("unreachable", 0u16),
-                router::RouteFailure::NoProvider => ("no_provider", 0u16),
-                router::RouteFailure::UpstreamError { status, .. } => ("upstream_error", *status),
-            };
-            tracing::info!(kind, status, "web search plan failed");
-            None
-        }
-        Err(_) => {
-            tracing::info!("web search plan timed out");
-            None
-        }
-    };
+    let reply =
+        match tokio::time::timeout_at(call_deadline, router::chat_own(state, request, local_only))
+            .await
+        {
+            Ok(Ok(routed)) => {
+                tracing::info!(
+                    model,
+                    tokens_in = routed.tokens_in,
+                    tokens_out = routed.tokens_out,
+                    "web search plan"
+                );
+                reply_text(&routed.body)
+            }
+            Ok(Err(error)) => {
+                let (kind, status) = match &error {
+                    router::RouteFailure::Unreachable => ("unreachable", 0u16),
+                    router::RouteFailure::NoProvider => ("no_provider", 0u16),
+                    router::RouteFailure::UpstreamError { status, .. } => {
+                        ("upstream_error", *status)
+                    }
+                };
+                tracing::info!(kind, status, "web search plan failed");
+                None
+            }
+            Err(_) => {
+                tracing::info!("web search plan timed out");
+                None
+            }
+        };
     let plan = match reply.as_deref().and_then(parse_plan) {
         Some(PlanReply::NoSearch) => Plan {
             queries: Vec::new(),

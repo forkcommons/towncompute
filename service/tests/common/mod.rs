@@ -221,6 +221,12 @@ pub fn state(pool: &PgPool, lucid_url: &str) -> AppState {
     }
 }
 
+/// The test service trusts loopback as a proxy, so a request has to say who the
+/// visitor is. This says: somebody on this computer.
+pub fn from_here(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    request.header("x-forwarded-for", "127.0.0.1")
+}
+
 /// Stand in for the dashboard, which is a browser: a browser sends a
 /// same-origin `Origin` on every state-changing request, so the test client
 /// adds one from `Host` when the test did not set it. The CSRF guard then
