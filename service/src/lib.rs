@@ -2189,6 +2189,8 @@ mod csrf_guard_tests {
 
 #[cfg(test)]
 mod login_timing_tests {
+    use super::*;
+
     #[test]
     fn a_database_error_is_not_reported_as_a_busy_guest() {
         let status = |open| super::guest_in_flight_refusal(open).map(|answer| answer.status());
@@ -2197,8 +2199,6 @@ mod login_timing_tests {
         let failed = status(Err(sqlx::Error::PoolTimedOut));
         assert_eq!(failed.map(|code| code.as_u16()), Some(503));
     }
-
-    use super::*;
 
     /// The unknown-email branch verifies against this fixed hash so it costs
     /// the same Argon2 work as a real password check.

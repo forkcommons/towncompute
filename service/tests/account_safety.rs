@@ -2032,6 +2032,18 @@ fn guests_an_older_version_left_half_way_are_repaired() {
                 "suspended",
                 Some("staff_credentials"),
             ),
+            (
+                "paused-guest",
+                "guest",
+                "suspended",
+                Some("member_credentials"),
+            ),
+            (
+                "removed-staff",
+                "staff",
+                "removed",
+                Some("staff_credentials"),
+            ),
         ] {
             let kind = if name == "paused-staff" {
                 "member"
@@ -2092,7 +2104,9 @@ fn guests_an_older_version_left_half_way_are_repaired() {
             now,
             [
                 row("only-guest", "guest", "active", "guest", Some(false)),
+                row("paused-guest", "member", "suspended", "member", Some(true)),
                 row("paused-staff", "staff", "suspended", "member", None),
+                row("removed-staff", "staff", "removed", "staff", Some(true)),
                 row("to-member", "member", "active", "member", Some(true)),
                 row("to-staff", "staff", "active", "staff", Some(true)),
             ]
@@ -2102,7 +2116,15 @@ fn guests_an_older_version_left_half_way_are_repaired() {
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        assert_eq!(lines, ["given a member account", "given a staff account"]);
+        assert_eq!(
+            lines,
+            [
+                "given a member account",
+                "given a member account",
+                "given a staff account",
+                "given a staff account"
+            ]
+        );
         let state = common::state(&pool, "http://127.0.0.1:1/v1");
         let later = chrono::Utc::now() + chrono::Duration::days(400);
         towncompute_service::guests::expire_due(&state, later)
@@ -2112,6 +2134,6 @@ fn guests_an_older_version_left_half_way_are_repaired() {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(passwords, 1);
+        assert_eq!(passwords, 2);
     });
 }
