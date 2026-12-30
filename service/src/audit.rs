@@ -1,7 +1,8 @@
 //! Staff activity log: who did what, when.
 //!
 //! Rows are written by the service only. Nothing in the app can edit or delete
-//! them, and a nightly job drops rows older than one year. Passwords, keys and
+//! them, and a nightly job drops rows older than one year. The same job clears
+//! other old bookkeeping rows. Passwords, keys and
 //! one-time codes never go into a row.
 
 use std::time::Duration;
@@ -68,6 +69,8 @@ pub const SUPPORT_BUNDLE: &str = "support_bundle";
 
 /// How long rows are kept.
 const KEEP_DAYS: i32 = 365;
+/// How long AI routing events (failures and fallbacks) are kept.
+const ROUTER_EVENT_KEEP_DAYS: i32 = 90;
 /// One page on the Staff activity screen.
 const PAGE_SIZE: i64 = 100;
 
@@ -290,6 +293,10 @@ pub async fn cleanup(pool: &PgPool) -> Result<u64, sqlx::Error> {
         .execute(pool)
         .await?;
     sqlx::query("DELETE FROM request_throttles WHERE created_at < now() - interval '1 day'")
+        .execute(pool)
+        .await?;
+    sqlx::query("DELETE FROM router_events WHERE at < now() - make_interval(days => $1)")
+        .bind(ROUTER_EVENT_KEEP_DAYS)
         .execute(pool)
         .await?;
     // Expired sessions are already refused; this only stops the table growing

@@ -1,0 +1,727 @@
+//! Invites, first-run setup, staff removal, the member notice and the daily
+//! totals. Every test needs Postgres at `TEST_DATABASE_URL`.
+
+mod common;
+
+use std::net::SocketAddr;
+
+use reqwest::header::{COOKIE, SET_COOKIE};
+use reqwest::{Method, StatusCode};
+use serde_json::{json, Value};
+use sqlx::{Connection, PgPool};
+use towncompute_service::auth::create_staff;
+use uuid::Uuid;
+
+const PASSWORD: &str = "correct horse battery staple";
+const NEW_PASSWORD: &str = "another long passphrase";
+
+/// A database of its own for each test, and the service in front of it.
+async fn env() -> (PgPool, SocketAddr, String) {
+    dotenvy::dotenv().ok();
+    let test_url = common::env_var("TEST_DATABASE_URL");
+    let (_, url) = common::fresh_database(&test_url).await;
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .expect("test database");
+    let addr = common::serve(common::state(&pool, "http://127.0.0.1:1/v1")).await;
+    (pool, addr, url)
+}
+
+/// Run one test on the shared runtime, so the server outlives the call.
+fn run<F: std::future::Future<Output = ()> + Send + 'static>(test: F) {
+    common::runtime()
+        .block_on(async { common::runtime().spawn(test).await })
+        .expect("test");
+}
+
+async fn send(
+    addr: SocketAddr,
+    method: Method,
+    path: &str,
+    cookie: &str,
+    body: Value,
+) -> (StatusCode, Value, Option<String>) {
+    let response = reqwest::Client::new()
+        .request(method, format!("http://{addr}{path}"))
+        .header(COOKIE, cookie)
+        .json(&body)
+        .send()
+        .await
+        .expect("request");
+    let status = response.status();
+    let cookie = response
+        .headers()
+        .get(SET_COOKIE)
+        .map(|value| value.to_str().unwrap().split(';').next().unwrap().into());
+    let body = response.json().await.unwrap_or(Value::Null);
+    (status, body, cookie)
+}
+
+async fn login(addr: SocketAddr, email: &str, password: &str) -> (StatusCode, String) {
+    let (status, _, cookie) = send(
+        addr,
+        Method::POST,
+        "/auth/login",
+        "",
+        json!({ "email": email, "password": password }),
+    )
+    .await;
+    (status, cookie.unwrap_or_default())
+}
+
+async fn admin(pool: &PgPool, addr: SocketAddr) -> (Uuid, String) {
+    let email = format!("admin-{}@example.test", Uuid::new_v4());
+    let id = create_staff(pool, &email, "Ada Admin", PASSWORD)
+        .await
+        .expect("admin");
+    (id, login(addr, &email, PASSWORD).await.1)
+}
+
+async fn plain_staff(pool: &PgPool, addr: SocketAddr, email: &str) -> (Uuid, String) {
+    let id = create_staff(pool, email, "Sam Staff", PASSWORD)
+        .await
+        .expect("staff");
+    sqlx::query("UPDATE people SET staff_role = 'staff' WHERE id = $1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .expect("plain staff");
+    (id, login(addr, email, PASSWORD).await.1)
+}
+
+/// A member invite; returns `(invite id, token)`.
+async fn member_invite(addr: SocketAddr, cookie: &str, email: &str) -> (String, String) {
+    let (status, body, _) = send(
+        addr,
+        Method::POST,
+        "/admin/members/invite",
+        cookie,
+        json!({ "email": email }),
+    )
+    .await;
+    assert_eq!(status, 201, "invite: {body}");
+    (
+        body["id"].as_str().unwrap().into(),
+        body["token"].as_str().unwrap().into(),
+    )
+}
+
+async fn accept_member(addr: SocketAddr, token: &str, password: &str) -> StatusCode {
+    send(
+        addr,
+        Method::POST,
+        "/auth/accept-member-invite",
+        "",
+        json!({ "token": token, "name": "Mo Member", "password": password }),
+    )
+    .await
+    .0
+}
+
+async fn accept_staff(addr: SocketAddr, token: &str) -> (StatusCode, Value, Option<String>) {
+    send(
+        addr,
+        Method::POST,
+        "/auth/accept-invite",
+        "",
+        json!({ "token": token, "name": "New Name", "password": NEW_PASSWORD }),
+    )
+    .await
+}
+
+async fn count(pool: &PgPool, query: &str, id: Uuid) -> i64 {
+    sqlx::query_scalar(query)
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .expect("count")
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn only_an_admin_can_resend_an_invite_for_someone_who_has_an_account() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let (_, staff) = plain_staff(&pool, addr, "desk@example.test").await;
+
+        let (_, first) = member_invite(addr, &boss, "mo@example.test").await;
+        assert_eq!(accept_member(addr, &first, PASSWORD).await, 200);
+        let (again, _) = member_invite(addr, &boss, "mo@example.test").await;
+
+        let resend = format!("/admin/members/invites/{again}/resend");
+        let (status, body, _) = send(addr, Method::POST, &resend, &staff, json!({})).await;
+        assert_eq!(status, 403, "plain staff resend: {body}");
+        assert!(body["token"].is_null(), "no token: {body}");
+
+        // The admin way to set a member's password again still works.
+        let (status, body, _) = send(addr, Method::POST, &resend, &boss, json!({})).await;
+        assert_eq!(status, 200, "admin resend: {body}");
+        let token = body["token"].as_str().unwrap();
+        assert_eq!(accept_member(addr, token, NEW_PASSWORD).await, 200);
+        assert_eq!(login(addr, "mo@example.test", NEW_PASSWORD).await.0, 200);
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn an_admin_can_invite_a_member_again_to_reset_the_password() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let (_, first) = member_invite(addr, &boss, "mo@example.test").await;
+        assert_eq!(accept_member(addr, &first, PASSWORD).await, 200);
+        let (_, again) = member_invite(addr, &boss, "mo@example.test").await;
+        assert_eq!(accept_member(addr, &again, NEW_PASSWORD).await, 200);
+        assert_eq!(login(addr, "mo@example.test", NEW_PASSWORD).await.0, 200);
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn accepting_an_invite_cancels_the_other_open_invites_for_that_address() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let (_, staff) = plain_staff(&pool, addr, "desk@example.test").await;
+        let (status, body, _) = send(
+            addr,
+            Method::POST,
+            "/admin/staff",
+            &boss,
+            json!({ "email": "mo@example.test" }),
+        )
+        .await;
+        assert_eq!(status, 201, "{body}");
+        let staff_token = body["token"].as_str().unwrap().to_string();
+        let (_, one) = member_invite(addr, &staff, "mo@example.test").await;
+        let (_, two) = member_invite(addr, &staff, "MO@example.test").await;
+
+        assert_eq!(accept_member(addr, &one, PASSWORD).await, 200);
+        assert_eq!(accept_member(addr, &two, NEW_PASSWORD).await, 400);
+        assert_eq!(accept_staff(addr, &staff_token).await.0, 400);
+        let open: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM member_invites \
+             WHERE used_at IS NULL AND cancelled_at IS NULL AND expires_at > now()",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(open, 0);
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn an_older_plain_staff_invite_cannot_take_over_an_account_made_later() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let (_, staff) = plain_staff(&pool, addr, "desk@example.test").await;
+        let (_, kept) = member_invite(addr, &staff, "mo@example.test").await;
+        let (_, older_admin) = member_invite(addr, &boss, "mo@example.test").await;
+        let (status, body, _) = send(
+            addr,
+            Method::POST,
+            "/admin/people",
+            &boss,
+            json!({ "display_name": "Mo", "email": "mo@example.test" }),
+        )
+        .await;
+        assert_eq!(status, 201, "{body}");
+        assert_eq!(accept_member(addr, &kept, PASSWORD).await, 400, "staff's");
+        // Made by an admin, but before the person existed.
+        assert_eq!(accept_member(addr, &older_admin, PASSWORD).await, 400);
+        let (_, fresh) = member_invite(addr, &boss, "mo@example.test").await;
+        assert_eq!(accept_member(addr, &fresh, PASSWORD).await, 200);
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_staff_reset_with_two_step_on_asks_for_the_code_before_a_session() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let (id, _) = plain_staff(&pool, addr, "desk@example.test").await;
+        sqlx::query(
+            "INSERT INTO staff_two_step (person_id, secret_ciphertext, secret_nonce, confirmed_at) \
+             VALUES ($1, $2, $3, now())",
+        )
+        .bind(id)
+        .bind(vec![1u8; 32])
+        .bind(vec![2u8; 12])
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (status, body, _) = send(
+            addr,
+            Method::POST,
+            &format!("/admin/staff/{id}/reset"),
+            &boss,
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, 201, "{body}");
+        let before = count(
+            &pool,
+            "SELECT count(*) FROM sessions WHERE person_id = $1",
+            id,
+        )
+        .await;
+
+        let (status, body, cookie) = accept_staff(addr, body["token"].as_str().unwrap()).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["two_step_required"], true, "{body}");
+        assert!(body["challenge"].as_str().is_some());
+        assert_eq!(cookie, None, "no session cookie before the code");
+        let after = count(
+            &pool,
+            "SELECT count(*) FROM sessions WHERE person_id = $1",
+            id,
+        )
+        .await;
+        assert!(after <= before, "no new session: {before} then {after}");
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn first_run_setup_answers_only_this_computer_and_the_local_network() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let setup = |from: Option<&'static str>| async move {
+            let mut request = reqwest::Client::new()
+                .post(format!("http://{addr}/setup"))
+                .json(&json!({ "org_name": "Town", "name": "Ada",
+                               "email": "ada@example.test", "password": PASSWORD }));
+            if let Some(from) = from {
+                request = request.header("x-forwarded-for", from);
+            }
+            request.send().await.expect("setup").status()
+        };
+        assert_eq!(setup(Some("203.0.113.9")).await, 403, "from outside");
+        let staff: i64 = sqlx::query_scalar("SELECT count(*) FROM staff_credentials")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(staff, 0);
+        assert_eq!(setup(Some("192.168.1.20")).await, 200, "from the LAN");
+        assert_eq!(setup(None).await, 409, "already done, from this computer");
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn first_run_setup_works_from_this_computer() {
+    run(async {
+        let (_, addr, _) = env().await;
+        let (status, body, cookie) = send(
+            addr,
+            Method::POST,
+            "/setup",
+            "",
+            json!({ "org_name": "Town", "name": "Ada",
+                    "email": "ada@example.test", "password": PASSWORD }),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(cookie.is_some());
+    });
+}
+
+async fn seed_chat_and_receipt(pool: &PgPool, person: Uuid) {
+    let account: Uuid = sqlx::query_scalar("SELECT id FROM accounts WHERE person_id = $1")
+        .bind(person)
+        .fetch_one(pool)
+        .await
+        .expect("account");
+    let chat: Uuid = sqlx::query_scalar(
+        "INSERT INTO chats (person_id, title) VALUES ($1, 'Water main') RETURNING id",
+    )
+    .bind(person)
+    .fetch_one(pool)
+    .await
+    .expect("chat");
+    sqlx::query("INSERT INTO chat_messages (chat_id, role, content) VALUES ($1, 'user', 'q')")
+        .bind(chat)
+        .execute(pool)
+        .await
+        .expect("message");
+    sqlx::query("INSERT INTO usage_receipts (request_id, account_id, model) VALUES ($1, $2, 'm')")
+        .bind(Uuid::new_v4().to_string())
+        .bind(account)
+        .execute(pool)
+        .await
+        .expect("receipt");
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn removing_a_staff_member_keeps_their_chats_and_receipts() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (boss_id, boss) = admin(&pool, addr).await;
+        let (id, desk) = plain_staff(&pool, addr, "desk@example.test").await;
+        seed_chat_and_receipt(&pool, id).await;
+        // They had also made a guest invite and saved a backup AI service.
+        sqlx::query(
+            "INSERT INTO guests (invited_by, code_hash, expires_at) VALUES ($1, 'h', now())",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO overflow_providers (label, kind, base_url, model, model_name, updated_by) \
+             VALUES ('b', 'ollama', 'http://x', 'n', 'n', $1)",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        // A password link made before the removal.
+        let (_, link, _) = send(
+            addr,
+            Method::POST,
+            &format!("/admin/staff/{id}/reset"),
+            &boss,
+            json!({}),
+        )
+        .await;
+        let old_link = link["token"].as_str().unwrap().to_string();
+
+        let path = format!("/admin/staff/{id}");
+        let (status, body, _) = send(addr, Method::DELETE, &path, &boss, json!({})).await;
+        assert_eq!(status, 204, "{body}");
+
+        assert_eq!(
+            count(&pool, "SELECT count(*) FROM chats WHERE person_id = $1", id).await,
+            1
+        );
+        let receipts =
+            "SELECT count(*) FROM usage_receipts u JOIN accounts a ON a.id = u.account_id \
+                        WHERE a.person_id = $1";
+        assert_eq!(count(&pool, receipts, id).await, 1);
+        let status_now: String = sqlx::query_scalar("SELECT status FROM people WHERE id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(status_now, "removed");
+        let line: (String, i32, Option<Uuid>, Option<String>) = sqlx::query_as(
+            "SELECT action, chat_count, staff_id, reason FROM records_log WHERE person_id = $1",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .expect("records log line");
+        assert_eq!(
+            (line.0.as_str(), line.1, line.2),
+            ("staff_removed", 1, Some(boss_id))
+        );
+        assert!(line.3.unwrap().contains("desk@example.test"));
+
+        // No way back in.
+        assert_eq!(
+            send(addr, Method::GET, "/auth/me", &desk, json!({}))
+                .await
+                .0,
+            401
+        );
+        assert_eq!(login(addr, "desk@example.test", PASSWORD).await.0, 401);
+        assert_eq!(accept_staff(addr, &old_link).await.0, 400);
+        let (_, list, _) = send(addr, Method::GET, "/admin/staff", &boss, json!({})).await;
+        assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+        assert_eq!(
+            send(addr, Method::DELETE, &path, &boss, json!({})).await.0,
+            404
+        );
+
+        // The export still has the chat and the address.
+        let export = reqwest::Client::new()
+            .get(format!(
+                "http://{addr}/admin/people/{id}/records/export?reason=request"
+            ))
+            .header(COOKIE, &boss)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(export.status(), 200);
+        let zip = String::from_utf8_lossy(&export.bytes().await.unwrap()).into_owned();
+        assert!(zip.contains("Water main"), "chat in export");
+        assert!(zip.contains("desk@example.test"), "address in export");
+
+        // The address can be invited again. The new account starts empty and
+        // the old chats stay where they are.
+        let (status, body, _) = send(
+            addr,
+            Method::POST,
+            "/admin/staff",
+            &boss,
+            json!({ "email": "desk@example.test" }),
+        )
+        .await;
+        assert_eq!(status, 201, "{body}");
+        let (status, me, cookie) = accept_staff(addr, body["token"].as_str().unwrap()).await;
+        assert_eq!(status, 200, "{me}");
+        assert_ne!(me["id"].as_str().unwrap(), id.to_string());
+        let cookie = cookie.unwrap();
+        let (_, chats, _) = send(addr, Method::GET, "/me/chats", &cookie, json!({})).await;
+        assert_eq!(chats.as_array().map(Vec::len), Some(0), "{chats}");
+        assert_eq!(
+            count(&pool, "SELECT count(*) FROM chats WHERE person_id = $1", id).await,
+            1
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_removed_staff_members_address_can_be_added_as_a_member() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let (id, _) = plain_staff(&pool, addr, "desk@example.test").await;
+        let path = format!("/admin/staff/{id}");
+        assert_eq!(
+            send(addr, Method::DELETE, &path, &boss, json!({})).await.0,
+            204
+        );
+        let (_, token) = member_invite(addr, &boss, "desk@example.test").await;
+        assert_eq!(accept_member(addr, &token, PASSWORD).await, 200);
+        assert_eq!(login(addr, "desk@example.test", PASSWORD).await.0, 200);
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn the_records_log_says_chats_go_when_not_used_for_the_set_days() {
+    run(async {
+        let (pool, _, _) = env().await;
+        sqlx::query("UPDATE org_settings SET chat_retention_days = 30")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let state = common::state(&pool, "http://127.0.0.1:1/v1");
+        towncompute_service::records::run_retention_once(&state)
+            .await
+            .expect("retention");
+        let reason: String =
+            sqlx::query_scalar("SELECT reason FROM records_log WHERE action = 'retention_delete'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(reason, "automatic: not used for 30 days");
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn routing_events_older_than_ninety_days_are_cleaned_up() {
+    run(async {
+        let (pool, _, _) = env().await;
+        sqlx::query(
+            "INSERT INTO router_events (kind, at) VALUES \
+             ('old', now() - interval '91 days'), ('new', now() - interval '89 days')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        towncompute_service::audit::cleanup(&pool)
+            .await
+            .expect("cleanup");
+        let left: Vec<String> = sqlx::query_scalar("SELECT kind FROM router_events")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, ["new"]);
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn daily_totals_count_who_answered() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (id, _) = admin(&pool, addr).await;
+        let account: Uuid = sqlx::query_scalar("SELECT id FROM accounts WHERE person_id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let today = chrono::Local::now().date_naive();
+        for (served_by, via) in [
+            ("lucid", Some("local")),
+            ("strata", Some("local")),
+            ("lucid", Some("peer")),
+            ("lucid", Some("coop")),
+            ("lucid", Some("trusted-circle-sharded")),
+            ("Town backup", None),
+            ("lucid", None),
+        ] {
+            sqlx::query(
+                "INSERT INTO usage_receipts \
+                 (request_id, account_id, model, served_by, x_lucid_routed_via) \
+                 VALUES ($1, $2, 'm', $3, $4)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(account)
+            .bind(served_by)
+            .bind(via)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let row = towncompute_service::metrics::run_for_day(&pool, today)
+            .await
+            .expect("metrics");
+        let expected =
+            json!({ "this_computer": 2, "other_computer": 3, "backup": 1, "unknown": 1 });
+        assert_eq!(serde_json::to_value(row).unwrap()["answered_by"], expected);
+        let listed = towncompute_service::metrics::list_daily(&pool, 14)
+            .await
+            .expect("list");
+        assert_eq!(
+            serde_json::to_value(&listed).unwrap()[0]["answered_by"],
+            expected
+        );
+
+        // An answer that arrives after the day's total was stored still shows.
+        sqlx::query(
+            "INSERT INTO usage_receipts \
+             (request_id, account_id, model, served_by, x_lucid_routed_via) \
+             VALUES ('late', $1, 'm', 'lucid', 'local')",
+        )
+        .bind(account)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let listed = towncompute_service::metrics::list_daily(&pool, 14)
+            .await
+            .expect("list");
+        assert_eq!(
+            serde_json::to_value(&listed).unwrap()[0]["answered_by"]["this_computer"],
+            json!(3)
+        );
+
+        // A day whose receipts are no longer all there is not guessed at.
+        sqlx::query("DELETE FROM usage_receipts WHERE served_by IN ('strata', 'Town backup')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let listed = towncompute_service::metrics::list_daily(&pool, 14)
+            .await
+            .expect("list");
+        assert_eq!(
+            serde_json::to_value(&listed).unwrap()[0]["answered_by"],
+            Value::Null
+        );
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_staff_invite_made_before_the_person_existed_cannot_set_their_password() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let invite = json!({ "email": "later@example.test" });
+        let (status, body, _) = send(addr, Method::POST, "/admin/staff", &boss, invite).await;
+        assert_eq!(status, 201, "{body}");
+        let person = json!({ "display_name": "Later", "email": "later@example.test" });
+        let (status, added, _) = send(addr, Method::POST, "/admin/people", &boss, person).await;
+        assert_eq!(status, 201, "{added}");
+
+        let (status, me, _) = accept_staff(addr, body["token"].as_str().unwrap()).await;
+        assert_eq!(status, 400, "{me}");
+        let role: String = sqlx::query_scalar("SELECT role FROM people WHERE email = $1")
+            .bind("later@example.test")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(role, "member");
+    });
+}
+
+/// The migrations up to `last`, run into a new empty database.
+async fn database_at(last: i64) -> PgPool {
+    dotenvy::dotenv().ok();
+    let test_url = common::env_var("TEST_DATABASE_URL");
+    let (_, url) = common::fresh_database(&test_url).await;
+    let mut admin = sqlx::PgConnection::connect(&url).await.expect("connect");
+    sqlx::raw_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+        .execute(&mut admin)
+        .await
+        .expect("empty database");
+    let pool = sqlx::PgPool::connect(&url).await.expect("pool");
+    let mut migrator = sqlx::migrate!("./migrations");
+    migrator.migrations = migrator
+        .migrations
+        .iter()
+        .filter(|migration| migration.version <= last)
+        .cloned()
+        .collect::<Vec<_>>()
+        .into();
+    migrator.run(&pool).await.expect("old migrations");
+    pool
+}
+
+async fn notice(pool: &PgPool) -> (String, String, i32) {
+    sqlx::query_as(
+        "SELECT member_notice_md_en, member_notice_md_es, member_notice_version FROM org_settings",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn an_unedited_member_notice_is_replaced_and_shown_once_more() {
+    common::runtime().block_on(async {
+        let pool = database_at(41).await;
+        let before = notice(&pool).await;
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let after = notice(&pool).await;
+        assert_eq!(after.2, before.2 + 1, "one new version");
+        for word in [
+            "Web search",
+            "Backup AI service",
+            "helper computer",
+            "Local-only",
+        ] {
+            assert!(after.0.contains(word), "{word}");
+        }
+        for word in [
+            "Búsqueda en internet",
+            "Servicio de IA de respaldo",
+            "computadora ayudante",
+            "Solo local",
+        ] {
+            assert!(after.1.contains(word), "{word}");
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn an_edited_member_notice_is_left_alone() {
+    common::runtime().block_on(async {
+        let pool = database_at(41).await;
+        sqlx::query(
+            "UPDATE org_settings SET member_notice_md_en = 'Our rules', \
+             member_notice_md_es = 'Nuestras reglas', member_notice_version = 7",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        assert_eq!(
+            notice(&pool).await,
+            ("Our rules".into(), "Nuestras reglas".into(), 7)
+        );
+    });
+}
