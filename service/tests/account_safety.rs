@@ -1100,14 +1100,32 @@ fn quoted<'a>(sql: &'a str, tag: &str) -> &'a str {
 }
 
 #[test]
-fn the_old_notice_in_the_new_migration_is_the_one_0041_stored() {
-    let stored = include_str!("../migrations/0041_locked_chats.sql");
+fn the_old_notices_in_the_new_migration_are_the_ones_stored_before() {
     let matched = include_str!("../migrations/0042_removed_staff_and_member_notice.sql");
+    let stored = [
+        (
+            "old_0017",
+            include_str!("../migrations/0017_member_notice_invites.sql"),
+            "notice",
+        ),
+        (
+            "old_0019",
+            include_str!("../migrations/0019_records.sql"),
+            "new",
+        ),
+        (
+            "old",
+            include_str!("../migrations/0041_locked_chats.sql"),
+            "new",
+        ),
+    ];
     for language in ["en", "es"] {
-        assert_eq!(
-            quoted(matched, &format!("old_{language}")),
-            quoted(stored, &format!("new_{language}")),
-        );
+        for (here, there, tag) in stored {
+            assert_eq!(
+                quoted(matched, &format!("{here}_{language}")),
+                quoted(there, &format!("{tag}_{language}")),
+            );
+        }
     }
 }
 
@@ -1226,6 +1244,105 @@ fn accepting_plain_staff_invites_cannot_leave_no_admin() {
         answers.sort_unstable();
         assert_eq!(admins_left(&pool).await, 1, "{answers:?}");
         assert_eq!(answers, [200, 409]);
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn two_open_links_of_one_address_accepted_at_once_do_not_collide() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (boss_id, _) = admin(&pool, addr).await;
+        sqlx::query("INSERT INTO people (display_name, email, role) VALUES ('Mo', 'mo@example.test', 'member')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let tokens = ["first-open-link", "second-open-link"];
+        for token in tokens {
+            sqlx::query(
+                "INSERT INTO member_invites (token_hash, email, created_by, expires_at) \
+                 VALUES (sha256($1::bytea), 'mo@example.test', $2, now() + interval '1 day')",
+            )
+            .bind(token.as_bytes())
+            .bind(boss_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let mut hold = pool.begin().await.unwrap();
+        sqlx::query("SELECT id FROM people FOR UPDATE")
+            .execute(&mut *hold)
+            .await
+            .unwrap();
+        let accepts: Vec<_> = tokens
+            .into_iter()
+            .map(|token| {
+                tokio::spawn(async move { accept_member(addr, token, NEW_PASSWORD).await })
+            })
+            .collect();
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        hold.commit().await.unwrap();
+        let mut answers = Vec::new();
+        for accept in accepts {
+            answers.push(accept.await.unwrap().as_u16());
+        }
+        answers.sort_unstable();
+        assert_eq!(answers, [200, 400]);
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_guest_code_is_useless_once_its_maker_is_no_longer_staff() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let (desk, desk_cookie) = plain_staff(&pool, addr, "desk@example.test").await;
+        let (status, made) = post(addr, "/admin/guests", &desk_cookie, json!({})).await;
+        assert_eq!(status, 200, "{made}, by {boss}");
+        sqlx::query("DELETE FROM staff_credentials WHERE person_id = $1")
+            .bind(desk)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let guest = json!({ "code": made["code"], "name": "Gus", "email": "gus@example.test" });
+        let (status, body) = post(addr, "/guest/redeem", "", guest).await;
+        assert_eq!(status, 400, "{body}");
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_notice_saved_before_0041_is_still_replaced() {
+    common::runtime().block_on(async {
+        // Staff pressed Save on the older text, which trims it; 0041 then left
+        // it alone.
+        for saved_at in [18, 40] {
+            let pool = database_at(saved_at).await;
+            sqlx::query(
+                "UPDATE org_settings SET \
+                 member_notice_md_en = btrim(member_notice_md_en, E' \n'), \
+                 member_notice_md_es = btrim(member_notice_md_es, E' \n')",
+            )
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+            let after = notice(&pool).await;
+            assert!(
+                after.0.contains("Where your question goes"),
+                "saved at {saved_at}"
+            );
+            assert!(
+                after.1.contains("A dónde va tu pregunta"),
+                "saved at {saved_at}"
+            );
+            assert!(after.0.contains("extra AI server"), "saved at {saved_at}");
+            assert!(
+                after.1.contains("servidor de IA adicional"),
+                "saved at {saved_at}"
+            );
+        }
     });
 }
 

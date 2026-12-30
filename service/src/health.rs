@@ -590,6 +590,20 @@ async fn previous_disk_state(pool: &PgPool) -> PartState {
 }
 
 async fn backups_part(state: &AppState) -> HealthPart {
+    let part = backup_runs_part(state).await;
+    match crate::backups::cleanup_problem() {
+        Some(why) if part.state != PartState::Problem => HealthPart::new(
+            "backups",
+            "Backups",
+            PartState::Warning,
+            "Old backups are not cleaned up.",
+            Some(why),
+        ),
+        _ => part,
+    }
+}
+
+async fn backup_runs_part(state: &AppState) -> HealthPart {
     let settings = match crate::backups::settings(&state.pool).await {
         Ok(settings) => settings,
         Err(error) => {
