@@ -31,7 +31,8 @@ pub struct PersonRow {
     pub id: Uuid,
     pub display_name: String,
     pub email: Option<String>,
-    /// The address a removed person had; null for everyone else.
+    /// The address a removed person had; null for everyone else, and for staff
+    /// who are not administrators.
     pub former_email: Option<String>,
     pub role: String,
     pub staff_role: Option<String>,
@@ -56,10 +57,10 @@ pub struct PeopleQuery {
 /// The key itself is never selected. Removed people are hidden unless asked.
 pub async fn list_people(
     State(state): State<AppState>,
-    _staff: StaffSession,
+    staff: StaffSession,
     axum::extract::Query(query): axum::extract::Query<PeopleQuery>,
 ) -> Result<Json<Vec<PersonRow>>, AppError> {
-    let rows = sqlx::query_as::<_, PersonRow>(
+    let mut rows = sqlx::query_as::<_, PersonRow>(
         "SELECT p.id, p.display_name, p.email, p.former_email, p.role, p.staff_role, p.status, \
                 a.id AS account_id, \
                 (k.id IS NOT NULL) AS has_active_key, k.created_at AS key_created_at, \
@@ -90,6 +91,10 @@ pub async fn list_people(
     .bind(query.include_removed)
     .fetch_all(&state.pool)
     .await?;
+    // Only administrators need to know who had which address.
+    if !crate::accounts::is_admin(&state.pool, &staff).await? {
+        rows.iter_mut().for_each(|row| row.former_email = None);
+    }
     Ok(Json(rows))
 }
 
@@ -133,18 +138,20 @@ async fn set_member_status(
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('staff-removal')::bigint)")
         .execute(&mut *tx)
         .await?;
+    // Looked at again under the lock: an accepted invite may have made this
+    // member a staff member meanwhile.
+    let (role, email): (String, Option<String>) =
+        sqlx::query_as("SELECT role, email FROM people WHERE id = $1 FOR UPDATE")
+            .bind(person_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if role != "member" {
+        return Err(AppError::BadRequest(
+            "only members can be paused or removed here".into(),
+        ));
+    }
     let mut address = None;
     if status == "removed" {
-        let (role, email): (String, Option<String>) =
-            sqlx::query_as("SELECT role, email FROM people WHERE id = $1 FOR UPDATE")
-                .bind(person_id)
-                .fetch_one(&mut *tx)
-                .await?;
-        if role != "member" {
-            return Err(AppError::BadRequest(
-                "only members can be paused or removed here".into(),
-            ));
-        }
         if !crate::accounts::shut_for_good(&mut tx, person_id, email.as_deref()).await? {
             // Removed already: nothing to change and nothing new to record.
             return Ok(Json(MemberStatusResponse {

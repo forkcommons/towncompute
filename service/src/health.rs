@@ -591,7 +591,7 @@ async fn previous_disk_state(pool: &PgPool) -> PartState {
 
 async fn backups_part(state: &AppState) -> HealthPart {
     let mut part = backup_runs_part(state).await;
-    let Some(why) = crate::backups::cleanup_problem() else {
+    let Some(why) = crate::backups::cleanup_problem(&state.pool).await else {
         return part;
     };
     // Added to what the line already says, never in place of it.
