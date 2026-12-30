@@ -20,9 +20,21 @@ sum() {
     else shasum -a 256 "$@"; fi
 }
 name=TownCompute-9.8.7-third-party-sources
+sources=$root/scripts/third-party-sources.sh
+# An archive with the files third-party-sources.sh pins, all but those that
+# match $1.
+archive() {
+    rm -rf "${work:?}/tree" && mkdir -p "$work/tree/$name" &&
+        sed -n 's/^\([a-z0-9_]*\)|\([^|]*\)|[0-9a-f]\{64\}|.*/\1 \2/p' "$sources" |
+        while read -r folder file; do
+            case "$file" in "${1:-nothing}"*) continue ;; esac
+            mkdir -p "$work/tree/$name/$folder" && : >"$work/tree/$name/$folder/$file"
+        done &&
+        tar -czf "$work/dir/$name.tar.gz" -C "$work/tree" "$name"
+}
 good() {
-    rm -rf "${work:?}/dir" && mkdir "$work/dir" && (
-        cd "$work/dir" && echo archive >$name.tar.gz &&
+    rm -rf "${work:?}/dir" && mkdir "$work/dir" && archive && (
+        cd "$work/dir" &&
             echo 'TownCompute 9.8.7: source code of the LGPL libraries in the installers' >README.txt &&
             sum $name.tar.gz README.txt >$name.SHA256SUMS
     )
@@ -46,9 +58,17 @@ good && (cd "$work/dir" && sed 's/9\.8\.7/9.8.6/' README.txt >r && mv r README.t
 fails 'a README of another version'
 good && echo old >"$work/dir/TownCompute-9.8.6-third-party-sources.tar.gz"
 fails 'an archive of another version beside it'
+good && archive attohttpc && (cd "$work/dir" && sum $name.tar.gz README.txt >$name.SHA256SUMS)
+fails 'an archive that leaves a source out'
 
 # Versions: third-party-sources.sh against what the installers are built from.
-sources=$root/scripts/third-party-sources.sh
+# The crates decided on one by one in the licence check have their source.
+decided=$(sed -n "s/^  '\([^ ]*\) \([^:]*\): MPL-2.0',$/\1-\2/p" "$root/scripts/third-party-licenses.mjs")
+[ -n "$decided" ] || not_ok 'no decided crate was read from third-party-licenses.mjs'
+for crate in $decided; do
+    if grep -qF "|$crate.crate|" "$sources"; then ok "$crate has its source"
+    else not_ok "$crate has no source in third-party-sources.sh"; fi
+done
 locked=$(sed -n 's/^tag *= *"\([^"]*\)".*/\1/p' "$root/deploy/third-party.lock")
 reviewed=$(sed -n 's/^third_party_tag=//p' "$sources")
 if [ -n "$locked" ] && [ "$locked" = "$reviewed" ]; then ok "the sources were collected for $locked"

@@ -27,7 +27,9 @@ into the service and LUCID, of the Rust standard library and of the
 dashboard's npm packages. `INNER-LIBRARIES.md` lists the libraries inside the
 bundled PostgreSQL, CPython and Python packages, including the LGPL ones and
 where their source is. Their texts are in `INNER-LIBRARIES-TEXTS.txt`,
-`LGPL-2.1.txt`, `LGPL-3.0.txt` and `GPL-3.0.txt`.
+`LGPL-2.1.txt`, `LGPL-3.0.txt` and `GPL-3.0.txt`. LUCID's MPL-2.0 crates
+`attohttpc` 0.30.1 and `option-ext` 0.2.0 are under the terms in `MPL-2.0.txt`;
+their source is in the release archive.
 
 ## Python packages bundled for SearXNG
 

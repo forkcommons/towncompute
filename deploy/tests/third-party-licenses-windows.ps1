@@ -110,11 +110,29 @@ $innerList = Get-Content -Raw -LiteralPath (Join-Path $root 'deploy\windows\lice
 if ($innerList -notmatch 'wxWidgets') { Ok 'wxWidgets is not listed as shipped' }
 else { Not-Ok 'wxWidgets is not listed as shipped' 'INNER-LIBRARIES.md lists it' }
 
-# Python on Linux and macOS ships Tk, and its PYTHON.txt has no Tcl/Tk terms.
+# libcurl.dll of the PostgreSQL zip served Stack Builder alone, so it goes too.
+# curl_cffi carries its own libcurl, whose terms stay.
+if ($build -match "'libcurl\.dll'") { Ok 'the build removes libcurl' }
+else { Not-Ok 'the build removes libcurl' 'no such step' }
+if ($innerList -notmatch '(?m)^\| libcurl \|') { Ok 'libcurl is not listed for PostgreSQL' }
+else { Not-Ok 'libcurl is not listed for PostgreSQL' 'INNER-LIBRARIES.md lists it' }
+
+# Python on Linux and macOS ships Tk with the itcl and Thread extensions, and
+# its PYTHON.txt has none of their terms.
 $innerTexts = Get-Content -Raw -LiteralPath (Join-Path $root 'deploy\windows\licenses\INNER-LIBRARIES-TEXTS.txt')
-foreach ($library in 'tcl', 'tk') {
+foreach ($library in 'tcl', 'tk', 'itcl', 'thread') {
     if ($innerTexts -match "(?m)^CPython build library: $library\r?$") { Ok "the $library terms are there" }
     else { Not-Ok "the $library terms are there" 'no section' }
+}
+
+# The two MPL-2.0 crates: the licence text is installed and NOTICE names them.
+$mpl = Join-Path $root 'deploy\windows\licenses\MPL-2.0.txt'
+if ((Test-Path -LiteralPath $mpl) -and (Get-Content -Raw -LiteralPath $mpl) -match 'Mozilla Public License Version 2\.0') {
+    Ok 'the MPL-2.0 text is there'
+} else { Not-Ok 'the MPL-2.0 text is there' 'no MPL-2.0.txt' }
+foreach ($crate in 'attohttpc', 'option-ext') {
+    if ($notice -match "(?m)^\| .*$crate.*MPL-2\.0") { Ok "NOTICE names $crate with MPL-2.0" }
+    else { Not-Ok "NOTICE names $crate with MPL-2.0" 'no line' }
 }
 
 if ($failures -ne 0) {

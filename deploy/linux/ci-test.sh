@@ -112,7 +112,7 @@ record installed_files "$(dpkg -L towncompute 2>/dev/null | wc -l)"
 
 # The licence texts NOTICE and THIRD-PARTY.md point at must be installed.
 for f in LICENSE NOTICE THIRD-PARTY.md THIRD_PARTY_LICENSES.txt INNER-LIBRARIES.md \
-    INNER-LIBRARIES-TEXTS.txt VENDORED-TEXTS.txt LGPL-2.1.txt LGPL-3.0.txt GPL-3.0.txt LLAMA-CPP-MIT.txt \
+    INNER-LIBRARIES-TEXTS.txt VENDORED-TEXTS.txt LGPL-2.1.txt LGPL-3.0.txt GPL-3.0.txt MPL-2.0.txt LLAMA-CPP-MIT.txt \
     SEARXNG.txt PYTHON.txt; do
     if [ -s "/opt/towncompute/licenses/$f" ]; then pass "license_$f"; else fail "license_$f" missing; fi
 done

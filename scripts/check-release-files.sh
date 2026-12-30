@@ -1,6 +1,7 @@
 #!/bin/sh
 # Release gate: the folder of release files carries the source code of the LGPL
-# libraries for this version, as scripts/third-party-sources.sh wrote it.
+# libraries and MPL-2.0 crates for this version, with every file that
+# scripts/third-party-sources.sh pins.
 #
 #   sh scripts/check-release-files.sh FOLDER [VERSION]
 #
@@ -31,4 +32,9 @@ for file in "$name.tar.gz" README.txt; do
 done
 if command -v sha256sum >/dev/null 2>&1; then sha256sum -c "$name.SHA256SUMS" >/dev/null
 else shasum -a 256 -c "$name.SHA256SUMS" >/dev/null; fi || die 'a checksum does not match'
+# An archive made before a file was added to the list is not enough.
+listed=$(tar -tzf "$name.tar.gz") || die "$name.tar.gz cannot be read"
+for file in $(sed -n 's/^\([a-z0-9_]*\)|\([^|]*\)|[0-9a-f]\{64\}|.*/\1\/\2/p' "$root/scripts/third-party-sources.sh"); do
+    printf '%s\n' "$listed" | grep -qxF "$name/$file" || die "$name.tar.gz does not hold $file"
+done
 echo "release check: the third-party sources for $version are there"

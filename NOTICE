@@ -16,6 +16,7 @@ Each keeps its own license; the license of TownCompute does not replace them.
 | Part | Version | License | How it is used |
 | --- | --- | --- | --- |
 | LUCID (`lucidd`) | upstream v0.3.10 plus the Fork Commons changes on top (branch `towncompute/reconcile-v0.3.10`): overflow to helpers when busy, per-model launch profiles with parallel slots, a memory check for mixture-of-experts models, routing of models too big for one computer, GPU choice on Windows, remote job limits, llama.cpp b13526 with a Windows CUDA flavor. Earlier Fork Commons fixes (Windows split helpers, Windows GPU count, model re-announce on peer connect) are now part of upstream | AGPL-3.0-or-later (LUCID library crates: Apache-2.0) | Built from commit d0f55b863494 and published by https://github.com/forkcommons/towncompute-third-party in release `deps-d0f55b8-llama-b13526`. Every installer downloads that archive and checks its SHA-256. No LUCID source is copied into this repository. Source of the exact modified version shipped: https://github.com/scottconverse/phase/tree/towncompute-pin-d0f55b8 (commit d0f55b8634940ab4f545b7c8f635b28dcca46c56). Upstream: https://github.com/msitarzewski/phase |
+| attohttpc and option-ext (Rust crates) | 0.30.1 and 0.2.0 | MPL-2.0 | Unchanged dependencies of LUCID. Text in `licenses\MPL-2.0.txt`; source in the release archive `TownCompute-<version>-third-party-sources.tar.gz`. |
 | llama.cpp runtime (`llama-server`, `ggml-rpc-server` and their DLLs) | release b13526 | MIT | Republished by https://github.com/forkcommons/towncompute-third-party in the same release, from the upstream ggml-org/llama.cpp b13526 archives; each installer checks the SHA-256 before use. Bundled beside LUCID in the Windows installer and in the Linux and macOS packages. |
 | LLVM OpenMP runtime | bundled with llama.cpp | Apache-2.0 WITH LLVM-exception | Shipped DLLs beside the llama.cpp runtime in the Windows installer, with its license text in `licenses\`. |
 | NVIDIA CUDA runtime (`cudart64_13.dll`, `cublas64_13.dll`, `cublasLt64_13.dll`) | CUDA 13.5 | Proprietary: NVIDIA CUDA Toolkit EULA (redistributable files) | Shipped only in the Windows installer, beside the CUDA llama.cpp runtime, with `NVIDIA-CUDA-NOTICE.txt` in `licenses\`. Not covered by the AGPL. |
@@ -33,7 +34,7 @@ CPython and Python packages, including the LGPL ones (GNU libiconv, libintl
 and libidn2), are listed with their source addresses in
 `INNER-LIBRARIES.md` in the same folder. The texts for the code inside the
 llama.cpp runtime and the Rust crates inside `pydantic_core` are in
-`VENDORED-TEXTS.txt`. The LGPL source is also on the release
+`VENDORED-TEXTS.txt`. The LGPL and MPL-2.0 source is also on the release
 page, in `TownCompute-<version>-third-party-sources.tar.gz`. The Linux package
 leaves out CPython's `_dbm` module, so it carries no Berkeley DB.
 

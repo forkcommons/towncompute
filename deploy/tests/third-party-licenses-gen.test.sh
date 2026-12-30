@@ -106,6 +106,20 @@ accepted 'MIT OR GPL' '"MIT OR GPL-3.0-only"'
 accepted 'the old slash form' '"MIT\/Apache-2.0"'
 accepted 'an exception and brackets' '"(MIT OR Apache-2.0) AND Apache-2.0 WITH LLVM-exception"'
 
+# Two MPL-2.0 crates were decided on, by name, version and licence.
+decided() { # label, expected (yes or no), name, version, licence
+    sed -E -i.bak 's/"name":"dep"/"name":"'"$3"'"/' "$work/bin/cargo"
+    sed -E -i.bak 's/("name":"'"$3"'","version":")[^"]*("[^}]*"license":)"[^"]*"/\1'"$4"'\2"'"$5"'"/' "$work/bin/cargo"
+    if gen; then got=yes; else got=no; fi
+    if [ "$got" = "$2" ]; then ok "$1"; else not_ok "$1: $(tail -4 "$work/log")"; fi
+    cp "$work/cargo.good" "$work/bin/cargo"
+}
+decided 'accepts attohttpc 0.30.1' yes attohttpc 0.30.1 MPL-2.0
+decided 'accepts option-ext 0.2.0' yes option-ext 0.2.0 MPL-2.0
+decided 'refuses a newer attohttpc' no attohttpc 0.30.2 MPL-2.0
+decided 'refuses option-ext under another licence' no option-ext 0.2.0 GPL-3.0-only
+decided 'refuses any other MPL-2.0 crate' no otherdep 1.0.0 MPL-2.0
+
 # An override stands for one version and one licence of a package.
 mv "$work/crates/dep/LICENSE-MIT" "$work/held"
 echo 'OVERRIDE TEXT' >"$fake/deploy/license-texts/dep.txt"

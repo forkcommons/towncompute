@@ -164,10 +164,11 @@ foreach ($junk in 'pgAdmin 4', 'StackBuilder', 'doc', 'include') {
     if (Test-Path $path) { Remove-Item $path -Recurse -Force }
 }
 
-# EnterpriseDB also puts Stack Builder into bin. Its wxWidgets DLLs are used by
-# nothing else there (checked with dumpbin /dependents), so they go with it.
+# EnterpriseDB also puts Stack Builder into bin. Its wxWidgets DLLs and
+# libcurl.dll are used by nothing else we ship (checked with dumpbin
+# /dependents), so they go with it.
 Get-ChildItem (Join-Path $Stage 'postgres\bin') -File |
-    Where-Object { $_.Name -eq 'stackbuilder.exe' -or $_.Name -like 'wx*.dll' } |
+    Where-Object { $_.Name -in 'stackbuilder.exe', 'libcurl.dll' -or $_.Name -like 'wx*.dll' } |
     Remove-Item -Force
 
 # PL/Python is an optional PostgreSQL extension that needs an external Python

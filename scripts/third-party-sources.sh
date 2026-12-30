@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Collect the source code we owe for the LGPL libraries inside the installers
-# into one archive for the release page.
+# Collect the source code we owe for the LGPL libraries and the MPL-2.0 crates
+# inside the installers into one archive for the release page.
 #
 #   scripts/third-party-sources.sh VERSION OUT_DIR
 #
@@ -59,6 +59,8 @@ curl_cffi|zlib-1.3.1.tar.gz|9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb
 curl_cffi|zstd-1.5.7.tar.gz|eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3|https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
 curl_cffi|c-ares-1.34.9.tar.gz|9364b70a12eb59a06830fb488d9357f90100dff0d98b23ea3593a183d43e6f2f|https://github.com/c-ares/c-ares/releases/download/v1.34.9/c-ares-1.34.9.tar.gz
 curl_cffi|curl-8_23_0.tar.gz|d0605d5883124ef5ae64c6d2b307e1417c482b362583b57491fdf37d9a99a792|https://github.com/curl/curl/archive/curl-8_23_0.tar.gz
+mpl|attohttpc-0.30.1.crate|16e2cdb6d5ed835199484bb92bb8b3edd526effe995c61732580439c1a67e2e9|https://static.crates.io/crates/attohttpc/attohttpc-0.30.1.crate
+mpl|option-ext-0.2.0.crate|04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d|https://static.crates.io/crates/option-ext/option-ext-0.2.0.crate
 EOF
 }
 
@@ -106,7 +108,7 @@ while IFS='|' read -r folder file hash url; do
 done < <(sources)
 
 cat >"$top/README.txt" <<EOF
-TownCompute $version: source code of the LGPL libraries in the installers
+TownCompute $version: source code of the LGPL libraries and MPL-2.0 crates in the installers
 
 These are the unchanged upstream sources. TownCompute changes none of them.
 The licence texts are installed with TownCompute, in its licenses folder.
@@ -116,6 +118,9 @@ libiconv/  GNU libiconv. 1.15: PostgreSQL on Windows. 1.18: PostgreSQL on
            lxml package on Windows.
 gettext/   GNU gettext (libintl). 0.19.8: PostgreSQL on Windows (0.19.8.1 is
            its repair release). 0.25: PostgreSQL on macOS.
+mpl/       The Rust crates attohttpc 0.30.1 and option-ext 0.2.0 (MPL-2.0),
+           dependencies of LUCID: the files crates.io publishes, with the
+           checksums of LUCID's Cargo.lock.
 libidn2/   GNU libidn2 2.3.7 with the Unicode code it includes: the curl_cffi
            Python package on Linux.
 lxml/      lxml 6.2.1, which carries libiconv inside: its source, its build

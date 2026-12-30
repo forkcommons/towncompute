@@ -2,8 +2,8 @@
 
 `THIRD-PARTY.md` names the parts TownCompute bundles. This file names the
 libraries those parts carry inside them. Their licence texts are in
-`INNER-LIBRARIES-TEXTS.txt`, `LGPL-2.1.txt`, `LGPL-3.0.txt`, `GPL-3.0.txt`
-and `POSTGRESQL.txt`. TownCompute does not change any of these libraries.
+`INNER-LIBRARIES-TEXTS.txt`, `LGPL-2.1.txt`, `LGPL-3.0.txt`, `GPL-3.0.txt`,
+`MPL-2.0.txt` and `POSTGRESQL.txt`. TownCompute does not change any of these libraries.
 
 ## Libraries under copyleft licences, and where their source is
 
@@ -22,9 +22,11 @@ dynamic libraries can be replaced by another build of the same version.
 | GNU gettext runtime (libintl) 0.25 | macOS: `postgres/lib/libintl.8.dylib` | LGPL-2.1-or-later | https://ftp.gnu.org/gnu/gettext/gettext-0.25.tar.gz |
 | GNU libidn2 2.3.7 (with its Unicode code from GNU gnulib) | Linux: linked into the `curl_cffi` Python package | LGPL-3.0-or-later (or GPL-2.0-or-later) | https://ftp.gnu.org/gnu/libidn/libidn2-2.3.7.tar.gz ; the package's build scripts: https://github.com/lexiforest/curl-impersonate and https://pypi.org/project/curl_cffi/0.17.0/#files |
 
-LUCID also uses `attohttpc` and `option-ext` (MPL-2.0); their
-source is on https://crates.io at the versions listed in
-`THIRD_PARTY_LICENSES.txt`.
+LUCID's dependencies also include the Rust crates `attohttpc` 0.30.1 and
+`option-ext` 0.2.0 (MPL-2.0, text in `MPL-2.0.txt`), unchanged. Their source is
+in the same release archive, and at
+https://static.crates.io/crates/attohttpc/attohttpc-0.30.1.crate and
+https://static.crates.io/crates/option-ext/option-ext-0.2.0.crate
 
 ## PostgreSQL 17.6 (EnterpriseDB build)
 
@@ -34,7 +36,6 @@ The Linux package does not bundle PostgreSQL.
 |---|---|---|---|
 | OpenSSL 3 (libssl, libcrypto) | yes | yes | Apache-2.0 |
 | ICU | 67 | 68 | Unicode-DFS / ICU |
-| libcurl | 8.15.0 | no | curl |
 | libxml2 | yes | yes | MIT |
 | libxslt | yes | yes | MIT |
 | zlib | 1.3.1 | 1.3.1 | Zlib |
@@ -57,6 +58,7 @@ The Linux package does not bundle PostgreSQL.
 |---|---|---|---|
 | OpenSSL 3, bzip2, liblzma, libffi, SQLite, Tcl/Tk, zlib | yes | yes | yes |
 | Tix | yes | no | no |
+| itcl 4.3.9 and Thread 3.0.7 (Tcl extensions) | no | yes | yes |
 | expat, mpdecimal | yes | yes | yes |
 | ncurses, libedit, libuuid | no | yes | yes |
 | X11, Xau, Xft, Xrender, xcb, fontconfig, FreeType (for Tk) | no | yes | no |

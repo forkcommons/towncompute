@@ -31,6 +31,14 @@ const ALLOWED = new Set([
   'CC0-1.0', 'CDLA-Permissive-2.0', 'ISC', 'MIT', 'MIT-0', 'Unicode-3.0', 'Unlicense', 'Zlib',
 ])
 
+// Packages under another licence that were decided on one by one: this name,
+// this version, this licence. Their source goes into the release archive
+// (scripts/third-party-sources.sh).
+const DECIDED = new Set([
+  'attohttpc 0.30.1: MPL-2.0',
+  'option-ext 0.2.0: MPL-2.0',
+])
+
 // Whether an SPDX expression can be met with the licences above. AND needs both
 // sides, OR needs one; "/" is the old way to write OR.
 function allowed(expression) {
@@ -114,7 +122,8 @@ function add(name, license, url, texts) {
 }
 // add() for code that is not the project's own.
 function addThirdParty(name, license, url, texts) {
-  if (!allowed(license)) refused.push(`${name}: ${license ?? 'no licence'}`)
+  const entry = `${name}: ${license ?? 'no licence'}`
+  if (!allowed(license) && !DECIDED.has(entry)) refused.push(entry)
   add(name, license, url, texts)
 }
 
@@ -278,7 +287,7 @@ npm()
 
 if (refused.length) {
   console.error(`Licence not allowed: ${[...new Set(refused)].sort().join(', ')}`)
-  console.error('Somebody has to decide whether it may ship (ALLOWED in scripts/third-party-licenses.mjs).')
+  console.error('Somebody has to decide whether it may ship (ALLOWED and DECIDED in scripts/third-party-licenses.mjs).')
 }
 if (missing.length) {
   console.error(`No licence text for: ${[...new Set(missing)].sort().join(', ')}`)
