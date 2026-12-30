@@ -68,8 +68,9 @@ The installers use their own Postgres port: the Windows installer's
 `TownComputePostgres` listens on `127.0.0.1:5545`, and the Linux package uses
 the distribution's PostgreSQL on 5432.
 
-In the dev setup everything binds to localhost by default. The Windows installer
-listens on `0.0.0.0:8090`. To reach members on the network in a dev setup, set
+In the dev setup everything binds to localhost by default. The installers make the
+service listen on `0.0.0.0:8090` by default; see
+[Settings that updates keep](#settings-that-updates-keep) for another address. To reach members on the network in a dev setup, set
 `BIND_ADDR` and the TLS variables below.
 
 ### If a port is already in use
@@ -100,13 +101,13 @@ never paste real values into a document, ticket or chat.
 | --- | --- | --- |
 | `DATABASE_URL` | yes | Postgres connection string for the service. |
 | `TOWNCOMPUTE_KEY_ENC_KEY` | yes | Base64 32-byte AES key for encrypting stored provider keys. |
-| `BIND_ADDR` | no | Listen address; default `127.0.0.1:8080`. |
+| `BIND_ADDR` | no | Listen address; default `127.0.0.1:8080` (the installers write `0.0.0.0:8090`). |
 | `TOWNCOMPUTE_DEFAULT_MODEL` | no | Local model name; default `phi4-mini:latest`. |
 | `TOWNCOMPUTE_LUCID_URL` | no | Local engine base URL; default `http://127.0.0.1:11435/v1`. Also editable per organization in the dashboard. |
-| `TOWNCOMPUTE_TRUSTED_PROXIES` | behind a reverse proxy | Comma-separated IP addresses of proxies whose `X-Forwarded-For` / `X-Real-IP` headers are believed. Empty (the default) ignores the headers. |
+| `TOWNCOMPUTE_TRUSTED_PROXIES` | behind a reverse proxy | Comma-separated IP addresses of proxies whose headers are believed. Such a proxy must send `X-Forwarded-For`; if it also sends `X-Real-IP`, both must name the same visitor. Empty (the default) ignores the headers. |
 | `TOWNCOMPUTE_COOKIE_SECURE` | no | Set to `1` to force `Secure` cookies; it is automatic when TLS is configured. |
 | `TOWNCOMPUTE_LOCAL_ONLY` | no | Set to `1` to pin local-only mode on. |
-| `TOWNCOMPUTE_SEARCH_URL` | no | Base URL of a SearXNG server, for example `http://127.0.0.1:18888`. Empty or unset turns web search off. The hub installers set it. |
+| `TOWNCOMPUTE_SEARCH_URL` | no | Base URL of a SearXNG server, for example `http://127.0.0.1:18888`. Empty or unset turns web search off. The hub installers set it; on an installed hub, keep the line and leave its value empty (a deleted line gets the bundled address at the next update). |
 | `TOWNCOMPUTE_SEARCH_PLAN_MODEL` | no | Model that plans each web search. Empty or unset uses the member's own model. See [Make web search lighter](#make-web-search-lighter). |
 | `TOWNCOMPUTE_DASHBOARD_DIR` | no | Serve the built dashboard from this directory. |
 | `TOWNCOMPUTE_DATA_DIR` | no | Where generated files live, including a test certificate. Default `./data`. |
@@ -117,6 +118,27 @@ never paste real values into a document, ticket or chat.
 | `TOWNCOMPUTE_NEW_STAFF_PASSWORD` | for `create-staff` | Password for the CLI helper; read from the environment. |
 
 The service applies `service/migrations/` at startup.
+
+### Settings that updates keep
+
+Each update or re-run of the installer on a hub writes `hub.env` again. It keeps
+`TOWNCOMPUTE_TRUSTED_PROXIES`, `TOWNCOMPUTE_TLS_DIRS`, `TLS_CERT_PATH`,
+`TLS_KEY_PATH`, `TOWNCOMPUTE_DEFAULT_MODEL`, `TOWNCOMPUTE_LOCAL_ONLY`,
+`TOWNCOMPUTE_SEARCH_PLAN_MODEL`, `TOWNCOMPUTE_RELEASES_URL` and
+`TOWNCOMPUTE_COOKIE_SECURE=1`. An empty `TOWNCOMPUTE_SEARCH_URL` stays empty, and
+the address of another search server stays. The address in `BIND_ADDR` stays too,
+when it is an IPv4 address or an IPv6 address in square brackets; anything else,
+such as `localhost`, becomes `127.0.0.1`. A hub that listens only on a loopback
+address gets no dashboard firewall rules. Do not put a comment after a value: it
+is not read as a comment. On Windows, write paths in `hub.env` with plain ASCII
+letters only. On macOS, a kept value that cannot be read safely stops the run
+before anything changes; put it in single quotes on one line and run
+`towncompute-configure` again.
+
+Going back to 0.1.15 on Windows (**Go back to version X**) runs that version's
+setup script, which writes `hub.env` without these settings, except
+`TOWNCOMPUTE_SEARCH_PLAN_MODEL`: add them again afterwards. Web search is on
+again and the hub listens on its default address.
 
 **TLS settings precedence.** On start the service uses `TLS_CERT_PATH` and
 `TLS_KEY_PATH` when both are set in the environment. Otherwise it reads
@@ -192,7 +214,7 @@ engine for the computer it is on and writes the choice into LUCID's settings.
 | macOS (Apple Silicon) | Metal (`runtime/`) | Always Metal. |
 
 On Windows, `scripts\select-llama-runtime.ps1` runs on every install and
-every install and every configure run, so a driver update can turn CUDA on or
+every configure run, so a driver update can turn CUDA on or
 off. A restart alone does not switch the engine: after a driver update, run the
 installer again (or `configure.ps1`), and the engine changes then. CUDA is used
 only if:
@@ -458,7 +480,9 @@ one) and **TownCompute LUCID** (TCP 4002, LUCID's peer-to-peer port) apply to
 Private and Domain networks. **TownCompute service (public network)** and
 **TownCompute LUCID (public network)** open the same ports on networks Windows
 marks Public, only to computers on the same local network and only to
-TownCompute's own programs. The supervisor
+TownCompute's own programs. A hub that listens only on a loopback address gets no
+dashboard rules. If setup fails, the installer says TownCompute is not ready,
+names the log file and exits with code 9. The supervisor
 starts and restarts LUCID (127.0.0.1:11435), the service (`0.0.0.0:8090`, or
 the wizard's saved port when HTTPS is on) and the bundled web search server
 (`127.0.0.1:18888`, loopback only), with backoff. On a helper the same
@@ -870,9 +894,15 @@ sessions, and writes an `invite_reset` line to `records_log` with the number of
 chats deleted and kept. Locked chats and the chat key stay: the new password does
 not open them, the person's backup code does. For an address that already belongs
 to a person, only an admin can make or resend a member invite. Accepting an invite
-cancels the other open invites for that address. A staff member who has two-step
-sign-in is asked for the code before they are signed in. The first-run setup
-page answers only this computer and the local network. Guests redeem a guest invite
+cancels the other open invites for that address. A paused person must be restored
+before an invite works, and a removed member cannot be invited again. An invite
+link works only while the person who made it may still make it (still active
+staff; an admin for staff invites). Removing a staff member keeps their chats and
+usage receipts, empties their email address so it can be used for a new account,
+and stops the invite links and guest codes they made and nobody used yet. A staff
+member who has two-step sign-in is asked for the code before they are signed in.
+The first-run setup page answers only this computer and the local network, not
+the internet or a VPN such as Tailscale. Guests redeem a guest invite
 and are signed in with a 200-credit, 60-day window.
 
 ### Two-step sign-in, lockout and the staff activity log
@@ -1075,7 +1105,8 @@ it to a SearXNG server they bundle. A helper does not run one.
    organization keeps no chat history (it then uses `/v1/chat/completions`).
 2. **The plan step.** The service asks a model for a one-line plan: `NO_SEARCH`
    or `SEARCH: <phrase 1> | <phrase 2>` (one or two short phrases of 2 to 120
-   characters). The call has a 12-second limit, no tools and `max_tokens` 80. If
+   characters). The call uses only the organization's own AI, never a backup
+   provider, has a 12-second limit, no tools and `max_tokens` 80. If
    it fails, is too slow or cannot be parsed, a keyword rule with no model
    decides instead.
 3. **The search.** Each phrase goes to SearXNG (`/search?format=json`, 8-second
@@ -1101,8 +1132,8 @@ charged to the member's allowance. In local-only mode it does not run at all.
 - **Page fetch guard (SSRF).** Only `http` and `https`. The host is resolved
   once and the connection is pinned to that address, so a second DNS answer
   cannot switch it to a private one. Loopback, private, link-local, unspecified,
-  carrier-grade NAT (`100.64.0.0/10`) and IPv6 unique-local addresses are
-  refused. Each redirect (at most 3) goes through the same check. Only
+  carrier-grade NAT (`100.64.0.0/10`), multicast, IPv6 unique-local, NAT64 and
+  6to4 addresses are refused. Each redirect (at most 3) goes through the same check. Only
   `text/html` and `text/plain` pages are read.
 - **Where searches go from.** SearXNG queries the public search engines for the
   hub, so the search phrases leave from the hub's own internet address. The
@@ -1111,13 +1142,14 @@ charged to the member's allowance. In local-only mode it does not run at all.
   member's name is not sent, but the phrases come from the member's question.
 - **Local-only mode turns web search off.** No plan call, no search and no page
   fetch happen; the answer comes without sources. To run a hub with no web
-  search at all, leave `TOWNCOMPUTE_SEARCH_URL` empty or unset.
+  search at all, set `TOWNCOMPUTE_SEARCH_URL=` with nothing after it and keep the
+  line.
 
 ### Settings
 
 | Setting | Where | Meaning |
 | --- | --- | --- |
-| `TOWNCOMPUTE_SEARCH_URL` | `hub.env` | SearXNG base URL. The installers write `http://127.0.0.1:<port>` and re-write it on each configure run of a hub; a helper conversion removes it. |
+| `TOWNCOMPUTE_SEARCH_URL` | `hub.env` | SearXNG base URL. The installers write `http://127.0.0.1:<port>`; a configure run of a hub keeps an empty value or another server's address, and only the bundled address follows the port. A helper conversion removes it. |
 | `TOWNCOMPUTE_SEARXNG_PORT` | `hub.env` | The loopback port the bundled SearXNG listens on. Default 18888. The installers read it; the service does not. |
 | `TOWNCOMPUTE_SEARCH_PLAN_MODEL` | `hub.env` | Optional small model for the plan step. Empty or unset uses the member's model. The installers keep a value you set. |
 
@@ -1242,9 +1274,11 @@ installer). Set
 it. Without it the service looks on `PATH`.
 
 Backups are written to the folder chosen in **Settings → Backups** as
-`towncompute-YYYYMMDD-HHMMSS.dump` (`pg_dump -Fc`). The service keeps
-`backup_keep_days` days (default 14) and deletes only files that match that
-exact name shape in that folder. The database password is passed to the child
+`towncompute-YYYYMMDD-HHMMSS.dump` (`pg_dump -Fc`). Once a day the service
+deletes files older than `backup_keep_days` days (default 14), also when nightly
+backups are off or the last backup failed. It always keeps the newest backup that
+can be read, and any newer one; if it can read none, it deletes nothing. It
+deletes only files that match that exact name shape in that folder. The database password is passed to the child
 process through `PGPASSWORD`; it never appears on a command line or in a log.
 
 "Check this backup" restores into a brand-new database named
@@ -1376,6 +1410,13 @@ Admins update from the dashboard: **Settings > Updates**.
   wrong checksum and an unsafe source file, and on Linux runs a real
   older-to-newer upgrade through the trigger.
 
+  **One at a time, checked again.** The service runs one download, install or go
+  back at a time and answers 409 to a second request. On Windows it checks the
+  downloaded installer's Authenticode signature (the publisher's whole name, and
+  says whether the check failed or could not be made), and checks it again right
+  before installing or going back. If the installer's setup step fails, the
+  update status says so.
+
 - **Helpers (from 0.1.5).** Each helper runs `towncompute-service helper-agent`
   every 15 minutes. It asks its hub for the hub's version
   (`GET /helper/target-version`), reports its own (`POST /helper/report`), and
@@ -1409,8 +1450,9 @@ Admins update from the dashboard: **Settings > Updates**.
   A backup folder must be set, or there is no backup to go back to. The restore must finish before the
   older service starts: an older version cannot read a database that newer
   migrations changed, which is why the pre-update backup is required. Without
-  a previous installer or a usable backup the button refuses and changes
-  nothing. On Linux and macOS the screen says going back is only available on
+  a previous installer (with its checksum) or a usable backup the button refuses
+  and changes nothing. Going back to 0.1.15 rewrites `hub.env`; see
+  [Settings that updates keep](#settings-that-updates-keep). On Linux and macOS the screen says going back is only available on
   Windows for now.
 
 The daily check is on by default (**Check for updates once a day**). It only
@@ -1533,7 +1575,8 @@ The code default is `127.0.0.1:8080`; the dashboard dev proxy expects 8090. Set
   using `TOWNCOMPUTE_KEY_ENC_KEY`; provider rows keep only the last four
   characters in clear text.
 - **Invite and guest tokens** are 32 random bytes; only their SHA-256 hash is
-  stored. Staff invites last 7 days and work once.
+  stored. Staff invites last 7 days and work once, and only while the person who
+  made the link may still make it.
 - **Password reset links** use only a dashboard origin remembered in
   `known_origins`. Only an admin sets an origin: when an admin makes an invite
   or signs in (including the two-step sign-in). A plain staff invite does not.
