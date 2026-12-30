@@ -998,7 +998,7 @@ test('people: the actions of the last row are not cut off', async ({ page }) => 
   await shot(page, 'people-last-row-actions')
 })
 
-test('staff invite: a paused or removed account is said in plain words', async ({ page, browser }) => {
+test('staff invite: a paused account is said in plain words', async ({ page, browser }) => {
   const invite = await page.request.post('/admin/staff', {
     data: { email: `shut-${Date.now()}@example.test`, role: 'staff' },
     headers: browserRequestHeaders(),
@@ -1016,9 +1016,9 @@ test('staff invite: a paused or removed account is said in plain words', async (
   await visitor.locator('#invite-confirm').fill('another-password-123')
   await visitor.getByRole('button', { name: 'Create my account' }).click()
   await expect(visitor.getByRole('alert')).toContainText(
-    'This invite cannot be used because the account is paused or removed.',
+    'This invite cannot be used because the account is paused.',
   )
-  await expect(visitor.getByRole('alert')).toContainText('a new, empty account')
+  await expect(visitor.getByRole('alert')).not.toContainText('removed')
   await context.close()
 })
 
@@ -1090,7 +1090,7 @@ for (const [locale, words] of [
   ['en-US', 'This is the only admin. Make another admin first.'],
   ['es-ES', 'Esta es la única cuenta de administrador.'],
 ] as const) {
-  test(`staff invite ${locale}: the only admin is not called paused or removed`, async ({ page, browser }) => {
+  test(`staff invite ${locale}: the only admin is not called paused`, async ({ page, browser }) => {
     const invite = await page.request.post('/admin/staff', {
       data: { email: `only-${locale}-${Date.now()}@example.test`, role: 'staff' },
       headers: browserRequestHeaders(),
@@ -1122,7 +1122,9 @@ test('people: a removed account and the new one with the same address are told a
     // As the hub does: removed people only when they are asked for.
     const all = route.request().url().includes('include_removed=true')
     const staff = { ...old, id: 'old2', display_name: 'Sam Former', role: 'staff', staff_role: 'staff', former_email: 'sam@example.test' }
-    await route.fulfill(json([...rows, { ...person, id: 'new1', status: 'active' }, ...(all ? [old, staff] : [])]))
+    // Only administrators get the former address; other staff get null.
+    const unknown = { ...old, id: 'old3', display_name: 'Uma Unknown', former_email: null }
+    await route.fulfill(json([...rows, { ...person, id: 'new1', status: 'active' }, ...(all ? [old, staff, unknown] : [])]))
   })
   await page.goto('/people')
   const rows = page.getByTestId('people-table').locator('tbody tr').filter({ hasText: 'Rae Return' })
@@ -1138,8 +1140,13 @@ test('people: a removed account and the new one with the same address are told a
   // The whole row, the actions cell too.
   const cells = await old.locator('td').evaluateAll((all) => all.map((cell) => getComputedStyle(cell).backgroundColor))
   expect(new Set(cells).size).toBe(1)
+  const bare = page.getByTestId('people-table').locator('tbody tr').filter({ hasText: 'Uma Unknown' })
+  await expect(bare).not.toContainText('was ')
   await shot(page, 'people-removed-and-new')
   await page.setViewportSize({ width: 390, height: 844 })
+  // No address to show: no empty Email line on the card.
+  await expect(bare.locator('td[data-label="Email"]')).toBeHidden()
+  await expect(old.locator('td[data-label="Email"]')).toBeVisible()
   // The whole card on a phone.
   expect(await old.evaluate(colour)).toBe(cells[0])
   // Name and role together, the note below them.
@@ -1158,7 +1165,7 @@ test('people: a removed account and the new one with the same address are told a
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('invite the same email address again')
   await expect(dialog).toContainText('new, empty account')
-  await expect(dialog).toContainText('old chats do not come back')
+  await expect(dialog).toContainText('cannot see the old chats')
   await shot(page, 'people-remove-dialog')
 })
 

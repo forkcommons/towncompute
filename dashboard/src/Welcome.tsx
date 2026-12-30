@@ -49,7 +49,7 @@ export function Welcome() {
       // page asks the person to read the new text.
       setSaveError(
         cause instanceof ApiError && cause.code === 'notice_version_changed'
-          ? cause.message
+          ? t('error.notice_version_changed')
           : t('welcome.error'),
       )
     } finally {

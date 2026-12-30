@@ -812,6 +812,7 @@ export type RecordsAction =
   | 'start_over'
   | 'delete_unlocked'
   | 'staff_removed'
+  | 'member_removed'
 
 /** One line in the read-only records log. */
 export interface RecordsLogRow {

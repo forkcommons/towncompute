@@ -351,6 +351,8 @@ export const en = {
     'You have used all the AI time for this month. It starts again on {date}. Ask {org} staff for more.',
   'org.this': 'this organization',
   'error.guest_limit': 'This guest invite has reached its limit.',
+  'error.notice_version_changed': 'The notice changed. Please read the new version.',
+  'error.guest_busy': 'Wait until your other questions are answered, then ask again.',
   'error.ai_busy': 'The AI is busy right now. Please try again in a minute.',
   'error.ai_not_configured': 'The AI is not set up yet.',
   'error.ai_error': 'The AI is not reachable right now. Please try again in a minute.',
@@ -373,7 +375,7 @@ export const en = {
   'invite.onlyAdmin':
     'This is the only admin. Make another admin first. Nothing was changed.',
   'invite.shutOut':
-    'This invite cannot be used because the account is paused or removed. Ask your organization\u2019s staff. A removed person can be invited again and then starts with a new, empty account; the old chats do not come back.',
+    'This invite cannot be used because the account is paused. Ask your organization\u2019s staff.',
   'error.too_many_attempts': 'Too many attempts. Wait a few minutes and try again.',
   'error.allowance_unavailable':
     'We could not check your allowance just now. Please try again in a minute.',
@@ -762,6 +764,8 @@ export const es: Record<MessageKey, string> = {
     'Has usado todo el tiempo de IA de este mes. Vuelve a empezar el {date}. Pide más al personal de {org}.',
   'org.this': 'esta organización',
   'error.guest_limit': 'Esta invitación de invitado ha alcanzado su límite.',
+  'error.notice_version_changed': 'El aviso cambió. Lee la versión nueva.',
+  'error.guest_busy': 'Espera a que se respondan tus otras preguntas y vuelve a preguntar.',
   'error.ai_busy': 'La IA está ocupada ahora. Inténtalo de nuevo en un minuto.',
   'error.ai_not_configured': 'La IA aún no está configurada.',
   'error.ai_error': 'La IA no está disponible ahora. Inténtalo de nuevo en un minuto.',
@@ -788,7 +792,7 @@ export const es: Record<MessageKey, string> = {
   'invite.onlyAdmin':
     'Esta es la única cuenta de administrador. Primero haz administrador a otra persona. No se cambió nada.',
   'invite.shutOut':
-    'No se puede usar esta invitación porque la cuenta está en pausa o fue eliminada. Pregunta al personal de tu organización. A una persona eliminada se la puede invitar otra vez; entonces empieza con una cuenta nueva y vacía, y los chats anteriores no vuelven.',
+    'No se puede usar esta invitación porque la cuenta está en pausa. Pregunta al personal de tu organización.',
   'error.too_many_attempts': 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.',
   'error.allowance_unavailable':
     'No pudimos revisar tu límite en este momento. Inténtalo de nuevo en un minuto.',
