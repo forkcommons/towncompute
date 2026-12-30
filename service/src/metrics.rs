@@ -32,6 +32,47 @@ pub struct DailyMetricRow {
     /// Where that factor comes from.
     #[sqlx(default)]
     pub energy_source_url: Option<String>,
+    /// Who answered. None when the day's receipts are not all there any more.
+    #[sqlx(skip)]
+    pub answered_by: Option<AnsweredBy>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AnsweredBy {
+    pub this_computer: i64,
+    /// Another computer here, including one model split over several.
+    pub other_computer: i64,
+    /// A backup service.
+    pub backup: i64,
+    /// Answered here, but the receipt does not say by which computer.
+    pub unknown: i64,
+}
+
+async fn answered_by(
+    pool: &PgPool,
+    day: NaiveDate,
+    requests: i64,
+) -> Result<Option<AnsweredBy>, sqlx::Error> {
+    let (start, end) = day_bounds_utc(day);
+    let (total, this_computer, other_computer, backup): (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*), \
+                count(*) FILTER (WHERE served_by IN ('lucid', 'strata') \
+                    AND x_lucid_routed_via = 'local'), \
+                count(*) FILTER (WHERE served_by IN ('lucid', 'strata') \
+                    AND x_lucid_routed_via IN ('peer', 'coop', 'trusted-circle-sharded')), \
+                count(*) FILTER (WHERE served_by NOT IN ('lucid', 'strata')) \
+         FROM usage_receipts WHERE created_at >= $1 AND created_at < $2",
+    )
+    .bind(start)
+    .bind(end)
+    .fetch_one(pool)
+    .await?;
+    Ok((total == requests).then(|| AnsweredBy {
+        this_computer,
+        other_computer,
+        backup,
+        unknown: total - this_computer - other_computer - backup,
+    }))
 }
 
 /// The reviewed published figure, used when the factors table has no `*` row.
@@ -194,6 +235,7 @@ pub async fn run_for_day(pool: &PgPool, day: NaiveDate) -> Result<DailyMetricRow
     let (factor, source_url) = energy_source(pool).await?;
     row.energy_factor_wh_per_1k = Some(factor);
     row.energy_source_url = Some(source_url);
+    row.answered_by = answered_by(pool, day, row.requests).await?;
     Ok(row)
 }
 
@@ -209,14 +251,14 @@ pub async fn list_daily(pool: &PgPool, days: i64) -> Result<Vec<DailyMetricRow>,
     .fetch_all(pool)
     .await?;
     let (factor, source_url) = energy_source(pool).await?;
-    Ok(rows
-        .into_iter()
-        .map(|mut row| {
-            row.energy_factor_wh_per_1k = Some(factor);
-            row.energy_source_url = Some(source_url.clone());
-            row
-        })
-        .collect())
+    let mut listed = Vec::with_capacity(rows.len());
+    for mut row in rows {
+        row.energy_factor_wh_per_1k = Some(factor);
+        row.energy_source_url = Some(source_url.clone());
+        row.answered_by = answered_by(pool, row.day, row.requests).await?;
+        listed.push(row);
+    }
+    Ok(listed)
 }
 
 const TICK_SECS: u64 = 300;

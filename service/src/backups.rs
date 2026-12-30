@@ -547,12 +547,6 @@ pub async fn run_backup(state: &AppState) -> Result<BackupRow, AppError> {
         Err(error) => (false, 0, format!("Backup failed: {error}")),
     };
 
-    if ok {
-        if let Err(error) = cleanup(&folder, settings.keep_days).await {
-            tracing::warn!(%error, "old backup cleanup failed");
-        }
-    }
-
     sqlx::query(
         "UPDATE backups SET size_bytes = $2, finished_at = now(), ok = $3, message = $4 \
          WHERE id = $1",
@@ -564,12 +558,48 @@ pub async fn run_backup(state: &AppState) -> Result<BackupRow, AppError> {
     .execute(&state.pool)
     .await?;
 
+    // Also after a failed backup: old ones still age out.
+    if let Err(error) = clean_old_backups(&state.pool).await {
+        tracing::warn!(%error, "old backup cleanup failed");
+    }
+
     one(&state.pool, id).await
+}
+
+/// Delete old backup files, but never the newest good one. With no good one in
+/// the folder nothing is deleted.
+pub async fn clean_old_backups(pool: &PgPool) -> Result<(), AppError> {
+    let settings = settings(pool).await?;
+    let Some(folder) = settings.folder else {
+        return Ok(());
+    };
+    let good: Vec<String> =
+        sqlx::query_scalar("SELECT file_name FROM backups WHERE ok ORDER BY started_at DESC")
+            .fetch_all(pool)
+            .await?;
+    let Some(newest) = good
+        .into_iter()
+        .find(|name| Path::new(&folder).join(name).is_file())
+    else {
+        return Ok(());
+    };
+    if let Err(error) = cleanup_except(&folder, settings.keep_days, Some(&newest)).await {
+        tracing::warn!(%error, "old backup cleanup failed");
+    }
+    Ok(())
 }
 
 /// Delete backup files older than `keep_days` in `folder`. Only names this
 /// module writes are touched.
 pub async fn cleanup(folder: &str, keep_days: i32) -> Result<Vec<String>, std::io::Error> {
+    cleanup_except(folder, keep_days, None).await
+}
+
+async fn cleanup_except(
+    folder: &str,
+    keep_days: i32,
+    keep: Option<&str>,
+) -> Result<Vec<String>, std::io::Error> {
     let mut removed = Vec::new();
     let cutoff = Local::now().naive_local() - chrono::Duration::days(i64::from(keep_days));
     let mut entries = tokio::fs::read_dir(folder).await?;
@@ -578,7 +608,7 @@ pub async fn cleanup(folder: &str, keep_days: i32) -> Result<Vec<String>, std::i
         let Some(stamp) = name_time(&name) else {
             continue;
         };
-        if stamp >= cutoff {
+        if stamp >= cutoff || keep == Some(name.as_str()) {
             continue;
         }
         let path = entry.path();
@@ -724,7 +754,34 @@ async fn count_rows(url: &str, name: &str) -> Result<(i64, i64, i64), String> {
 
 /// Restore one saved backup into a throwaway database, count some rows, and
 /// drop it again. The live database is never touched.
+///
+/// It runs in its own task, so a closed browser does not stop it half way and
+/// leave the copy behind.
 pub async fn check_backup(state: &AppState, id: Uuid) -> Result<CheckResult, AppError> {
+    let state = state.clone();
+    tokio::spawn(async move { restore_and_count(&state, id).await })
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "the backup check stopped");
+            AppError::BadRequest("This backup could not be checked.".into())
+        })?
+}
+
+/// Drop check databases that a stopped service left behind.
+async fn drop_left_over_checks(pool: &PgPool) -> Result<(), sqlx::Error> {
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT datname::text FROM pg_database \
+         WHERE datname ~ '^towncompute_restore_check_[0-9a-f]{12}$'",
+    )
+    .fetch_all(pool)
+    .await?;
+    for name in names {
+        drop_database(pool, &name).await;
+    }
+    Ok(())
+}
+
+async fn restore_and_count(state: &AppState, id: Uuid) -> Result<CheckResult, AppError> {
     let row = one(&state.pool, id).await?;
     let settings = settings(&state.pool).await?;
     let folder = settings
@@ -835,17 +892,22 @@ pub async fn restore_into_new_database(
     }
 }
 
-/// Every minute: run the nightly backup once per day at the chosen time.
+/// Every minute: once a day at the chosen time, run the nightly backup when it
+/// is on, and delete old backups whether it is on or not.
 pub async fn run_scheduler(state: AppState) {
+    if let Err(error) = drop_left_over_checks(&state.pool).await {
+        tracing::warn!(%error, "could not look for left-over restore-check databases");
+    }
     let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_run: Option<NaiveDate> = None;
+    let mut last_clean: Option<NaiveDate> = None;
     loop {
         ticker.tick().await;
         let Ok(settings) = settings(&state.pool).await else {
             continue;
         };
-        if !settings.enabled || settings.folder.is_none() {
+        if settings.folder.is_none() {
             continue;
         }
         let Ok(at) = NaiveTime::parse_from_str(&settings.daily_time, "%H:%M") else {
@@ -853,15 +915,23 @@ pub async fn run_scheduler(state: AppState) {
         };
         let now = Local::now();
         let today = now.date_naive();
-        if now.time() < at || last_run == Some(today) {
+        if now.time() < at {
             continue;
         }
-        last_run = Some(today);
-        match run_backup(&state).await {
-            Ok(row) => {
-                tracing::info!(file = %row.file_name, ok = row.ok, "nightly backup finished")
+        if settings.enabled && last_run != Some(today) {
+            last_run = Some(today);
+            match run_backup(&state).await {
+                Ok(row) => {
+                    tracing::info!(file = %row.file_name, ok = row.ok, "nightly backup finished")
+                }
+                Err(error) => tracing::error!(%error, "nightly backup did not run"),
             }
-            Err(error) => tracing::error!(%error, "nightly backup did not run"),
+        }
+        if last_clean != Some(today) {
+            last_clean = Some(today);
+            if let Err(error) = clean_old_backups(&state.pool).await {
+                tracing::warn!(%error, "old backup cleanup failed");
+            }
         }
     }
 }

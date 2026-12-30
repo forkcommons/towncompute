@@ -365,7 +365,7 @@ pub async fn run_retention_once(state: &AppState) -> Result<i64, AppError> {
         "retention_delete",
         None,
         None,
-        Some(&format!("automatic: older than {days} days")),
+        Some(&format!("automatic: not used for {days} days")),
         deleted,
     )
     .await?;
@@ -532,13 +532,14 @@ pub struct LogQuery {
     pub action: Option<String>,
 }
 
-const ACTIONS: [&str; 6] = [
+const ACTIONS: [&str; 7] = [
     "retention_delete",
     "export",
     "delete_on_request",
     "invite_reset",
     "start_over",
     "delete_unlocked",
+    "staff_removed",
 ];
 
 /// `GET /admin/records/log` (admin session): newest first, optionally filtered
@@ -596,7 +597,7 @@ type PersonExportRow = (
 
 async fn person_row(state: &AppState, person_id: Uuid) -> Result<Value, AppError> {
     let row: Option<PersonExportRow> = sqlx::query_as(
-        "SELECT id, display_name, email, role, staff_role, status, created_at \
+        "SELECT id, display_name, COALESCE(email, former_email), role, staff_role, status, created_at \
              FROM people WHERE id = $1",
     )
     .bind(person_id)

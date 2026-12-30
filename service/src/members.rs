@@ -311,11 +311,24 @@ pub async fn resend_invite(
         ),
         None => None,
     };
+    // The new token is returned to the caller, so the rule of `invite` holds
+    // here too: an address that belongs to a person needs an admin.
+    let has_person: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM member_invites i \
+             JOIN people p ON lower(p.email) = lower(i.email) WHERE i.id = $1)",
+    )
+    .bind(invite_id)
+    .fetch_one(&state.pool)
+    .await?;
+    if has_person {
+        require_admin(&state.pool, &staff).await?;
+    }
     let (token, hash) = new_invite_token();
     let expires_at = Utc::now() + Duration::days(INVITE_TTL_DAYS);
+    // `created_by` and `created_at` say who made the current link, and when.
     let row: Option<(String,)> = sqlx::query_as(
         "UPDATE member_invites SET token_hash = $2, created_at = now(), \
-             expires_at = $3, emailed_at = NULL \
+             expires_at = $3, emailed_at = NULL, created_by = $4 \
          WHERE id = $1 AND used_at IS NULL AND cancelled_at IS NULL \
            AND expires_at > now() \
          RETURNING email",
@@ -323,6 +336,7 @@ pub async fn resend_invite(
     .bind(invite_id)
     .bind(&hash)
     .bind(expires_at)
+    .bind(staff.id)
     .fetch_optional(&state.pool)
     .await?;
     let (email_address,) = row.ok_or_else(|| {
@@ -712,6 +726,24 @@ pub async fn accept_invite(
             ));
         }
         Some((person_id, _)) => {
+            // Only a link an admin made, or made again, after this person
+            // existed may set their password.
+            let by_admin: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM member_invites i \
+                     JOIN people a ON a.id = i.created_by AND a.staff_role = 'admin' \
+                     JOIN staff_credentials c ON c.person_id = a.id \
+                     JOIN people p ON p.id = $2 \
+                     WHERE i.id = $1 AND i.created_at >= p.created_at)",
+            )
+            .bind(invite_id)
+            .bind(person_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !by_admin {
+                return Err(AppError::BadRequest(
+                    "this invite link is invalid or has expired".into(),
+                ));
+            }
             // Keep the role and staff role exactly as they were.
             sqlx::query("UPDATE people SET display_name = $2 WHERE id = $1")
                 .bind(person_id)
@@ -742,6 +774,8 @@ pub async fn accept_invite(
             .await?
         }
     };
+
+    crate::accounts::close_open_invites(&mut tx, &email, invite_id).await?;
 
     let has_account: Option<Uuid> =
         sqlx::query_scalar("SELECT id FROM accounts WHERE person_id = $1 LIMIT 1")
