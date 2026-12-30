@@ -623,6 +623,22 @@ pub async fn accept_invite(
             .bind(&email)
             .fetch_optional(&mut *tx)
             .await?;
+    // Only a link made after this person existed may set their password.
+    if let Some(person_id) = existing {
+        let made_after: bool = sqlx::query_scalar(
+            "SELECT i.created_at >= p.created_at FROM staff_invites i, people p \
+             WHERE i.id = $1 AND p.id = $2",
+        )
+        .bind(invite_id)
+        .bind(person_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !made_after {
+            return Err(AppError::BadRequest(
+                "this invite link is invalid or has expired".into(),
+            ));
+        }
+    }
     crate::chat_lock::mark_before_staff(&mut tx, &email).await?;
 
     let person_id: Uuid = sqlx::query_scalar(

@@ -589,8 +589,26 @@ fn daily_totals_count_who_answered() {
             expected
         );
 
+        // An answer that arrives after the day's total was stored still shows.
+        sqlx::query(
+            "INSERT INTO usage_receipts \
+             (request_id, account_id, model, served_by, x_lucid_routed_via) \
+             VALUES ('late', $1, 'm', 'lucid', 'local')",
+        )
+        .bind(account)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let listed = towncompute_service::metrics::list_daily(&pool, 14)
+            .await
+            .expect("list");
+        assert_eq!(
+            serde_json::to_value(&listed).unwrap()[0]["answered_by"]["this_computer"],
+            json!(3)
+        );
+
         // A day whose receipts are no longer all there is not guessed at.
-        sqlx::query("DELETE FROM usage_receipts WHERE served_by = 'strata'")
+        sqlx::query("DELETE FROM usage_receipts WHERE served_by IN ('strata', 'Town backup')")
             .execute(&pool)
             .await
             .unwrap();
@@ -601,6 +619,30 @@ fn daily_totals_count_who_answered() {
             serde_json::to_value(&listed).unwrap()[0]["answered_by"],
             Value::Null
         );
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_staff_invite_made_before_the_person_existed_cannot_set_their_password() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let invite = json!({ "email": "later@example.test" });
+        let (status, body, _) = send(addr, Method::POST, "/admin/staff", &boss, invite).await;
+        assert_eq!(status, 201, "{body}");
+        let person = json!({ "display_name": "Later", "email": "later@example.test" });
+        let (status, added, _) = send(addr, Method::POST, "/admin/people", &boss, person).await;
+        assert_eq!(status, 201, "{added}");
+
+        let (status, me, _) = accept_staff(addr, body["token"].as_str().unwrap()).await;
+        assert_eq!(status, 400, "{me}");
+        let role: String = sqlx::query_scalar("SELECT role FROM people WHERE email = $1")
+            .bind("later@example.test")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(role, "member");
     });
 }
 

@@ -32,7 +32,7 @@ pub struct DailyMetricRow {
     /// Where that factor comes from.
     #[sqlx(default)]
     pub energy_source_url: Option<String>,
-    /// Who answered. None when the day's receipts are not all there any more.
+    /// Who answered. None when receipts of the day are no longer there.
     #[sqlx(skip)]
     pub answered_by: Option<AnsweredBy>,
 }
@@ -67,7 +67,7 @@ async fn answered_by(
     .bind(end)
     .fetch_one(pool)
     .await?;
-    Ok((total == requests).then(|| AnsweredBy {
+    Ok((total >= requests).then(|| AnsweredBy {
         this_computer,
         other_computer,
         backup,
