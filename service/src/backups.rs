@@ -2,21 +2,25 @@
 //!
 //! `pg_dump -Fc` writes one file into the folder staff choose. The database
 //! password reaches the child process through `PGPASSWORD` only, never through
-//! the command line or a log line. Old files are removed only when they match
-//! the exact `towncompute-YYYYMMDD-HHMMSS.dump` name this module writes.
+//! the command line or a log line. Old files are removed only when this hub's
+//! own list of backups names them: another hub may write to the same folder.
+//! When in doubt the file is kept.
 //!
 //! "Check this backup" restores into a brand-new database named
 //! `towncompute_restore_check_*`, counts a few rows, and drops it again. The
 //! live database is never restored into from the dashboard.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 use axum::extract::{Path as AxumPath, State};
 use axum::Json;
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
 use crate::accounts::require_admin;
@@ -27,6 +31,12 @@ use crate::{AppError, AppState};
 const FILE_PREFIX: &str = "towncompute-";
 const FILE_SUFFIX: &str = ".dump";
 const DATE_FORMAT: &str = "%Y%m%d-%H%M%S";
+
+/// A dump is stopped when its file has not grown for this long. A large
+/// database may take hours as long as it keeps writing.
+const STALL_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// The longest one backup may take to be read through before a clean-up.
+const READ_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct BackupSettings {
@@ -441,11 +451,19 @@ fn name_time(name: &str) -> Option<NaiveDateTime> {
 }
 
 /// Run `pg_dump -Fc` into `path`. The password goes in `PGPASSWORD` only.
-async fn dump(tools: &PgTools, params: &DbParams, path: &Path) -> Result<(), String> {
+/// `pg_dump` gives up on a table it cannot lock, and is stopped when the file
+/// stops growing for `stall`; the unfinished file is then removed.
+async fn dump(
+    tools: &PgTools,
+    params: &DbParams,
+    path: &Path,
+    stall: Duration,
+) -> Result<(), String> {
     let mut command = tools.command("pg_dump");
     command
         .arg("-Fc")
         .arg("--no-password")
+        .arg(format!("--lock-wait-timeout={}", (stall / 2).as_millis()))
         .arg("-h")
         .arg(&params.host)
         .arg("-p")
@@ -457,19 +475,74 @@ async fn dump(tools: &PgTools, params: &DbParams, path: &Path) -> Result<(), Str
         .arg("-f")
         .arg(path)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     if let Some(password) = params.password.as_deref() {
         command.env("PGPASSWORD", password);
     }
-    let output = command
-        .output()
-        .await
+    let mut child = command
+        .spawn()
         .map_err(|error| format!("pg_dump could not start: {error}"))?;
-    if output.status.success() {
+    let pipe = child.stderr.take();
+    let said = tokio::spawn(async move {
+        let mut text = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut text).await;
+        }
+        text
+    });
+    let look = (stall / 10).clamp(Duration::from_millis(100), Duration::from_secs(5));
+    let mut size = 0;
+    let mut grown = Instant::now();
+    let status = loop {
+        if let Ok(status) = tokio::time::timeout(look, child.wait()).await {
+            break status.map_err(|error| format!("pg_dump did not finish: {error}"))?;
+        }
+        let now = tokio::fs::metadata(path)
+            .await
+            .map(|metadata| metadata.len())
+            .unwrap_or(0);
+        if now != size {
+            size = now;
+            grown = Instant::now();
+        } else if grown.elapsed() >= stall {
+            // This child only, by its own process id; waits until it is gone.
+            let _ = child.kill().await;
+            said.abort();
+            let _ = tokio::fs::remove_file(path).await;
+            return Err(format!(
+                "pg_dump stopped writing for {} and was stopped. The unfinished file was \
+                 removed. Check the disk and the backup folder, then try again.",
+                time_in_words(stall)
+            ));
+        }
+    };
+    if status.success() {
         Ok(())
     } else {
+        let stderr = said.await.unwrap_or_default();
+        // pg_dump reports a lock it gave up on as a statement timeout.
+        let text = String::from_utf8_lossy(&stderr);
+        if text.contains("LOCK TABLE") && text.contains("timeout") {
+            return Err(format!(
+                "The database stayed locked by other work for more than {}. Try again.",
+                time_in_words(stall / 2)
+            ));
+        }
+        let output = std::process::Output {
+            status,
+            stdout: Vec::new(),
+            stderr,
+        };
         Err(short_error(output, params.password.as_deref()))
+    }
+}
+
+fn time_in_words(time: Duration) -> String {
+    match time.as_secs() {
+        seconds if seconds >= 60 => plural(seconds as i64 / 60, "minute", "minutes"),
+        seconds => plural(seconds as i64, "second", "seconds"),
     }
 }
 
@@ -489,6 +562,11 @@ impl Drop for BackupGuard {
 }
 
 pub async fn run_backup(state: &AppState) -> Result<BackupRow, AppError> {
+    run_backup_within(state, STALL_LIMIT).await
+}
+
+/// [`run_backup`] with its own limit for a dump that stops writing.
+pub async fn run_backup_within(state: &AppState, stall: Duration) -> Result<BackupRow, AppError> {
     // One run at a time: "Back up now" and the nightly job used to collide on
     // the same second-stamped name, overwriting one dump (audit COR-14).
     if BACKUP_RUNNING
@@ -536,7 +614,7 @@ pub async fn run_backup(state: &AppState) -> Result<BackupRow, AppError> {
     .fetch_one(&state.pool)
     .await?;
 
-    let (ok, size, message) = match dump(&tools, &params, &path).await {
+    let (ok, size, message) = match dump(&tools, &params, &path, stall).await {
         Ok(()) => {
             let size = tokio::fs::metadata(&path)
                 .await
@@ -558,96 +636,146 @@ pub async fn run_backup(state: &AppState) -> Result<BackupRow, AppError> {
     .execute(&state.pool)
     .await?;
 
-    // Also after a failed backup: old ones still age out.
-    if let Err(error) = clean_old_backups(&state.pool).await {
-        tracing::warn!(%error, "old backup cleanup failed");
-    }
+    // Also after a failed backup: old ones still age out. Not waited for:
+    // neither "Back up now" nor an update may hang on the clean-up.
+    let pool = state.pool.clone();
+    tokio::spawn(async move {
+        if let Err(error) = clean_old_backups(&pool).await {
+            tracing::warn!(%error, "old backup cleanup failed");
+        }
+    });
 
     one(&state.pool, id).await
 }
 
-/// Delete old backup files, but never the newest one that can be read, nor any
-/// newer file. The folder decides, not the database: after a restore the
-/// database does not know about the newest backups. With no readable file
-/// nothing is deleted.
+/// One clean-up at a time.
+static CLEANING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Why the last clean-up could not do its work, for System status.
+static CLEANUP_PROBLEM: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Why old backups are not being cleaned up, or None when they are.
+pub fn cleanup_problem() -> Option<String> {
+    CLEANUP_PROBLEM
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// Delete this hub's old backup files, but never the newest one that can be
+/// read, nor any newer file. A file that this hub's list does not name is not
+/// touched: it may be another hub's, or newer than a restored database. With
+/// no readable file nothing is deleted.
 pub async fn clean_old_backups(pool: &PgPool) -> Result<(), AppError> {
+    clean_old_backups_within(pool, READ_LIMIT).await
+}
+
+/// [`clean_old_backups`] with its own limit for reading one backup.
+pub async fn clean_old_backups_within(pool: &PgPool, read_limit: Duration) -> Result<(), AppError> {
+    let _one = CLEANING.lock().await;
     let settings = settings(pool).await?;
     let Some(folder) = settings.folder else {
         return Ok(());
     };
-    let Some(newest) = newest_readable(&folder).await else {
-        return Ok(());
-    };
-    if let Err(error) = cleanup_except(&folder, settings.keep_days, Some(newest)).await {
-        tracing::warn!(%error, "old backup cleanup failed");
+    let ours: Vec<String> = sqlx::query_scalar("SELECT file_name FROM backups")
+        .fetch_all(pool)
+        .await?;
+    let ours: HashSet<String> = ours.into_iter().collect();
+    let problem = delete_old(&folder, &ours, settings.keep_days, read_limit)
+        .await
+        .err();
+    if let Some(reason) = &problem {
+        tracing::warn!(%reason, "old backups are not cleaned up");
     }
+    *CLEANUP_PROBLEM
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = problem;
     Ok(())
 }
 
-/// The time of the newest backup in `folder` that `pg_restore` can read to
-/// the end.
-async fn newest_readable(folder: &str) -> Option<NaiveDateTime> {
-    let tools = tools().ok()?;
-    let mut entries = tokio::fs::read_dir(folder).await.ok()?;
-    let mut found = Vec::new();
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        if let Some(stamp) = name_time(&entry.file_name().to_string_lossy()) {
-            found.push((stamp, entry.path()));
-        }
-    }
-    found.sort_unstable();
-    let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    for (stamp, path) in found.into_iter().rev() {
-        let read = tools
-            .command("pg_restore")
-            .arg("-f")
-            .arg(nowhere)
-            .arg(&path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .await;
-        if read.is_ok_and(|status| status.success()) {
-            return Some(stamp);
-        }
-    }
-    None
-}
-
-/// Delete backup files older than `keep_days` in `folder`. Only names this
-/// module writes are touched.
-pub async fn cleanup(folder: &str, keep_days: i32) -> Result<Vec<String>, std::io::Error> {
-    cleanup_except(folder, keep_days, None).await
-}
-
-async fn cleanup_except(
+async fn delete_old(
     folder: &str,
+    ours: &HashSet<String>,
     keep_days: i32,
-    keep_from: Option<NaiveDateTime>,
-) -> Result<Vec<String>, std::io::Error> {
-    let mut removed = Vec::new();
-    let cutoff = Local::now().naive_local() - chrono::Duration::days(i64::from(keep_days));
+    read_limit: Duration,
+) -> Result<(), String> {
+    if ours.is_empty() {
+        return Ok(());
+    }
+    let now = Local::now().naive_local();
+    let cutoff = now - chrono::Duration::days(i64::from(keep_days));
+    let files = our_files(folder, ours, now)
+        .await
+        .map_err(|error| format!("The backup folder could not be read: {error}"))?;
+    // Oldest first: with nothing past the limit there is nothing to read.
+    if files.first().is_none_or(|(stamp, _)| *stamp >= cutoff) {
+        return Ok(());
+    }
+    let newest = newest_readable(&files, read_limit).await?;
+    let mut failed = Ok(());
+    for (stamp, path) in &files {
+        if *stamp < cutoff && *stamp < newest {
+            if let Err(error) = tokio::fs::remove_file(path).await {
+                failed = Err(format!("An old backup could not be deleted: {error}"));
+            }
+        }
+    }
+    failed
+}
+
+/// The files in `folder` that are named in `ours`, oldest first. A name dated
+/// later than `now` was made with a wrong clock: it is left out, so it is
+/// neither deleted nor taken for the newest.
+async fn our_files(
+    folder: &str,
+    ours: &HashSet<String>,
+    now: NaiveDateTime,
+) -> Result<Vec<(NaiveDateTime, PathBuf)>, std::io::Error> {
     let mut entries = tokio::fs::read_dir(folder).await?;
+    let mut files = Vec::new();
     while let Some(entry) = entries.next_entry().await? {
         let name = entry.file_name().to_string_lossy().to_string();
         let Some(stamp) = name_time(&name) else {
             continue;
         };
-        if stamp >= cutoff || keep_from.is_some_and(|from| stamp >= from) {
-            continue;
-        }
-        let path = entry.path();
-        if tokio::fs::metadata(&path)
-            .await
-            .map(|metadata| metadata.is_file())
-            .unwrap_or(false)
-            && tokio::fs::remove_file(&path).await.is_ok()
-        {
-            removed.push(name);
+        if stamp <= now && ours.contains(&name) && entry.file_type().await?.is_file() {
+            files.push((stamp, entry.path()));
         }
     }
-    Ok(removed)
+    files.sort_unstable();
+    Ok(files)
+}
+
+/// The time of the newest of `files` that `pg_restore` can read to the end.
+async fn newest_readable(
+    files: &[(NaiveDateTime, PathBuf)],
+    limit: Duration,
+) -> Result<NaiveDateTime, String> {
+    let tools = tools()?;
+    let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    for (stamp, path) in files.iter().rev() {
+        let mut command = tools.command("pg_restore");
+        command
+            .arg("-f")
+            .arg(nowhere)
+            .arg(path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        match tokio::time::timeout(limit, command.status()).await {
+            Err(_) => {
+                return Err(format!(
+                    "Reading the backup {} took too long (more than {}).",
+                    file_name_for(*stamp),
+                    time_in_words(limit)
+                ))
+            }
+            Ok(Err(error)) => return Err(format!("pg_restore could not start: {error}")),
+            Ok(Ok(status)) if status.success() => return Ok(*stamp),
+            Ok(Ok(_)) => {}
+        }
+    }
+    Err("None of the backups in the folder can be read.".into())
 }
 
 // ---------------------------------------------------------------------------

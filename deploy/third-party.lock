@@ -15,6 +15,10 @@ repo = "https://github.com/forkcommons/towncompute-third-party"
 tag = "deps-d0f55b8-llama-b13526"
 lucid_commit = "d0f55b8"
 llama_build = "b13526"
+# The exact LUCID source behind lucid_commit. The build reads it to write the
+# licence texts of the crates compiled into lucidd.
+lucid_source = "https://github.com/scottconverse/phase"
+lucid_source_commit = "d0f55b8634940ab4f545b7c8f635b28dcca46c56"
 
 [[archive]]
 system = "windows-x64"

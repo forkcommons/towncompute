@@ -368,10 +368,10 @@ fn cert_covers_host(cert: &x509_parser::certificate::X509Certificate<'_>, host: 
     if let Ok(Some(san)) = cert.subject_alternative_name() {
         for name in &san.value.general_names {
             match name {
-                x509_parser::extensions::GeneralName::DNSName(name) => {
-                    if dns_matches(&name.to_lowercase(), &host) {
-                        return true;
-                    }
+                x509_parser::extensions::GeneralName::DNSName(name)
+                    if dns_matches(&name.to_lowercase(), &host) =>
+                {
+                    return true;
                 }
                 x509_parser::extensions::GeneralName::IPAddress(bytes) => {
                     if let (Ok(ip), Ok(wanted)) = (ip_from_bytes(bytes), host.parse::<IpAddr>()) {

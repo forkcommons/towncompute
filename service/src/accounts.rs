@@ -363,6 +363,7 @@ pub async fn invite(
     }
     let role = clean_role(body.role)?;
     refuse_shut_out(&state.pool, &email).await?;
+    refuse_losing_only_admin(&mut *state.pool.acquire().await?, &email, &role).await?;
     let mut invite = insert_invite(&state.pool, &email, &role, staff.id).await?;
     if let Some(base) = body.invite_base.as_deref() {
         crate::email::remember_origin(&state.pool, base).await?;
@@ -526,6 +527,32 @@ pub(crate) async fn maker_may<'e>(
     .await
 }
 
+/// A staff invite sets the role of the address it names: it must not turn the
+/// only admin into plain staff.
+async fn refuse_losing_only_admin(
+    db: &mut sqlx::PgConnection,
+    email: &str,
+    role: &str,
+) -> Result<(), AppError> {
+    if role == "admin" {
+        return Ok(());
+    }
+    let only: Option<bool> = sqlx::query_scalar(
+        "SELECT count(*) = 1 AND bool_or(lower(p.email) = lower($1)) \
+         FROM people p JOIN staff_credentials c ON c.person_id = p.id \
+         WHERE p.staff_role = 'admin'",
+    )
+    .bind(email)
+    .fetch_one(db)
+    .await?;
+    if only == Some(true) {
+        return Err(AppError::Conflict(
+            "This is the only admin. Make another admin first. Nothing was changed.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// `DELETE /admin/staff/:id` (admin session). Refuses to remove you or the
 /// last admin. The person is kept as removed, with their chats and receipts
 /// (the retention rule still applies to the chats); every way in is deleted.
@@ -665,6 +692,11 @@ pub async fn accept_invite(
     let password_hash = auth::hash_password(&body.password).map_err(|_| AppError::Forbidden)?;
 
     let mut tx = state.pool.begin().await?;
+    // The lock that removals take, first: a role can change here, and the
+    // count of admins below must stay true until commit.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('staff-removal')::bigint)")
+        .execute(&mut *tx)
+        .await?;
     let invite: Option<(Uuid, String, String, Option<Uuid>)> = sqlx::query_as(
         "SELECT id, email, role, created_by FROM staff_invites \
          WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() \
@@ -684,6 +716,7 @@ pub async fn accept_invite(
         .bind(invite_id)
         .execute(&mut *tx)
         .await?;
+    refuse_losing_only_admin(&mut tx, &email, &role).await?;
     close_open_invites(&mut tx, &email, invite_id).await?;
 
     // Find out whether this email already belongs to a person before the
