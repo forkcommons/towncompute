@@ -53,8 +53,8 @@ export const GUESTS = [
 ]
 
 export const POSTGRES_BIN =
-  process.env.TOWNCOMPUTE_PG_BIN_DIR ??
-  'C:/Users/scott/scoop/apps/postgresql/current/bin'
+  // Empty means the tools are on the PATH.
+  process.env.TOWNCOMPUTE_PG_BIN_DIR ?? ''
 const PSQL = join(POSTGRES_BIN, process.platform === 'win32' ? 'psql.exe' : 'psql')
 
 /** Run one SQL statement against the throwaway UX database. */

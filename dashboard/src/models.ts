@@ -1,5 +1,8 @@
 import type { AiModel, DownloadProgress, LucidModel, StarterModel } from './types'
 
+export const LOST_DOWNLOAD =
+  'TownCompute stopped answering, so the download\u2019s progress is unknown. Reload this page to see it.'
+
 /** Same model name with or without a `:latest` suffix. */
 export function sameModel(a: string, b: string): boolean {
   return a.replace(/:latest$/, '') === b.replace(/:latest$/, '')

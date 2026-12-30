@@ -5,6 +5,7 @@ import { useAuth } from './auth'
 import { when } from './format'
 import { Drawer, Empty, LoadError, Modal, PageHead, Pill, type Tone } from './ui'
 import { useApiData } from './useApiData'
+import { copyText } from './clipboard'
 import type {
   MemberInvite,
   PendingInvite,
@@ -33,12 +34,17 @@ function StatusChip({ status }: { status: Person['status'] }) {
   return <Pill tone={chip.tone}>{chip.label}</Pill>
 }
 
+const RESET_WARNING =
+  'This resets the person\u2019s password. Their locked chats stay. A member needs their backup code to open them. A guest without a backup code must open this link in the same browser they chat in: only that browser can open their chats. Saved chats that are not locked yet will be deleted.'
+
 function InviteMemberDrawer({
+  admin,
   emailConfigured,
   existingEmails,
   onClose,
   onInvited,
 }: {
+  admin: boolean
   emailConfigured: boolean
   existingEmails: string[]
   onClose: () => void
@@ -88,7 +94,7 @@ function InviteMemberDrawer({
             type="submit"
             form="member-invite-form"
             className="btn btn-primary"
-            disabled={busy || !emailValid}
+            disabled={busy || !emailValid || (existingMember && !admin)}
           >
             {busy ? 'Making…' : 'Make invite link'}
           </button>
@@ -106,11 +112,9 @@ function InviteMemberDrawer({
         </p>
         {existingMember ? (
           <p className="notice notice-warn" role="alert">
-            This resets the person&apos;s password. Their locked chats stay. A
-            member needs their backup code to open them. A guest without a
-            backup code must open this link in the same browser they chat in:
-            only that browser can open their chats. Saved chats that are not
-            locked yet will be deleted.
+            {admin
+              ? RESET_WARNING
+              : 'This person already has a sign-in. Only an administrator can reset it.'}
           </p>
         ) : null}
         <div className="field">
@@ -523,6 +527,9 @@ export function People() {
   const [removeBusy, setRemoveBusy] = useState(false)
   const [removeError, setRemoveError] = useState<string | null>(null)
   const [toolKey, setToolKey] = useState<ToolKey | null>(null)
+  const [resetting, setResetting] = useState<Person | null>(null)
+  const [resetBusy, setResetBusy] = useState(false)
+  const [resetError, setResetError] = useState<string | null>(null)
   const [exporting, setExporting] = useState<Person | null>(null)
   const [deletingChats, setDeletingChats] = useState<Person | null>(null)
   const [recordsNote, setRecordsNote] = useState<string | null>(null)
@@ -530,6 +537,20 @@ export function People() {
   const [inviteCopied, setInviteCopied] = useState(false)
   const [emailing, setEmailing] = useState(false)
   const [inviteNote, setInviteNote] = useState<string | null>(null)
+
+  const [resentCopied, setResentCopied] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
+  const copyNote = copyFailed ? (
+    <p className="form-error" role="alert">
+      Could not copy. Select the text and copy it yourself.
+    </p>
+  ) : null
+
+  async function copy(text: string, setDone: (done: boolean) => void) {
+    const done = await copyText(text)
+    setDone(done)
+    setCopyFailed(!done)
+  }
 
   async function changeStatus(
     person: Person,
@@ -568,6 +589,26 @@ export function People() {
       )
     } finally {
       setRemoveBusy(false)
+    }
+  }
+
+  /** A reset is a new invite for the same email address. */
+  async function confirmReset() {
+    if (!resetting?.email) return
+    setResetBusy(true)
+    setResetError(null)
+    try {
+      const invite = await api.inviteMember(resetting.email, resetting.display_name, false)
+      setResetting(null)
+      setInviteCopied(false)
+      setCopyFailed(false)
+      setInviteNote(null)
+      setMemberInvite(invite)
+      invites.reload()
+    } catch (cause) {
+      setResetError(cause instanceof Error ? cause.message : 'Could not make this link')
+    } finally {
+      setResetBusy(false)
     }
   }
 
@@ -821,6 +862,21 @@ export function People() {
                                   Remove
                                 </button>
                               ) : null}
+                              {admin &&
+                              person.role === 'member' &&
+                              person.status !== 'removed' &&
+                              person.email ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => {
+                                    setResetError(null)
+                                    setResetting(person)
+                                  }}
+                                >
+                                  Reset password
+                                </button>
+                              ) : null}
                               {admin ? (
                                 <>
                                   <button
@@ -970,25 +1026,24 @@ export function People() {
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => {
-                void navigator.clipboard
-                  .writeText(resentLink)
-                  .catch(() => undefined)
-              }}
+              onClick={() => void copy(resentLink, setResentCopied)}
             >
-              Copy
+              {resentCopied ? 'Copied' : 'Copy'}
             </button>
           </div>
+          {copyNote}
         </Modal>
       ) : null}
 
       {inviting ? (
         <InviteMemberDrawer
+          admin={admin}
           emailConfigured={emailConfigured}
           existingEmails={existingEmails}
           onClose={() => setInviting(false)}
           onInvited={(invite) => {
             setInviteCopied(false)
+            setCopyFailed(false)
             setInviteNote(
               invite.email_sent
                 ? 'The invite email was sent.'
@@ -1000,6 +1055,35 @@ export function People() {
             invites.reload()
           }}
         />
+      ) : null}
+
+      {resetting ? (
+        <Modal
+          title={`Reset the password for ${resetting.display_name}?`}
+          onClose={() => setResetting(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setResetting(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={resetBusy}
+                onClick={() => void confirmReset()}
+              >
+                {resetBusy ? 'Making…' : 'Make reset link'}
+              </button>
+            </>
+          }
+        >
+          <p>{RESET_WARNING}</p>
+          {resetError ? <p className="form-error" role="alert">{resetError}</p> : null}
+        </Modal>
       ) : null}
 
       {removing ? (
@@ -1045,12 +1129,7 @@ export function People() {
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => {
-                void navigator.clipboard
-                  .writeText(inviteLink)
-                  .then(() => setInviteCopied(true))
-                  .catch(() => setInviteCopied(false))
-              }}
+              onClick={() => void copy(inviteLink, setInviteCopied)}
             >
               {inviteCopied ? 'Copied' : 'Copy'}
             </button>
@@ -1073,6 +1152,7 @@ export function People() {
               Email is not set up. Copy the link and send it yourself.
             </p>
           ) : null}
+          {copyNote}
           {inviteNote ? <p className="muted small">{inviteNote}</p> : null}
         </Modal>
       ) : null}
@@ -1106,13 +1186,7 @@ export function People() {
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => {
-                setCopied(false)
-                void navigator.clipboard
-                  .writeText(toolKey.key)
-                  .then(() => setCopied(true))
-                  .catch(() => setCopied(false))
-              }}
+              onClick={() => void copy(toolKey.key, setCopied)}
             >
               {copied ? 'Copied' : 'Copy'}
             </button>
@@ -1120,6 +1194,7 @@ export function People() {
               {copied ? 'Link copied' : ''}
             </span>
           </div>
+          {copyNote}
         </Modal>
       ) : null}
 

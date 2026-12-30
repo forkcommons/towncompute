@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api'
+import { RESTART_HOW } from './restart'
 import { when } from './format'
 import { zoneFromDomain } from './setupSteps'
 import type { AcmeSettings, AcmeStatus } from './types'
@@ -103,7 +104,7 @@ export function AutomaticHttpsForm({
       setToken('')
       setTokenSaved(value.dns_token_set)
       setSaved(true)
-      setNote('Saved. Restart TownCompute to use the new settings.')
+      setNote(`Saved. A restart is needed. ${RESTART_HOW}`)
       onSaved?.(value)
       await loadStatus()
     } catch (cause) {

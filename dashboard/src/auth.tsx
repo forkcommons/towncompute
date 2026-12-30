@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react'
 import type { ReactNode } from 'react'
-import { api, UnauthorizedError } from './api'
+import { api, MUST_ENROL_EVENT, UnauthorizedError } from './api'
 import {
   anyChatKey,
   anyOnlyHereKey,
@@ -21,6 +21,8 @@ import { isTwoStepChallenge } from './types'
 import type { LoginResult, Me, SetupStatus } from './types'
 
 interface AuthValue {
+  /** The hub did not answer when this page opened. */
+  unreachable: boolean
   /** `undefined` while the session is being checked, `null` when signed out. */
   me: Me | null | undefined
   setup: SetupStatus | null
@@ -50,7 +52,8 @@ interface AuthValue {
     email: string
     password: string
   }) => Promise<void>
-  acceptInvite: (token: string, name: string, password: string) => Promise<void>
+  /** A person who already has two-step sign-in gets a challenge back. */
+  acceptInvite: (token: string, name: string, password: string) => Promise<LoginResult>
   acceptMemberInvite: (token: string, name: string, password: string) => Promise<void>
   /** Drop the local session after a 401 from any screen. */
   expire: () => void
@@ -72,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
   const [setup, setSetup] = useState<SetupStatus | null>(null)
   const [ready, setReady] = useState(false)
+  const [unreachable, setUnreachable] = useState(false)
   const [personChanged, setPersonChanged] = useState(false)
   const [forgotPassword, setForgotPassword] = useState(false)
   const passwordRef = useRef<{ personId: string; password: string } | null>(null)
@@ -155,6 +159,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch(() => {
         if (!live) return
         setSetup({ needs_setup: false, org_name: 'TownCompute' })
+        setUnreachable(true)
         setMe(null)
         setReady(true)
       })
@@ -163,6 +168,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       live = false
     }
   }, [enter, leave])
+
+  useEffect(() => {
+    const mustEnrol = () =>
+      setMe((current) =>
+        current && !current.two_step_required_setup
+          ? { ...current, two_step_required_setup: true }
+          : current,
+      )
+    window.addEventListener(MUST_ENROL_EVENT, mustEnrol)
+    return () => window.removeEventListener(MUST_ENROL_EVENT, mustEnrol)
+  }, [])
 
   const signIn = useCallback(async (email: string, password: string) => {
     const result = await api.login(email, password)
@@ -241,8 +257,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const acceptInvite = useCallback(
     async (token: string, name: string, password: string) => {
-      const user = await api.acceptInvite({ token, name, password })
-      enter(user)
+      const result = await api.acceptInvite({ token, name, password })
+      if (!isTwoStepChallenge(result)) enter(result)
+      return result
     },
     [enter],
   )
@@ -276,6 +293,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       me,
       setup,
       ready,
+      unreachable,
       signIn,
       finishTwoStep,
       signOut,
@@ -295,6 +313,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       me,
       setup,
       ready,
+      unreachable,
       signIn,
       finishTwoStep,
       signOut,

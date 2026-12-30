@@ -7,7 +7,7 @@
   --color-surface: #ffffff;
   --color-surface-2: #eef2f7;
   --color-border: #d3dae3;
-  --color-border-strong: #aab6c5;
+  --color-border-strong: #7b8798;
   --color-text: #17212f;
   --color-muted: #4b596b;
   --color-primary: #1f3a5f;
@@ -563,6 +563,10 @@ select[aria-invalid='true'] {
 
 /* Key field: a normal text input so paste and password managers behave, shown
    as dots by CSS. */
+.no-https {
+  margin-bottom: 1rem;
+}
+
 .secret-input {
   -webkit-text-security: disc;
   text-security: disc;

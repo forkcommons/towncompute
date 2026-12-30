@@ -5,6 +5,8 @@ import { api } from './api'
 import { useAuth } from './auth'
 import { LockWarning, useGuestKeyWarning } from './lockWarnings'
 import { LanguageSwitch, serviceErrorText, useT } from './i18n'
+import { isTwoStepChallenge } from './types'
+import { LinkUnreachable } from './LinkUnreachable'
 import { PasswordStrength } from './ui'
 
 /** A staff invite link. The page checks the link before showing any form. */
@@ -19,9 +21,10 @@ export function AcceptInvite() {
   const [touched, setTouched] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [link, setLink] = useState<'checking' | 'valid' | 'invalid'>(
+  const [link, setLink] = useState<'checking' | 'valid' | 'invalid' | 'unreachable'>(
     token ? 'checking' : 'invalid',
   )
+  const [attempt, setAttempt] = useState(0)
 
   // Who the link is for, and whether their old chats need a backup code.
   const [invited, setInvited] = useState<{ email?: string; has_lock?: boolean }>({})
@@ -40,12 +43,12 @@ export function AcceptInvite() {
         setInvited(result)
       })
       .catch(() => {
-        if (live) setLink('invalid')
+        if (live) setLink('unreachable')
       })
     return () => {
       live = false
     }
-  }, [token])
+  }, [token, attempt])
 
   const errors = {
     name: name.trim() ? '' : t('invite.errName'),
@@ -65,8 +68,12 @@ export function AcceptInvite() {
     if (!token) return
     setBusy(true)
     try {
-      await acceptInvite(token, name.trim(), password)
-      navigate('/activity', { replace: true })
+      const result = await acceptInvite(token, name.trim(), password)
+      if (isTwoStepChallenge(result)) {
+        navigate('/signin', { replace: true, state: { challenge: result.challenge } })
+      } else {
+        navigate('/activity', { replace: true })
+      }
     } catch (cause) {
       setError(serviceErrorText(t, cause, 'invite.error'))
     } finally {
@@ -82,6 +89,17 @@ export function AcceptInvite() {
           <p className="loading">{t('link.checking')}</p>
         </div>
       </main>
+    )
+  }
+
+  if (link === 'unreachable') {
+    return (
+      <LinkUnreachable
+        onRetry={() => {
+          setLink('checking')
+          setAttempt((count) => count + 1)
+        }}
+      />
     )
   }
 

@@ -24,6 +24,9 @@ export function joinCodeProblem(text: string): string {
   return ''
 }
 
+export const HELPER_LOST_TEXT =
+  'This page lost contact with this computer. That is normal while it changes over. To check that it worked, open "Your computers" on the main hub and see that this computer appears there.'
+
 export type RoleView =
   | { kind: 'working'; text: string }
   | { kind: 'done'; text: string }
@@ -36,8 +39,8 @@ export const HELPER_DONE_TEXT =
  * What to show after the request was accepted. `progress` is the last answer
  * from the hub (null when it had nothing yet), `lostContact` counts polls that
  * could not reach the hub page. Becoming a helper stops this page's own hub
- * service, so contact is lost when the change worked; after a few misses that
- * is shown as the helper message. A later "failed" still replaces it.
+ * service, so contact is lost when the change worked, but it is also lost
+ * before the join has finished or failed: only "done" is success.
  */
 export function roleView(
   progress: RoleProgress | null,
@@ -50,7 +53,7 @@ export function roleView(
     return { kind: 'done', text: HELPER_DONE_TEXT }
   }
   if (lostContact >= 3) {
-    return { kind: 'done', text: HELPER_DONE_TEXT }
+    return { kind: 'working', text: HELPER_LOST_TEXT }
   }
   return { kind: 'working', text: 'Making this computer a helper. This can take a minute.' }
 }

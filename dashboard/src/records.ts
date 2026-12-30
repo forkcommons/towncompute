@@ -15,6 +15,8 @@ export function actionLabel(action: RecordsAction | string): string {
       return 'Person started over'
     case 'delete_unlocked':
       return 'Unlocked chats deleted'
+    case 'staff_removed':
+      return 'Staff member removed'
     default:
       return action
   }

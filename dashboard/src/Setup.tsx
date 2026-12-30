@@ -90,7 +90,7 @@ export function Setup() {
         email: email.trim(),
         password,
       })
-      navigate('/activity', { replace: true })
+      navigate('/setup', { replace: true })
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Setup failed')
     } finally {

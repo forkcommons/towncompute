@@ -1,0 +1,537 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Page } from '@playwright/test'
+import { browserRequestHeaders, freshStaff } from './helpers'
+import { screens } from './screens'
+
+/**
+ * What the pages say and do when something is not the happy path: HTTPS off,
+ * a failed download, a lost connection, a staff member who must still turn on
+ * two-step sign-in. Server answers that are hard to bring about are stubbed.
+ */
+const SHOTS = screens('plain')
+
+async function shot(page: Page, name: string) {
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.screenshot({ path: `${SHOTS}/${name}-${width}.png`, fullPage: true })
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+}
+
+async function axe(page: Page, label: string) {
+  const results = await new AxeBuilder({ page }).analyze()
+  expect(
+    results.violations
+      .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+      .map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.target.join(' ')) })),
+    `accessibility: ${label}`,
+  ).toEqual([])
+}
+
+async function wizardAt(page: Page, step: number) {
+  const response = await page.request.put('/admin/setup', {
+    data: { step },
+    headers: browserRequestHeaders(),
+  })
+  expect(response.ok()).toBe(true)
+}
+
+const json = (body: unknown, status = 200) => ({
+  status,
+  contentType: 'application/json',
+  body: JSON.stringify(body),
+})
+
+async function signedOut(page: Page) {
+  await page.context().clearCookies()
+}
+
+test('https_off: every staff page says so, and where to turn it on', async ({ page }) => {
+  await page.goto('/activity')
+  const notice = page.getByTestId('no-https')
+  await expect(notice).toContainText('without HTTPS')
+  await expect(notice).toContainText('others on your network can read')
+  await expect(notice.getByRole('link', { name: 'Turn HTTPS on in Settings' })).toBeVisible()
+  await expect(notice.getByRole('button')).toHaveCount(0)
+  await axe(page, 'https notice')
+  await shot(page, 'activity-no-https')
+})
+
+test('https_off: plain staff are told to ask an administrator', async ({ page, browser }) => {
+  const staff = await freshStaff(browser, page, 'nohttps')
+  await expect(staff.page.getByTestId('no-https')).toContainText('Ask an administrator')
+  await expect(staff.page.getByTestId('no-https').getByRole('link')).toHaveCount(0)
+  await staff.page.context().close()
+})
+
+test('wizard_https: Not now tells the truth and the restart is not lost', async ({ page }) => {
+  await wizardAt(page, 3)
+  await page.goto('/setup')
+  await page.getByRole('radio', { name: 'Not now' }).check()
+  await expect(page.getByRole('alert')).toContainText('can connect, but without encryption')
+  await expect(page.getByText('Only this computer')).toHaveCount(0)
+  await axe(page, 'wizard https step')
+  await shot(page, 'wizard-https-none')
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByRole('heading', { name: 'AI model' })).toBeVisible()
+  const restart = page.getByTestId('restart-needed')
+  await expect(restart).toContainText('Restart the computer that runs TownCompute')
+  await shot(page, 'wizard-restart-banner')
+  await wizardAt(page, 2)
+})
+
+test('wizard_https: the printed sheet warns while the address does not work yet', async ({ page }) => {
+  await page.request.put('/admin/setup', {
+    data: { step: 2, public_host: '127.0.0.1', public_port: 443 },
+    headers: browserRequestHeaders(),
+  })
+  await page.route('**/admin/setup', async (route) => {
+    const response = await route.fetch()
+    const body = await response.json()
+    await route.fulfill(json({ ...body, step: 7, tls_mode: 'self_signed' }))
+  })
+  await page.goto('/setup')
+  await expect(page.getByTestId('address-not-working')).toContainText('does not work yet')
+  await shot(page, 'wizard-done-not-working')
+})
+
+const MODELS = {
+  reachable: true,
+  member_model: 'phi4-mini',
+  models: [],
+  starter_models: [
+    {
+      name: 'granite-test',
+      label: 'Granite test',
+      speed_quality: 'Fast.',
+      size_bytes: 2_000_000_000,
+      sha256: 'x',
+      url: 'x',
+      license: 'Apache-2.0',
+      recommended: true,
+      downloaded: false,
+    },
+  ],
+}
+
+test('wizard_download: a failed download can be tried again', async ({ page }) => {
+  await wizardAt(page, 4)
+  await page.route('**/admin/models', (route) => route.fulfill(json(MODELS)))
+  await page.route('**/admin/models/download', (route) =>
+    route.fulfill(json({ state: 'downloading', model: 'granite-test' })),
+  )
+  await page.route('**/admin/models/download-progress', (route) =>
+    route.fulfill(json({ state: 'failed', model: 'granite-test', message: 'Disk full.' })),
+  )
+  await page.goto('/setup')
+  const button = page.getByRole('button', { name: 'Download' })
+  await button.click()
+  await expect(page.getByText('Disk full.')).toBeVisible()
+  await expect(button).toBeEnabled()
+  await shot(page, 'wizard-download-failed')
+  await wizardAt(page, 2)
+})
+
+test('wizard_download: a hub that stops answering does not freeze the step', async ({ page }) => {
+  await wizardAt(page, 4)
+  await page.route('**/admin/models', (route) => route.fulfill(json(MODELS)))
+  await page.route('**/admin/models/download', (route) =>
+    route.fulfill(json({ state: 'downloading', model: 'granite-test' })),
+  )
+  await page.route('**/admin/models/download-progress', (route) => route.abort())
+  await page.goto('/setup')
+  const button = page.getByRole('button', { name: 'Download' })
+  await button.click()
+  await expect(page.getByText(/stopped answering/)).toBeVisible({ timeout: 30_000 })
+  await expect(button).toBeEnabled()
+  await wizardAt(page, 2)
+})
+
+test('machines_download: a refused download leaves the buttons usable', async ({ page }) => {
+  await page.route('**/admin/models/download', (route) =>
+    route.fulfill(json({ error: 'No room for this model.' }, 400)),
+  )
+  await page.goto('/machines')
+  const button = page.getByTestId('starter-models').getByRole('button', { name: 'Download' })
+  await button.click()
+  await expect(page.getByTestId('lucid-message')).toContainText('No room')
+  await expect(button).toBeEnabled()
+  await expect(page.getByTestId('download-progress')).toHaveCount(0)
+})
+
+test('machines_download: progress moves and finishes without Refresh', async ({ page }) => {
+  let polls = 0
+  await page.route('**/admin/models/download', (route) =>
+    route.fulfill(json({ state: 'downloading', model: 'granite-test' })),
+  )
+  await page.route('**/admin/models/download-progress', (route) => {
+    polls += 1
+    const state =
+      polls === 1 ? { state: 'idle' }
+      : polls < 4 ? { state: 'downloading', model: 'granite-test', bytes_done: 1, bytes_total: 2 }
+      : { state: 'done', model: 'granite-test' }
+    return route.fulfill(json(state))
+  })
+  await page.goto('/machines')
+  await page.getByTestId('starter-models').getByRole('button', { name: 'Download' }).click()
+  await expect(page.getByText('The model is ready.')).toBeVisible({ timeout: 20_000 })
+})
+
+async function noClipboard(page: Page) {
+  // What a browser gives a page served over plain HTTP on the network.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+  })
+}
+
+test('copy: a member invite link can be copied over plain HTTP', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await noClipboard(page)
+  await page.goto('/people')
+  await page.getByRole('button', { name: 'Add a member' }).click()
+  await page.locator('#member-invite-email').fill(`copy-${Date.now()}@example.test`)
+  await page.getByRole('button', { name: 'Make invite link' }).click()
+  const box = page.getByTestId('member-invite-link')
+  await box.getByRole('button', { name: 'Copy' }).click()
+  await expect(box.getByRole('button', { name: 'Copied' })).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('copy: a refused copy says so instead of claiming success', async ({ page }) => {
+  await noClipboard(page)
+  await page.addInitScript(() => {
+    document.execCommand = () => false
+  })
+  await page.route('**/admin/lucid/invite', (route) =>
+    route.fulfill(json({ coordinator_address: 'a', token: 'b', expires_at: null, invitation: {} })),
+  )
+  await page.goto('/machines')
+  await page.getByRole('button', { name: /Invite a computer/ }).click()
+  await page.getByTestId('invitation-code').getByRole('button', { name: 'Copy' }).click()
+  await expect(page.getByText(/Could not copy/)).toBeVisible()
+  await expect(page.getByText(/Join code copied/)).toHaveCount(0)
+})
+
+const sse = (...events: unknown[]) => ({
+  status: 200,
+  contentType: 'text/event-stream',
+  body: events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''),
+})
+
+async function ask(page: Page, question: string) {
+  await page.locator('#chat-input').fill(question)
+  await page.locator('#chat-input').press('Enter')
+}
+
+test('chat: the finished answer is announced once, and the log stays quiet', async ({ page }) => {
+  await page.route('**/me/chats/*/messages', (route) =>
+    route.fulfill(
+      sse({ choices: [{ delta: { content: 'Hello ' } }] }, { choices: [{ delta: { content: 'neighbour.' } }] }),
+    ),
+  )
+  await page.goto('/chat')
+  await ask(page, 'Say hello')
+  await expect(page.getByTestId('chat-announce')).toHaveText('Hello neighbour.')
+  await expect(page.getByTestId('chat-announce')).toHaveAttribute('role', 'status')
+  await expect(page.getByRole('log')).toHaveAttribute('aria-live', 'off')
+  await axe(page, 'chat with an answer')
+  await shot(page, 'chat-answer')
+})
+
+test('chat: an early error leaves no Thinking bubble', async ({ page }) => {
+  await page.route('**/me/chats/*/messages', (route) => route.fulfill(sse({ error: 'boom' })))
+  await page.goto('/chat')
+  await ask(page, 'Fail early')
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.getByText('Thinking…')).toHaveCount(0)
+  await expect(page.getByTestId('chat-announce')).toHaveText('')
+  await shot(page, 'chat-stopped-early')
+})
+
+test('chat: Stop before the first word leaves no Thinking bubble', async ({ page }) => {
+  await page.route('**/me/chats/*/messages', () => {
+    // Never answers: the person presses Stop.
+  })
+  await page.goto('/chat')
+  await ask(page, 'Stop me')
+  await page.getByRole('button', { name: 'Stop' }).click()
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
+  await expect(page.getByText('Thinking…')).toHaveCount(0)
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+})
+
+test('sign_in: a server fault is not called a wrong password', async ({ page }) => {
+  await signedOut(page)
+  await page.route('**/auth/login', (route) => route.fulfill(json({ error: 'internal error' }, 500)))
+  await page.goto('/signin')
+  await page.locator('#signin-email').fill('a@example.test')
+  await page.locator('#signin-password').fill('password-123')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('TownCompute did not answer')
+  await shot(page, 'signin-no-answer-en')
+  await page.getByRole('button', { name: 'Español' }).click()
+  await page.getByRole('button', { name: 'Iniciar sesión', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('TownCompute no respondió')
+  await shot(page, 'signin-no-answer-es')
+})
+
+test('sign_in: the page says when the hub cannot be reached', async ({ page }) => {
+  await signedOut(page)
+  await page.route('**/setup/status', (route) => route.abort())
+  await page.goto('/signin')
+  await expect(page.getByRole('alert')).toContainText('TownCompute did not answer')
+})
+
+for (const path of ['/accept-invite/x', '/accept-member-invite/x', '/reset-password/x']) {
+  test(`link_check ${path}: a failed check is not called an expired link`, async ({ page }) => {
+    await signedOut(page)
+    await page.route('**/auth/check-token', (route) => route.abort())
+    await page.goto(path)
+    await expect(page.getByRole('alert')).toContainText('TownCompute did not answer')
+    await expect(page.getByText(/expired/)).toHaveCount(0)
+    await page.unroute('**/auth/check-token')
+    await page.route('**/auth/check-token', (route) => route.fulfill(json({ valid: true })))
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await expect(page.locator('input[type="password"]').first()).toBeVisible()
+  })
+}
+
+test('staff_invite: a person with two-step sign-in is asked for the code', async ({ page }) => {
+  await signedOut(page)
+  await page.route('**/auth/check-token', (route) => route.fulfill(json({ valid: true })))
+  await page.route('**/auth/accept-invite', (route) =>
+    route.fulfill(json({ two_step_required: true, challenge: 'c1' })),
+  )
+  await page.goto('/accept-invite/x')
+  await page.locator('#invite-name').fill('Sam Staff')
+  await page.locator('#invite-password').fill('password-123')
+  await page.locator('#invite-confirm').fill('password-123')
+  await page.getByRole('button', { name: 'Create my account' }).click()
+  await expect(page).toHaveURL(/\/signin$/)
+  await expect(page.getByRole('heading', { name: 'Enter your sign-in code' })).toBeVisible()
+  await shot(page, 'staff-invite-two-step')
+})
+
+test('guest: the too-many-tries answer is shown', async ({ page }) => {
+  await signedOut(page)
+  await page.route('**/guest/redeem', (route) =>
+    route.fulfill(json({ error: 'x', code: 'too_many_attempts' }, 429)),
+  )
+  await page.goto('/guest/abc')
+  await page.locator('input[type="text"]').fill('Gil')
+  await page.locator('input[type="email"]').fill('gil@example.test')
+  await page.getByRole('button', { name: 'Start chatting' }).click()
+  await expect(page.getByRole('alert')).toContainText('Wait a few minutes')
+})
+
+test('spanish: the password strength and the page language', async ({ page, browser }) => {
+  const context = await browser.newContext({ locale: 'es-ES' })
+  const visitor = await context.newPage()
+  await visitor.route('**/auth/check-token', (route) => route.fulfill(json({ valid: true })))
+  await visitor.goto('/accept-member-invite/x')
+  await visitor.locator('input[type="password"]').first().fill('abc')
+  await expect(visitor.getByTestId('password-strength')).toHaveText('Seguridad de la contraseña: Muy débil')
+  await expect(visitor.locator('html')).toHaveAttribute('lang', 'es')
+  await axe(visitor, 'invite in Spanish')
+  await shot(visitor, 'invite-password-es')
+  await visitor.getByRole('button', { name: 'English' }).click()
+  await expect(visitor.getByTestId('password-strength')).toHaveText('Password strength: Very weak')
+  await shot(visitor, 'invite-password-en')
+  await context.close()
+
+  // Staff pages are written in English, whatever the sidebar language is.
+  await page.addInitScript(() => window.localStorage.setItem('tc_lang', 'es'))
+  await page.goto('/activity')
+  await expect(page.locator('.sidebar')).toHaveAttribute('lang', 'es')
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await shot(page, 'activity-spanish-menu')
+})
+
+test('activity: who answered, in plain words', async ({ page }) => {
+  await page.route('**/admin/people', (route) =>
+    route.fulfill(json([{ id: 'p', display_name: 'Ada', account_id: 'a', role: 'member', status: 'active' }])),
+  )
+  await page.route('**/admin/metrics*', (route) =>
+    route.fulfill(
+      json([
+        {
+          day: '2026-03-02', requests: 4, tokens: 10, tokens_in: 5, tokens_out: 5,
+          spend_cents: 0, peer_routed: 1, energy_wh_est: 0.1,
+          served_by: { lucid: 3, Cloud: 1 },
+          answered_by: { this_computer: 1, other_computer: 2, backup: 1, unknown: 0 },
+        },
+        {
+          day: '2026-03-01', requests: 2, tokens: 10, tokens_in: 5, tokens_out: 5,
+          spend_cents: 0, peer_routed: 0, energy_wh_est: 0.1,
+          served_by: { lucid: 2 },
+        },
+      ]),
+    ),
+  )
+  await page.route('**/admin/usage*', (route) =>
+    route.fulfill(
+      json([
+        {
+          id: 'u1', account_id: 'a', request_id: 'r1', model: 'm', tokens_in: 1, tokens_out: 1,
+          spend_cents: 0, x_lucid_routed_via: 'trusted-circle-sharded', x_lucid_trust_label: null,
+          x_lucid_receipt_verified: 'true', x_phase_receipt: null, served_by: 'lucid',
+          created_at: '2026-03-02T10:00:00Z',
+        },
+      ]),
+    ),
+  )
+  await page.goto('/activity')
+  const totals = page.getByTestId('daily-totals')
+  await expect(totals).toContainText('25% this computer, 50% another computer here, 25% backup service')
+  // Without the split from the server, do not claim it was this computer.
+  await expect(totals).toContainText('100% your computers')
+  await expect(page.getByTestId('activity-table')).toContainText('several computers together')
+  await page.getByText('Details: tokens and technical').click()
+  await expect(page.getByText('trusted-circle-sharded')).toHaveCount(0)
+  await expect(page.getByRole('cell', { name: 'Yes', exact: true })).toBeVisible()
+  await axe(page, 'activity')
+  await shot(page, 'activity-answered-by')
+})
+
+test('staff_activity: settings changes use words, not field names', async ({ page }) => {
+  await page.route('**/admin/audit?*', (route) =>
+    route.fulfill(
+      json({
+        page: 1, pages: 1, total: 1,
+        rows: [
+          {
+            id: 1, actor_id: null, actor_name: 'Robin', action: 'settings_changed', target_id: null,
+            target_name: null, created_at: '2026-03-02T10:00:00Z',
+            detail: { changes: { keep_chat_history: { old: true, new: false }, tls_mode: { old: null, new: 'none' } } },
+          },
+        ],
+      }),
+    ),
+  )
+  await page.goto('/staff-activity')
+  await expect(page.getByText('Keep chat history: Yes → No; HTTPS: not set → off')).toBeVisible()
+  await shot(page, 'staff-activity')
+})
+
+test('people: a member has Reset password, with the warning about old chats', async ({ page }) => {
+  const email = `reset-${Date.now()}@example.test`
+  await page.route('**/admin/people', async (route) => {
+    const response = await route.fetch()
+    const rows = await response.json()
+    await route.fulfill(
+      json([...rows, { id: 'm1', display_name: 'Mo Member', email, role: 'member', staff_role: null, status: 'active', account_id: null, has_active_key: false, key_created_at: null, has_tool_key: false, last_used: null }]),
+    )
+  })
+  await page.goto('/people')
+  const row = page.locator('tbody tr').filter({ hasText: email })
+  await row.locator('summary').click()
+  await row.getByRole('button', { name: 'Reset password' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Reset the password for Mo Member?' })
+  await expect(dialog).toContainText('backup code')
+  await expect(dialog).toContainText('not locked yet will be deleted')
+  await axe(page, 'reset password dialog')
+  await shot(page, 'people-reset-password')
+  await dialog.getByRole('button', { name: 'Make reset link' }).click()
+  await expect(page.getByTestId('member-invite-link')).toBeVisible()
+})
+
+test('staff: removing a staff member says their chats are kept', async ({ page, browser }) => {
+  const staff = await freshStaff(browser, page, 'removeme')
+  await staff.page.context().close()
+  await page.goto('/staff')
+  const row = page.locator('tbody tr').filter({ hasText: staff.email })
+  await row.locator('summary').click()
+  await row.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('saved chats are kept')
+  await shot(page, 'staff-remove')
+})
+
+test('backup_provider: Test connection waits until the changes are saved', async ({ page }) => {
+  await page.route('**/admin/overflow', (route) =>
+    route.fulfill(
+      json([
+        {
+          id: 'o1', kind: 'openai_compatible', label: 'Test service', base_url: 'https://example.test/v1',
+          model: 'm', api_version: null, enabled: true, key_set: true, key_last4: '1234', priority: 1,
+        },
+      ]),
+    ),
+  )
+  await page.goto('/providers')
+  await page.getByRole('button', { name: /^(Edit|Change)/ }).first().click()
+  const test = page.getByRole('dialog').getByRole('button', { name: 'Test connection' })
+  await expect(test).toBeEnabled()
+  await page.locator('#provider-label').fill('Renamed')
+  await expect(test).toBeDisabled()
+  await expect(page.getByText('Save your changes first, then test.')).toBeVisible()
+  await shot(page, 'provider-unsaved')
+})
+
+test('settings: where the key file is, and what Not now means', async ({ page }) => {
+  await page.goto('/settings')
+  await expect(page.getByText('/etc/towncompute/hub.env')).toBeVisible()
+  await expect(page.getByText(/ProgramData.*TownCompute.*config.*hub\.env/)).toBeVisible()
+  await page.locator('input[name="settings-tls"][value="none"]').check()
+  await expect(page.getByText(/can connect, but without encryption/).first()).toBeVisible()
+  await expect(page.getByText('Only this computer can open')).toHaveCount(0)
+  await expect(page.getByLabel('Delete chats not used for (days)')).toBeVisible()
+  await expect(page.getByText(/Days count from the last time a chat was used/)).toBeVisible()
+  await axe(page, 'settings')
+  await shot(page, 'settings')
+})
+
+test('fields: the border is at least 3 to 1 against what is around it', async ({ page }) => {
+  await signedOut(page)
+  await page.goto('/signin')
+  const ratio = await page.locator('#signin-email').evaluate((input) => {
+    const channels = (color: string) => color.match(/\d+(\.\d+)?/g)!.slice(0, 3).map(Number)
+    const luminance = (color: string) => {
+      const [r, g, b] = channels(color).map((value) => {
+        const part = value / 255
+        return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const contrast = (a: string, b: string) => {
+      const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+      return (high + 0.05) / (low + 0.05)
+    }
+    const style = getComputedStyle(input)
+    // #f5f7fa is the page background a field can sit on.
+    return Math.min(contrast(style.borderTopColor, style.backgroundColor), contrast(style.borderTopColor, 'rgb(245,247,250)'))
+  })
+  expect(ratio).toBeGreaterThanOrEqual(3)
+  await shot(page, 'signin')
+})
+
+const MUST_ENROL = { error: 'Set up two-step sign-in first.', code: 'two_step_setup_required' }
+
+for (const path of ['/activity', '/people', '/settings', '/setup']) {
+  test(`two_step_required ${path}: leads to the screen that turns it on`, async ({ page }) => {
+    await page.route('**/admin/**', (route) => route.fulfill(json(MUST_ENROL, 403)))
+    await page.goto(path)
+    await expect(page).toHaveURL(/\/security$/)
+    await expect(page.getByRole('heading', { name: 'Sign-in security' })).toBeVisible()
+    await expect(page.getByTestId('must-enrol')).toBeVisible()
+    await expect(page.getByText('Loading…')).toHaveCount(0)
+    if (path === '/activity') await shot(page, 'security-must-enrol')
+  })
+}
+
+test('helper_setup: a lost page is not called Helper ready', async ({ page }) => {
+  await signedOut(page)
+  await page.route('**/setup/status', (route) => route.fulfill(json({ needs_setup: true, org_name: '' })))
+  await page.route('**/setup/role', (route) => route.fulfill(json({ state: 'waiting', message: '' })))
+  await page.route('**/setup/role/status', (route) => route.abort())
+  await page.goto('/setup')
+  await page.getByRole('radio', { name: /helper/i }).check()
+  await page.locator('#helper-code').fill('tcjoin1.abc')
+  await page.getByRole('button', { name: 'Make this computer a helper' }).click()
+  await expect(page.getByText(/lost contact/)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('heading', { name: 'Helper ready' })).toHaveCount(0)
+  await shot(page, 'helper-lost-contact')
+})

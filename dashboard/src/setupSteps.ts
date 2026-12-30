@@ -15,6 +15,10 @@ export const WIZARD_STEPS: { title: string; detail: string }[] = [
   { title: 'Done', detail: 'A quick-start sheet to print for members.' },
 ]
 
+/** What "Not now" really means: the network can still reach the hub. */
+export const NO_HTTPS_WARNING =
+  'Members on your network can connect, but without encryption: passwords and chats can be read by others on the network.'
+
 /** HTTPS is on for a real certificate, the test certificate and automatic. */
 export function httpsOn(mode: TlsMode | null): boolean {
   return mode === 'cert' || mode === 'self_signed' || mode === 'acme'

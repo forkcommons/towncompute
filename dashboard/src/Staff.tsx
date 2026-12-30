@@ -7,6 +7,7 @@ import { lockedUntil } from './securityHelpers'
 import { Drawer, Empty, LoadError, Modal, PageHead, Pill } from './ui'
 import { useApiData } from './useApiData'
 import type { StaffInvite, StaffMember } from './types'
+import { copyText } from './clipboard'
 
 function inviteLink(base: string, token: string): string {
   return `${base}/accept-invite/${token}`
@@ -165,6 +166,7 @@ export function Staff() {
   )
   const [pendingReset, setPendingReset] = useState<StaffMember | null>(null)
   const [copied, setCopied] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
   const [pendingRemove, setPendingRemove] = useState<StaffMember | null>(null)
   const [pendingTwoStep, setPendingTwoStep] = useState<StaffMember | null>(null)
   const [busy, setBusy] = useState(false)
@@ -208,6 +210,7 @@ export function Staff() {
       const created = await api.resetStaff(member.id)
       setPendingReset(null)
       setCopied(false)
+      setCopyFailed(false)
       setInvite({ invite: created, reset: true })
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : 'Could not reset')
@@ -230,12 +233,9 @@ export function Staff() {
 
   async function copyLink() {
     if (!invite) return
-    try {
-      await navigator.clipboard.writeText(inviteLink(base, invite.invite.token))
-      setCopied(true)
-    } catch {
-      setCopied(false)
-    }
+    const done = await copyText(inviteLink(base, invite.invite.token))
+    setCopied(done)
+    setCopyFailed(!done)
   }
 
   return (
@@ -367,6 +367,7 @@ export function Staff() {
           onClose={() => setInviting(false)}
           onInvited={(created) => {
             setCopied(false)
+      setCopyFailed(false)
             setInvite({ invite: created, reset: false })
           }}
         />
@@ -449,6 +450,9 @@ export function Staff() {
             <span className="sr-only" role="status" aria-live="polite">
               {copied ? 'Link copied' : ''}
             </span>
+            {copyFailed ? (
+              <p className="form-error" role="alert">Could not copy. Select the link and copy it yourself.</p>
+            ) : null}
           </div>
         </Modal>
       ) : null}
@@ -479,8 +483,10 @@ export function Staff() {
         >
           <p>
             <strong>{pendingRemove.display_name}</strong> will be signed out and
-            will not be able to sign in again. You cannot remove yourself or the
-            last admin.
+            will not be able to sign in again. Their saved chats are kept, as are
+            their usage records; the rule for deleting old chats still applies.
+            Their email address can be invited again, as a new, empty account.
+            You cannot remove yourself or the last admin.
           </p>
           {removeError ? (
             <p className="form-error" role="alert">

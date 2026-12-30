@@ -69,6 +69,7 @@ describe('actionLabel', () => {
     expect(actionLabel('invite_reset')).toBe('Invite password reset')
     expect(actionLabel('start_over')).toBe('Person started over')
     expect(actionLabel('delete_unlocked')).toBe('Unlocked chats deleted')
+    expect(actionLabel('staff_removed')).toBe('Staff member removed')
   })
 })
 

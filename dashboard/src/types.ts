@@ -282,6 +282,15 @@ export interface DailyMetric {
   /** Where that factor comes from. */
   energy_source_url?: string | null
   served_by: Record<string, number>
+  /** Who answered. Missing from an older hub, and `null` for a day whose
+   * receipts are not all there any more. */
+  answered_by?: {
+    this_computer: number
+    other_computer: number
+    backup: number
+    /** Answered here, but not recorded by which computer. */
+    unknown: number
+  } | null
 }
 
 export interface ToolKey {
@@ -800,6 +809,7 @@ export type RecordsAction =
   | 'invite_reset'
   | 'start_over'
   | 'delete_unlocked'
+  | 'staff_removed'
 
 /** One line in the read-only records log. */
 export interface RecordsLogRow {

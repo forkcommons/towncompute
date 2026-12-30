@@ -77,6 +77,10 @@ export class UnauthorizedError extends Error {
   }
 }
 
+/** Sent when a staff route answers that two-step sign-in must be set up
+ * first; the app then opens the screen that does it. */
+export const MUST_ENROL_EVENT = 'tc-two-step-setup-required'
+
 /** Any other non-2xx answer from the service. */
 export class ApiError extends Error {
   readonly status: number
@@ -126,6 +130,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       if (typeof body.minutes_left === 'number') minutesLeft = body.minutes_left
     } catch {
       // keep the status text
+    }
+    if (code === 'two_step_setup_required') {
+      window.dispatchEvent(new Event(MUST_ENROL_EVENT))
     }
     throw new ApiError(message, response.status, code, minutesLeft)
   }
@@ -221,7 +228,7 @@ export const api = {
     }),
 
   acceptInvite: (input: { token: string; name: string; password: string }) =>
-    request<Me>('/auth/accept-invite', {
+    request<LoginResult>('/auth/accept-invite', {
       method: 'POST',
       body: JSON.stringify(input),
     }),

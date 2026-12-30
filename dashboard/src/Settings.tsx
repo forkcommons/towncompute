@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from './api'
+import { RESTART_HOW } from './restart'
+import { NO_HTTPS_WARNING } from './setupSteps'
 import { AutomaticHttpsForm } from './AutomaticHttps'
 import { ChatMarkdown } from './ChatMarkdown'
 import { bytes, when } from './format'
@@ -638,7 +640,7 @@ function RecordsBody({
           </span>
         </div>
         <div className="field">
-          <label htmlFor="records-days">Delete chats older than (days)</label>
+          <label htmlFor="records-days">Delete chats not used for (days)</label>
           <input
             id="records-days"
             type="number"
@@ -652,7 +654,8 @@ function RecordsBody({
           />
           <span className="field-help" id="records-days-help">
             Leave empty to keep chats until someone deletes them. The service
-            checks every hour and deletes old chats. Minimum 1 day.
+            checks every hour. Days count from the last time a chat was used, not
+            from when it was started. Minimum 1 day.
           </span>
           {days === 'invalid' ? (
             <span className="field-error">
@@ -852,10 +855,12 @@ function BackupsBody({
             autoComplete="off"
             value={folder}
             onChange={(event) => setFolder(event.target.value)}
-            placeholder="D:\TownCompute backups"
+            placeholder="A folder on the hub computer"
           />
           <span className="field-help">
-            A folder on this computer, for example D:\TownCompute backups.
+            A folder on the computer that runs TownCompute, for example
+            D:\TownCompute backups on Windows, /mnt/backup/towncompute on Linux,
+            or /Volumes/Backup/towncompute on a Mac.
           </span>
         </div>
         <div className="field">
@@ -912,10 +917,19 @@ function BackupsBody({
       <div className="notice notice-warning" role="note">
         <strong>Backups do not include your secret key. Save the key file now.</strong>
         <p>
-          The key file is kept with the TownCompute settings on the server. Ask
-          whoever installed TownCompute for a copy and keep it somewhere safe.
-          Without it, a restored system needs the backup service keys and the
-          email password entered again.
+          The key file is named <code>hub.env</code>. It is on the computer that
+          runs TownCompute:
+        </p>
+        <ul>
+          <li>Windows: <code>C:\ProgramData\TownCompute\config\hub.env</code></li>
+          <li>Linux: <code>/etc/towncompute/hub.env</code></li>
+          <li>Mac: <code>/usr/local/etc/towncompute/hub.env</code></li>
+        </ul>
+        <p>
+          Opening it needs an administrator of that computer. Copy it to a safe
+          place, such as a USB drive kept locked away. Without it, a restored
+          system needs the backup service keys and the email password entered
+          again.
         </p>
       </div>
 
@@ -1279,7 +1293,7 @@ function HttpsSection() {
           ? { mode: 'cert', cert_path: certPath.trim(), key_path: keyPath.trim() }
           : { mode: choice },
       )
-      setNote(saved.message)
+      setNote(saved.restart_required ? `${saved.message} ${RESTART_HOW}` : saved.message)
     } catch (cause) {
       setFormError(
         cause instanceof Error ? cause.message : 'The setting could not be saved',
@@ -1356,10 +1370,12 @@ function HttpsSection() {
             Not now
           </span>
           <span className="choice-note">
-            Only this computer can open the chat until you turn this on.
+            Members can connect, but without encryption.
           </span>
         </label>
       </fieldset>
+
+      {mode === 'none' ? <p className="notice notice-warn">{NO_HTTPS_WARNING}</p> : null}
 
       {mode === 'acme' ? <AutomaticHttpsForm /> : null}
 
