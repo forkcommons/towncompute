@@ -1,0 +1,66 @@
+# The Rust tests on the two other systems a hub runs on. ci.yml runs them on
+# Linux; here the same suites run on Windows and macOS with their own
+# PostgreSQL, so code that only compiles there is tested too.
+name: Platform tests
+
+on:
+  push:
+    paths: &test-paths
+      - 'service/**'
+      - '.github/workflows/platform-tests.yml'
+      # A change to documentation only never starts these jobs.
+      - '!**/*.md'
+      - '!**/*.mdx'
+      - '!**/*.rst'
+      - '!**/*.docx'
+      - '!**/*.pdf'
+  pull_request:
+    paths: *test-paths
+
+permissions:
+  contents: read
+
+jobs:
+  cargo-test:
+    name: cargo test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: service
+    env:
+      DATABASE_URL: postgres://towncompute@127.0.0.1:5433/towncompute_test
+      TEST_DATABASE_URL: postgres://towncompute@127.0.0.1:5433/towncompute_test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-10
+      - name: Throwaway encryption key
+        run: echo "TOWNCOMPUTE_KEY_ENC_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+      - name: Start a throwaway PostgreSQL
+        working-directory: ${{ github.workspace }}
+        # Windows runners carry PostgreSQL and name it in PGBIN. It only
+        # listens on 127.0.0.1 and lives as long as the runner.
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            brew install postgresql@17
+            bin="$(brew --prefix postgresql@17)/bin"
+          else
+            bin=$(cygpath -m "$PGBIN")
+          fi
+          data="$RUNNER_TEMP/pgdata"
+          "$bin/initdb" -D "$data" -U towncompute --auth=trust -E UTF8
+          # A short socket directory: macOS limits the length of socket paths.
+          options='-p 5433 -c listen_addresses=127.0.0.1'
+          if [ "$RUNNER_OS" = macOS ]; then options="$options -k /tmp"; fi
+          "$bin/pg_ctl" -D "$data" -o "$options" -l "$RUNNER_TEMP/pg.log" -w start
+          "$bin/createdb" -h 127.0.0.1 -p 5433 -U towncompute towncompute_test
+          echo "TOWNCOMPUTE_PG_BIN_DIR=$bin" >> "$GITHUB_ENV"
+      - name: Test
+        run: cargo test --locked
+      - name: Test (database-backed)
+        # The Pebble order test needs Docker; ci.yml runs it on Linux.
+        run: cargo test --locked -- --ignored --skip http_01_order_against_pebble
