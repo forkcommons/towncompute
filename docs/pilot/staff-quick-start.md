@@ -13,7 +13,7 @@ Print this page. Keep it near the computer that runs the hub.
    software. This can take a few minutes.
 4. Your browser opens `http://localhost:8090/setup`. If it does not, open that
    address yourself. The first setup works on this computer or from the same
-   local network, not from the internet or a VPN such as Tailscale.
+   local network, not from the internet or over Tailscale.
 
 Program files go in `C:\Program Files\TownCompute`. Your data, settings and logs
 go in `C:\ProgramData\TownCompute` and stay there if you uninstall.
@@ -92,10 +92,10 @@ Open **Settings → Backups**.
 - **Nightly backups**: on or off.
 
 Click **Save backup settings**. Click **Back up now** to make one at once. Click
+**Check this backup** to test a copy. It restores into a temporary database,
+counts the people and chats, and throws it away. Your live data is not touched.
 Old copies are deleted once a day; the newest copy that can be read, and any
-newer one, are always kept. Click **Check this backup** to test a
-copy. It restores into a temporary database, counts the people and chats, and
-throws it away. Your live data is not touched.
+newer one, are always kept.
 
 Backups do not include the secret key `TOWNCOMPUTE_KEY_ENC_KEY`. Keep a copy of
 that key somewhere safe. Without it, a restored system needs the backup-provider

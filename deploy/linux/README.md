@@ -94,7 +94,7 @@ TownCompute configured. Open http://<this computer>:8090/setup
 ```
 
 Do the first setup on the main computer itself (`http://localhost:8090/setup`)
-or from a computer on the same local network. From the internet or a VPN such as
+or from a computer on the same local network. From the internet or over
 Tailscale it is refused.
 
 A re-configure (every update runs one) keeps the settings listed under

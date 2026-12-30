@@ -38,7 +38,7 @@ This README says plainly what works today and what does not.
 After the install, open `http://localhost:8090/setup` (Windows) or
 `http://<this computer>:8090/setup` (Linux, macOS) and follow the seven-step
 setup wizard. The first setup works on the main computer or from the same local
-network, not from the internet or a VPN such as Tailscale. Check your download against
+network, not from the internet or over Tailscale. Check your download against
 [SHA256SUMS.txt](https://github.com/forkcommons/towncompute/releases/download/v0.1.15/SHA256SUMS.txt) with `sha256sum -c SHA256SUMS.txt
 --ignore-missing` (Linux), `shasum -a 256 -c SHA256SUMS.txt --ignore-missing`
 (macOS) or `Get-FileHash` (Windows). A computer with 8 GB of memory or less runs

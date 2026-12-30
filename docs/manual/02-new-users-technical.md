@@ -902,7 +902,7 @@ usage receipts, empties their email address so it can be used for a new account,
 and stops the invite links and guest codes they made and nobody used yet. A staff
 member who has two-step sign-in is asked for the code before they are signed in.
 The first-run setup page answers only this computer and the local network, not
-the internet or a VPN such as Tailscale. Guests redeem a guest invite
+the internet or over Tailscale. Guests redeem a guest invite
 and are signed in with a 200-credit, 60-day window.
 
 ### Two-step sign-in, lockout and the staff activity log
@@ -927,7 +927,10 @@ action is recorded.
 **Lockout.** Every wrong password inserts a `login_failures` row for the account
 (lowercased email, so unknown addresses are counted too) and for the caller's
 address. Set `TOWNCOMPUTE_TRUSTED_PROXIES` if you use a reverse proxy, so that
-each visitor counts on their own. Five account
+each visitor counts on their own. During the first setup the
+message "TownCompute could not tell whether you are on the local network" means a
+trusted proxy did not say who the visitor is: open the page through the proxy's
+address, or remove `TOWNCOMPUTE_TRUSTED_PROXIES` for the first setup. Five account
 failures in 15 minutes, or twenty address failures in 15 minutes, write a
 `login_lockouts` row for 15 minutes. A locked sign-in answers 429 with
 `code: "locked"` and `minutes_left` before the password is checked; the words

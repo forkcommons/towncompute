@@ -81,11 +81,6 @@ No. Each person gets their own account, so usage and allowance stay per person.
 An admin opens Staff, clicks Reset password, and sends the one-time link to the
 person. No email is sent automatically.
 
-**Can a removed person be invited again?**
-A removed member cannot be invited again. A removed staff member's email address
-can be invited again; that makes a new, empty account. A paused person must be
-restored first.
-
 **How long does a staff invite last?**
 7 days. It works once.
 

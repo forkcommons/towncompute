@@ -128,7 +128,7 @@ Someone technical downloads `towncompute_0.1.15_amd64.deb` from the release page
 run the hub. It sets up everything the same way the
 Windows installer does: the database, the TownCompute service and the local AI
 software (LUCID). When it finishes, open `http://<this computer>:8090/setup` in a
-web browser and follow the setup screen below. Do the first setup on the main computer itself (`http://localhost:8090/setup`) or from a computer on the same local network. From the internet or a VPN such as Tailscale it is refused. Your organization's data stays in
+web browser and follow the setup screen below. Do the first setup on the main computer itself (`http://localhost:8090/setup`) or from a computer on the same local network. From the internet or over Tailscale it is refused. Your organization's data stays in
 place if you remove and reinstall; it is removed only if the package is purged.
 
 ## Installing on a Mac
@@ -141,7 +141,7 @@ After the installer finishes, they open
 `http://<this computer>:8090/setup` in a web browser to reach the setup screen.
 Do the first setup on the main computer itself
 (`http://localhost:8090/setup`) or from a computer on the same local network.
-From the internet or a VPN such as Tailscale it is refused.
+From the internet or over Tailscale it is refused.
 
 ## Adding another computer
 
@@ -223,7 +223,7 @@ It creates the first admin and signs them in.
 | Password again | The same password, typed once more. |
 
 This screen works on the main computer itself or from a computer on the same
-local network. From the internet or a VPN such as Tailscale it is refused.
+local network. From the internet or over Tailscale it is refused.
 
 Click **Create my account**. You are signed in as an admin and the setup wizard
 opens. New staff join by invite afterwards.
@@ -296,7 +296,7 @@ when you sign out or when the 8 hours end; the page warns you first.
 If you forget your password, use **Forgot your password?** on the sign-in page.
 When email is set up, a one-time reset link arrives by email and works for one
 hour. After a reset, the next sign-in asks for your backup code, because the
-new password does not open your old chats. When email is not set up, the
+new password does not open your old chats. When email is not set up,
 an admin opens **People**, opens **Actions** for the member and clicks **Reset
 password**, then **Make reset link**, and sends the link. The link is a new
 member invite: when the member accepts it, their password changes. Their locked
@@ -437,14 +437,13 @@ accounts.
 
 | Column | Meaning |
 | --- | --- |
+| Who | The person who chatted. |
 | When | When the chat happened. |
 | Answered by | Who answered: this computer, another computer here, several computers together, or a backup service. |
-| Tokens in | How much text was sent to the AI. |
-| Tokens out | How much text the AI wrote back. |
 | Cost | What the chat cost, in dollars. |
 
-Open **Show technical details** for the model name, the routing label, the trust
-label, the receipt check and the request ID. Most staff never need this. It is
+Open **Details: tokens and technical** for the model name, the tokens, how the
+request was sent, the trust check, the receipt check and the record number. Most staff never need this. It is
 there for audits and troubleshooting.
 
 If the table says "No chats yet", nobody has used the chat page since the hub
