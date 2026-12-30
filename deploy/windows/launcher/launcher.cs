@@ -9,6 +9,9 @@
 // Payload format appended to this exe:
 //   <zip bytes> <int64 little-endian length> "TCSFX001"
 //
+// Signing adds zero padding to 8 bytes and then the certificate table, so the
+// payload ends where the signed bytes end. Nothing else is looked at.
+//
 // The zip holds TownCompute-Setup-inner.exe, its -0.bin/-1.bin data files and
 // the signed tc-uninstall.exe. On a successful install the launcher replaces
 // Inno's unsigned uninstaller with tc-uninstall.exe.
@@ -18,6 +21,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -36,27 +40,9 @@ static class Launcher
             string payloadZip;
             using (FileStream fs = new FileStream(self, FileMode.Open, FileAccess.Read))
             {
-                if (fs.Length < 16) return 90;
-                // Authenticode signing appends its signature after our trailer,
-                // so find the last TCSFX001 marker instead of assuming EOF.
-                int scan = (int)Math.Min(fs.Length, 2 * 1024 * 1024);
-                byte[] window = new byte[scan];
-                fs.Seek(fs.Length - scan, SeekOrigin.Begin);
-                ReadExactly(fs, window, scan);
-                int marker = -1;
-                for (int i = window.Length - Magic.Length; i >= 0; i--)
-                {
-                    bool match = true;
-                    for (int j = 0; j < Magic.Length; j++)
-                    {
-                        if (window[i + j] != Magic[j]) { match = false; break; }
-                    }
-                    if (match) { marker = i; break; }
-                }
-                if (marker < 8) return 91;
-                long length = BitConverter.ToInt64(window, marker - 8);
-                long start = (fs.Length - scan) + marker - 8 - length;
-                if (start < 0) return 92;
+                long start;
+                long length;
+                if (!FindPayload(fs, out start, out length)) return Refuse(args);
 
                 temp = CreatePrivateFolder();
                 payloadZip = Path.Combine(temp, "payload.zip");
@@ -109,20 +95,124 @@ static class Launcher
         }
         catch (Exception error)
         {
-            try
-            {
-                string log = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                    "TownCompute-install-error.log");
-                File.AppendAllText(log, DateTime.Now.ToString("o") + " " + error + Environment.NewLine);
-            }
-            catch { }
+            Log(error.ToString());
             if (temp != null)
             {
                 try { Directory.Delete(temp, true); } catch { }
             }
             return 1;
         }
+    }
+
+    // Where the payload lies, or false when the file is not as it was built.
+    // installer-version.ps1 holds the same rule.
+    static bool FindPayload(FileStream fs, out long start, out long length)
+    {
+        start = 0;
+        length = 0;
+        try
+        {
+            long pe = BitConverter.ToUInt32(ReadAt(fs, 0x3C, 4), 0);
+            byte[] coff = ReadAt(fs, pe, 24);
+            int sections = BitConverter.ToUInt16(coff, 6);
+            long optional = pe + 24;
+            long sectionTable = optional + BitConverter.ToUInt16(coff, 20);
+            bool plus = BitConverter.ToUInt16(ReadAt(fs, optional, 2), 0) == 0x20B;
+            byte[] entry = ReadAt(fs, optional + (plus ? 112 : 96) + 32, 8);
+            long tableAt = BitConverter.ToUInt32(entry, 0);
+            long tableSize = BitConverter.ToUInt32(entry, 4);
+
+            long programEnd = 0;
+            for (int i = 0; i < sections; i++)
+            {
+                byte[] section = ReadAt(fs, sectionTable + 40 * i, 40);
+                programEnd = Math.Max(programEnd,
+                    (long)BitConverter.ToUInt32(section, 16) + BitConverter.ToUInt32(section, 20));
+            }
+
+            long end = fs.Length;
+            int padding = 0;
+            if (tableAt != 0 || tableSize != 0)
+            {
+                if (tableAt + tableSize != fs.Length || tableSize > 1024 * 1024) return false;
+                // Nothing of ours belongs into the signature.
+                byte[] table = ReadAt(fs, tableAt, (int)tableSize);
+                for (int i = 0; i + Magic.Length <= table.Length; i++)
+                {
+                    if (IsMagic(table, i)) return false;
+                }
+                end = tableAt;
+                padding = 7;
+            }
+
+            int take = (int)Math.Min(end, 16 + padding);
+            byte[] tail = ReadAt(fs, end - take, take);
+            for (int pad = 0; pad <= padding; pad++)
+            {
+                int at = take - pad - Magic.Length;
+                if (at < 8) break;
+                if (pad > 0 && tail[take - pad] != 0) break;
+                if (!IsMagic(tail, at)) continue;
+                long lengthAt = end - take + at - 8;
+                length = BitConverter.ToInt64(tail, at - 8);
+                if (length <= 0 || length > lengthAt - programEnd) return false;
+                start = lengthAt - length;
+                return true;
+            }
+            return false;
+        }
+        catch (IOException) { return false; }
+        catch (ArgumentException) { return false; }
+    }
+
+    static bool IsMagic(byte[] bytes, int at)
+    {
+        for (int j = 0; j < Magic.Length; j++)
+        {
+            if (bytes[at + j] != Magic[j]) return false;
+        }
+        return true;
+    }
+
+    static byte[] ReadAt(Stream input, long offset, int count)
+    {
+        byte[] buffer = new byte[count];
+        input.Seek(offset, SeekOrigin.Begin);
+        ReadExactly(input, buffer, count);
+        return buffer;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int MessageBoxW(IntPtr window, string text, string caption, uint type);
+
+    static int Refuse(string[] args)
+    {
+        const string English =
+            "This installer file is damaged or has been changed, so nothing was installed. Download it again.";
+        const string Spanish =
+            "Este archivo de instalaci\u00f3n est\u00e1 da\u00f1ado o ha sido modificado, por lo que no se " +
+            "instal\u00f3 nada. Desc\u00e1rguelo de nuevo.";
+        Log(English);
+        // A silent run has no one to close a box.
+        foreach (string arg in args)
+        {
+            if (arg.Equals("/SILENT", StringComparison.OrdinalIgnoreCase)
+                || arg.Equals("/VERYSILENT", StringComparison.OrdinalIgnoreCase)) return 91;
+        }
+        MessageBoxW(IntPtr.Zero, English + "\n\n" + Spanish, "TownCompute", 0x10);
+        return 91;
+    }
+
+    static void Log(string text)
+    {
+        try
+        {
+            string log = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "TownCompute-install-error.log");
+            File.AppendAllText(log, DateTime.Now.ToString("o") + " " + text + Environment.NewLine);
+        }
+        catch { }
     }
 
     // The setup runs with administrator rights, so only SYSTEM and Administrators

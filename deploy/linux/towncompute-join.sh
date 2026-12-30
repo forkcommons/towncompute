@@ -70,8 +70,14 @@ matches() {
     case "$1" in *[[:cntrl:]]*) return 1 ;; esac
     printf '%s\n' "$1" | LC_ALL=C grep -Eq "^($2)$"
 }
+# Octets up to 255, ports 1 to 65535.
+in_range() {
+    printf '%s\n' "$1" | awk -F/ '
+        $2 == "ip4" { split($3, o, "."); for (i = 1; i <= 4; i++) if (o[i] + 0 > 255) exit 1 }
+        $4 == "tcp" && ($5 + 0 < 1 || $5 + 0 > 65535) { exit 1 }'
+}
 valid_multiaddr() {
-    matches "$1" '/(ip4/[0-9]{1,3}(\.[0-9]{1,3}){3}|ip6/[0-9A-Fa-f:]+|dns[46]?/[A-Za-z0-9.-]+)/tcp/[0-9]{1,5}(/p2p/[1-9A-HJ-NP-Za-km-z]+)?'
+    in_range "$1" && matches "$1" '/(ip4/[0-9]{1,3}(\.[0-9]{1,3}){3}|ip6/[0-9A-Fa-f:]+|dns[46]?/[A-Za-z0-9.-]+)/tcp/[0-9]{1,5}(/p2p/[1-9A-HJ-NP-Za-km-z]+)?'
 }
 refused() {
     die "That join code holds something TownCompute does not accept. Ask the hub for a new one."
@@ -79,6 +85,8 @@ refused() {
 matches "$INVITATION" 'lucid://join/[A-Za-z0-9_-]+' || refused
 matches "$BACK_TOKEN" '[A-Za-z0-9_-]+' || refused
 matches "$HUB_URL" 'https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?/*' || refused
+url_port=$(printf '%s\n' "$HUB_URL" | sed 's|/*$||' | sed -n 's|.*:\([0-9][0-9]*\)$|\1|p')
+[ -z "$url_port" ] || { [ "$url_port" -ge 1 ] && [ "$url_port" -le 65535 ]; } || refused
 
 BOOTSTRAP=$(printf '%s' "$JSON" | sed -n 's/.*"bootstrap":\[\([^]]*\)\].*/\1/p' | sed 's/"//g; s/ //g')
 [ -n "$BOOTSTRAP" ] || die "That join code has no hub address. Ask the hub for a new one."
@@ -136,6 +144,20 @@ fi
 # --- Save the hub's addresses and restart LUCID with them -------------------
 # Keep the old environment file too: if the join fails, the next LUCID start
 # must not hunt a hub this computer never joined.
+# One join at a time: each one saves hub.env and puts it back when it fails.
+# Under /run, which a restart empties. (A test names its own settings file.)
+LOCK_DIR=/run/towncompute-join.lock
+[ -z "${TOWNCOMPUTE_ENV_FILE:-}" ] || LOCK_DIR=$ENV_FILE.joining
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+    other=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+    if [ -z "$other" ] || kill -0 "$other" 2>/dev/null; then
+        die "another join is running on this computer. Wait for it to finish. (If none is, remove $LOCK_DIR.)"
+    fi
+    rm -rf "$LOCK_DIR"
+    mkdir "$LOCK_DIR" || die "another join is running on this computer. Wait for it to finish. (If none is, remove $LOCK_DIR.)"
+fi
+echo "$$" >"$LOCK_DIR/pid"
+trap 'rm -rf "$LOCK_DIR"' EXIT
 ENV_BACKUP=$(mktemp)
 cp "$ENV_FILE" "$ENV_BACKUP"
 ENV_CHANGED=0
@@ -172,12 +194,17 @@ if [ -f "$DROP_IN" ]; then
     cp "$DROP_IN" "$OLD_DROP_IN"
     DROP_IN_EXISTED=1
 fi
+DROP_IN_CHANGED=0
 restore_on_failure() {
     status=$?
-    if [ "$status" -ne 0 ] && [ "$ENV_CHANGED" = 1 ]; then
-        cp "$ENV_BACKUP" "$ENV_FILE"
+    if [ "$status" -ne 0 ]; then
+        if [ "$ENV_CHANGED" = 1 ]; then cp "$ENV_BACKUP" "$ENV_FILE"; fi
+        if [ "$DROP_IN_CHANGED" = 1 ]; then
+            if [ "$DROP_IN_EXISTED" = 1 ]; then cp "$OLD_DROP_IN" "$DROP_IN"; else rm -f "$DROP_IN"; fi
+            systemctl daemon-reload || true
+        fi
     fi
-    rm -f "$OLD_DROP_IN" "$ENV_BACKUP"
+    rm -rf "$OLD_DROP_IN" "$ENV_BACKUP" "${BODY_FILE:-}" "$LOCK_DIR"
     exit "$status"
 }
 trap restore_on_failure EXIT
@@ -188,6 +215,7 @@ mkdir -p "$DROP_IN_DIR"
     echo 'ExecStart='
     printf 'ExecStart=%s%s\n' "$EXEC_LINE" "$BOOTSTRAP_FLAGS"
 } >"$DROP_IN"
+DROP_IN_CHANGED=1
 
 systemctl daemon-reload
 if ! systemctl restart "$UNIT_NAME"; then
@@ -230,7 +258,6 @@ lucid_get() {
 
 # --- Enroll, and re-send once if a restart put it back to idle --------------
 BODY_FILE=$(mktemp)
-trap 'rm -f "$BODY_FILE" "$OLD_DROP_IN"' EXIT
 ESCAPED_INVITATION=$(printf '%s' "$INVITATION" | sed 's/\\/\\\\/g; s/"/\\"/g')
 HTTP=$(lucid_post /enroll "{\"invitation\":\"$ESCAPED_INVITATION\"}" || true)
 [ -n "$HTTP" ] || HTTP=000
@@ -283,12 +310,24 @@ if [ "$HTTP" = 201 ] || [ "$HTTP" = 200 ]; then
 fi
 if [ -n "$HELPER_INVITATION" ]; then
     ESCAPED_HELPER=$(printf '%s' "$HELPER_INVITATION" | sed 's/\\/\\\\/g; s/"/\\"/g')
-    BACK_HTTP=$(curl -s -o "$BODY_FILE" -w '%{http_code}' --max-time 60 \
+    # The hub's certificate is usually its own, so the join code says which one
+    # it is. A code without that has the certificate checked by the system.
+    TRUST=""
+    HUB_PIN=$(json_field hub_pin)
+    case "${HUB_PIN#sha256//}" in
+    "$HUB_PIN" | *[!A-Za-z0-9+/=]*) ;;
+    *) TRUST="-k --pinnedpubkey $HUB_PIN" ;;
+    esac
+    BACK_EXIT=0
+    # shellcheck disable=SC2086 # two or three words; the pin has no spaces
+    BACK_HTTP=$(curl -s $TRUST -o "$BODY_FILE" -w '%{http_code}' --max-time 60 \
         -H 'content-type: application/json' \
         --data-binary "{\"back_token\":\"$BACK_TOKEN\",\"invitation\":\"$ESCAPED_HELPER\"}" \
-        "${HUB_URL%/}/helper/enroll-back" 2>/dev/null || true)
-    case "$BACK_HTTP" in
-    2*) ;;
+        "${HUB_URL%/}/helper/enroll-back" 2>/dev/null) || BACK_EXIT=$?
+    case "$BACK_EXIT:$BACK_HTTP" in
+    *:2*) ;;
+    # 90: the hub shows another certificate than the code names.
+    90:*) echo "Joined, but the hub's certificate is not the one in this join code, so nothing was sent to it. Make a new code on the hub and join again." >&2 ;;
     *) echo "Joined, but the hub could not enroll back. The hub may not be able to use this computer yet." >&2 ;;
     esac
 fi

@@ -676,6 +676,32 @@ fn download_refuses_an_unsigned_installer() {
     });
 }
 
+/// The root job installs from the updates folder later; a download would prune
+/// the file it names.
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn download_waits_while_an_install_is_asked_for() {
+    common::runtime().block_on(async {
+        let (addr, pool, data_dir, cookie) = served_env().await;
+        let _release = release_with(&pool, b"newer", Duration::ZERO).await;
+        let updates = data_dir.join("updates");
+        std::fs::create_dir_all(&updates).expect("updates dir");
+        std::fs::write(updates.join("install-request.json"), "{}").expect("request");
+
+        let (status, body) = post(addr, &cookie, "/admin/updates/download").await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("already being installed"),
+            "{body}"
+        );
+        pool.close().await;
+    });
+}
+
 /// Two downloads at once would write the same part file.
 #[cfg(any(not(windows), feature = "test-installers"))]
 #[test]

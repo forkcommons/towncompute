@@ -85,7 +85,9 @@ fn only(text: &str, allowed: impl Fn(u8) -> bool) -> bool {
 }
 
 fn is_port(text: &str) -> bool {
-    text.len() <= 5 && only(text, |b| b.is_ascii_digit())
+    text.len() <= 5
+        && only(text, |b| b.is_ascii_digit())
+        && text.parse::<u16>().is_ok_and(|port| port > 0)
 }
 
 fn is_host_name(text: &str) -> bool {
@@ -142,9 +144,9 @@ fn is_bootstrap_address(address: &str) -> bool {
     let host_ok = match kind {
         "ip4" => {
             host.split('.').count() == 4
-                && host
-                    .split('.')
-                    .all(|n| n.len() <= 3 && only(n, |b| b.is_ascii_digit()))
+                && host.split('.').all(|n| {
+                    n.len() <= 3 && only(n, |b| b.is_ascii_digit()) && n.parse::<u8>().is_ok()
+                })
         }
         "ip6" => is_ipv6_text(host),
         "dns" | "dns4" | "dns6" => is_host_name(host),
@@ -472,6 +474,8 @@ mod tests {
             bootstrap: vec!["/ip4/10.0.0.5/tcp/4002/p2p/12D3KooWHUB".into()],
             hub_url: "http://10.0.0.5:8090".into(),
             back_token: "tok".into(),
+            hub_pin: None,
+            hub_cert: None,
         }
         .encode()
     }

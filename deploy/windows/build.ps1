@@ -579,6 +579,13 @@ $payloadStream.CopyTo($outStream)
 $outStream.Write($tail, 0, $tail.Length)
 $outStream.Close(); $launcherStream.Close(); $payloadStream.Close()
 
+# Updates refuse an installer whose version they cannot read. A change of the
+# launcher or the payload that breaks that must fail here, not for our users.
+$env:TOWNCOMPUTE_SIGNED_FILE = $Installer
+$said = "$(& (Join-Path $PSScriptRoot 'scripts\installer-version.ps1'))"
+Remove-Item Env:\TOWNCOMPUTE_SIGNED_FILE
+if ($said -cne "VERSION $Version") { throw "the installer's version check says '$said', not $Version" }
+
 # Checksums come from the file as built (the coordinator signs afterwards and
 # publishes checksums for the signed file).
 $hash = (Get-FileHash $Installer -Algorithm SHA256).Hash.ToLower()

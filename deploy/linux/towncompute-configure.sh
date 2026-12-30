@@ -101,6 +101,29 @@ unquoted() {
     esac
     printf '%s' "$value"
 }
+# Read as systemd reads a value: quotes open only at the start of it or right
+# after a closing quote. True when the line ends the value.
+systemd_ends() {
+    VALUE=$1 awk 'BEGIN {
+        text = ENVIRON["VALUE"]; state = "start"
+        for (i = 1; i <= length(text); i++) {
+            c = substr(text, i, 1)
+            if (state == "start") {
+                if (c == "\047") state = "single"
+                else if (c == "\"") state = "double"
+                else if (c == "\\") state = "escaped"
+                else if (c != " " && c != "\t") state = "plain"
+            } else if (state == "plain") { if (c == "\\") state = "escaped" }
+            else if (state == "escaped") state = "plain"
+            else if (state == "single") { if (c == "\047") state = "start" }
+            else if (state == "double") {
+                if (c == "\"") state = "start"
+                else if (c == "\\") state = "quoted"
+            } else state = "double"
+        }
+        exit !(state == "start" || state == "plain")
+    }'
+}
 # A line systemd reads on into the next one (a backslash at its end, or a quote
 # that is not closed) stops the run before anything changes.
 for key in $KEPT_HUB_SETTINGS BIND_ADDR TOWNCOMPUTE_COOKIE_SECURE TOWNCOMPUTE_SEARCH_URL \
@@ -108,17 +131,8 @@ for key in $KEPT_HUB_SETTINGS BIND_ADDR TOWNCOMPUTE_COOKIE_SECURE TOWNCOMPUTE_SE
     value=$(saved_line "$key")
     value=${value#*=}
     value=${value#"${value%%[![:space:]]*}"}
-    case "$value" in
-    \'*) bare=$value ;;
-    *) bare=$(printf '%s' "$value" | sed 's/\\.//g') ;;
-    esac
-    case "$bare" in
-    *\\) open=1 ;;
-    \"*\" | \"*\"*) open=0 ;;
-    \'*\' | \'*\'*) open=0 ;;
-    \"* | \'*) open=1 ;;
-    *) open=0 ;;
-    esac
+    open=0
+    systemd_ends "$value" || open=1
     [ "$open" = 0 ] ||
         die "the setting $key in $ENV_FILE has an open quote or ends with a backslash. Put its value on one line, then run towncompute-configure again. Nothing was changed."
 done
@@ -131,7 +145,9 @@ unset SAVED_SEARCH_URL
 if [ -n "$(saved_line TOWNCOMPUTE_SEARCH_URL)" ]; then
     search_url=$(unquoted TOWNCOMPUTE_SEARCH_URL)
     search_port=$(unquoted TOWNCOMPUTE_SEARXNG_PORT)
-    if [ "$search_url" != "http://127.0.0.1:${search_port:-18888}" ]; then
+    # "localhost" and a slash at the end name the bundled server too.
+    bundled=$(printf '%s\n' "$search_url" | sed 's|/*$||; s|^http://localhost:|http://127.0.0.1:|')
+    if [ "$bundled" != "http://127.0.0.1:${search_port:-18888}" ]; then
         SAVED_SEARCH_URL=$([ -z "$search_url" ] || saved_line TOWNCOMPUTE_SEARCH_URL | sed 's/^[^=]*=//')
     fi
 fi
@@ -145,7 +161,12 @@ COOKIE_SECURE=0
 ip_host() {
     printf '%s\n' "$1" | awk -F. 'NF != 4 { exit 1 }
         { for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]+$/ || $i > 255) exit 1 }' ||
-        printf '%s\n' "$1" | grep -Eq '^\[[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*\]$'
+        { printf '%s\n' "$1" | grep -Eq '^\[[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*\]$' && parses_as_address "$1"; }
+}
+# The service itself says whether it can listen on such text.
+parses_as_address() {
+    service=${INSTALL_DIR:-}/service/towncompute-service
+    [ ! -x "$service" ] || "$service" check-address "$1:1" >/dev/null 2>&1
 }
 BIND_HOST=0.0.0.0
 SAVED_BIND_PORT=
@@ -178,7 +199,7 @@ hub_tcp_ports() {
 
 # The mode stays as installed unless --mode says otherwise.
 if [ -z "$MODE" ]; then
-    MODE=$(existing TOWNCOMPUTE_MODE)
+    MODE=$(unquoted TOWNCOMPUTE_MODE)
     [ -n "$MODE" ] || MODE=hub
 fi
 case "$MODE" in
@@ -360,7 +381,8 @@ port_holder_desc() {
 # first free port in the range. Prints the chosen port.
 select_port() {
     label=$1 saved=$2 default=$3 first=$4 last=$5
-    if [ -n "$saved" ] && port_available "$saved"; then
+    case "$saved" in *[!0-9]* | ??????*) saved= ;; esac
+    if [ -n "$saved" ] && [ "$saved" -ge 1 ] && [ "$saved" -le 65535 ] && port_available "$saved"; then
         echo "$saved"
         return 0
     fi

@@ -307,6 +307,49 @@ for case in '127.0.0.1 1' '0.0.0.0 0'; do
     check "macos firewall rule removed for [${case% *}]" "${case#* }" "$got"
 done
 
+# Linux: quotes open again right after a closing quote, as systemd reads them.
+os=linux
+script=$here/../linux/towncompute-configure.sh
+dir=$tmp/linux
+for case in '"a"" 1' '"a" "b 1' '"a"bad" 0' '"a" "b" 0'; do
+    printf '%s\n' 'TOWNCOMPUTE_MODE=hub' "TOWNCOMPUTE_DEFAULT_MODEL=${case% *}" >"$dir/hub.env"
+    read_old : >/dev/null 2>&1
+    check "linux quote state [${case% *}]" "${case##* }" "$?"
+done
+
+for os in linux macos; do
+    script=$here/../$os/towncompute-configure.sh
+    dir=$tmp/$os
+    # A bracket address the service cannot listen on closes the hub.
+    mkdir -p "$dir/app/service"
+    printf '#!/bin/sh\n[ "$2" != "[::::]:1" ]\n' >"$dir/app/service/towncompute-service"
+    chmod +x "$dir/app/service/towncompute-service"
+    for case in '[::::] 127.0.0.1' '[::] [::]'; do
+        printf '%s\n' "BIND_ADDR=${case% *}:8090" >"$dir/hub.env"
+        check "$os bind [${case% *}]" "${case#* }" \
+            "$(INSTALL_DIR=$dir/app; export INSTALL_DIR; read_old 'echo "$BIND_HOST"')"
+    done
+    # Other names for the bundled search follow the new port.
+    for url in http://localhost:18888 http://127.0.0.1:18888/; do
+        printf '%s\n' "TOWNCOMPUTE_SEARCH_URL=$url" >"$dir/hub.env"
+        check "$os bundled search as $url" '' "$(read_old 'echo "${SAVED_SEARCH_URL:-}"')"
+    done
+    # A saved port no computer has is not kept.
+    check "$os port above 65535" 8090 "$(
+        eval "$(awk '/^select_port\(\) \{/,/^}/' "$script")"
+        port_available() { return 0; }
+        select_port Dashboard 99999 8090 8091 8110
+    )"
+    check "$os quoted mode" 1 "$(grep -c '^ *MODE=$(unquoted TOWNCOMPUTE_MODE)$' "$script")"
+done
+printf '%s\n' 'export BIND_ADDR=127.0.0.1:8091' >"$tmp/macos/hub.env"
+got=$(
+    ENV_FILE=$tmp/macos/hub.env
+    eval "$(awk '/^# --- dashboard address ---/ { on = 1 } /^# --- end dashboard address ---/ { on = 0 } on' "$here/../macos/towncompute-status.sh")"
+    dashboard_url
+)
+check "macos status reads an exported line" http://localhost:8091/ "$got"
+
 # The status command shows the address the hub listens on.
 for os in linux macos; do
     script=$here/../$os/towncompute-status.sh

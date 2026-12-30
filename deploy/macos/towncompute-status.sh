@@ -36,7 +36,7 @@ launch_state() {
 # Where the hub's dashboard answers, from the address it listens on (BIND_ADDR,
 # the last line, as the service gets it).
 dashboard_url() {
-    bind=$(tr -d '\r"\047' <"$ENV_FILE" | sed -n 's/^[[:space:]]*BIND_ADDR=[[:space:]]*//p' | tail -n 1 | sed 's/[[:space:]].*//')
+    bind=$(tr -d '\r"\047' <"$ENV_FILE" | sed -n 's/^[[:space:]]*//; s/^export[[:space:]][[:space:]]*//; s/^BIND_ADDR=[[:space:]]*//p' | tail -n 1 | sed 's/[[:space:]].*//')
     port=${bind##*:}
     host=${bind%:*}
     case "$port" in '' | *[!0-9]*) port=8090 ;; esac

@@ -117,6 +117,31 @@ ufw delete allow 8443/tcp" "$(cat "$FIREWALL_LOG")"
 check "the note is gone" no "$([ -e "$tmp/ports" ] && echo yes || echo no)"
 rm -f "$FIREWALL_LOG.rules"
 
+# A changed port: the one noted before is closed again.
+printf '8090/tcp ALLOW Anywhere\n8443/tcp ALLOW Anywhere\n' >"$FIREWALL_LOG.rules"
+printf '8090\n8443\n' >"$tmp/ports"
+: >"$FIREWALL_LOG"
+sync_dashboard_ports "$tmp/ports" 8090 8090 443 9443
+check "a port not wanted any more is closed" 1 "$(grep -c 'delete allow 8443/tcp' "$FIREWALL_LOG")"
+check "the note follows" "443 8090 9443" "$(tr '\n' ' ' <"$tmp/ports" | sed 's/ *$//')"
+# The administrator's deny rule wins, and the run says so.
+printf '443/tcp                    DENY        Anywhere\n' >"$FIREWALL_LOG.rules"
+rm -f "$tmp/ports"
+: >"$FIREWALL_LOG"
+said=$(sync_dashboard_ports "$tmp/ports" 8090 8090 443)
+check "a denied port is not opened" 0 "$(grep -c 'allow 443/tcp' "$FIREWALL_LOG")"
+case "$said" in *"denies port 443"*) told=yes ;; *) told=no ;; esac
+check "the run says the port is denied" yes "$told"
+check "a denied port is not noted as ours" 0 "$(grep -c '^443$' "$tmp/ports")"
+rm -f "$FIREWALL_LOG.rules" "$tmp/ports"
+# A deny for one address, or for outgoing traffic, keeps no port closed.
+printf '443/tcp                    DENY        10.0.0.7\n443/tcp                    DENY OUT    Anywhere\n' \
+    >"$FIREWALL_LOG.rules"
+: >"$FIREWALL_LOG"
+sync_dashboard_ports "$tmp/ports" 8090 8090 443 >/dev/null
+check "a narrower deny rule does not keep the port closed" 1 "$(grep -c 'allow 443/tcp' "$FIREWALL_LOG")"
+rm -f "$FIREWALL_LOG.rules" "$tmp/ports"
+
 # With no firewall on, nothing was made, so nothing is noted.
 mv "$tmp/bin/ufw" "$tmp/ufw.off"
 printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/firewall-cmd"
@@ -124,6 +149,13 @@ printf '#!/bin/sh\necho "Status: inactive"\n' >"$tmp/bin/ufw"
 chmod +x "$tmp/bin/firewall-cmd" "$tmp/bin/ufw"
 sync_dashboard_ports "$tmp/ports" 8090 8090 443
 check "no firewall, no note" no "$([ -e "$tmp/ports" ] && echo yes || echo no)"
+# What was noted before stays noted: nothing can be removed now.
+printf '8090\n8443\n' >"$tmp/ports"
+sync_dashboard_ports "$tmp/ports" 8090 8090 443
+check "no firewall keeps the old ports noted" "8090 8443" "$(tr '\n' ' ' <"$tmp/ports" | sed 's/ *$//')"
+sync_dashboard_ports "$tmp/ports" 8090
+check "also when the hub closes" "8090 8443" "$(tr '\n' ' ' <"$tmp/ports" | sed 's/ *$//')"
+rm -f "$tmp/ports"
 rm -f "$tmp/bin/firewall-cmd"
 mv "$tmp/ufw.off" "$tmp/bin/ufw"
 

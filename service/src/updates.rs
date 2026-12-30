@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::accounts::require_admin;
 use crate::auth::StaffSession;
-use crate::helper_agent::{check_authenticode, SignatureProblem};
+use crate::helper_agent::{check_authenticode, check_installer_version, SignatureProblem};
 use crate::{AppError, AppState};
 
 /// Where the project publishes its releases unless a setting or environment
@@ -720,17 +720,76 @@ fn check_signature(path: &Path) -> Result<(), String> {
     })
 }
 
+const VERSION_UNCHECKED: &str =
+    "The update's version could not be checked, so it was not started. Try again.";
+
+/// A part file that already is the whole download: kept when its version could
+/// not be checked.
+fn kept_download(part: &Path, expected: &str) -> Option<u64> {
+    if sha256_file(part).ok()? != expected {
+        return None;
+    }
+    std::fs::metadata(part).ok().map(|found| found.len())
+}
+
+/// On Windows the file must also be the version it is offered or recorded as.
+fn check_version(path: &Path, version: &str) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Ok(());
+    }
+    check_installer_version(path, version).map_err(|problem| {
+        tracing::warn!(file = %path.display(), "{problem}");
+        match problem {
+            SignatureProblem::NotChecked(_) => VERSION_UNCHECKED.to_string(),
+            SignatureProblem::Refused(_) => format!(
+                "The update file is not TownCompute version {}, so it was not started.",
+                version.trim_start_matches('v')
+            ),
+        }
+    })
+}
+
+/// A download that is not finished is removed, also when the browser leaves.
+struct RemoveOnDrop(PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// On Linux and macOS a root job installs later, from the updates folder.
+fn refuse_while_installing(status_dir: &Path, updates: &Path) -> Result<(), AppError> {
+    let pending = read_install_progress(status_dir, updates);
+    if matches!(
+        pending.as_ref().map(|p| p.state.as_str()),
+        Some("waiting" | "running")
+    ) {
+        return Err(AppError::PlainBadRequest(
+            "An update is already being installed. Wait for it to finish.".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// The checks right before an installer runs: still the file that was
 /// downloaded (`sha256`), and signed by us. Off the async threads: the file is
 /// hundreds of megabytes.
-async fn verify_installer(path: &Path, sha256: &str, changed: &str) -> Result<String, AppError> {
+async fn verify_installer(
+    path: &Path,
+    sha256: &str,
+    version: &str,
+    changed: &str,
+) -> Result<String, AppError> {
     let (path, sha256, changed) = (path.to_path_buf(), sha256.to_string(), changed.to_string());
+    let version = version.to_string();
     off_thread(move || {
         let actual = sha256_file(&path)?;
         if !actual.eq_ignore_ascii_case(&sha256) {
             return Err(changed);
         }
         check_signature(&path)?;
+        check_version(&path, &version)?;
         Ok(actual)
     })
     .await?
@@ -888,6 +947,8 @@ pub async fn download(
 ) -> Result<Json<DownloadResult>, AppError> {
     require_admin(&state.pool, &staff).await?;
     let _guard = UpdateGuard::take(&updates_dir(&state.data_dir))?;
+    // A request waiting for the root job names a file this would prune.
+    refuse_while_installing(&install_status_dir(), &updates_dir(&state.data_dir))?;
     let url = source_url(&state.pool).await;
     let release = fetch_latest(&state.http, &url)
         .await
@@ -923,9 +984,14 @@ pub async fn download(
     })?;
     let final_path = dir.join(&file_name);
     let part_path = dir.join(format!("{file_name}.part"));
-    let (bytes, actual) = download_to(&state.http, &installer_url, &part_path)
-        .await
-        .map_err(AppError::PlainBadRequest)?;
+    let unfinished = RemoveOnDrop(part_path.clone());
+    let (part, wanted) = (part_path.clone(), expected.clone());
+    let (bytes, actual) = match off_thread(move || kept_download(&part, &wanted)).await? {
+        Some(bytes) => (bytes, expected.clone()),
+        None => download_to(&state.http, &installer_url, &part_path)
+            .await
+            .map_err(AppError::PlainBadRequest)?,
+    };
 
     if actual != expected {
         let _ = tokio::fs::remove_file(&part_path).await;
@@ -934,8 +1000,16 @@ pub async fn download(
         ));
     }
     let part = part_path.clone();
-    if let Err(message) = off_thread(move || check_signature(&part)).await? {
-        let _ = tokio::fs::remove_file(&part_path).await;
+    let offered = release.tag_name.clone();
+    let checked =
+        off_thread(move || check_signature(&part).and_then(|()| check_version(&part, &offered)));
+    if let Err(message) = checked.await? {
+        if message == VERSION_UNCHECKED {
+            // The next try checks this file again without fetching it.
+            std::mem::forget(unfinished);
+        } else {
+            let _ = tokio::fs::remove_file(&part_path).await;
+        }
         return Err(AppError::PlainBadRequest(message));
     }
     // Windows refuses to rename over an existing file; the verified download
@@ -1539,6 +1613,7 @@ async fn run_install(state: AppState) -> Result<Json<InstallResult>, AppError> {
     let actual = verify_installer(
         &path,
         &verified.sha256,
+        &verified.version,
         "The downloaded update no longer matches its checksum, so it was not started. Press Download again.",
     )
     .await?;
@@ -1556,6 +1631,7 @@ async fn run_install(state: AppState) -> Result<Json<InstallResult>, AppError> {
             verify_installer(
                 &path,
                 &verified.sha256,
+                &verified.version,
                 "The downloaded update no longer matches its checksum, so it was not started. Press Download again.",
             )
             .await?;
@@ -1643,15 +1719,7 @@ async fn run_install(state: AppState) -> Result<Json<InstallResult>, AppError> {
         let version = latest_version(&state.pool)
             .await
             .unwrap_or_else(current_version);
-        let pending = read_install_progress(&install_status_dir(), &dir);
-        if matches!(
-            pending.as_ref().map(|p| p.state.as_str()),
-            Some("waiting" | "running")
-        ) {
-            return Err(AppError::PlainBadRequest(
-                "An update is already being installed. Wait for it to finish.".into(),
-            ));
-        }
+        refuse_while_installing(&install_status_dir(), &dir)?;
         write_install_request(&dir, file_name, &actual, &version)
             .map_err(AppError::PlainBadRequest)?;
         return Ok(Json(InstallResult {
@@ -1682,15 +1750,19 @@ pub fn rollback_command_line(
     installer: &Path,
     backup: &Path,
     sha256: &str,
+    version: &str,
 ) -> String {
+    let written = |path: &Path| path.display().to_string().replace('%', "%%");
     format!(
         "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{}\" \
-         -InstallDir \"{}\" -InstallerPath \"{}\" -BackupFile \"{}\" -InstallerSha256 \"{}\"",
-        script.display(),
-        install_dir.display(),
-        installer.display(),
-        backup.display(),
-        sha256
+         -InstallDir \"{}\" -InstallerPath \"{}\" -BackupFile \"{}\" -InstallerSha256 \"{}\" \
+         -PreviousVersion \"{}\"",
+        written(script),
+        written(install_dir),
+        written(installer),
+        written(backup),
+        sha256,
+        version.replace('%', "%%")
     )
 }
 
@@ -1784,6 +1856,7 @@ async fn run_revert(state: AppState) -> Result<Json<InstallResult>, AppError> {
     verify_installer(
         &installer_path,
         &hash,
+        &version,
         "The previous installer no longer matches its checksum, so it was not started. \
          Nothing was changed.",
     )
@@ -1828,7 +1901,14 @@ async fn run_revert(state: AppState) -> Result<Json<InstallResult>, AppError> {
     let cmd_file = updates_dir(&state.data_dir).join("go-back.cmd");
     let cmd_text = format!(
         "@echo off\r\n{}\r\n",
-        rollback_command_line(&script, &install_dir, &installer_path, &backup_path, &hash)
+        rollback_command_line(
+            &script,
+            &install_dir,
+            &installer_path,
+            &backup_path,
+            &hash,
+            &version
+        )
     );
     if let Err(error) = std::fs::write(&cmd_file, cmd_text) {
         tracing::warn!(action = "write rollback script", error = %error, "rollback script could not be written");
@@ -2011,12 +2091,22 @@ mod tests {
                 seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
         });
-        let result = super::verify_installer(&path, "0000", "changed").await;
+        let result = super::verify_installer(&path, "0000", "0.0.0", "changed").await;
         let during = ticks.load(std::sync::atomic::Ordering::SeqCst);
         ticker.abort();
         let _ = std::fs::remove_file(&path);
         assert!(result.is_err());
         assert!(during > 0, "nothing else ran while the file was checked");
+    }
+
+    #[test]
+    fn a_waiting_install_keeps_the_updates_folder() {
+        let dir = std::env::temp_dir().join(format!("tc-wait-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(super::refuse_while_installing(&dir, &dir).is_ok());
+        std::fs::write(dir.join(super::INSTALL_REQUEST_FILE), "{}").unwrap();
+        assert!(super::refuse_while_installing(&dir, &dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A write error can be reported only at the flush (a full disk).
@@ -2065,6 +2155,14 @@ mod tests {
             Path::new(LONG_INSTALLER),
             Path::new(LONG_BACKUP),
             "0123abcd",
+            "0.1.15",
+        );
+        let odd = Path::new(r"D:\100%TEMP%\a.exe");
+        let doubled = rollback_command_line(odd, odd, odd, odd, "0123abcd", "0.1.15");
+        assert_eq!(
+            doubled.matches(r"D:\100%%TEMP%%\a.exe").count(),
+            4,
+            "{doubled}"
         );
         assert!(line.contains(r#"-InstallerSha256 "0123abcd""#), "{line}");
         assert!(
@@ -2430,5 +2528,20 @@ mod tests {
         let (installer, checksums) = super::pick_assets(&release).unwrap();
         assert_eq!(checksums.name, "SHA256SUMS.txt");
         assert_ne!(installer.name, "SHA256SUMS.txt.sig");
+    }
+
+    #[test]
+    fn only_a_whole_download_is_used_again() {
+        use super::{kept_download, sha256_file};
+        use uuid::Uuid;
+
+        let part = std::env::temp_dir().join(format!("tc-part-{}", Uuid::new_v4()));
+        std::fs::write(&part, b"whole").unwrap();
+        let whole = sha256_file(&part).unwrap();
+        assert_eq!(kept_download(&part, &whole), Some(5));
+        std::fs::write(&part, b"who").unwrap();
+        assert_eq!(kept_download(&part, &whole), None);
+        std::fs::remove_file(&part).unwrap();
+        assert_eq!(kept_download(&part, &whole), None);
     }
 }

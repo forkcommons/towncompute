@@ -687,11 +687,26 @@ fn loopback_only(bind: Option<&str>) -> bool {
 
 /// Where a helper reaches this hub: the one address it listens on, or this
 /// computer's network address when it listens on all of them.
-fn join_hub_url(bind: Option<&str>, lan: &str, port: u16) -> String {
-    match bound_address(bind) {
-        Some(addr) if !addr.ip().is_unspecified() => format!("http://{addr}"),
-        _ => format!("http://{lan}:{port}"),
+fn join_hub_url(bind: Option<&str>, lan: &str, served: (bool, u16)) -> String {
+    let (https, port) = served;
+    let scheme = if https { "https" } else { "http" };
+    // A mapped address is an IPv4 address: a helper gets it written as one.
+    match bound_address(bind).map(|addr| addr.ip().to_canonical()) {
+        Some(std::net::IpAddr::V6(ip)) if !ip.is_unspecified() => {
+            format!("{scheme}://[{ip}]:{port}")
+        }
+        Some(ip) if !ip.is_unspecified() => format!("{scheme}://{ip}:{port}"),
+        _ => format!("{scheme}://{lan}:{port}"),
     }
+}
+
+/// Whether this program serves HTTPS, and on which port. The setup wizard's
+/// port replaces the one in `BIND_ADDR` when HTTPS is on.
+static SERVED: std::sync::OnceLock<(bool, u16)> = std::sync::OnceLock::new();
+
+/// Called once, with what the service is about to listen on.
+pub fn set_served(https: bool, port: u16) {
+    let _ = SERVED.set((https, port));
 }
 
 /// The hub's dashboard port as written in `BIND_ADDR`.
@@ -749,7 +764,13 @@ async fn build_join_code(
         .iter()
         .map(|address| format!("/ip4/{address}/tcp/{port}/p2p/{peer_id}"))
         .collect();
-    let hub_url = join_hub_url(bind_addr().as_deref(), &addresses[0], dashboard_port());
+    let hub_url = join_hub_url(
+        bind_addr().as_deref(),
+        &addresses[0],
+        *SERVED.get().unwrap_or(&(false, dashboard_port())),
+    );
+
+    let (hub_pin, hub_cert) = join_code::served_prints(&state.tls);
 
     let mut token_bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut token_bytes);
@@ -774,6 +795,8 @@ async fn build_join_code(
         bootstrap,
         hub_url,
         back_token,
+        hub_pin,
+        hub_cert,
     }
     .encode())
 }
@@ -1278,16 +1301,17 @@ mod join_address_tests {
 
     #[test]
     fn a_join_code_names_the_address_the_hub_listens_on() {
+        let http = |bind| join_hub_url(bind, LAN, (false, 8090));
         for all in [None, Some("0.0.0.0:8090"), Some("[::]:8090")] {
-            assert_eq!(join_hub_url(all, LAN, 8090), "http://192.168.1.20:8090");
+            assert_eq!(http(all), "http://192.168.1.20:8090");
         }
+        assert_eq!(http(Some("10.0.0.7:8090")), "http://10.0.0.7:8090");
+        assert_eq!(http(Some("[fd00::5]:8090")), "http://[fd00::5]:8090");
+        assert_eq!(http(Some("[::ffff:10.0.0.7]:8090")), "http://10.0.0.7:8090");
+        // With HTTPS on, the port is the one the wizard saved.
         assert_eq!(
-            join_hub_url(Some("10.0.0.7:8091"), LAN, 8091),
-            "http://10.0.0.7:8091"
-        );
-        assert_eq!(
-            join_hub_url(Some("[fd00::5]:8090"), LAN, 8090),
-            "http://[fd00::5]:8090"
+            join_hub_url(Some("0.0.0.0:8090"), LAN, (true, 443)),
+            "https://192.168.1.20:443"
         );
     }
 

@@ -125,6 +125,7 @@ try {
     Check-Search 'TOWNCOMPUTE_SEARCH_URL=http://10.0.0.5:8888' 'http://10.0.0.5:8888' 'another server stays'
     Check-Search 'TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:9999' 'http://127.0.0.1:9999' 'another local server stays'
     Check-Search 'TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:18890' 'http://127.0.0.1:19000' 'bundled follows the port' 19000
+    Check-Search 'TOWNCOMPUTE_SEARCH_URL=http://localhost:18890/' 'http://127.0.0.1:19000' 'bundled under another name too' 19000
     Check-Search '# no line' 'http://127.0.0.1:18890' 'a missing line gets the default'
     Check-Search 'TOWNCOMPUTE_SEARCH_URL=  ' '' 'off with blanks after it'
 

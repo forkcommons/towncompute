@@ -17,11 +17,20 @@ checks=0
 
 cat >"$tmp/bin/curl" <<'EOS'
 #!/bin/sh
-url=
-for arg in "$@"; do url=$arg; done
+url= out= last= all="$*"
+for arg in "$@"; do
+    [ "$last" != -o ] || out=$arg
+    last=$arg url=$arg
+done
 case "$url" in
+*/api/lucid/invitations) printf '{"invitation":"mine"}' >"$out"; printf '201' ;;
+*/helper/enroll-back) echo "$all" >>"$FAKE_SENT"
+    # 90: curl's "the server's key is not the pinned one".
+    [ "${FAKE_OTHER_CERT:-}" != 1 ] || { printf '000'; exit 90; }
+    printf '200' ;;
 */api/lucid/status) printf '%s' '{"enrollment":{"state":"connected"}}' ;;
 */api/lucid/models) printf '%s' '{"models":[]}' ;;
+*/api/lucid/enroll) printf '%s' "${FAKE_ENROLL:-200}" ;;
 *) printf '200' ;;
 esac
 EOS
@@ -33,7 +42,8 @@ EOS
 printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/launchctl"
 chmod +x "$tmp/bin/"*
 PATH="$tmp/bin:$PATH"
-export PATH
+FAKE_SENT=$tmp/sent
+export PATH FAKE_SENT
 
 good_hub='http://10.0.0.5:8090'
 good_bootstrap='/ip4/10.0.0.5/tcp/4002/p2p/12D3KooWHUB'
@@ -107,6 +117,17 @@ for os in linux macos; do
         fail "$os: a code with two addresses is saved"
     fi
 
+    # LUCID refuses the invitation: the settings are put back.
+    checks=$((checks + 1))
+    json=$(printf '{"invitation":"%s","bootstrap":["%s"],"hub_url":"%s","back_token":"%s"}' \
+        "$good_invitation" "$good_bootstrap" "$good_hub" "$good_token")
+    export FAKE_ENROLL=400
+    if join "$script" "$json" || ! cmp -s "$dir/hub.env" "$dir/hub.env.before" ||
+        grep -q bootstrap-peer "$dir/lucid.plist" || ls "$dir/dropin" | grep -q .; then
+        fail "$os: a failed enroll leaves the settings as they were"
+    fi
+    unset FAKE_ENROLL
+
     # A raw line break inside the decoded text, and two address lists on two
     # lines: nothing of either may reach hub.env.
     nl='
@@ -137,6 +158,41 @@ for os in linux macos; do
             fail "$os $case: a refused code changed hub.env"
         fi
     done
+
+    # A second join waits its turn: nothing is changed while one runs.
+    rm -rf "$dir"
+    mkdir -p "$dir/dropin" "$dir/hub.env.joining"
+    printf 'TOWNCOMPUTE_MODE=helper\n' >"$dir/hub.env"
+    cp "$dir/hub.env" "$dir/hub.env.before"
+    printf '<dict>\n<string>lucidd --no-default-bootstrap</string>\n</dict>\n' >"$dir/lucid.plist"
+    echo $$ >"$dir/hub.env.joining/pid"
+    json=$(printf '{"invitation":"%s","bootstrap":["%s"],"hub_url":"%s","back_token":"%s"}' \
+        "$good_invitation" "$good_bootstrap" "$good_hub" "$good_token")
+    checks=$((checks + 1))
+    if TOWNCOMPUTE_ENV_FILE="$dir/hub.env" TOWNCOMPUTE_PLIST="$dir/lucid.plist" \
+        TOWNCOMPUTE_DROP_IN_DIR="$dir/dropin" sh "$script" "$(make_code "$json")" >"$dir/out" 2>&1; then
+        fail "$os: a second join at the same time is refused"
+    elif ! cmp -s "$dir/hub.env" "$dir/hub.env.before" || [ ! -d "$dir/hub.env.joining" ]; then
+        fail "$os: a refused second join changes nothing"
+    elif ! grep -qF "another join is running" "$dir/out" || ! grep -qF "$dir/hub.env.joining" "$dir/out"; then
+        fail "$os: a refused second join says why and names the folder"
+    fi
+
+    # A code that names the hub's certificate: that one and no other.
+    pin='sha256//8a9SagiRJ0MokUynwCYcydZUN7qnb0fUbqrajHmlpjg='
+    json=$(printf '{"invitation":"%s","bootstrap":["%s"],"hub_url":"https://10.0.0.5:8090","back_token":"%s","hub_pin":"%s"}' \
+        "$good_invitation" "$good_bootstrap" "$good_token" "$pin")
+    : >"$FAKE_SENT"
+    checks=$((checks + 1))
+    if ! join "$script" "$json" || ! grep -qF -- "-k --pinnedpubkey $pin" "$FAKE_SENT"; then
+        fail "$os: the code's certificate is the one asked for"
+    fi
+    checks=$((checks + 1))
+    export FAKE_OTHER_CERT=1
+    if ! join "$script" "$json" || ! grep -qF "Make a new code on the hub" "$dir/out"; then
+        fail "$os: another certificate is answered with what to do"
+    fi
+    unset FAKE_OTHER_CERT
 done
 
 echo "$checks checks, $failures failed"

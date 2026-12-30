@@ -8,7 +8,10 @@
 //!   the hub directly instead of waiting for a local-network discovery,
 //! - `hub_url`: how the helper reaches the hub's dashboard service,
 //! - `back_token`: a single-use secret the helper presents when it asks the
-//!   hub to enroll back, so trust works both ways.
+//!   hub to enroll back, so trust works both ways,
+//! - `hub_pin` and `hub_cert`: with HTTPS, which certificate the hub serves. The
+//!   helper checks it before it sends `back_token`: the certificate is usually
+//!   the hub's own, so the system cannot check it.
 //!
 //! Only the token's SHA-256 hash is stored, with the invitation's own expiry.
 
@@ -25,6 +28,37 @@ pub struct JoinCode {
     pub bootstrap: Vec<String>,
     pub hub_url: String,
     pub back_token: String,
+    /// `sha256//<base64>` of the certificate's public key, as `curl
+    /// --pinnedpubkey` takes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_pin: Option<String>,
+    /// SHA-256 of the certificate, lowercase hex, for Windows PowerShell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_cert: Option<String>,
+}
+
+/// `(hub_pin, hub_cert)` of the first certificate in a PEM file: the one that
+/// the server presents.
+/// The prints of the certificate that the hub serves now. With automatic HTTPS
+/// that is its own fallback until the real one has arrived.
+pub fn served_prints(tls: &crate::TlsChoice) -> (Option<String>, Option<String>) {
+    tls.serving_files()
+        .and_then(|(cert, _)| std::fs::read(cert).ok())
+        .and_then(|pem| certificate_prints(&pem))
+        .unzip()
+}
+
+/// The prints of the first certificate of `pem`.
+pub fn certificate_prints(pem: &[u8]) -> Option<(String, String)> {
+    let der = rustls_pemfile::certs(&mut std::io::BufReader::new(pem))
+        .next()?
+        .ok()?;
+    let (_, certificate) = x509_parser::parse_x509_certificate(&der).ok()?;
+    let key = Sha256::digest(certificate.public_key().raw);
+    let pin = base64::engine::general_purpose::STANDARD.encode(key);
+    let cert = Sha256::digest(&der);
+    let cert = cert.iter().map(|byte| format!("{byte:02x}")).collect();
+    Some((format!("sha256//{pin}"), cert))
 }
 
 impl JoinCode {
@@ -116,6 +150,8 @@ mod tests {
             ],
             hub_url: "http://192.168.0.12:8090".into(),
             back_token: "k3Jv9_token-value".into(),
+            hub_pin: None,
+            hub_cert: None,
         }
     }
 
@@ -165,5 +201,74 @@ mod tests {
         assert_eq!(hash, token_hash("  secret-token  "));
         assert_eq!(hash.len(), 64);
         assert!(!hash.contains("secret"));
+    }
+
+    /// The two values the join scripts compare, made by openssl from this
+    /// certificate:
+    /// `openssl x509 -pubkey -noout | openssl pkey -pubin -outform der |
+    /// openssl dgst -sha256 -binary | base64` and
+    /// `openssl x509 -outform der | openssl dgst -sha256`.
+    #[test]
+    fn a_code_pins_the_fallback_until_the_real_certificate_is_there() {
+        let root = std::env::temp_dir().join(format!("tc-prints-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let make = |file: &str| {
+            let made = rcgen::generate_simple_self_signed(["hub.local".to_string()]).unwrap();
+            let pem = made.cert.pem();
+            std::fs::write(root.join(file), &pem).unwrap();
+            certificate_prints(pem.as_bytes()).unwrap().1
+        };
+        let tls = crate::TlsChoice::Automatic {
+            domain: "hub.local".into(),
+            cert: root.join("real.pem"),
+            key: root.join("real.key"),
+            fallback_cert: root.join("fallback.pem"),
+            fallback_key: root.join("fallback.key"),
+            staging: true,
+        };
+        let fallback = make("fallback.pem");
+        assert_eq!(served_prints(&tls).1, Some(fallback));
+        let real = make("real.pem");
+        std::fs::write(root.join("real.key"), "").unwrap();
+        assert_eq!(served_prints(&tls).1, Some(real));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_prints_are_those_that_openssl_makes() {
+        let pem = "-----BEGIN CERTIFICATE-----\n\
+            MIIBcTCCARegAwIBAgIUOvWu5CoFMi74KPLeUZHeUAKRE8AwCgYIKoZIzj0EAwIw\n\
+            DjEMMAoGA1UEAwwDaHViMB4XDTI2MTIzMDEzMjAxM1oXDTM2MTIyNzEzMjAxM1ow\n\
+            DjEMMAoGA1UEAwwDaHViMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAED2A/c3zS\n\
+            R8DVN2byongGUB71hhjKdMCTg+Cn24d7bdi7gOvmMZ21RmXK2Nw5sRaLYE7zu9br\n\
+            Is3xc1qBmxgWqKNTMFEwHQYDVR0OBBYEFKLnC1hMiWMg8U7EAg31zPUVHLxpMB8G\n\
+            A1UdIwQYMBaAFKLnC1hMiWMg8U7EAg31zPUVHLxpMA8GA1UdEwEB/wQFMAMBAf8w\n\
+            CgYIKoZIzj0EAwIDSAAwRQIgTzd3zMH60NN0/j8F29hEc9utxO+HHz9EP9r8ehll\n\
+            7/ICIQC1LUX/L30DhFV4fBwp5KxSCHQfp4Din4IuKE4d6z0HXA==\n\
+            -----END CERTIFICATE-----\n";
+        let (pin, cert) = certificate_prints(pem.as_bytes()).unwrap();
+        assert_eq!(pin, "sha256//8a9SagiRJ0MokUynwCYcydZUN7qnb0fUbqrajHmlpjg=");
+        assert_eq!(
+            cert,
+            "d5edbe54547df1d17fdbd935eafec1adc7259e1204ca947d5f05aca509f324a1"
+        );
+    }
+
+    #[test]
+    fn a_code_names_the_certificate_that_the_hub_serves() {
+        let made = rcgen::generate_simple_self_signed(["hub.local".to_string()]).unwrap();
+        let (pin, cert) = certificate_prints(made.cert.pem().as_bytes()).unwrap();
+        let key = Sha256::digest(made.key_pair.public_key_der());
+        let key = base64::engine::general_purpose::STANDARD.encode(key);
+        assert_eq!(pin, format!("sha256//{key}"));
+        assert_eq!(cert, token_hex(&Sha256::digest(made.cert.der())));
+        assert_eq!(certificate_prints(b"not a certificate"), None);
+        // A code from an older hub has neither.
+        let old = JoinCode::decode(&sample().encode()).unwrap();
+        assert_eq!((old.hub_pin, old.hub_cert), (None, None));
+    }
+
+    fn token_hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 }
