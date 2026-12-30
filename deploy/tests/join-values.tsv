@@ -41,3 +41,10 @@ refuse	invitation	lucid://join/abc\n
 refuse	back_token	tok\n
 refuse	hub_url	http://hub:8090\n
 refuse	bootstrap	/ip4/10.0.0.5/tcp/4002\n
+refuse	hub_url	http://10.0.0.5:99999
+refuse	hub_url	http://10.0.0.5:0
+accept	hub_url	https://10.0.0.5:65535
+refuse	bootstrap	/ip4/999.1.1.1/tcp/4002
+refuse	bootstrap	/ip4/10.0.0.256/tcp/4002
+refuse	bootstrap	/ip4/10.0.0.5/tcp/99999
+refuse	bootstrap	/ip4/10.0.0.5/tcp/0

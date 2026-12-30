@@ -137,6 +137,23 @@ for os in linux macos; do
             fail "$os $case: a refused code changed hub.env"
         fi
     done
+
+    # A second join waits its turn: nothing is changed while one runs.
+    rm -rf "$dir"
+    mkdir -p "$dir/dropin" "$dir/hub.env.joining"
+    printf 'TOWNCOMPUTE_MODE=helper\n' >"$dir/hub.env"
+    cp "$dir/hub.env" "$dir/hub.env.before"
+    printf '<dict>\n<string>lucidd --no-default-bootstrap</string>\n</dict>\n' >"$dir/lucid.plist"
+    echo $$ >"$dir/hub.env.joining/pid"
+    json=$(printf '{"invitation":"%s","bootstrap":["%s"],"hub_url":"%s","back_token":"%s"}' \
+        "$good_invitation" "$good_bootstrap" "$good_hub" "$good_token")
+    checks=$((checks + 1))
+    if TOWNCOMPUTE_ENV_FILE="$dir/hub.env" TOWNCOMPUTE_PLIST="$dir/lucid.plist" \
+        TOWNCOMPUTE_DROP_IN_DIR="$dir/dropin" sh "$script" "$(make_code "$json")" >"$dir/out" 2>&1; then
+        fail "$os: a second join at the same time is refused"
+    elif ! cmp -s "$dir/hub.env" "$dir/hub.env.before" || [ ! -d "$dir/hub.env.joining" ]; then
+        fail "$os: a refused second join changes nothing"
+    fi
 done
 
 echo "$checks checks, $failures failed"

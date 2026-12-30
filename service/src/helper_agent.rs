@@ -796,6 +796,7 @@ async fn run_inner(os: Os, paths: &Paths, env: &HashMap<String, String>) -> Resu
         }
         Os::Windows => {
             check_authenticode(&file).map_err(|problem| problem.to_string())?;
+            check_installer_version(&file, &target).map_err(|problem| problem.to_string())?;
             start_windows_installer(&file, &target, &paths.work)?;
             // The installer is now running from the work folder; leave the
             // files in place for it. The next run starts clean.
@@ -877,6 +878,52 @@ fn run_limited(
         stdout: stdout.join().unwrap_or_default(),
         stderr: stderr.join().unwrap_or_default(),
     })
+}
+
+/// Reads the version inside a signed installer; see the script.
+const VERSION_SCRIPT: &str = include_str!("../../deploy/windows/scripts/installer-version.ps1");
+
+/// The signed file must be the version it is offered as: the signature alone
+/// would also pass an older installer under a newer name.
+pub(crate) fn check_installer_version(file: &Path, expected: &str) -> Result<(), SignatureProblem> {
+    if cfg!(feature = "test-installers") {
+        return Ok(());
+    }
+    let utf16: Vec<u8> = VERSION_SCRIPT
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let mut command = quiet(std::process::Command::new("powershell.exe"));
+    command
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-EncodedCommand",
+            &base64::Engine::encode(&base64::engine::general_purpose::STANDARD, utf16),
+        ])
+        .env("TOWNCOMPUTE_SIGNED_FILE", file)
+        .env_remove("PSModulePath");
+    let out = run_limited(command, SIGNATURE_LIMIT)
+        .map_err(|e| SignatureProblem::NotChecked(format!("powershell: {e}")))?;
+    version_verdict(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        String::from_utf8_lossy(&out.stderr).trim(),
+        expected,
+    )
+}
+
+fn version_verdict(said: &str, errors: &str, expected: &str) -> Result<(), SignatureProblem> {
+    let number = |text: &str| text.trim().trim_start_matches('v').to_string();
+    match said.strip_prefix("VERSION ") {
+        Some(found) if number(found) == number(expected) => Ok(()),
+        Some(found) => Err(SignatureProblem::Refused(format!(
+            "it is version {found}, offered as {expected}"
+        ))),
+        None if said.starts_with("BAD ") => Err(SignatureProblem::Refused(said.to_string())),
+        None => Err(SignatureProblem::NotChecked(errors.to_string())),
+    }
 }
 
 /// The installer must be signed by us, with a timestamp. The helper's update
@@ -1043,6 +1090,32 @@ mod tests {
     /// Against a real released installer (TC_RELEASED_INSTALLER), on Windows.
     /// The file is only read, never run.
     #[cfg(all(windows, not(feature = "test-installers")))]
+    #[test]
+    #[ignore = "requires a released installer at TC_RELEASED_INSTALLER"]
+    fn a_released_installer_is_only_its_own_version() {
+        let released = PathBuf::from(std::env::var("TC_RELEASED_INSTALLER").unwrap());
+        assert_eq!(check_installer_version(&released, "v0.1.15"), Ok(()));
+        assert!(matches!(
+            check_installer_version(&released, "v0.2.0"),
+            Err(SignatureProblem::Refused(_))
+        ));
+    }
+
+    #[test]
+    fn only_the_offered_version_passes() {
+        assert_eq!(version_verdict("VERSION 0.2.0", "", "v0.2.0"), Ok(()));
+        for said in ["VERSION 0.1.15", "BAD no TownCompute payload"] {
+            assert!(matches!(
+                version_verdict(said, "", "v0.2.0"),
+                Err(SignatureProblem::Refused(_))
+            ));
+        }
+        assert!(matches!(
+            version_verdict("", "no powershell", "v0.2.0"),
+            Err(SignatureProblem::NotChecked(_))
+        ));
+    }
+
     #[test]
     #[ignore = "requires a released installer at TC_RELEASED_INSTALLER"]
     fn only_our_signed_installer_passes() {

@@ -286,7 +286,7 @@ function Test-PortAvailable([int]$Port) {
 # first free port in the range. Stops with a plain message naming the holder
 # when the range is exhausted.
 function Select-Port([string]$Label, [int]$Saved, [int]$Default, [int]$First, [int]$Last) {
-    if ($Saved -ge 1 -and (Test-PortAvailable $Saved)) { return $Saved }
+    if ($Saved -ge 1 -and $Saved -le 65535 -and (Test-PortAvailable $Saved)) { return $Saved }
     if (Test-PortAvailable $Default) { return $Default }
     for ($port = $First; $port -le $Last; $port++) {
         if (Test-PortAvailable $port) { return $port }
@@ -510,10 +510,12 @@ if ($Mode -eq 'hub') {
     if ($existing.ContainsKey('TOWNCOMPUTE_SEARCH_URL')) {
         $saved = ([string]$existing['TOWNCOMPUTE_SEARCH_URL']).Trim()
         $bare = $saved -replace '^(["''])(.*)\1$', '$2'
+        # "localhost" and a slash at the end name the bundled server too.
+        $named = $bare.TrimEnd('/') -replace '^http://localhost:', 'http://127.0.0.1:'
         $savedPort = '18888'
         if ($existing.ContainsKey('TOWNCOMPUTE_SEARXNG_PORT')) { $savedPort = ([string]$existing['TOWNCOMPUTE_SEARXNG_PORT']).Trim() }
         if ($bare -eq '') { $searchUrl = '' }
-        elseif ($bare -ne "http://127.0.0.1:$savedPort") { $searchUrl = $saved }
+        elseif ($named -ne "http://127.0.0.1:$savedPort") { $searchUrl = $saved }
     }
     # Where the hub listens. An administrator may close it to this computer or
     # to one network address. A first install listens on every address.

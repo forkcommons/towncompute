@@ -34,6 +34,7 @@ param(
     [Parameter(Mandatory = $true)][string]$InstallerPath,
     [Parameter(Mandatory = $true)][string]$BackupFile,
     [Parameter(Mandatory = $true)][string]$InstallerSha256,
+    [Parameter(Mandatory = $true)][string]$PreviousVersion,
     [string]$Root = (Join-Path $env:ProgramData 'TownCompute'),
     [int]$SignatureSeconds = 60,
     [switch]$DryRun
@@ -194,29 +195,43 @@ try {
     if ((Get-FileHash -LiteralPath $InstallerPath -Algorithm SHA256).Hash -ne $InstallerSha256) {
         throw 'the previous installer no longer matches its checksum, so it was not started'
     }
-    # The check runs on its own with a time limit: the hub is stopped now, and a
-    # hanging check would leave it that way.
-    $answerFile = Join-Path $LogDir 'signature-answer.txt'
-    $env:TOWNCOMPUTE_SIGNED_FILE = $InstallerPath
-    $check = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru `
-        -RedirectStandardOutput $answerFile -ArgumentList @('-NoProfile', '-NonInteractive',
-        '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $PSScriptRoot 'check-signature.ps1')`"")
-    $answer = ''
-    if ($check.WaitForExit($SignatureSeconds * 1000)) {
-        $answer = "$(Get-Content -LiteralPath $answerFile -ErrorAction SilentlyContinue | Select-Object -Last 1)".Trim()
+    # Each check runs on its own with a time limit: the hub is stopped now, and
+    # a hanging check would leave it that way.
+    function Get-CheckAnswer([string]$Script) {
+        $answerFile = Join-Path $LogDir 'signature-answer.txt'
+        $env:TOWNCOMPUTE_SIGNED_FILE = $InstallerPath
+        # Windows PowerShell, also when this script was started with another one,
+        # whose module path would hide the signature command.
+        $modulePath = $env:PSModulePath
+        $env:PSModulePath = $null
+        $check = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') `
+            -WindowStyle Hidden -PassThru -RedirectStandardOutput $answerFile -ArgumentList @('-NoProfile',
+            '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $PSScriptRoot $Script)`"")
+        $answer = ''
+        if ($check.WaitForExit($SignatureSeconds * 1000)) {
+            $answer = "$(Get-Content -LiteralPath $answerFile -ErrorAction SilentlyContinue | Select-Object -Last 1)".Trim()
+        }
+        else {
+            # Only the program started here.
+            Stop-Process -Id $check.Id -Force -ErrorAction SilentlyContinue
+            $check.WaitForExit(10000) | Out-Null
+        }
+        $env:PSModulePath = $modulePath
+        Remove-Item Env:\TOWNCOMPUTE_SIGNED_FILE -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $answerFile -Force -ErrorAction SilentlyContinue
+        $answer
     }
-    else {
-        # Only the program started here.
-        Stop-Process -Id $check.Id -Force -ErrorAction SilentlyContinue
-        $check.WaitForExit(10000) | Out-Null
-    }
-    Remove-Item Env:\TOWNCOMPUTE_SIGNED_FILE -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $answerFile -Force -ErrorAction SilentlyContinue
+    $answer = Get-CheckAnswer 'check-signature.ps1'
     if ($answer -cne 'OK') {
         if ($answer -clike 'BAD *' -and $answer -cne 'BAD status UnknownError') {
             throw "the previous installer is not signed by the TownCompute publisher ($answer), so it was not started"
         }
         throw "the previous installer's signature could not be checked ($answer), so it was not started. Try again"
+    }
+    # A signature says who made the file, not which version it is.
+    $answer = Get-CheckAnswer 'installer-version.ps1'
+    if ($answer -cne ('VERSION ' + $PreviousVersion.TrimStart('v'))) {
+        throw "the previous installer is not version $PreviousVersion ($answer), so it was not started"
     }
     $setup = Start-Process -FilePath $InstallerPath -PassThru -Wait -ArgumentList @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$InstallLog`"")

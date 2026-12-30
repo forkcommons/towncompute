@@ -20,6 +20,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let args: Vec<String> = std::env::args().collect();
+    // For the configure scripts: can the service listen on this text?
+    if args.get(1).map(String::as_str) == Some("check-address") {
+        let text = args.get(2).map(String::as_str).unwrap_or_default();
+        std::process::exit(i32::from(text.parse::<SocketAddr>().is_err()));
+    }
     if args.get(1).map(String::as_str) == Some("create-staff") {
         return create_staff_command(&args[2..]).await;
     }
@@ -156,6 +161,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = build_app(state);
     let addr: SocketAddr = towncompute_service::listen_addr(&config.bind_addr, &tls, public_port)?;
+    towncompute_service::lucid_control::set_served(tls.serving_files().is_some(), addr.port());
     match tls.serving_files() {
         Some((cert, key)) => {
             // Automatic HTTPS serves a self-signed certificate until the first

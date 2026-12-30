@@ -97,6 +97,10 @@ cat >"$tmp/bin/pkgutil" <<'FAKE'
 case "$1" in
 --check-signature) echo "${FAKE_SIGNATURE:-   1. Developer ID Installer: SCOTT GREGORY CONVERSE (TEAM)}" ;;
 --pkg-info) [ -n "${FAKE_INSTALLED:-}" ] || exit 1; echo "version: $FAKE_INSTALLED" ;;
+--expand)
+    mkdir -p "$3/towncompute-component.pkg"
+    echo "<pkg-info identifier=\"org.towncompute.hub\" version=\"${FAKE_PKG_VERSION:-0.2.0}\" auth=\"root\">" \
+        >"$3/towncompute-component.pkg/PackageInfo" ;;
 esac
 FAKE
 cat >"$tmp/bin/spctl" <<'FAKE'
@@ -232,6 +236,12 @@ linux)
     refused "older version"
     ;;
 macos)
+    reset
+    export FAKE_PKG_VERSION=0.1.15
+    request "$good" "$good_sha"
+    ( apply_request )
+    refused "an older package under a newer name"
+
     reset
     export FAKE_SIGNATURE="   Status: no signature"
     request "$good" "$good_sha"

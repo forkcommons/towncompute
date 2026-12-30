@@ -106,6 +106,20 @@ version_from_name() {
     printf '%s' "${rest%-*}"
 }
 
+# The version the package itself carries. Its signature covers that, not the
+# file's name.
+pkg_version() {
+    rm -rf "$2"
+    pkgutil --expand "$1" "$2" >/dev/null 2>&1 || return 0
+    for info in "$2"/PackageInfo "$2"/*.pkg/PackageInfo; do
+        [ -f "$info" ] || continue
+        line=$(grep -o '<pkg-info[^>]*>' "$info" | head -n 1)
+        case "$line" in
+        *" identifier=\"$PACKAGE_ID\""*) printf '%s' "$line" | sed -n 's/.* version="\([^"]*\)".*/\1/p' ;;
+        esac
+    done
+}
+
 # Succeeds when version $1 is newer than $2 (numeric parts; a release is newer
 # than its own pre-release).
 version_gt() {
@@ -253,6 +267,8 @@ verify_and_install() {
     *) refuse "The update package is not signed by TownCompute, so nothing was installed." ;;
     esac
     spctl --assess --type install "$pkg" >/dev/null 2>&1 || refuse "macOS does not accept the update package (it is not notarized), so nothing was installed."
+    [ "$(pkg_version "$pkg" "$WORK/expanded")" = "$VERSION" ] ||
+        refuse "The package version does not match its file name, so nothing was installed."
     installed=$(pkgutil --pkg-info "$PACKAGE_ID" 2>/dev/null | sed -n 's/^version: //p' | head -n 1)
     if [ -n "$installed" ] && ! version_gt "$VERSION" "$installed"; then
         refuse "Version $VERSION is not newer than the installed version $installed, so nothing was installed."

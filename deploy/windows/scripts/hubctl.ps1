@@ -498,10 +498,13 @@ function Test-JoinValues($Parsed) {
     if (-not (Test-JoinText $Parsed.invitation 'lucid://join/[A-Za-z0-9_-]+')) { return $false }
     if (-not (Test-JoinText $Parsed.back_token '[A-Za-z0-9_-]+')) { return $false }
     if (-not (Test-JoinText $Parsed.hub_url 'https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?/*')) { return $false }
+    if ($Parsed.hub_url -match ':([0-9]+)/*$' -and ([int]$Matches[1] -lt 1 -or [int]$Matches[1] -gt 65535)) { return $false }
     # A hub always sends an address; none would blank the saved ones.
     $addresses = @($Parsed.bootstrap | Where-Object { $null -ne $_ })
     if ($addresses.Count -eq 0) { return $false }
     foreach ($address in $addresses) {
+        if ($address -match '^/ip4/([0-9.]+)/' -and @($Matches[1] -split '\.' | Where-Object { [int]$_ -gt 255 }).Count) { return $false }
+        if ($address -match '/tcp/([0-9]+)' -and ([int]$Matches[1] -lt 1 -or [int]$Matches[1] -gt 65535)) { return $false }
         if (-not (Test-JoinText $address '/(ip4/[0-9]{1,3}(\.[0-9]{1,3}){3}|ip6/[0-9A-Fa-f:]+|dns[46]?/[A-Za-z0-9.-]+)/tcp/[0-9]{1,5}(/p2p/[1-9A-HJ-NP-Za-km-z]+)?')) { return $false }
     }
     return $true
@@ -927,7 +930,40 @@ function Invoke-GetModel([string]$Name) {
 
 # Join the hub with one code: save the hub's addresses, restart LUCID, enroll,
 # ask the hub to enroll back, then offer this computer's models.
+# One join at a time: each one rewrites hub.env and restarts LUCID.
 function Invoke-Join([string]$Code) {
+    $one = New-Object System.Threading.Mutex($false, 'Global\TownComputeJoin')
+    $mine = $false
+    try {
+        try { $mine = $one.WaitOne(0) }
+        catch [System.Threading.AbandonedMutexException] { $mine = $true }
+        if (-not $mine) {
+            Write-Host 'Could not join: another join is running on this computer. Wait for it to finish.'
+            return $false
+        }
+        return (Invoke-OneJoin $Code)
+    }
+    finally {
+        if ($mine) { $one.ReleaseMutex() }
+        $one.Dispose()
+    }
+}
+
+# A hub with HTTPS has its own or a name's certificate, never one for its
+# network address: accept it for this one call, as the update agent does.
+function Send-EnrollBack([string]$HubUrl, [string]$Body) {
+    if ($HubUrl -notlike 'https://*') {
+        Invoke-RestMethod -Uri "$HubUrl/helper/enroll-back" -Method Post `
+            -ContentType 'application/json' -Body $Body -TimeoutSec 60 | Out-Null
+        return
+    }
+    # The body goes through standard input, so the token is in no command line.
+    $Body | & (Join-Path $env:SystemRoot 'System32\curl.exe') -s -f -k --max-time 60 -o NUL `
+        -H 'Content-Type: application/json' --data-binary '@-' "$HubUrl/helper/enroll-back"
+    if ($LASTEXITCODE -ne 0) { throw "the hub did not answer ($LASTEXITCODE)" }
+}
+
+function Invoke-OneJoin([string]$Code) {
     $Code = ([string]$Code).Trim()
     if (-not $Code) {
         Write-Host 'Could not join: paste the join code first.'
@@ -979,8 +1015,7 @@ function Invoke-Join([string]$Code) {
         $body = @{ back_token = [string]$join.back_token; invitation = $helperInvitation } |
             ConvertTo-Json -Compress
         try {
-            Invoke-RestMethod -Uri "$hubUrl/helper/enroll-back" -Method Post `
-                -ContentType 'application/json' -Body $body -TimeoutSec 60 | Out-Null
+            Send-EnrollBack $hubUrl $body
         }
         catch {
             Write-Host 'Joined, but the hub could not enroll back. The hub may not be able to use this computer yet.'

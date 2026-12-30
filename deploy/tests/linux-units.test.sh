@@ -117,6 +117,24 @@ ufw delete allow 8443/tcp" "$(cat "$FIREWALL_LOG")"
 check "the note is gone" no "$([ -e "$tmp/ports" ] && echo yes || echo no)"
 rm -f "$FIREWALL_LOG.rules"
 
+# A changed port: the one noted before is closed again.
+printf '8090/tcp ALLOW Anywhere\n8443/tcp ALLOW Anywhere\n' >"$FIREWALL_LOG.rules"
+printf '8090\n8443\n' >"$tmp/ports"
+: >"$FIREWALL_LOG"
+sync_dashboard_ports "$tmp/ports" 8090 8090 443 9443
+check "a port not wanted any more is closed" 1 "$(grep -c 'delete allow 8443/tcp' "$FIREWALL_LOG")"
+check "the note follows" "443 8090 9443" "$(tr '\n' ' ' <"$tmp/ports" | sed 's/ *$//')"
+# The administrator's deny rule wins, and the run says so.
+printf '443/tcp                    DENY        Anywhere\n' >"$FIREWALL_LOG.rules"
+rm -f "$tmp/ports"
+: >"$FIREWALL_LOG"
+said=$(sync_dashboard_ports "$tmp/ports" 8090 8090 443)
+check "a denied port is not opened" 0 "$(grep -c 'allow 443/tcp' "$FIREWALL_LOG")"
+case "$said" in *"denies port 443"*) told=yes ;; *) told=no ;; esac
+check "the run says the port is denied" yes "$told"
+check "a denied port is not noted as ours" 0 "$(grep -c '^443$' "$tmp/ports")"
+rm -f "$FIREWALL_LOG.rules" "$tmp/ports"
+
 # With no firewall on, nothing was made, so nothing is noted.
 mv "$tmp/bin/ufw" "$tmp/ufw.off"
 printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/firewall-cmd"

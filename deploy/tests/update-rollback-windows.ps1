@@ -38,7 +38,7 @@ try {
     $log = Join-Path $tmp 'logs\update-rollback.log'
 
     $code = & $scriptPath -InstallDir $installDir -InstallerPath $installer -BackupFile $backup `
-        -Root $tmp -DryRun -InstallerSha256 ('0' * 64) 6>&1 | Out-Null
+        -Root $tmp -DryRun -InstallerSha256 ('0' * 64) -PreviousVersion 0.1.15 6>&1 | Out-Null
     $exit = $LASTEXITCODE
     if ($exit -eq 0) { Ok 'dry run exits 0' } else { Not-Ok 'dry run exits 0' "exit=$exit" }
 
@@ -53,7 +53,7 @@ try {
 
     $missing = Join-Path $tmp 'missing.exe'
     & $scriptPath -InstallDir $installDir -InstallerPath $missing -BackupFile $backup `
-        -Root $tmp -DryRun -InstallerSha256 ('0' * 64) 6>&1 | Out-Null
+        -Root $tmp -DryRun -InstallerSha256 ('0' * 64) -PreviousVersion 0.1.15 6>&1 | Out-Null
     $exit = $LASTEXITCODE
     if ($exit -eq 2) { Ok 'a missing installer exits 2' } else { Not-Ok 'a missing installer exits 2' "exit=$exit" }
 
@@ -111,6 +111,10 @@ try {
             "`$answer = (Get-Content -LiteralPath '$answerFile' -Raw).Trim()"
             "if (`$answer -eq 'hang') { Start-Sleep -Seconds 120; `$answer = 'OK' }"
             '$answer')
+        $versionFile = Join-Path $tmp 'version.txt'
+        Set-Content -Path $versionFile -Value 'VERSION 0.1.15' -Encoding ASCII
+        Set-Content -Path (Join-Path $underTest 'installer-version.ps1') -Encoding ASCII -Value @(
+            "(Get-Content -LiteralPath '$versionFile' -Raw).Trim()")
         $underTest = Join-Path $underTest 'update-rollback.ps1'
 
         Set-Content -Path (Join-Path $installDir 'scripts\update-prep.ps1') -Encoding ASCII -Value @(
@@ -148,7 +152,7 @@ try {
                 Set-Content -Path $fake -Encoding ASCII -Value @('@echo off', "exit /b $InstallerCode")
                 if (-not $Sha256) { $Sha256 = (Get-FileHash -LiteralPath $fake -Algorithm SHA256).Hash.ToLower() }
                 & $underTest -InstallDir $installDir -InstallerPath $fake -BackupFile $Backup -Root $tmp `
-                    -InstallerSha256 $Sha256 -SignatureSeconds 8 | Out-Null
+                    -InstallerSha256 $Sha256 -PreviousVersion v0.1.15 -SignatureSeconds 8 | Out-Null
                 return $LASTEXITCODE
             }
             function Check([string]$Label, $Expected, $Actual) {
@@ -186,7 +190,10 @@ try {
                     @{ label = 'an unsigned installer'; sha = ''; answer = 'BAD status NotSigned'; said = 'publisher' },
                     @{ label = 'a signature Windows cannot work out'; sha = ''; answer = 'BAD status UnknownError'; said = $unchecked },
                     @{ label = 'a signature check that answers nothing'; sha = ''; answer = ''; said = $unchecked },
-                    @{ label = 'a signature check that hangs'; sha = ''; answer = 'hang'; said = $unchecked })) {
+                    @{ label = 'a signature check that hangs'; sha = ''; answer = 'hang'; said = $unchecked },
+                    @{ label = 'an installer of another version'; sha = ''; answer = 'OK'; version = 'VERSION 0.1.14'; said = 'not version' },
+                    @{ label = 'an installer with no readable version'; sha = ''; answer = 'OK'; version = 'BAD no TownCompute payload'; said = 'not version' })) {
+                Set-Content -Path $versionFile -Encoding ASCII -Value $(if ($case.ContainsKey('version')) { $case.version } else { 'VERSION 0.1.15' })
                 Reset-Database
                 Set-Content -Path $callLog -Value 'nothing' -Encoding ASCII
                 Set-Content -Path $answerFile -Value $case.answer -Encoding ASCII
@@ -200,6 +207,23 @@ try {
                 Check "$($case.label): the log says why" 'True' ((Get-Content -LiteralPath $log -Raw) -match $case.said)
             }
             Set-Content -Path $answerFile -Value 'OK' -Encoding ASCII
+            Set-Content -Path $versionFile -Value 'VERSION 0.1.15' -Encoding ASCII
+
+            # The real version check, on a released installer.
+            if ($env:TC_RELEASED_INSTALLER) {
+                $env:TOWNCOMPUTE_SIGNED_FILE = $env:TC_RELEASED_INSTALLER
+                $versionScript = Join-Path (Split-Path -Parent $scriptPath) 'installer-version.ps1'
+                Check 'the released installer holds its version' 'VERSION 0.1.15' (& $versionScript)
+                # A second payload behind the signature, where the launcher would look.
+                $padded = Join-Path $tmp 'padded.exe'
+                Copy-Item -LiteralPath $env:TC_RELEASED_INSTALLER -Destination $padded
+                $add = [IO.File]::Open($padded, 'Append')
+                $bytes = [Text.Encoding]::ASCII.GetBytes('12345678TCSFX001')
+                $add.Write($bytes, 0, $bytes.Length); $add.Close()
+                $env:TOWNCOMPUTE_SIGNED_FILE = $padded
+                Check 'bytes after the signature are refused' 'BAD bytes follow the signature' (& $versionScript)
+                Remove-Item Env:TOWNCOMPUTE_SIGNED_FILE
+            }
 
             # The real check, on files Windows can really judge.
             $checkScript = Join-Path (Split-Path -Parent $scriptPath) 'check-signature.ps1'
