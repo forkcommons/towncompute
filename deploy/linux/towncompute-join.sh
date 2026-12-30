@@ -192,12 +192,17 @@ if [ -f "$DROP_IN" ]; then
     cp "$DROP_IN" "$OLD_DROP_IN"
     DROP_IN_EXISTED=1
 fi
+DROP_IN_CHANGED=0
 restore_on_failure() {
     status=$?
-    if [ "$status" -ne 0 ] && [ "$ENV_CHANGED" = 1 ]; then
-        cp "$ENV_BACKUP" "$ENV_FILE"
+    if [ "$status" -ne 0 ]; then
+        if [ "$ENV_CHANGED" = 1 ]; then cp "$ENV_BACKUP" "$ENV_FILE"; fi
+        if [ "$DROP_IN_CHANGED" = 1 ]; then
+            if [ "$DROP_IN_EXISTED" = 1 ]; then cp "$OLD_DROP_IN" "$DROP_IN"; else rm -f "$DROP_IN"; fi
+            systemctl daemon-reload || true
+        fi
     fi
-    rm -rf "$OLD_DROP_IN" "$ENV_BACKUP" "$LOCK_DIR"
+    rm -rf "$OLD_DROP_IN" "$ENV_BACKUP" "${BODY_FILE:-}" "$LOCK_DIR"
     exit "$status"
 }
 trap restore_on_failure EXIT
@@ -208,6 +213,7 @@ mkdir -p "$DROP_IN_DIR"
     echo 'ExecStart='
     printf 'ExecStart=%s%s\n' "$EXEC_LINE" "$BOOTSTRAP_FLAGS"
 } >"$DROP_IN"
+DROP_IN_CHANGED=1
 
 systemctl daemon-reload
 if ! systemctl restart "$UNIT_NAME"; then
@@ -250,7 +256,6 @@ lucid_get() {
 
 # --- Enroll, and re-send once if a restart put it back to idle --------------
 BODY_FILE=$(mktemp)
-trap 'rm -rf "$BODY_FILE" "$OLD_DROP_IN" "$LOCK_DIR"' EXIT
 ESCAPED_INVITATION=$(printf '%s' "$INVITATION" | sed 's/\\/\\\\/g; s/"/\\"/g')
 HTTP=$(lucid_post /enroll "{\"invitation\":\"$ESCAPED_INVITATION\"}" || true)
 [ -n "$HTTP" ] || HTTP=000

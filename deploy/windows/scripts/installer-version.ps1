@@ -3,9 +3,8 @@
 # "BAD <reason>". The file is named in TOWNCOMPUTE_SIGNED_FILE.
 #
 # The released .exe is launcher.cs with a zip behind it; the number is in the
-# inner setup program in that zip. It is found the way the launcher finds it
-# (the last TCSFX001 marker, then the zip directory), and only in bytes the
-# signature covers.
+# inner setup program in that zip. It is found by the launcher's own rule: the
+# payload ends where the signed bytes end.
 $ErrorActionPreference = 'Stop'
 $InnerName = 'TownCompute-Setup-inner.exe'
 $temp = $null
@@ -29,23 +28,45 @@ function Read-U32([long]$Offset) { [long][BitConverter]::ToUInt32((Read-At $Offs
 try {
     $file = [IO.File]::OpenRead($env:TOWNCOMPUTE_SIGNED_FILE)
 
-    # Where the signed bytes end: at the certificate table, or at the file's end.
-    $optional = (Read-U32 0x3C) + 24
+    # The same rule as FindPayload in launcher.cs.
+    $pe = Read-U32 0x3C
+    $optional = $pe + 24
     $directories = $optional + $(if ((Read-U16 $optional) -eq 0x20B) { 112 } else { 96 })
-    $signedEnd = Read-U32 ($directories + 32)
-    if ($signedEnd -eq 0) { $signedEnd = $file.Length }
-    elseif ($signedEnd + (Read-U32 ($directories + 36)) -ne $file.Length) { throw 'bytes follow the signature' }
+    $tableAt = Read-U32 ($directories + 32)
+    $tableSize = Read-U32 ($directories + 36)
+    $programEnd = 0L
+    $sectionTable = $optional + (Read-U16 ($pe + 20))
+    for ($i = 0; $i -lt (Read-U16 ($pe + 6)); $i++) {
+        $section = $sectionTable + 40 * $i
+        $programEnd = [Math]::Max($programEnd, (Read-U32 ($section + 16)) + (Read-U32 ($section + 20)))
+    }
 
-    $count = [int][Math]::Min($file.Length, 2MB)
-    $text = [Text.Encoding]::GetEncoding(28591).GetString((Read-At ($file.Length - $count) $count))
-    $found = $text.LastIndexOf('TCSFX001', [StringComparison]::Ordinal)
-    if ($found -lt 0) { throw 'no TownCompute payload' }
-    $marker = $file.Length - $count + $found
-    # Signing pads to 8 bytes. A marker anywhere else was put there later.
-    $gap = $signedEnd - $marker - 8
-    if ($gap -lt 0 -or $gap -gt 7) { throw 'the payload marker is not where the launcher was signed' }
-    $zipEnd = $marker - 8
-    $zipStart = $zipEnd - [BitConverter]::ToInt64((Read-At $zipEnd 8), 0)
+    $signedEnd = $file.Length
+    $padding = 0
+    $latin = [Text.Encoding]::GetEncoding(28591)
+    if ($tableAt -ne 0 -or $tableSize -ne 0) {
+        if ($tableAt + $tableSize -ne $file.Length -or $tableSize -gt 1MB) { throw 'bytes follow the signature' }
+        if ($latin.GetString((Read-At $tableAt $tableSize)).Contains('TCSFX001')) {
+            throw 'the signature holds a payload'
+        }
+        $signedEnd = $tableAt
+        $padding = 7
+    }
+
+    $zipEnd = -1L
+    $take = [int][Math]::Min($signedEnd, 16 + $padding)
+    $tail = Read-At ($signedEnd - $take) $take
+    for ($pad = 0; $pad -le $padding; $pad++) {
+        $at = $take - $pad - 8
+        if ($at -lt 8 -or ($pad -gt 0 -and $tail[$take - $pad] -ne 0)) { break }
+        if ($latin.GetString($tail, $at, 8) -cne 'TCSFX001') { continue }
+        $zipEnd = $signedEnd - $take + $at - 8
+        break
+    }
+    if ($zipEnd -lt 0) { throw 'no TownCompute payload where the signed bytes end' }
+    $length = [BitConverter]::ToInt64((Read-At $zipEnd 8), 0)
+    if ($length -le 0 -or $length -gt $zipEnd - $programEnd) { throw 'the payload length is wrong' }
+    $zipStart = $zipEnd - $length
 
     $count = [int][Math]::Min($zipEnd - $zipStart, 65557)
     $text = [Text.Encoding]::GetEncoding(28591).GetString((Read-At ($zipEnd - $count) $count))

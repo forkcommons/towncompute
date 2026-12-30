@@ -22,6 +22,7 @@ for arg in "$@"; do url=$arg; done
 case "$url" in
 */api/lucid/status) printf '%s' '{"enrollment":{"state":"connected"}}' ;;
 */api/lucid/models) printf '%s' '{"models":[]}' ;;
+*/api/lucid/enroll) printf '%s' "${FAKE_ENROLL:-200}" ;;
 *) printf '200' ;;
 esac
 EOS
@@ -106,6 +107,17 @@ for os in linux macos; do
     if ! join "$script" "$json" || ! grep -qxF "LUCIDD_BOOTSTRAP_PEERS=$two" "$dir/hub.env"; then
         fail "$os: a code with two addresses is saved"
     fi
+
+    # LUCID refuses the invitation: the settings are put back.
+    checks=$((checks + 1))
+    json=$(printf '{"invitation":"%s","bootstrap":["%s"],"hub_url":"%s","back_token":"%s"}' \
+        "$good_invitation" "$good_bootstrap" "$good_hub" "$good_token")
+    export FAKE_ENROLL=400
+    if join "$script" "$json" || ! cmp -s "$dir/hub.env" "$dir/hub.env.before" ||
+        grep -q bootstrap-peer "$dir/lucid.plist" || ls "$dir/dropin" | grep -q .; then
+        fail "$os: a failed enroll leaves the settings as they were"
+    fi
+    unset FAKE_ENROLL
 
     # A raw line break inside the decoded text, and two address lists on two
     # lines: nothing of either may reach hub.env.
