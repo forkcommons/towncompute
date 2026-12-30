@@ -58,29 +58,37 @@ extern "C" {
 /// Runs once when the test binary exits. Never panics across the C boundary and
 /// never fails a test: cleanup errors are ignored.
 extern "C" fn cleanup_test_databases() {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let records: Vec<TestDbRecord> = match TEST_DBS.lock() {
-            Ok(mut dbs) => dbs.drain(..).collect(),
-            Err(_) => return,
-        };
-        if records.is_empty() {
-            return;
+    // The main thread's local data may be gone by the time `atexit` runs (it
+    // is on macOS), and a tokio runtime needs it. A new thread has its own.
+    let _ = std::panic::catch_unwind(|| {
+        if let Ok(worker) = std::thread::Builder::new().spawn(drop_test_databases) {
+            let _ = worker.join();
         }
-        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        else {
-            return;
-        };
-        runtime.block_on(async {
-            for record in records {
-                // Closing the pool first lets FORCE terminate anything left;
-                // cap the wait so a stuck request cannot hang the exit hook.
-                let _ = tokio::time::timeout(Duration::from_secs(5), record.pool.close()).await;
-                drop_database(&record.admin_url, &record.name).await;
-            }
-        });
-    }));
+    });
+}
+
+fn drop_test_databases() {
+    let records: Vec<TestDbRecord> = match TEST_DBS.lock() {
+        Ok(mut dbs) => dbs.drain(..).collect(),
+        Err(_) => return,
+    };
+    if records.is_empty() {
+        return;
+    }
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return;
+    };
+    runtime.block_on(async {
+        for record in records {
+            // Closing the pool first lets FORCE terminate anything left;
+            // cap the wait so a stuck request cannot hang the exit hook.
+            let _ = tokio::time::timeout(Duration::from_secs(5), record.pool.close()).await;
+            drop_database(&record.admin_url, &record.name).await;
+        }
+    });
 }
 
 fn register_cleanup() {
