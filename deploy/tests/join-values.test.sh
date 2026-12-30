@@ -30,7 +30,9 @@ case "$url" in
     printf '200' ;;
 */api/lucid/status) printf '%s' '{"enrollment":{"state":"connected"}}' ;;
 */api/lucid/models) printf '%s' '{"models":[]}' ;;
-*/api/lucid/enroll) printf '%s' "${FAKE_ENROLL:-200}" ;;
+*/api/lucid/enroll)
+    printf '%s' "${FAKE_ENROLL_BODY-}" >"$out"
+    printf '%s' "${FAKE_ENROLL:-200}" ;;
 *) printf '200' ;;
 esac
 EOS
@@ -116,6 +118,13 @@ for os in linux macos; do
     if ! join "$script" "$json" || ! grep -qxF "LUCIDD_BOOTSTRAP_PEERS=$two" "$dir/hub.env"; then
         fail "$os: a code with two addresses is saved"
     fi
+    # LUCID is started with both addresses.
+    checks=$((checks + 1))
+    for address in 192.168.0.12 10.0.0.5; do
+        cat "$dir/lucid.plist" "$dir/dropin/"* 2>/dev/null |
+            grep -q -- "--bootstrap-peer \"*/ip4/$address/tcp/4002/p2p/12D3KooWHUB" ||
+            fail "$os: LUCID is started with the address $address"
+    done
 
     # LUCID refuses the invitation: the settings are put back.
     checks=$((checks + 1))
@@ -126,7 +135,17 @@ for os in linux macos; do
         grep -q bootstrap-peer "$dir/lucid.plist" || ls "$dir/dropin" | grep -q .; then
         fail "$os: a failed enroll leaves the settings as they were"
     fi
-    unset FAKE_ENROLL
+    # The reason LUCID gives is shown, and an answer without one gets our own.
+    checks=$((checks + 2))
+    export FAKE_ENROLL_BODY='{"error":"Invitation is invalid, expired, or enrollment is unavailable."}'
+    join "$script" "$json" || true
+    grep -qxF 'Could not join: Invitation is invalid, expired, or enrollment is unavailable.' "$dir/out" ||
+        fail "$os: a refused code shows the reason: $(cat "$dir/out")"
+    export FAKE_ENROLL_BODY=''
+    join "$script" "$json" || true
+    grep -qxF 'Could not join: LUCID did not accept this code. Ask the hub for a new one.' "$dir/out" ||
+        fail "$os: a refusal without a reason still says what to do: $(cat "$dir/out")"
+    unset FAKE_ENROLL FAKE_ENROLL_BODY
 
     # A raw line break inside the decoded text, and two address lists on two
     # lines: nothing of either may reach hub.env.

@@ -264,7 +264,11 @@ HTTP=$(lucid_post /enroll "{\"invitation\":\"$ESCAPED_INVITATION\"}" || true)
 case "$HTTP" in
 000) die "LUCID is not answering on this computer." ;;
 2*) ;;
-*) die "$(sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$BODY_FILE" | head -n 1)" ;;
+*)
+    # LUCID names its reason "error".
+    REASON=$(sed -n 's/.*"error"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$BODY_FILE" | head -n 1)
+    die "${REASON:-LUCID did not accept this code. Ask the hub for a new one.}"
+    ;;
 esac
 
 enrollment_state() {
