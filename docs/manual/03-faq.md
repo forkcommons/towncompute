@@ -186,7 +186,8 @@ Yes. A staff member makes a code, and the guest redeems it on the sign-in page.
 Each staff member can make one invite every 30 days.
 
 **How long does a guest code last?**
-The code works for 30 days. It is shown once. After it is redeemed, the guest
+The code works for 30 days, as long as the person who made it is still staff. It
+is shown once. After it is redeemed, the guest
 gets up to $2.00 (200 credits) for 60 days.
 
 ## Operations
@@ -202,7 +203,8 @@ technical guide.
 **How do I back up?**
 Open **Settings → Backups**, choose a folder, and turn on nightly backups. Click
 **Back up now** for a copy at once, and **Check this backup** to test one. Keep a
-copy of `TOWNCOMPUTE_KEY_ENC_KEY` and the `.env` file separately. See the
+copy of the key file `hub.env` separately; it holds `TOWNCOMPUTE_KEY_ENC_KEY`, and
+backups do not include it. See the
 technical guide to restore.
 
 **Can I run two dashboard dev servers?**

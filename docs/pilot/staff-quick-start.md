@@ -32,7 +32,7 @@ The wizard has seven steps. You can stop after any step and sign in again later.
 | 6. Members and email | Optional: **Add a member** and **Set up email**. You can do both later. |
 | 7. Done | Fill in the help contact, then **Print this sheet** for members. |
 
-After a change on the HTTPS step, restart TownCompute to use it.
+After a change on the HTTPS step, restart the computer that runs TownCompute.
 
 **Web search.** A hub made with the installer can search the web for a member's
 question when it needs current facts, and shows the sources under the answer.

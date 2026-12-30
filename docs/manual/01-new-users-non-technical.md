@@ -551,7 +551,7 @@ who needs to try the chat without becoming a member.
 
 The guest opens the link (or types the code on the sign-in page), enters their
 name and email, and goes straight to the chat page. An invite code works for 30
-days. Once redeemed, a guest gets up to $2.00 (200 credits) for 60 days. Each
+days, and only while the person who made it is still staff. Once redeemed, a guest gets up to $2.00 (200 credits) for 60 days. Each
 staff member can make one guest invite every 30 days.
 
 ### Monthly allowance
