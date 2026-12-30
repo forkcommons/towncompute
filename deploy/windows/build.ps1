@@ -7,20 +7,28 @@
 # binaries, compiles the C# launcher/uninstaller, compiles a no-loader Inno
 # Setup installer and wraps it in the single-file launcher. Writes SHA256SUMS.
 #
-# The only download is the pinned third-party release (LUCID + llama.cpp) named
-# in deploy\third-party.lock. It is cached in C:\dev\tc-build\cache and its
-# SHA-256 is checked before use. PostgreSQL is local. Nothing is signed here;
+# It downloads the pinned third-party release (LUCID + llama.cpp) named in
+# deploy\third-party.lock and SearXNG with its CPython, all cached in
+# C:\dev\tc-build\cache and checked by SHA-256 before use. For the licence texts
+# it also fetches the pinned LUCID source once into target\lucid-source (or
+# takes a checkout with -LucidSource) and any Rust crate cargo does not have
+# yet. PostgreSQL is local. Nothing is signed here;
 # the coordinator signs the final installer.
+#
+# Needs Visual Studio or its Build Tools (the C++ runtime DLLs come from their
+# redist folder), and node, git and pnpm for the licence texts.
 #
 # Flags:
 #   -Fresh         rebuild the staged hub from scratch (deletes the stage)
 #   -SkipService   reuse the staged service exe
 #   -SkipDashboard reuse the staged dashboard
+#   -LucidSource   a clean checkout of the pinned LUCID source commit
 
 param(
     [switch]$Fresh,
     [switch]$SkipService,
-    [switch]$SkipDashboard
+    [switch]$SkipDashboard,
+    [string]$LucidSource
 )
 
 $ErrorActionPreference = 'Stop'
@@ -156,6 +164,13 @@ foreach ($junk in 'pgAdmin 4', 'StackBuilder', 'doc', 'include') {
     if (Test-Path $path) { Remove-Item $path -Recurse -Force }
 }
 
+# EnterpriseDB also puts Stack Builder into bin. Its wxWidgets DLLs and
+# libcurl.dll are used by nothing else we ship (checked with dumpbin
+# /dependents), so they go with it.
+Get-ChildItem (Join-Path $Stage 'postgres\bin') -File |
+    Where-Object { $_.Name -in 'stackbuilder.exe', 'libcurl.dll' -or $_.Name -like 'wx*.dll' } |
+    Remove-Item -Force
+
 # PL/Python is an optional PostgreSQL extension that needs an external Python
 # installation; the hub never uses it. Remove its wrapper, control files and
 # messages so the shipped folder has no Python-named files.
@@ -166,14 +181,20 @@ Get-ChildItem (Join-Path $Stage 'postgres\lib') -Recurse -File -ErrorAction Sile
     Where-Object { $_.Extension -in '.lib', '.a', '.exp' } | Remove-Item -Force
 
 # The EDB binaries need the Microsoft Visual C++ runtime, which a clean Windows
-# machine may not have. The runtime is redistributable; ship it beside them.
+# machine may not have. The runtime is redistributable; ship it beside them,
+# from Visual Studio's redist folder (not from this computer's System32).
 $RuntimeDlls = @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll',
     'msvcp140_1.dll', 'msvcp140_2.dll', 'msvcp140_atomic_wait.dll',
     'msvcp140_codecvt_ids.dll', 'concrt140.dll')
 $PgBinDir = Join-Path $Stage 'postgres\bin'
+$VsWhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+if (-not (Test-Path $VsWhere)) { throw 'vswhere.exe not found; install the Visual Studio C++ tools' }
+$Crt = @(& $VsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+        -find 'VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT\vcruntime140.dll' | Sort-Object)
+if ($Crt.Count -eq 0) { throw 'the Visual C++ redist folder was not found; install the Visual Studio C++ tools' }
+$CrtDir = Split-Path -Parent $Crt[-1]
 foreach ($dll in $RuntimeDlls) {
-    $source = Join-Path $env:SystemRoot "System32\$dll"
-    if (Test-Path $source) { Copy-Item $source (Join-Path $PgBinDir $dll) -Force }
+    Copy-Item (Join-Path $CrtDir $dll) (Join-Path $PgBinDir $dll) -Force
 }
 
 # --- SearXNG with its own Python -------------------------------------------
@@ -402,7 +423,7 @@ if (-not $SkipService) {
     # Start-Process -PassThru here, reports its exit code.
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $cargo
-    $psi.Arguments = 'build --release --manifest-path "' +
+    $psi.Arguments = 'build --release --locked --manifest-path "' +
         (Join-Path $RepoRoot 'service\Cargo.toml') + '" --target-dir "' + $TargetDir + '"'
     $psi.UseShellExecute = $false
     $psi.WorkingDirectory = $RepoRoot
@@ -453,9 +474,12 @@ $LicOut = Join-Path $Stage 'licenses'
 New-Item -ItemType Directory -Force $LicOut | Out-Null
 Copy-Item (Join-Path $RepoRoot 'LICENSE') $LicOut -Force
 Copy-Item (Join-Path $RepoRoot 'NOTICE') $LicOut -Force
-Copy-Item (Join-Path $RuntimeDir 'LICENSE-LLVM-OpenMP') (Join-Path $LicOut 'LICENSE-LLVM-OpenMP.txt') -Force -ErrorAction SilentlyContinue
-Copy-Item (Join-Path $CudaRuntimeDir 'LICENSE-LLVM-OpenMP') (Join-Path $LicOut 'LICENSE-LLVM-OpenMP-CUDA.txt') -Force -ErrorAction SilentlyContinue
-Copy-Item (Join-Path $DepsDir 'LICENSES\*') $LicOut -Force -ErrorAction SilentlyContinue
+# The LLVM OpenMP DLL ships with each llama.cpp runtime, so its licence must too.
+Copy-Item (Join-Path $RuntimeDir 'LICENSE-LLVM-OpenMP') (Join-Path $LicOut 'LICENSE-LLVM-OpenMP.txt') -Force
+if (Test-Path $CudaRuntimeDir) {
+    Copy-Item (Join-Path $CudaRuntimeDir 'LICENSE-LLVM-OpenMP') (Join-Path $LicOut 'LICENSE-LLVM-OpenMP-CUDA.txt') -Force
+}
+Copy-Item (Join-Path $DepsDir 'LICENSES\*') $LicOut -Force
 # The CUDA runtime ships proprietary NVIDIA files, so their notice must travel
 # with the DLLs. Copy it explicitly and fail rather than ship runtime-cuda
 # without its license.
@@ -473,6 +497,21 @@ Copy-Item (Join-Path $SearxSrc 'LICENSE') (Join-Path $LicOut 'SEARXNG.txt') -For
 $PythonLicense = Join-Path $SearxPython 'LICENSE.txt'
 if (-not (Test-Path $PythonLicense)) { throw "the staged Python has no LICENSE.txt" }
 Copy-Item $PythonLicense (Join-Path $LicOut 'PYTHON.txt') -Force
+# The change we make to SearXNG on Windows travels with it.
+Copy-Item (Join-Path $SearxngAssets 'valkeydb-pwd.patch') $LicOut -Force
+# The texts of the code compiled into the service, LUCID and the dashboard.
+# cargo writes its progress to stderr, so lower the preference as for pnpm.
+$strict = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+    $lucidArgs = @()
+    if ($LucidSource) { $lucidArgs = @('--lucid-source', $LucidSource) }
+    & node (Join-Path $RepoRoot 'scripts\third-party-licenses.mjs') --system windows-x64 `
+        --out (Join-Path $LicOut 'THIRD_PARTY_LICENSES.txt') @lucidArgs
+    $licenseCode = $LASTEXITCODE
+}
+finally { $ErrorActionPreference = $strict }
+if ($licenseCode -ne 0) { throw 'third-party licence texts failed' }
 
 # --- C# launcher and uninstaller -------------------------------------------
 $Csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

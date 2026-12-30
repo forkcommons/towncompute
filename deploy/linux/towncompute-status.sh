@@ -25,6 +25,22 @@ read_env() {
     sed -n "s/^$1=//p" "$ENV_FILE" | head -n 1
 }
 
+# --- dashboard address ---
+# Where the hub's dashboard answers, from the address it listens on (BIND_ADDR,
+# the last line, as the service gets it).
+dashboard_url() {
+    bind=$(tr -d '\r"\047' <"$ENV_FILE" | sed -n 's/^[[:space:]]*BIND_ADDR=[[:space:]]*//p' | tail -n 1 | sed 's/[[:space:]].*//')
+    port=${bind##*:}
+    host=${bind%:*}
+    case "$port" in '' | *[!0-9]*) port=8090 ;; esac
+    case "$host" in
+    '' | 0.0.0.0 | '[::]') host=$(hostname 2>/dev/null || echo localhost) ;;
+    127.0.0.1 | '[::1]') host=localhost ;;
+    esac
+    echo "http://$host:$port/"
+}
+# --- end dashboard address ---
+
 MODE=$(read_env TOWNCOMPUTE_MODE)
 [ -n "$MODE" ] || MODE=hub
 PORT=$(read_env LUCIDD_PORT)
@@ -88,12 +104,12 @@ else
 fi
 
 if [ "$MODE" = hub ]; then
-    BIND=$(read_env BIND_ADDR)
-    DASH_PORT=${BIND##*:}
-    [ -n "$DASH_PORT" ] || DASH_PORT=8090
+    URL=$(dashboard_url)
+    DASH_PORT=${URL##*:}
+    DASH_PORT=${DASH_PORT%/}
     if systemctl is-active --quiet towncompute 2>/dev/null; then
         echo "service:   running"
-        echo "dashboard: http://$(hostname 2>/dev/null || echo localhost):$DASH_PORT/"
+        echo "dashboard: $URL"
     else
         echo "service:   down"
         echo "dashboard: down (port $DASH_PORT)"

@@ -1,8 +1,8 @@
 # TownCompute architecture
 
 This document describes how the parts fit together, how a request moves through
-them, what data is stored, and what is not built yet. It matches the code in this
-repository on Dec 9 2026.
+them, what data is stored, and what is not built yet. It matches the code of
+release 0.1.15.
 
 > **R1 change:** the external LiteLLM gateway is gone. The service now routes
 > chats itself, prices tokens from its own `prices` table, issues and checks its
@@ -143,15 +143,26 @@ sequenceDiagram
 
     A->>D: Enter email and password
     D->>S: POST /auth/login
-    S->>P: Find person and staff credential
-    S->>S: Verify Argon2id hash and role = staff
-    alt Valid staff
-        S->>P: Insert session with SHA-256 token hash
-        S-->>D: 200 with Set-Cookie tc_session
-        D-->>A: Open Activity
-    else Unknown, wrong password or not staff
-        S-->>D: 401 unauthorized
-        D-->>A: Show the same error
+    S->>P: Check lockout for the account and the address
+    alt Locked
+        S-->>D: 429 locked, with the minutes left
+        Note over S: The password is not looked at
+    else Not locked
+        S->>P: Find the staff or member password
+        S->>S: Verify the Argon2id hash
+        alt Unknown email, wrong password or removed person
+            S-->>D: 401 unauthorized
+            D-->>A: Show the same error
+        else Staff with two-step sign-in
+            S-->>D: A short-lived challenge, no session
+            A->>D: Enter the 6-digit or recovery code
+            D->>S: POST /auth/two-step
+            S-->>D: 200 with Set-Cookie tc_session
+        else Right password
+            S->>P: Insert session with SHA-256 token hash
+            S-->>D: 200 with Set-Cookie tc_session
+            D-->>A: Staff open the dashboard, members the chat page
+        end
     end
 ```
 
@@ -200,7 +211,7 @@ sequenceDiagram
     S->>P: Store SHA-256 hash, inviter and expiry
     S-->>D: Return the plaintext code once
     D-->>A: Show the code in a one-time window
-    Note over S,P: The guest opens /guest/<code>, enters a name and email, and POST /guest/redeem creates a person and a 60-day guest session
+    Note over S,P: The guest opens /guest/<code>, enters a name and email, and POST /guest/redeem creates a person with a 200-credit, 60-day allowance and an 8-hour sign-in session
 ```
 
 ### 3.6 Web search and the plan step
@@ -308,8 +319,8 @@ Migration 0011 (R1) adds `prices`, `member_credentials`, `member_invites` and
 `router_events`, adds `usage_receipts.provider_id` and
 `overflow_providers.monthly_budget_cents`, and renames
 `usage_receipts.request_id` and `overflow_providers.model_name`. The
-`encrypted_keys` table is kept but unused: person keys are now `tc_` hashes in
-`tool_api_keys`.
+`encrypted_keys` table is kept but no longer read: person keys are now `tc_`
+hashes in `tool_api_keys`.
 
 ```mermaid
 erDiagram
@@ -495,8 +506,8 @@ Notes:
   placeholder. It is an estimate, not a measurement of this hub.
 - `provider_settings` existed in migration 0005 and was dropped in 0006 when the
   ordered `overflow_providers` table replaced it.
-- `encrypted_keys.person_id` is the key used by the injector. Account-level keys
-  from step 3 have a null `person_id`.
+- `encrypted_keys` belonged to the old key injector. The service now only
+  deletes a removed person's rows from it.
 - A partial unique index allows at most one unrevoked key per person.
 
 ## 5. Allowance state machine
@@ -688,7 +699,7 @@ switch the engine. Linux has no CUDA build.
 | Per-person chat keys | `tc_` + 32 random bytes; only the SHA-256 hash stored in `tool_api_keys` |
 | Saved chats of members and guests | Titles, messages and web sources sealed to the person's own X25519 public key (libsodium sealed box) before they are written; the private key is stored only locked, under a key made from the password (Argon2id) and under a backup code. A guest without a password has no copy there: the key stays in the guest's browser until the guest signs out, or until another person signs in over the guest's live session and confirms the warning. Staff chats are plain. Counts and dates stay visible |
 | Provider keys | AES-256-GCM with a 32-byte key and 12-byte nonce; provider rows keep only the last four characters in clear text |
-| Staff and member invites, guest codes | 32 random bytes; only SHA-256 hash stored; single use; 7-day default |
+| Staff and member invites, guest codes | 32 random bytes; only SHA-256 hash stored; single use; invites last 7 days, guest codes 30 days |
 | Chat authentication | Signed-in session cookie (staff, member or guest) or a `tc_` bearer key; the old shared app token and `X-TownCompute-User` header are gone |
 | Key material exposure | No route returns a key; the dashboard shows only existence and last four characters |
 | Network exposure | `BIND_ADDR` + TLS; HTTP remains available for local development |
@@ -720,7 +731,7 @@ off in that mode, so no search phrase leaves the machine either.
 | Backup provider spend cannot be read | Provider skipped (fails closed) | `router_events` gains `budget_unknown`; next provider is tried; local AI still answers |
 | Postgres down | Service cannot start or serve | Startup fails; running requests error |
 | Receipt write fails | Usage row missing | Logged; the chat still succeeds |
-| Spend lookup fails | Allowance check has no spend | Treated as 0, so the request is not blocked |
+| Spend lookup fails | Allowance check has no spend | Fails closed: HTTP 503 with a plain message; nothing is charged |
 | SearXNG down or slow, or no web results | No sources | The answer comes without search and the page says "No web results; answered without search." |
 | More than 30 searches in a minute | Search skipped | Same as above; the chat itself is not blocked |
 | Plan call fails or cannot be read | No model plan | A keyword rule decides whether to search |
@@ -746,7 +757,7 @@ The design follows the plan in
 | --- | --- |
 | Replace the gateway with a small router | Four provider kinds share one OpenAI-style API, so a small module covers routing, fallback, pricing and budget caps. It removes Python, Prisma and a second key system from the installer. |
 | Write the service in Rust with Postgres | One binary, strong typing, and the same database the rest of the stack uses. |
-| Run LUCID as-is | It already does peer-to-peer inference and signed receipts. Forking it would add maintenance and licensing work. |
+| Run LUCID inside TownCompute (a fork with a few fixes) | It already does peer-to-peer inference and signed receipts. We keep our changes small and publish the source. |
 | Store keys encrypted, never return them | A database leak should not expose usable gateway keys. |
 | Lock members' saved chats with the member's own key | Staff, exports and backups then hold no chat text. Staff chats stay plain because they are work records. |
 | Use libsodium in the browser, not the browser's own crypto | Browsers switch their own crypto off on a hub without HTTPS. |

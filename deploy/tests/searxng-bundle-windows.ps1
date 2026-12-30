@@ -78,6 +78,14 @@ function Start-StagedPython([string[]]$Arguments) {
 try {
     if (-not (Test-Path $PythonExe) -or -not (Test-Path (Join-Path $SrcDir 'searx\webapp.py'))) {
         Write-Output "skip - no SearXNG bundle staged under $SearxngDir"
+        # In CI a skip has to be seen, not read as a pass.
+        if ($env:GITHUB_ACTIONS) {
+            Write-Output "::warning title=SearXNG bundle test SKIPPED::no bundle is staged under $SearxngDir"
+        }
+        if ($env:GITHUB_STEP_SUMMARY) {
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding UTF8 `
+                -Value 'SKIPPED: searxng-bundle-windows.ps1 (no SearXNG bundle is staged).'
+        }
         exit 0
     }
 

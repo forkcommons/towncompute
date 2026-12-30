@@ -203,13 +203,30 @@ function Read-EnvFile([string]$Path) {
     return $values
 }
 
+# The settings an update copies from hub.env. The file is written as ASCII, so a
+# value with another letter stops the run here, before anything changes.
+function Assert-KeptValuesAscii([hashtable]$Values) {
+    foreach ($key in 'TOWNCOMPUTE_TRUSTED_PROXIES', 'TOWNCOMPUTE_TLS_DIRS', 'TLS_CERT_PATH',
+        'TLS_KEY_PATH', 'TOWNCOMPUTE_DEFAULT_MODEL', 'TOWNCOMPUTE_LOCAL_ONLY',
+        'TOWNCOMPUTE_SEARCH_PLAN_MODEL', 'TOWNCOMPUTE_RELEASES_URL', 'TOWNCOMPUTE_SEARCH_URL') {
+        if ([string]$Values[$key] -match '[^\x00-\x7F]') {
+            throw ("the setting $key in hub.env holds a letter outside plain ASCII, which an update " +
+                'cannot keep. Write its value with plain letters, then run the installer again.')
+        }
+    }
+}
+
 # Before anything in the data folder is read or written. The boot task shows that
 # TownCompute is installed here; only an administrator can make one for SYSTEM.
 $bootTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
 Protect-DataFolder -Root $Root `
     -Installed:($null -ne $bootTask -and $bootTask.Principal.UserId -in @('SYSTEM', 'S-1-5-18'))
 
+# Get-BindHost and the like.
+. (Join-Path $PSScriptRoot 'dashboard-status.ps1')
+
 $existing = Read-EnvFile $EnvFile
+Assert-KeptValuesAscii $existing
 # The join command saves the hub's addresses here. A re-configure must keep
 # them, or the helper loses the hub it already joined.
 $ExistingBootstrapPeers = if ($existing.ContainsKey('LUCIDD_BOOTSTRAP_PEERS')) {
@@ -288,7 +305,7 @@ function Get-SavedPort([string]$Key) {
 
 $savedServicePort = 0
 if ($existing.ContainsKey('BIND_ADDR')) {
-    try { $savedServicePort = ([Uri]('http://' + $existing['BIND_ADDR'])).Port } catch { }
+    if ([string]$existing['BIND_ADDR'] -match ':(\d{1,5})\s*$') { $savedServicePort = [int]$Matches[1] }
 }
 
 $LucidPort = Select-Port 'LUCID API' (Get-SavedPort 'LUCIDD_PORT') $DefaultLucidPort 11436 11455
@@ -483,21 +500,40 @@ if ($Mode -eq 'hub') {
     }
 
     # --- Config -------------------------------------------------------------
+    # Off unless the administrator turned it on.
+    $cookieSecure = if ($existing.ContainsKey('TOWNCOMPUTE_COOKIE_SECURE') -and
+        ([string]$existing['TOWNCOMPUTE_COOKIE_SECURE']).Trim() -eq '1') { 1 } else { 0 }
+    # Web search is the administrator's choice: an empty address (off) stays
+    # empty and another server stays. The bundled address follows the current
+    # port, and a missing line gets it too.
+    $searchUrl = "http://127.0.0.1:$SearxngPort"
+    if ($existing.ContainsKey('TOWNCOMPUTE_SEARCH_URL')) {
+        $saved = ([string]$existing['TOWNCOMPUTE_SEARCH_URL']).Trim()
+        $bare = $saved -replace '^(["''])(.*)\1$', '$2'
+        $savedPort = '18888'
+        if ($existing.ContainsKey('TOWNCOMPUTE_SEARXNG_PORT')) { $savedPort = ([string]$existing['TOWNCOMPUTE_SEARXNG_PORT']).Trim() }
+        if ($bare -eq '') { $searchUrl = '' }
+        elseif ($bare -ne "http://127.0.0.1:$savedPort") { $searchUrl = $saved }
+    }
+    # Where the hub listens. An administrator may close it to this computer or
+    # to one network address. A first install listens on every address.
+    $BindHost = '0.0.0.0'
+    if ($existing.ContainsKey('BIND_ADDR')) { $BindHost = Get-BindHost $existing['BIND_ADDR'] }
     $envLines = @(
         'TOWNCOMPUTE_MODE=hub',
         "DATABASE_URL=postgres://towncompute:$dbPassword@127.0.0.1:$PgPort/towncompute",
         "PG_SUPERUSER_PASSWORD=$pgPassword",
         "PG_APP_PASSWORD=$dbPassword",
         "TOWNCOMPUTE_KEY_ENC_KEY=$encKey",
-        "BIND_ADDR=0.0.0.0:$ServicePort",
-        "TOWNCOMPUTE_COOKIE_SECURE=0",
+        "BIND_ADDR=${BindHost}:$ServicePort",
+        "TOWNCOMPUTE_COOKIE_SECURE=$cookieSecure",
         "TOWNCOMPUTE_DASHBOARD_DIR=$(Join-Path $InstallDir 'dashboard')",
         "TOWNCOMPUTE_DATA_DIR=$DataDir",
         "TOWNCOMPUTE_PG_BIN_DIR=$PgBin",
         "TOWNCOMPUTE_LUCID_URL=http://127.0.0.1:$LucidPort/v1",
         "TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE=$(Join-Path $LucidDir 'identity.key.control-token')",
         "TOWNCOMPUTE_MODEL_DIR=$ModelsDir",
-        "TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:$SearxngPort",
+        "TOWNCOMPUTE_SEARCH_URL=$searchUrl",
         "TOWNCOMPUTE_SEARXNG_PORT=$SearxngPort",
         "LUCIDD_PORT=$LucidPort",
         "LUCIDD_P2P_PORT=$P2pPort",
@@ -508,9 +544,13 @@ if ($Mode -eq 'hub') {
     )
     if ($BootstrapLine) { $envLines += $BootstrapLine }
     if ($OfferModelsLine) { $envLines += $OfferModelsLine }
-    # Set by whoever looks after the computer; never set here, kept on re-configure.
-    if ($existing.ContainsKey('TOWNCOMPUTE_SEARCH_PLAN_MODEL')) {
-        $envLines += "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$($existing['TOWNCOMPUTE_SEARCH_PLAN_MODEL'])"
+    # Hub settings an administrator adds by hand. This script never decides
+    # them; a re-configure (every update runs one) keeps them. Only these names,
+    # so old or broken lines do not live on.
+    foreach ($key in 'TOWNCOMPUTE_TRUSTED_PROXIES', 'TOWNCOMPUTE_TLS_DIRS', 'TLS_CERT_PATH',
+        'TLS_KEY_PATH', 'TOWNCOMPUTE_DEFAULT_MODEL', 'TOWNCOMPUTE_LOCAL_ONLY',
+        'TOWNCOMPUTE_SEARCH_PLAN_MODEL', 'TOWNCOMPUTE_RELEASES_URL') {
+        if ($existing.ContainsKey($key)) { $envLines += "$key=$(([string]$existing[$key]).Trim())" }
     }
 }
 else {
@@ -545,9 +585,6 @@ else {
     if ($BootstrapLine) { $envLines += $BootstrapLine }
     if ($HubUrlLine) { $envLines += $HubUrlLine }
     if ($OfferModelsLine) { $envLines += $OfferModelsLine }
-    if ($existing.ContainsKey('TOWNCOMPUTE_SEARCH_PLAN_MODEL')) {
-        $envLines += "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$($existing['TOWNCOMPUTE_SEARCH_PLAN_MODEL'])"
-    }
 }
 Set-Content -Path $EnvFile -Value $envLines -Encoding ASCII
 
@@ -653,7 +690,13 @@ function Get-SavedPublicPort {
     return 0
 }
 
-if ($Mode -eq 'hub') {
+if ($Mode -eq 'hub' -and (Test-LoopbackHost $BindHost)) {
+    # Only this computer reaches the dashboard: no port is opened for it, and
+    # rules an earlier version added go.
+    & netsh advfirewall firewall delete rule name="$FirewallRule" | Out-Null
+    & netsh advfirewall firewall delete rule name="$HubPublicFirewallRule" | Out-Null
+}
+elseif ($Mode -eq 'hub') {
     $firewallPorts = "$ServicePort,443"
     $savedHttpsPort = Get-SavedPublicPort
     if ($savedHttpsPort -ge 1 -and $savedHttpsPort -notin @($ServicePort, 443)) {
@@ -770,6 +813,8 @@ Write-Output "lucid_port=$LucidPort"
 Write-Output "lucid_p2p_port=$P2pPort"
 if ($Mode -eq 'hub') {
     Write-Output "dashboard_port=$ServicePort"
-    Write-Output ("dashboard_address=http://{0}:{1}/" -f $env:COMPUTERNAME, $ServicePort)
+    $shownHost = Get-LocalName $BindHost
+    if ($BindHost -in @('0.0.0.0', '[::]')) { $shownHost = $env:COMPUTERNAME }
+    Write-Output ("dashboard_address=http://{0}:{1}/" -f $shownHost, $ServicePort)
     Write-Output "postgres_port=$PgPort"
 }

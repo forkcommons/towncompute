@@ -37,7 +37,7 @@ chmod +x "$tmp/bin/systemctl"
 
 cat >"$tmp/bin/ufw" <<'EOF'
 #!/bin/sh
-if [ "$1" = status ]; then echo 'Status: active'; exit 0; fi
+if [ "$1" = status ]; then echo 'Status: active'; cat "$FIREWALL_LOG.rules" 2>/dev/null; exit 0; fi
 echo "ufw $*" >>"$FIREWALL_LOG"
 EOF
 chmod +x "$tmp/bin/ufw"
@@ -95,6 +95,37 @@ check "purge closes the dashboard, HTTPS and peer ports" \
     "ufw delete allow 8090/tcp
 ufw delete allow 4002/tcp
 ufw delete allow 443/tcp" "$(cat "$FIREWALL_LOG")"
+
+# A hub closed to this computer removes the dashboard rules TownCompute made,
+# and not a 443 rule that was there before (a proxy's).
+printf '443/tcp                    ALLOW       Anywhere\n' >"$FIREWALL_LOG.rules"
+: >"$FIREWALL_LOG"
+sync_dashboard_ports "$tmp/ports" 8090 8090 443 8443
+check "an open hub opens its ports" \
+    "ufw allow 8090/tcp
+ufw allow 443/tcp
+ufw allow 8443/tcp" "$(cat "$FIREWALL_LOG")"
+check "it notes the rules it made" "8090 8443" "$(tr '\n' ' ' <"$tmp/ports" | sed 's/ *$//')"
+printf '8090/tcp ALLOW Anywhere\n8443/tcp ALLOW Anywhere\n443/tcp ALLOW Anywhere\n' >"$FIREWALL_LOG.rules"
+sync_dashboard_ports "$tmp/ports" 8090 8090 443 8443
+check "a second run keeps the note" "8090 8443" "$(tr '\n' ' ' <"$tmp/ports" | sed 's/ *$//')"
+: >"$FIREWALL_LOG"
+sync_dashboard_ports "$tmp/ports" 8090
+check "a closed hub removes its own rules only" \
+    "ufw delete allow 8090/tcp
+ufw delete allow 8443/tcp" "$(cat "$FIREWALL_LOG")"
+check "the note is gone" no "$([ -e "$tmp/ports" ] && echo yes || echo no)"
+rm -f "$FIREWALL_LOG.rules"
+
+# With no firewall on, nothing was made, so nothing is noted.
+mv "$tmp/bin/ufw" "$tmp/ufw.off"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/bin/firewall-cmd"
+printf '#!/bin/sh\necho "Status: inactive"\n' >"$tmp/bin/ufw"
+chmod +x "$tmp/bin/firewall-cmd" "$tmp/bin/ufw"
+sync_dashboard_ports "$tmp/ports" 8090 8090 443
+check "no firewall, no note" no "$([ -e "$tmp/ports" ] && echo yes || echo no)"
+rm -f "$tmp/bin/firewall-cmd"
+mv "$tmp/ufw.off" "$tmp/bin/ufw"
 
 # --- firewalld --------------------------------------------------------------
 mkdir -p "$tmp/firewalld"

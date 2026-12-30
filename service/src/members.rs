@@ -695,6 +695,11 @@ pub async fn accept_invite(
     let password_hash = auth::hash_password(&body.password).map_err(|_| AppError::Forbidden)?;
 
     let mut tx = state.pool.begin().await?;
+    // Accepting closes the other open links of the address: one at a time, or
+    // two of them wait for each other.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('staff-removal')::bigint)")
+        .execute(&mut *tx)
+        .await?;
     let invite: Option<(Uuid, String, Option<String>, Option<Uuid>)> = sqlx::query_as(
         "SELECT id, email, display_name, created_by FROM member_invites \
          WHERE token_hash = $1 AND used_at IS NULL AND cancelled_at IS NULL \

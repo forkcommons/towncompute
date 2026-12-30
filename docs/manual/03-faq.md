@@ -18,7 +18,7 @@ product uses the word "organization" and calls non-staff people "members".
 **Is it finished?**
 Not fully. Version 0.1.15 is the latest release (0.1.2 was the first public one).
 The service, staff dashboard, member chat page, setup wizard, nightly backups
-and the installers work. Its [known limits](../../README.md#known-limits-in-0115)
+and the installers work. Its [known limits](../../README.md#known-limits)
 are listed in the README, and the [pilot kit](../pilot/README.md) lists what is
 still coming.
 
@@ -68,7 +68,8 @@ the member chooses a new password.
 
 **What is a tool key?**
 An optional `tc_` code that lets one app, such as the VS Code plugin, use a
-person's account. It is shown once and stored encrypted. A member who signs in
+person's account. It is shown once; TownCompute keeps only a fingerprint of it. A
+member who signs in
 on the chat page does not need one.
 
 **Can two people share one account?**
@@ -153,9 +154,10 @@ town today?". The answer should list sources. If not, an operator follows
 Receipt verification appears only when LUCID routes a request to another
 machine. A local answer has no receipt to verify.
 
-**Why does a certain app fail against LUCID?**
-LUCID rejects some Ollama-only fields (`think`, `keep_alive`, `num_ctx`). Apps
-that always send them, such as CivicCast Brief, are not usable today.
+**Why does an app made for Ollama not work?**
+TownCompute accepts the Ollama fields `think`, `keep_alive` and `num_ctx` on its
+OpenAI-style address (`/v1/chat/completions`). It does not serve Ollama's own
+`/api/chat` address. Point the app at the OpenAI-style one.
 
 **Can I use Ollama, LM Studio or Azure as a backup?**
 Yes. Add an Ollama, OpenAI-compatible or Azure OpenAI provider. Save it, then use
@@ -169,7 +171,9 @@ OpenAI-compatible servers do not.
 Yes. The chat and its messages are deleted from the database and left out of
 records exports. Two things are kept on purpose: the usage receipt (the
 organization's billing record) and any nightly database backup taken before
-the delete, until that backup ages out under the backup setting.
+the delete, until that backup is deleted. TownCompute deletes backups older than
+your **Keep backups for** setting once a day. It always keeps the newest good
+backup, however old, and it does not touch a folder you no longer use.
 
 ## Guests
 
@@ -185,7 +189,7 @@ gets up to $2.00 (200 credits) for 60 days.
 
 **Where are the logs?**
 The service logs to standard output. In the dev setup the start script writes
-Postgres and LUCID logs to `C:\dev\phase-logs\s2gw`. The Windows installer writes
+Postgres and LUCID logs to `%LOCALAPPDATA%\towncompute-dev\logs`. The Windows installer writes
 logs under `C:\ProgramData\TownCompute\logs`, including the web search log
 (only administrators can open that folder);
 Linux uses `journalctl`, and macOS uses `/Library/Logs/TownCompute`. See the
@@ -197,20 +201,18 @@ Open **Settings → Backups**, choose a folder, and turn on nightly backups. Cli
 copy of `TOWNCOMPUTE_KEY_ENC_KEY` and the `.env` file separately. See the
 technical guide to restore.
 
-**Why does the developer start script hang when I pipe it?**
-Redirect its output to a file instead. An extra gateway process it starts
-prints a Unicode banner and needs UTF-8, and piping can lose that setup.
-
 **Can I run two dashboard dev servers?**
 Vite 8 allows one per folder. Start the second with `--bypass-lock`.
 
 **Is it safe to expose the dashboard to the internet?**
 Not without care. The Windows installer listens on port 8090 (443 once HTTPS is
-on) and adds a firewall rule for private and domain networks only. To reach members beyond your network,
-turn on HTTPS in the setup wizard (a real certificate, not the test one) or set
-the TLS paths, and do not forward the port to the internet until you have done
-that. Two-factor sign-in and a staff audit log are built, but they are not on
-unless you turn them on.
+on). Its firewall rules cover private and domain networks, and also networks
+Windows marks Public, but there only computers on the same local network can
+connect. To reach members beyond your network, turn on HTTPS in the setup wizard
+(a real certificate, not the test one) or set the TLS paths, and do not forward
+the port to the internet until you have done that. The staff activity log is
+always on. Two-step sign-in for staff is built, but it is off unless you turn it
+on.
 
 ## Still unsure?
 

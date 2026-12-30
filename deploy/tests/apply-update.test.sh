@@ -413,6 +413,10 @@ linux)
         check "signature: local installed once" 1 "$(installs)"
 
         RELEASE_KEYS_DIR=$tmp/keys-empty
+    elif [ -n "${CI:-}" ]; then
+        # A CI runner without it must not pass with these checks left out.
+        echo "not ok - release signature checks (openssl with ECDSA is not available)"
+        failures=$((failures + 1))
     else
         echo "skip - release signature checks (openssl with ECDSA is not available)"
     fi
