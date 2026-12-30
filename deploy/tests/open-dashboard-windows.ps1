@@ -148,6 +148,16 @@ while ($true) {
     Check 'a hub on one address is opened there' "http://127.0.0.2:$port/" $url
     Check 'hubctl asks a hub on one address there' '/' (Get-DashboardPath 'http' $port '127.0.0.2')
     Stop-Process -Id $standIn.Id -Force
+
+    # IPv6 loopback only: localhost must still reach it.
+    $standIn = Start-StandIn @('-Address', '::1')
+    Remove-Item -LiteralPath "$tmp\url.txt" -ErrorAction SilentlyContinue
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Root "$tmp\data" -ServiceProcess $name `
+        -ServiceSession $session -InstallDir $tmp *> "$tmp\out.txt"
+    $url = if (Test-Path "$tmp\url.txt") { (Get-Content "$tmp\url.txt" -Raw).Trim() } else { '' }
+    Check 'a hub on ::1 is found' "http://localhost:$port/" $url
+    Check 'hubctl asks a hub on ::1' '/' (Get-DashboardPath 'http' $port 'localhost')
+    Stop-Process -Id $standIn.Id -Force
     $standIn.WaitForExit(10000) | Out-Null
     $standIn = Start-StandIn @('-Tls')
     Check-Shortcut 'https'

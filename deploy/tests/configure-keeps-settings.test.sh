@@ -242,5 +242,87 @@ BIND_ADDR=127.0.0.1:8090" '127.0.0.1:8090' ''
     fi
 done
 
+# Reading the old file, as the scripts do it first.
+read_old() {
+    (
+        CONFIG_DIR=$dir ENV_FILE=$dir/hub.env ROOT=$dir/root
+        die() { echo "towncompute: $*" >&2; exit 1; }
+        set -eu
+        eval "$(reading "$script")"
+        eval "$1"
+    )
+}
+cr=$(printf '\r')
+for os in linux macos; do
+    script=$here/../$os/towncompute-configure.sh
+    dir=$tmp/$os
+    printf '%s\n' 'PG_APP_PASSWORD=old' "PG_APP_PASSWORD=new$cr" >"$dir/hub.env"
+    check "$os other saved values: last line, no CR" new "$(read_old 'existing PG_APP_PASSWORD')"
+    # A first install has no old file.
+    rm -f "$dir/hub.env"
+    check "$os first install: nothing saved, nothing said" '' "$(read_old 'existing PG_APP_PASSWORD' 2>&1)"
+    read_old : >/dev/null 2>&1
+    check "$os first install: goes on" 0 "$?"
+    # Linux opens the HTTPS port the wizard saved; macOS allows by program.
+    printf '%s\n' 'BIND_ADDR=0.0.0.0:8090' >"$dir/hub.env"
+    if [ "$os" = linux ]; then
+        check "$os saved HTTPS port" '8090 443 8443' \
+            "$(read_old 'SERVICE_PORT=8090 HTTPS_PORT=8443; hub_tcp_ports')"
+        check "$os HTTPS on 443 once" '8090 443' "$(read_old 'SERVICE_PORT=8090 HTTPS_PORT=443; hub_tcp_ports')"
+        check "$os no HTTPS yet" '8090 443' "$(read_old 'SERVICE_PORT=8090 HTTPS_PORT=; hub_tcp_ports')"
+    fi
+done
+
+# Linux: a line systemd would read on into the next one stops the run.
+os=linux
+script=$here/../linux/towncompute-configure.sh
+dir=$tmp/linux
+for form in 'a\' '"open' "'open" '"open\"'; do
+    for key in TOWNCOMPUTE_LOCAL_ONLY BIND_ADDR; do
+        printf '%s\n' 'TOWNCOMPUTE_MODE=hub' "$key=$form" >"$dir/hub.env"
+        cp "$dir/hub.env" "$dir/first"
+        read_old : >"$dir/out" 2>&1
+        check "linux stop [$key=$form]" 1 "$?"
+        check "linux stop [$key=$form]: names it" 1 "$(grep -c "$key" "$dir/out")"
+        check "linux stop [$key=$form]: not the value" 0 "$(grep -cF -- "=$form" "$dir/out")"
+        check "linux stop [$key=$form]: file as before" yes "$(cmp -s "$dir/first" "$dir/hub.env" && echo yes || echo no)"
+    done
+done
+for form in 'a\\' '"closed"' "'closed'" 'it'\''s' 'a"b'; do
+    printf '%s\n' 'TOWNCOMPUTE_MODE=hub' "TOWNCOMPUTE_DEFAULT_MODEL=$form" >"$dir/hub.env"
+    read_old : >"$dir/out" 2>&1
+    check "linux goes on [$form]" 0 "$?"
+done
+
+# macOS: a hub closed to this computer takes back the service's firewall rule.
+os=macos
+script=$here/../macos/towncompute-configure.sh
+dir=$tmp/macos
+printf '%s\n' 'TOWNCOMPUTE_MODE=hub' >"$dir/hub.env"
+for case in '127.0.0.1 1' '0.0.0.0 0'; do
+    got=$(read_old "socketfilterfw() { :; }; pmset() { :; }; systemsetup() { :; }
+        $(awk '/^configure_system_tuning\(\) \{/,/^}/' "$script")
+        DRY_RUN=1 MODE=hub INSTALL_DIR=/opt/tc TUNING_STATE=$dir/tuning SERVICE_PORT=8090 BIND_HOST=${case% *}
+        configure_system_tuning" 2>&1 | grep -c -- '--remove /opt/tc/service/towncompute-service')
+    check "macos firewall rule removed for [${case% *}]" "${case#* }" "$got"
+done
+
+# The status command shows the address the hub listens on.
+for os in linux macos; do
+    script=$here/../$os/towncompute-status.sh
+    dir=$tmp/$os
+    for case in '0.0.0.0:8090 http://box:8090/' '[::]:8090 http://box:8090/' '127.0.0.1:8090 http://localhost:8090/' \
+        '[::1]:8090 http://localhost:8090/' '127.0.0.2:8090 http://127.0.0.2:8090/' '192.168.1.20:8091 http://192.168.1.20:8091/'; do
+        printf '%s\n' 'BIND_ADDR=0.0.0.0:1' "BIND_ADDR=${case% *}$cr" >"$dir/hub.env"
+        got=$(
+            ENV_FILE=$dir/hub.env
+            hostname() { echo box; }
+            eval "$(awk '/^# --- dashboard address ---/ { on = 1 } /^# --- end dashboard address ---/ { on = 0 } on' "$script")"
+            dashboard_url
+        )
+        check "$os status [${case% *}]" "${case#* }" "$got"
+    done
+done
+
 echo "$checks checks, $failures failed"
 [ "$failures" = 0 ]

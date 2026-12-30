@@ -51,6 +51,44 @@ open_tcp_ports() {
     fi
 }
 
+# True when a distribution firewall is on, so opening a port makes a rule.
+tcp_firewall_active() {
+    { command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; } ||
+        { command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; }
+}
+
+# True when the distribution firewall already has a rule for the port.
+tcp_port_has_rule() {
+    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+        ufw status 2>/dev/null | grep -q "^$1/tcp[[:space:]]"
+    elif command -v firewall-cmd >/dev/null 2>&1; then
+        firewall-cmd --permanent --query-port="$1/tcp" >/dev/null 2>&1
+    else
+        return 1
+    fi
+}
+
+# sync_dashboard_ports RECORD DASHBOARD_PORT [PORT...]: with ports, open them and
+# note in RECORD those that had no rule. With none (only this computer reaches
+# the hub), remove the dashboard port's rule and the noted ones; a rule someone
+# else made, a proxy's 443 for one, stays.
+sync_dashboard_ports() {
+    record=$1 dashboard=$2
+    shift 2
+    noted=$(cat "$record" 2>/dev/null | tr -cd '0-9\n' || true)
+    if [ $# -eq 0 ]; then
+        # shellcheck disable=SC2046
+        close_tcp_ports $(printf '%s\n' "$dashboard" $noted | sort -u -n)
+        rm -f "$record"
+        return 0
+    fi
+    for wanted in "$@"; do
+        ! tcp_firewall_active || tcp_port_has_rule "$wanted" || noted=$(printf '%s\n' $noted "$wanted" | sort -u -n)
+    done
+    open_tcp_ports "$@"
+    [ -z "$noted" ] || printf '%s\n' $noted >"$record"
+}
+
 # close_tcp_ports PORT...: remove the rules open_tcp_ports added (used by purge).
 close_tcp_ports() {
     if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
