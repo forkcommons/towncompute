@@ -1437,3 +1437,185 @@ fn an_edited_member_notice_is_left_alone() {
         );
     });
 }
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_paused_admin_does_not_count_as_a_second_admin() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (id, boss) = admin(&pool, addr).await;
+        let (other, _) = admin(&pool, addr).await;
+        // An older version could leave a paused person with a staff sign-in.
+        sqlx::query("UPDATE people SET status = 'suspended' WHERE id = $1")
+            .bind(other)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mine = json!({ "email": email_of(&pool, id).await, "role": "staff" });
+        let (status, body) = post(addr, "/admin/staff", &boss, mine).await;
+        assert_eq!(status, 409, "{body}");
+        // The paused one can still be removed.
+        let (status, body, _) = send(
+            addr,
+            Method::DELETE,
+            &format!("/admin/staff/{other}"),
+            &boss,
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, 204, "{body}");
+    });
+}
+
+/// A guest who has asked one question, as a redeemed invite leaves them.
+async fn guest_with_a_receipt(pool: &PgPool, addr: SocketAddr, boss: &str) -> (Uuid, String) {
+    let (status, made) = post(addr, "/admin/guests", boss, json!({})).await;
+    assert_eq!(status, 200, "{made}");
+    let email = "gus@example.test".to_string();
+    let body = json!({ "code": made["code"], "name": "Gus", "email": email });
+    let (status, redeemed) = post(addr, "/guest/redeem", "", body).await;
+    assert_eq!(status, 200, "{redeemed}");
+    let person: Uuid = redeemed["guest_person_id"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    seed_receipt(pool, person, 199).await;
+    (person, email)
+}
+
+async fn seed_receipt(pool: &PgPool, person: Uuid, cents: i64) {
+    sqlx::query(
+        "INSERT INTO usage_receipts (request_id, account_id, model, served_by, \
+             x_lucid_routed_via, spend_cents) \
+         SELECT $1, id, 'm', 'lucid', 'local', $3 FROM accounts WHERE person_id = $2",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(person)
+    .bind(cents)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// No longer a guest: their own kind of account, no end date, the old usage kept.
+async fn assert_no_longer_a_guest(pool: &PgPool, addr: SocketAddr, person: Uuid, kind: &str) {
+    let (role, account): (String, String) = sqlx::query_as(
+        "SELECT p.role, a.kind FROM people p JOIN accounts a ON a.person_id = p.id \
+         WHERE p.id = $1",
+    )
+    .bind(person)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!((role.as_str(), account.as_str()), (kind, kind));
+    let open = count(
+        pool,
+        "SELECT count(*) FROM guests WHERE guest_person_id = $1 AND expired_at IS NULL",
+        person,
+    )
+    .await;
+    assert_eq!(open, 0, "the guest window is closed");
+    let receipts = count(
+        pool,
+        "SELECT count(*) FROM usage_receipts u JOIN accounts a ON a.id = u.account_id \
+         WHERE a.person_id = $1",
+        person,
+    )
+    .await;
+    assert_eq!(receipts, 1);
+    // What runs when a guest window ends must not touch them.
+    let state = common::state(pool, &format!("http://{addr}/v1"));
+    towncompute_service::guests::expire_due(
+        &state,
+        chrono::Utc::now() + chrono::Duration::days(400),
+    )
+    .await
+    .unwrap();
+    let ways_in = count(
+        pool,
+        "SELECT (SELECT count(*) FROM member_credentials WHERE person_id = $1) \
+              + (SELECT count(*) FROM staff_credentials WHERE person_id = $1)",
+        person,
+    )
+    .await;
+    assert_eq!(ways_in, 1);
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_guest_who_accepts_a_member_invite_is_a_member() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let (person, email) = guest_with_a_receipt(&pool, addr, &boss).await;
+        let (_, token) = member_invite(addr, &boss, &email).await;
+        assert_eq!(accept_member(addr, &token, NEW_PASSWORD).await, 200);
+        assert_no_longer_a_guest(&pool, addr, person, "member").await;
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_guest_who_accepts_a_staff_invite_is_staff() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let (person, email) = guest_with_a_receipt(&pool, addr, &boss).await;
+        let ask = json!({ "email": email, "role": "staff" });
+        let (status, link) = post(addr, "/admin/staff", &boss, ask).await;
+        assert_eq!(status, 201, "{link}");
+        let (status, body, _) = accept_staff(addr, link["token"].as_str().unwrap()).await;
+        assert_eq!(status, 200, "{body}");
+        assert_no_longer_a_guest(&pool, addr, person, "staff").await;
+    });
+}
+
+#[test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+fn a_guest_has_only_a_few_questions_in_the_air_at_once() {
+    run(async {
+        let (pool, addr, _) = env().await;
+        let (_, boss) = admin(&pool, addr).await;
+        let (status, made) = post(addr, "/admin/guests", &boss, json!({})).await;
+        assert_eq!(status, 200, "{made}");
+        let body = json!({ "code": made["code"], "name": "Gus", "email": "gus@example.test" });
+        let (status, redeemed, cookie) = send(addr, Method::POST, "/guest/redeem", "", body).await;
+        assert_eq!(status, 200, "{redeemed}");
+        let person: Uuid = redeemed["guest_person_id"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let cookie = cookie.expect("guest session");
+        sqlx::query(
+            "UPDATE people SET notice_accepted_version = \
+                 (SELECT member_notice_version FROM org_settings) WHERE id = $1",
+        )
+        .bind(person)
+        .execute(&pool)
+        .await
+        .unwrap();
+        // Questions still being answered hold a reservation each.
+        let open = "INSERT INTO allowance_reservations (account_id, amount_cents, expires_at) \
+                    SELECT id, 0, now() + interval '5 minutes' FROM accounts WHERE person_id = $1";
+        let ask = json!({ "messages": [{ "role": "user", "content": "hi" }] });
+        for in_the_air in 1..=3 {
+            sqlx::query(open).bind(person).execute(&pool).await.unwrap();
+            let (status, body, _) = send(
+                addr,
+                Method::POST,
+                "/v1/chat/completions",
+                &cookie,
+                ask.clone(),
+            )
+            .await;
+            if in_the_air < 3 {
+                assert_ne!(status, 429, "{in_the_air} open: {body}");
+            } else {
+                assert_eq!(status, 429, "{body}");
+                assert_eq!(body["code"], "guest_busy");
+            }
+        }
+    });
+}

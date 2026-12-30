@@ -527,6 +527,38 @@ pub(crate) async fn maker_may<'e>(
     .await
 }
 
+/// A guest who is given a member or staff account stops being a guest: the
+/// account loses the guest kind, so the guest limit no longer applies, and the
+/// guest window is closed, so its end does not touch them. Receipts stay.
+pub(crate) async fn end_guest_stay(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    person_id: Uuid,
+    role: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE accounts SET kind = $2 WHERE person_id = $1 AND kind = 'guest'")
+        .bind(person_id)
+        .bind(role)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query("UPDATE people SET role = $2 WHERE id = $1 AND role = 'guest'")
+        .bind(person_id)
+        .bind(role)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query(
+        "WITH ended AS ( \
+             UPDATE guests SET expired_at = now() \
+             WHERE guest_person_id = $1 AND expired_at IS NULL RETURNING id) \
+         INSERT INTO guest_ledger (guest_id, event, detail) \
+         SELECT id, 'expired', 'given a ' || $2 || ' account' FROM ended",
+    )
+    .bind(person_id)
+    .bind(role)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// A staff invite sets the role of the address it names: it must not turn the
 /// only admin into plain staff.
 async fn refuse_losing_only_admin(
@@ -540,7 +572,7 @@ async fn refuse_losing_only_admin(
     let only: Option<bool> = sqlx::query_scalar(
         "SELECT count(*) = 1 AND bool_or(lower(p.email) = lower($1)) \
          FROM people p JOIN staff_credentials c ON c.person_id = p.id \
-         WHERE p.staff_role = 'admin'",
+         WHERE p.staff_role = 'admin' AND p.role = 'staff' AND p.status = 'active'",
     )
     .bind(email)
     .fetch_one(db)
@@ -770,6 +802,7 @@ pub async fn accept_invite(
     .await?;
     if existing.is_some() {
         crate::records::reset_person_chats_for_invite(&mut tx, person_id, name, created_by).await?;
+        end_guest_stay(&mut tx, person_id, "staff").await?;
     }
     // Staff can chat too, so every staff member gets an account.
     sqlx::query(

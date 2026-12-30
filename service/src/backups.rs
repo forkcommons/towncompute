@@ -82,6 +82,7 @@ pub async fn save_settings(
     }
     NaiveTime::parse_from_str(&settings.daily_time, "%H:%M")
         .map_err(|_| AppError::BadRequest("the backup time must look like 02:30".to_string()))?;
+    let before = self::settings(pool).await?.folder;
     let row: BackupSettings = sqlx::query_as(
         "UPDATE org_settings SET backup_folder = $1, backup_keep_days = $2, \
              backup_daily_time = $3, backup_enabled = $4, updated_at = now() \
@@ -95,7 +96,12 @@ pub async fn save_settings(
     .bind(settings.enabled)
     .fetch_one(pool)
     .await?;
-    Ok(row.normalised())
+    let saved = row.normalised();
+    // A warning about the old folder says nothing about another one.
+    if saved.folder != before {
+        set_cleanup_problem(None);
+    }
+    Ok(saved)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -701,6 +707,7 @@ pub async fn clean_old_backups_within(pool: &PgPool, read_limit: Duration) -> Re
     let _one = CLEANING.lock().await;
     let settings = settings(pool).await?;
     let Some(folder) = settings.folder else {
+        set_cleanup_problem(None);
         return Ok(());
     };
     let ours: Vec<String> = sqlx::query_scalar("SELECT file_name FROM backups")
@@ -713,10 +720,14 @@ pub async fn clean_old_backups_within(pool: &PgPool, read_limit: Duration) -> Re
     if let Some(reason) = &problem {
         tracing::warn!(%reason, "old backups are not cleaned up");
     }
+    set_cleanup_problem(problem);
+    Ok(())
+}
+
+fn set_cleanup_problem(problem: Option<String>) {
     *CLEANUP_PROBLEM
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = problem;
-    Ok(())
 }
 
 async fn delete_old(
