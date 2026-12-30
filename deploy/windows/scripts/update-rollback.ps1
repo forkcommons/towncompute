@@ -26,13 +26,16 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File update-rollback.ps1 `
 #       -InstallDir "C:\Program Files\TownCompute" `
 #       -InstallerPath "C:\ProgramData\TownCompute\data\updates\TownCompute-0.1.4.exe" `
-#       -BackupFile "C:\Backups\towncompute-20261206-120000.dump"
+#       -BackupFile "C:\Backups\towncompute-20261206-120000.dump" `
+#       -InstallerSha256 "<the hex SHA-256 recorded at download>"
 
 param(
     [Parameter(Mandatory = $true)][string]$InstallDir,
     [Parameter(Mandatory = $true)][string]$InstallerPath,
     [Parameter(Mandatory = $true)][string]$BackupFile,
+    [Parameter(Mandatory = $true)][string]$InstallerSha256,
     [string]$Root = (Join-Path $env:ProgramData 'TownCompute'),
+    [int]$SignatureSeconds = 60,
     [switch]$DryRun
 )
 
@@ -186,9 +189,41 @@ try {
     Write-Step ("update-rollback: installing the previous version from {0}" -f $InstallerPath)
     # Start-Process -Wait: PowerShell does not wait for a windowed program that
     # it starts with "&".
+    # Checked again here, directly before it runs as SYSTEM: the restore can
+    # take minutes. The same rule as the service (helper_agent.rs).
+    if ((Get-FileHash -LiteralPath $InstallerPath -Algorithm SHA256).Hash -ne $InstallerSha256) {
+        throw 'the previous installer no longer matches its checksum, so it was not started'
+    }
+    # The check runs on its own with a time limit: the hub is stopped now, and a
+    # hanging check would leave it that way.
+    $answerFile = Join-Path $LogDir 'signature-answer.txt'
+    $env:TOWNCOMPUTE_SIGNED_FILE = $InstallerPath
+    $check = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput $answerFile -ArgumentList @('-NoProfile', '-NonInteractive',
+        '-ExecutionPolicy', 'Bypass', '-File', "`"$(Join-Path $PSScriptRoot 'check-signature.ps1')`"")
+    $answer = ''
+    if ($check.WaitForExit($SignatureSeconds * 1000)) {
+        $answer = "$(Get-Content -LiteralPath $answerFile -ErrorAction SilentlyContinue | Select-Object -Last 1)".Trim()
+    }
+    else {
+        # Only the program started here.
+        Stop-Process -Id $check.Id -Force -ErrorAction SilentlyContinue
+        $check.WaitForExit(10000) | Out-Null
+    }
+    Remove-Item Env:\TOWNCOMPUTE_SIGNED_FILE -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $answerFile -Force -ErrorAction SilentlyContinue
+    if ($answer -cne 'OK') {
+        if ($answer -clike 'BAD *' -and $answer -cne 'BAD status UnknownError') {
+            throw "the previous installer is not signed by the TownCompute publisher ($answer), so it was not started"
+        }
+        throw "the previous installer's signature could not be checked ($answer), so it was not started. Try again"
+    }
     $setup = Start-Process -FilePath $InstallerPath -PassThru -Wait -ArgumentList @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$InstallLog`"")
-    if ($setup.ExitCode -ne 0) {
+    # 9 (towncompute.iss): the files are in place but the setup step failed. The
+    # older program is installed, so its database stays; the newer one is kept.
+    $setupFailed = $setup.ExitCode -eq 9
+    if ($setup.ExitCode -ne 0 -and -not $setupFailed) {
         throw "the installer exited with code $($setup.ExitCode)"
     }
 
@@ -207,11 +242,15 @@ try {
     catch { Write-Step ("update-rollback: {0}" -f $_.Exception.Message) }
     $deadline = (Get-Date).AddMinutes(5)
     $up = $false
-    while (-not $up -and (Get-Date) -lt $deadline) {
+    while (-not $setupFailed -and -not $up -and (Get-Date) -lt $deadline) {
         $up = [bool](Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
         if (-not $up) { Start-Sleep -Seconds 3 }
     }
-    if ($up) {
+    if ($setupFailed) {
+        Write-Step ("update-rollback: warning: the previous version is installed, but its setup step failed " +
+            "(see $env:ProgramData\TownCompute-configure.log). The newer database is kept as $newerName")
+    }
+    elseif ($up) {
         try { Invoke-Sql "DROP DATABASE $newerName" 'deleting the newer database' }
         catch { Write-Step ("update-rollback: warning: {0}" -f $_.Exception.Message) }
         Write-Step 'update-rollback: done; the previous version is running'

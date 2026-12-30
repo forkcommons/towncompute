@@ -92,9 +92,133 @@ HUB_URL=$(existing TOWNCOMPUTE_HUB_URL)
 # Set by whoever looks after the computer: 0 turns automatic model offering
 # off. A re-configure keeps it.
 OFFER_MODELS=$(existing TOWNCOMPUTE_OFFER_MODELS)
-# Set by whoever looks after the computer: a small model that plans web
-# searches. Never set here; a re-configure keeps it.
-SEARCH_PLAN_MODEL=$(existing TOWNCOMPUTE_SEARCH_PLAN_MODEL)
+# Hub settings an administrator adds by hand. This script never decides them; a
+# re-configure (every update runs one) keeps them. Only these names, so old or
+# broken lines do not live on.
+KEPT_HUB_SETTINGS="TOWNCOMPUTE_TRUSTED_PROXIES TOWNCOMPUTE_TLS_DIRS TLS_CERT_PATH
+TLS_KEY_PATH TOWNCOMPUTE_DEFAULT_MODEL TOWNCOMPUTE_LOCAL_ONLY
+TOWNCOMPUTE_SEARCH_PLAN_MODEL TOWNCOMPUTE_RELEASES_URL"
+# The line that counts for a name, as NAME=value: the last one, without a CR.
+saved_line() {
+    [ -f "$ENV_FILE" ] || return 0
+    tr -d '\r' <"$ENV_FILE" |
+        sed -n "s/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}\($1=.*\)$/\2/p" | tail -n 1
+}
+# The value the shell that starts the service gives a line's text, for the
+# simple forms: plain text, quotes, a backslash, a comment after it. Nothing is
+# run. Fails on anything else (a command, an expansion, an open quote).
+shell_value() {
+    printf '%s\n' "$1" | awk '
+    NR == 1 {
+        out = ""; n = length($0); i = 1
+        while (i <= n) {
+            c = substr($0, i, 1)
+            if (c == "\047") {
+                j = index(substr($0, i + 1), "\047")
+                if (!j) exit 1
+                out = out substr($0, i + 1, j - 1); i += j + 1
+            } else if (c == "\"") {
+                closed = 0; i++
+                while (i <= n) {
+                    d = substr($0, i, 1)
+                    if (d == "\"") { closed = 1; i++; break }
+                    if (d == "$" || d == "`") exit 1
+                    if (d == "\\") {
+                        e = substr($0, i + 1, 1)
+                        if (e == "\\" || e == "\"" || e == "$" || e == "`") { out = out e; i += 2; continue }
+                    }
+                    out = out d; i++
+                }
+                if (!closed) exit 1
+            } else if (c == "\\") {
+                if (i == n) exit 1
+                out = out substr($0, i + 1, 1); i += 2
+            } else if (c == " " || c == "\t") {
+                rest = substr($0, i); sub(/^[ \t]+/, "", rest)
+                if (rest != "" && substr(rest, 1, 1) != "#") exit 1
+                break
+            } else {
+                if (index("$`;&|<>()", c) || (c == "~" && (i == 1 || substr($0, i - 1, 1) == ":"))) exit 1
+                out = out c; i++
+            }
+        }
+        printf "%s", out
+    }
+    END { if (NR > 1) exit 1 }'
+}
+# A saved value, as the service gets it.
+unquoted() {
+    value=$(saved_line "$1")
+    shell_value "${value#*=}"
+}
+# A line that cannot be read safely stops the run before anything changes. The
+# message names the setting, never its value.
+for key in $KEPT_HUB_SETTINGS BIND_ADDR TOWNCOMPUTE_COOKIE_SECURE TOWNCOMPUTE_SEARCH_URL \
+    TOWNCOMPUTE_SEARXNG_PORT; do
+    value=$(saved_line "$key")
+    [ -z "$value" ] || shell_value "${value#*=}" >/dev/null ||
+        die "the setting $key in $ENV_FILE cannot be read safely. Put its value in single quotes on one line, then run towncompute-configure again. Nothing was changed."
+done
+# launchd reads hub.env with a shell, so each value is written as plain text the
+# shell takes literally: nothing in it is run.
+shell_text() {
+    case "$1" in
+    *[!A-Za-z0-9_./:,@%+=-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+    *) printf '%s' "$1" ;;
+    esac
+}
+kept_setting() {
+    line=$(saved_line "$1")
+    [ -n "$line" ] || return 0
+    value=$(unquoted "$1")
+    printf '%s=%s\n' "$1" "$(shell_text "$value")"
+}
+KEPT_SETTINGS=$(for key in $KEPT_HUB_SETTINGS; do kept_setting "$key"; done)
+# Web search is the administrator's choice: an empty address (off) stays empty
+# and another server stays. The bundled address follows the current port, and a
+# missing line gets it too.
+unset SAVED_SEARCH_URL
+if [ -n "$(saved_line TOWNCOMPUTE_SEARCH_URL)" ]; then
+    search_url=$(unquoted TOWNCOMPUTE_SEARCH_URL)
+    search_port=$(unquoted TOWNCOMPUTE_SEARXNG_PORT)
+    if [ "$search_url" != "http://127.0.0.1:${search_port:-18888}" ]; then
+        SAVED_SEARCH_URL=$([ -z "$search_url" ] || shell_text "$search_url")
+    fi
+fi
+# Off unless the administrator turned it on.
+COOKIE_SECURE=0
+[ "$(unquoted TOWNCOMPUTE_COOKIE_SECURE)" != 1 ] || COOKIE_SECURE=1
+# Where the hub listens. An administrator may close it to this computer or to
+# one network address; a re-configure keeps that. Text the service would not
+# accept as an address stays closed to the network. A first install listens on
+# every address.
+ip_host() {
+    printf '%s\n' "$1" | awk -F. 'NF != 4 { exit 1 }
+        { for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]+$/ || $i > 255) exit 1 }' ||
+        printf '%s\n' "$1" | grep -Eq '^\[[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*\]$'
+}
+BIND_HOST=0.0.0.0
+SAVED_BIND_PORT=
+if [ -n "$(saved_line BIND_ADDR)" ]; then
+    bind=$(unquoted BIND_ADDR)
+    BIND_HOST=${bind%:*}
+    case "$bind" in *:*) SAVED_BIND_PORT=${bind##*:} ;; esac
+    case "$SAVED_BIND_PORT" in '' | *[!0-9]*) SAVED_BIND_PORT= BIND_HOST= ;; esac
+    ip_host "$BIND_HOST" || BIND_HOST=127.0.0.1
+fi
+# How this computer asks its own hub.
+case "$BIND_HOST" in
+0.0.0.0 | '[::]' | 127.0.0.1 | '[::1]') LOCAL_HOST=localhost ;;
+*) LOCAL_HOST=$BIND_HOST ;;
+esac
+# The ports the firewall opens for the dashboard: none when only this computer
+# reaches it.
+hub_tcp_ports() {
+    case "$BIND_HOST" in
+    127.* | '[::1]') return 0 ;;
+    esac
+    echo "$SERVICE_PORT 443"
+}
 
 if [ -z "$MODE" ]; then
     MODE=$(existing TOWNCOMPUTE_MODE)
@@ -160,6 +284,10 @@ NETWORKTIME_PRIOR=off"
         echo "towncompute: socketfilterfw is not available; skipping the macOS firewall step"
     else
         apps="$INSTALL_DIR/lucid/lucidd $INSTALL_DIR/service/towncompute-service"
+        # A hub that only this computer reaches gets no incoming rule.
+        if [ "${MODE:-}" = hub ] && [ -z "$(hub_tcp_ports)" ]; then
+            apps="$INSTALL_DIR/lucid/lucidd"
+        fi
         fw_apps=
         for app in $apps; do
             if [ "$DRY_RUN" != 1 ] && [ ! -x "$app" ]; then
@@ -386,11 +514,7 @@ apply_bootstrap_flags() {
 }
 # --- end bootstrap flags ---
 
-saved_service_port=""
-saved_bind=$(existing BIND_ADDR)
-if [ -n "$saved_bind" ]; then
-    saved_service_port=${saved_bind##*:}
-fi
+saved_service_port=$SAVED_BIND_PORT
 
 LUCID_PORT=$(select_port 'LUCID API' "$(existing LUCIDD_PORT)" 11435 11436 11455)
 SERVICE_PORT=$(select_port 'Dashboard' "$saved_service_port" 8090 8091 8110)
@@ -495,9 +619,6 @@ EOF
     fi
     if [ -n "$HUB_URL" ]; then
         echo "TOWNCOMPUTE_HUB_URL=$HUB_URL" >>"$tmp"
-    fi
-    if [ -n "$SEARCH_PLAN_MODEL" ]; then
-        echo "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$SEARCH_PLAN_MODEL" >>"$tmp"
     fi
     chown "root:$GROUP_NAME" "$tmp"
     chmod 640 "$tmp"
@@ -767,8 +888,8 @@ TOWNCOMPUTE_MODE=hub
 DATABASE_URL=postgres://towncompute:$DB_PASSWORD@$PG_HOST:$PG_PORT/towncompute
 PG_APP_PASSWORD=$DB_PASSWORD
 TOWNCOMPUTE_KEY_ENC_KEY=$ENC_KEY
-BIND_ADDR=0.0.0.0:$SERVICE_PORT
-TOWNCOMPUTE_COOKIE_SECURE=0
+BIND_ADDR=$BIND_HOST:$SERVICE_PORT
+TOWNCOMPUTE_COOKIE_SECURE=$COOKIE_SECURE
 TOWNCOMPUTE_DASHBOARD_DIR=$INSTALL_DIR/dashboard
 TOWNCOMPUTE_DATA_DIR="$ROOT/data"
 TOWNCOMPUTE_PG_BIN_DIR=$PG_BIN
@@ -782,10 +903,10 @@ LUCIDD_BOOTSTRAP_PEERS=$BOOTSTRAP_PEERS
 TOWNCOMPUTE_INSTALL_DIR=$INSTALL_DIR
 TOWNCOMPUTE_HOME="$ROOT"
 TOWNCOMPUTE_SEARXNG_PORT=$SEARXNG_PORT
-TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:$SEARXNG_PORT
+TOWNCOMPUTE_SEARCH_URL=${SAVED_SEARCH_URL-http://127.0.0.1:$SEARXNG_PORT}
 EOF
-if [ -n "$SEARCH_PLAN_MODEL" ]; then
-    echo "TOWNCOMPUTE_SEARCH_PLAN_MODEL=$SEARCH_PLAN_MODEL" >>"$tmp"
+if [ -n "$KEPT_SETTINGS" ]; then
+    printf '%s\n' "$KEPT_SETTINGS" >>"$tmp"
 fi
 if [ "$PG_MODE" = bundled ]; then
     cat >>"$tmp" <<ENVEOF
@@ -836,4 +957,8 @@ echo "towncompute: LUCID API port: $LUCID_PORT"
 echo "towncompute: LUCID peer-to-peer port: $LUCID_P2P_PORT"
 echo "towncompute: dashboard port: $SERVICE_PORT"
 echo "towncompute: web search port: $SEARXNG_PORT"
-echo "TownCompute configured. Open http://$address:$SERVICE_PORT/setup"
+case "$BIND_HOST" in
+0.0.0.0 | '[::]') open_host=$address ;;
+*) open_host=$LOCAL_HOST ;;
+esac
+echo "TownCompute configured. Open http://$open_host:$SERVICE_PORT/setup"

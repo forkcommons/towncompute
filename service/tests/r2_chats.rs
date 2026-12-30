@@ -817,3 +817,80 @@ async fn a_receipt_is_saved_when_the_chat_is_deleted_mid_stream() {
         "the final event reports the saved receipt: {stream}"
     );
 }
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn chats_past_the_retention_time_are_not_shown() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    let (cookie, _) = seed_member(env, &pool).await;
+    let old = create_chat(env, &cookie).await;
+    let new = create_chat(env, &cookie).await;
+    sqlx::query(
+        "UPDATE chats SET created_at = now() - interval '31 days', \
+             updated_at = now() - interval '31 days' WHERE id = $1",
+    )
+    .bind(old)
+    .execute(&pool)
+    .await
+    .expect("age the chat");
+    sqlx::query("UPDATE org_settings SET chat_retention_days = 30 WHERE id")
+        .execute(&pool)
+        .await
+        .expect("retention");
+
+    let listed: Value = client()
+        .get(format!("http://{}/me/chats", env.addr))
+        .header(reqwest::header::COOKIE, &cookie)
+        .send()
+        .await
+        .expect("list chats")
+        .json()
+        .await
+        .expect("list json");
+    let ids: Vec<&str> = listed
+        .as_array()
+        .expect("chat list")
+        .iter()
+        .filter_map(|chat| chat["id"].as_str())
+        .collect();
+    assert_eq!(ids, [new.to_string()]);
+
+    let opened = client()
+        .get(format!("http://{}/me/chats/{old}", env.addr))
+        .header(reqwest::header::COOKIE, &cookie)
+        .send()
+        .await
+        .expect("open old chat");
+    assert_eq!(opened.status(), 404, "an old chat cannot be opened");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
+async fn a_guest_is_refused_when_the_spending_total_cannot_be_read() {
+    let _guard = TEST_LOCK.lock().await;
+    let env = test_env().await;
+    let pool = pool(env).await;
+    reset_globals(&pool).await;
+    env.lucid
+        .set_reply(Reply::chat_stream(&["Guest", " answer"]));
+    let cookie = seed_guest(env, &pool).await;
+    let chat_id = create_chat(env, &cookie).await;
+    // A total too large to read, outside the current allowance period, so
+    // only the guest limit's own sum meets it.
+    sqlx::query(
+        "INSERT INTO usage_receipts (account_id, request_id, model, spend_cents, created_at) \
+         SELECT id, 'unreadable', 'test-model', 1e19, now() - interval '2 years' \
+         FROM accounts WHERE kind = 'guest' ORDER BY created_at DESC LIMIT 1",
+    )
+    .execute(&pool)
+    .await
+    .expect("receipt");
+
+    let response = send_message(env, &cookie, chat_id, json!({ "content": "Hello" })).await;
+    assert_eq!(response.status(), 503);
+    let body: Value = response.json().await.expect("error json");
+    assert_eq!(body["code"], "allowance_unavailable", "{body}");
+}

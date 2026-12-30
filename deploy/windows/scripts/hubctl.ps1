@@ -71,6 +71,8 @@ if ($Action -in @('status', 'join', 'models', 'get-model', 'offer') -and
     exit 1
 }
 
+. (Join-Path $PSScriptRoot 'dashboard-status.ps1')
+
 $TaskName = 'TownComputeHub'
 $ServiceName = 'TownComputePostgres'
 $EnvFile = Join-Path $Root 'config\hub.env'
@@ -171,8 +173,14 @@ function Test-FirewallRuleCurrent {
 # firewall rule configure.ps1 wrote then no longer matches the port the service
 # binds, so make sure it names every port the hub uses. Idempotent; needs admin
 # (start has already asked for it). A rule that is already right is left alone.
-function Sync-HubFirewallRule([int]$BindPort, [int]$SavedHttpsPort) {
+function Sync-HubFirewallRule([int]$BindPort, [int]$SavedHttpsPort, [bool]$LocalOnly = $false) {
     if ($Mode -ne 'hub') { return }
+    if ($LocalOnly) {
+        # Only this computer reaches the dashboard: no port is opened for it.
+        & netsh advfirewall firewall delete rule name='TownCompute service' | Out-Null
+        & netsh advfirewall firewall delete rule name='TownCompute service (public network)' | Out-Null
+        return
+    }
     $ports = "$BindPort,443"
     if ($SavedHttpsPort -ge 1 -and $SavedHttpsPort -notin @($BindPort, 443)) {
         $ports += ",$SavedHttpsPort"
@@ -480,6 +488,25 @@ function ConvertFrom-Base64Url([string]$Text) {
     return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($standard))
 }
 
+function Test-JoinText($Value, [string]$Pattern) {
+    return ($Value -is [string]) -and ($Value -cmatch ('\A(?:' + $Pattern + ')\z'))
+}
+
+# Every value in a code has exactly the shape a hub gives it: the same rules as
+# the service (role.rs); deploy/tests/join-values.tsv lists cases for all.
+function Test-JoinValues($Parsed) {
+    if (-not (Test-JoinText $Parsed.invitation 'lucid://join/[A-Za-z0-9_-]+')) { return $false }
+    if (-not (Test-JoinText $Parsed.back_token '[A-Za-z0-9_-]+')) { return $false }
+    if (-not (Test-JoinText $Parsed.hub_url 'https?://(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(:[0-9]{1,5})?/*')) { return $false }
+    # A hub always sends an address; none would blank the saved ones.
+    $addresses = @($Parsed.bootstrap | Where-Object { $null -ne $_ })
+    if ($addresses.Count -eq 0) { return $false }
+    foreach ($address in $addresses) {
+        if (-not (Test-JoinText $address '/(ip4/[0-9]{1,3}(\.[0-9]{1,3}){3}|ip6/[0-9A-Fa-f:]+|dns[46]?/[A-Za-z0-9.-]+)/tcp/[0-9]{1,5}(/p2p/[1-9A-HJ-NP-Za-km-z]+)?')) { return $false }
+    }
+    return $true
+}
+
 function Read-JoinCode([string]$Code) {
     $Code = ([string]$Code).Trim()
     if (-not $Code.StartsWith('tcjoin1.', [StringComparison]::Ordinal)) {
@@ -495,11 +522,16 @@ function Read-JoinCode([string]$Code) {
     if (-not $parsed.invitation -or -not $parsed.back_token -or -not $parsed.hub_url) {
         throw 'That join code is incomplete. Ask the hub for a new one.'
     }
+    if (-not (Test-JoinValues $parsed)) {
+        throw 'That join code holds something TownCompute does not accept. Ask the hub for a new one.'
+    }
     return $parsed
 }
 
 # Save one value in hub.env, replacing any line already there.
 function Set-HubEnvValue([string]$Key, [string]$Value) {
+    # A line break would write a second setting into the file.
+    if ($Value -match '\p{Cc}') { throw "the value for $Key holds a line break or another control character" }
     $lines = @()
     if (Test-Path $EnvFile) { $lines = @(Get-Content -Path $EnvFile) }
     $found = $false
@@ -916,9 +948,7 @@ function Invoke-Join([string]$Code) {
     Set-HubEnvValue 'LUCIDD_BOOTSTRAP_PEERS' ($bootstrap -join ',')
     # The hub's web address, for the helper's update agent. Always https: the
     # agent accepts the hub's certificate for this one call only.
-    if ($join.hub_url -and ([string]$join.hub_url) -match '^https?://[A-Za-z0-9.:_\[\]-]+/*\z') {
-        Set-HubEnvValue 'TOWNCOMPUTE_HUB_URL' (([string]$join.hub_url) -replace '^http://', 'https://').TrimEnd('/')
-    }
+    Set-HubEnvValue 'TOWNCOMPUTE_HUB_URL' (([string]$join.hub_url) -replace '^http://', 'https://').TrimEnd('/')
 
     if (-not (Restart-LucidForJoin)) {
         Write-Host 'Could not join: LUCID did not come back after the restart. See the logs.'
@@ -1000,20 +1030,10 @@ function Get-SavedHttpsPort {
 # The path the dashboard link should open: the wizard while setup is not
 # complete, the dashboard after it. A self-signed certificate is accepted for
 # this one loopback call; the browser still shows its own warning.
-function Get-DashboardPath([string]$Scheme, [int]$Port) {
-    $previous = [System.Net.ServicePointManager]::ServerCertificateValidationCallback
-    try {
-        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
-        $status = Invoke-RestMethod -Uri "${Scheme}://localhost:$Port/setup/status" -TimeoutSec 5 -UseBasicParsing
-        if ($status -and $status.needs_setup) { return '/setup' }
-        return '/'
-    }
-    catch {
-        return '/setup'
-    }
-    finally {
-        [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $previous
-    }
+function Get-DashboardPath([string]$Scheme, [int]$Port, [string]$HostName = 'localhost') {
+    # No answer counts as "not set up yet".
+    if ((Get-SetupNeeded $Scheme $Port $HostName) -eq $false) { return '/' }
+    return '/setup'
 }
 
 switch ($Action) {
@@ -1073,7 +1093,7 @@ switch ($Action) {
                 $savedPort = Get-SavedHttpsPort
                 if ($savedPort) { $ServicePort = $savedPort }
             }
-            Write-Output ("dashboard: " + $(if (Test-Listening $ServicePort) { 'listening' } else { 'down' }) + " on http://localhost:$ServicePort")
+            Write-Output ("dashboard: " + $(if (Test-Listening $ServicePort) { 'listening' } else { 'down' }) + " on http://$(Get-LocalName (Get-BindHost $envValues['BIND_ADDR'])):$ServicePort")
             Write-Output ("postgres:  " + $(if (Test-Listening $PgPort) { 'listening' } else { 'down' }) + " on 127.0.0.1:$PgPort")
             Write-Output ("task:      " + $(if ($task) { $task.State } else { 'missing' }))
             $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
@@ -1109,7 +1129,7 @@ switch ($Action) {
             $bindPort = ([Uri]('http://' + $envValues['BIND_ADDR'])).Port
             $savedHttpsPort = Get-SavedHttpsPort
             $ServicePort = Select-WaitPort $bindPort $savedHttpsPort
-            Sync-HubFirewallRule $bindPort $savedHttpsPort
+            Sync-HubFirewallRule $bindPort $savedHttpsPort (Test-LoopbackHost (Get-BindHost $envValues['BIND_ADDR']))
             if (Test-PortHeldByOther $ServicePort) {
                 throw ("port $ServicePort is already used by another program (" +
                     (Get-PortOwnerPath $ServicePort) +
@@ -1230,8 +1250,9 @@ switch ($Action) {
                 else { $env:PGCONNECT_TIMEOUT = $previousConnectTimeout }
             }
         }
-        $path = if (Test-Listening $endpointPort) { Get-DashboardPath $scheme $endpointPort } else { '/setup' }
-        Write-Output ("{0}://localhost:{1}{2}" -f $scheme, $endpointPort, $path)
+        $name = Get-LocalName (Get-BindHost $envValues['BIND_ADDR'])
+        $path = if (Test-Listening $endpointPort) { Get-DashboardPath $scheme $endpointPort $name } else { '/setup' }
+        Write-Output ("{0}://{1}:{2}{3}" -f $scheme, $name, $endpointPort, $path)
     }
     'update-prep' {
         # The same stop sequence the installer runs before it replaces files;
