@@ -28,6 +28,9 @@ Backup code: ______________________________
 
 After that, sign in at the same web address with your email and password.
 
+If your account is removed and you are invited again, you get a new, empty
+account. Your old chats do not come back.
+
 Forgot your password? Click **Forgot your password?** on the sign-in page. If
 email is set up, a reset link arrives by email and works for one hour. If email
 is not set up, ask a staff member; an admin can make a reset link for you. Open

@@ -488,8 +488,9 @@ written in the records log as **Invite password reset**, with how many chats wer
 deleted and how many were kept.
 
 Only an admin can invite someone who already has an account. A paused member
-must be restored before an invite works. A removed member cannot be invited
-again. An invite link works only while the person who made it may still make it,
+must be restored before an invite works. A removed member can be invited again
+with the same email address. That makes a new, empty account: the old chats do
+not come back. An invite link works only while the person who made it may still make it,
 and accepting one closes the other open invites for that email address.
 
 A guest who accepts such a link keeps the guest chats, when they open the link in
@@ -527,7 +528,8 @@ They can no longer sign in and their tool keys stop working. Their chats and
 usage history are kept. The text of a member's chats stays locked (see
 [Records](#records)). An admin can
 delete the chats separately under **Actions > Delete chat history**. Removed
-people are hidden from the list; tick **Show removed** to see them.
+people are hidden from the list; tick **Show removed** to see them. You can
+invite the same email address again; the person gets a new, empty account.
 
 **Advanced: keys for tools** (admins only) is a collapsed section at the bottom
 of the page. Use it only when someone needs a key for a tool such as the VS Code
@@ -1133,7 +1135,9 @@ answers, the computer that answers reads your question.
   code**, then **Start over**, then **Delete all my old chats forever**. You then
   get a new code, and the old one does not work any more.
 - **A new invite for the same email address** sets a new password. Your locked
-  chats stay, and you need your backup code to open them.
+  chats stay, and you need your backup code to open them. If your account was
+  removed, the invite makes a new, empty account and your old chats do not come
+  back.
 - **Guests have no password and no code.** Their chats open only in the browser
   they joined with. When a guest signs out, clears the browser or the 8-hour
   sign-in ends, those chats are gone forever, unless the guest gets a member

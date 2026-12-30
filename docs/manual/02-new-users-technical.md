@@ -908,7 +908,8 @@ chats deleted and kept. Locked chats and the chat key stay: the new password doe
 not open them, the person's backup code does. For an address that already belongs
 to a person, only an admin can make or resend a member invite. Accepting an invite
 cancels the other open invites for that address. A paused person must be restored
-before an invite works, and a removed member cannot be invited again. An invite
+before an invite works. A removed member can be invited again with the same
+email address and gets a new, empty account; the old chats do not come back. An invite
 link works only while the person who made it may still make it (still active
 staff; an admin for staff invites). Removing a staff member keeps their chats and
 usage receipts, empties their email address so it can be used for a new account,
