@@ -60,9 +60,11 @@ only small models; 20 GB of free disk is advised.
   `.deb` only.
 - Web search sends short search phrases to public search engines from the hub's
   address, and is off in local-only mode.
-- Capacity numbers come from a load test with simulated web search: 72 members
-  with a small planner model, the slowest 5% of answers took 47 seconds. The hub
-  limit is 30 web searches per minute.
+- Capacity numbers come from one load test with simulated web search, on a hub
+  with helper computers: with 72 members each asking one question a minute and a
+  small planner model, 19 of 20 answers arrived within 47 seconds. A hub without
+  helpers, or with slower computers, serves fewer. The hub limit is 30 web
+  searches per minute.
 
 | Member chat | Staff dashboard | System status |
 | --- | --- | --- |
