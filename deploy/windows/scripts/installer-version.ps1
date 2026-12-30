@@ -1,6 +1,7 @@
 # Which TownCompute version a release installer holds, for the service's update,
 # the helper's update, going back and the build. Prints "VERSION <number>" or
-# "BAD <reason>". The file is named in TOWNCOMPUTE_SIGNED_FILE.
+# "BAD <reason>", or "UNCHECKED <reason>" when this computer could not read or
+# write. The file is named in TOWNCOMPUTE_SIGNED_FILE.
 #
 # The released .exe is launcher.cs with a zip behind it; the number is in the
 # inner setup program in that zip. It is found by the launcher's own rule: the
@@ -103,7 +104,12 @@ try {
     if ($version -notmatch '^[0-9]+(\.[0-9]+){2}([-+][0-9A-Za-z.+-]+)?$') { throw 'the setup program has no version' }
     "VERSION $version"
 }
-catch { "BAD $($_.Exception.Message)" }
+catch {
+    # A full disk or a locked file says nothing about the installer.
+    $cause = $_.Exception.GetBaseException()
+    if ($cause -is [IO.IOException] -or $cause -is [UnauthorizedAccessException]) { "UNCHECKED $($cause.Message)" }
+    else { "BAD $($_.Exception.Message)" }
+}
 finally {
     if ($file) { $file.Dispose() }
     if ($temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }

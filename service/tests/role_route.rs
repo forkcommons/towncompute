@@ -16,6 +16,8 @@ fn code(bootstrap: &str) -> String {
         bootstrap: vec![bootstrap.into()],
         hub_url: "http://10.0.0.5:8090".into(),
         back_token: "tok".into(),
+        hub_pin: None,
+        hub_cert: None,
     }
     .encode()
 }

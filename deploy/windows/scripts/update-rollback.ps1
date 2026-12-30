@@ -231,7 +231,10 @@ try {
     # A signature says who made the file, not which version it is.
     $answer = Get-CheckAnswer 'installer-version.ps1'
     if ($answer -cne ('VERSION ' + $PreviousVersion.TrimStart('v'))) {
-        throw "the previous installer is not version $PreviousVersion ($answer), so it was not started"
+        if ($answer -clike 'BAD *' -or $answer -clike 'VERSION *') {
+            throw "the previous installer is not version $PreviousVersion ($answer), so it was not started"
+        }
+        throw "the previous installer's version could not be checked ($answer), so it was not started. Try again"
     }
     $setup = Start-Process -FilePath $InstallerPath -PassThru -Wait -ArgumentList @(
         '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$InstallLog`"")

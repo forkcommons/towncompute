@@ -949,20 +949,6 @@ function Invoke-Join([string]$Code) {
     }
 }
 
-# A hub with HTTPS has its own or a name's certificate, never one for its
-# network address: accept it for this one call, as the update agent does.
-function Send-EnrollBack([string]$HubUrl, [string]$Body) {
-    if ($HubUrl -notlike 'https://*') {
-        Invoke-RestMethod -Uri "$HubUrl/helper/enroll-back" -Method Post `
-            -ContentType 'application/json' -Body $Body -TimeoutSec 60 | Out-Null
-        return
-    }
-    # The body goes through standard input, so the token is in no command line.
-    $Body | & (Join-Path $env:SystemRoot 'System32\curl.exe') -s -f -k --max-time 60 -o NUL `
-        -H 'Content-Type: application/json' --data-binary '@-' "$HubUrl/helper/enroll-back"
-    if ($LASTEXITCODE -ne 0) { throw "the hub did not answer ($LASTEXITCODE)" }
-}
-
 function Invoke-OneJoin([string]$Code) {
     $Code = ([string]$Code).Trim()
     if (-not $Code) {
@@ -1014,11 +1000,35 @@ function Invoke-OneJoin([string]$Code) {
         $hubUrl = ([string]$join.hub_url).TrimEnd('/')
         $body = @{ back_token = [string]$join.back_token; invitation = $helperInvitation } |
             ConvertTo-Json -Compress
+        # The hub's certificate is usually its own, so the join code says which
+        # one it is. A code without that has the certificate checked by Windows.
+        $previous = [System.Net.ServicePointManager]::ServerCertificateValidationCallback
+        $seen = @{ other = $false }
         try {
-            Send-EnrollBack $hubUrl $body
+            $hubCert = [string]$join.hub_cert
+            if ($hubCert -match '^[0-9a-f]{64}\z') {
+                [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {
+                    param($source, $certificate, $chain, $errors)
+                    $sha = [System.Security.Cryptography.SHA256]::Create()
+                    $sum = $sha.ComputeHash($certificate.GetRawCertData())
+                    $same = ([BitConverter]::ToString($sum) -replace '-', '') -eq $hubCert
+                    if (-not $same) { $seen.other = $true }
+                    return $same
+                }.GetNewClosure()
+            }
+            Invoke-RestMethod -Uri "$hubUrl/helper/enroll-back" -Method Post `
+                -ContentType 'application/json' -Body $body -TimeoutSec 60 | Out-Null
         }
         catch {
-            Write-Host 'Joined, but the hub could not enroll back. The hub may not be able to use this computer yet.'
+            if ($seen.other) {
+                Write-Host "Joined, but the hub's certificate is not the one in this join code, so nothing was sent to it. Make a new code on the hub and join again."
+            }
+            else {
+                Write-Host 'Joined, but the hub could not enroll back. The hub may not be able to use this computer yet.'
+            }
+        }
+        finally {
+            [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $previous
         }
     }
 

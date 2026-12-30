@@ -192,7 +192,8 @@ try {
                     @{ label = 'a signature check that answers nothing'; sha = ''; answer = ''; said = $unchecked },
                     @{ label = 'a signature check that hangs'; sha = ''; answer = 'hang'; said = $unchecked },
                     @{ label = 'an installer of another version'; sha = ''; answer = 'OK'; version = 'VERSION 0.1.14'; said = 'not version' },
-                    @{ label = 'an installer with no readable version'; sha = ''; answer = 'OK'; version = 'BAD no TownCompute payload'; said = 'not version' })) {
+                    @{ label = 'an installer with no readable version'; sha = ''; answer = 'OK'; version = 'BAD no TownCompute payload'; said = 'not version' },
+                    @{ label = 'a version check that cannot write'; sha = ''; answer = 'OK'; version = 'UNCHECKED the disk is full'; said = 'version could not be checked' })) {
                 Set-Content -Path $versionFile -Encoding ASCII -Value $(if ($case.ContainsKey('version')) { $case.version } else { 'VERSION 0.1.15' })
                 Reset-Database
                 Set-Content -Path $callLog -Value 'nothing' -Encoding ASCII

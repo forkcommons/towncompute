@@ -145,14 +145,16 @@ fi
 # Keep the old environment file too: if the join fails, the next LUCID start
 # must not hunt a hub this computer never joined.
 # One join at a time: each one saves hub.env and puts it back when it fails.
-LOCK_DIR=$ENV_FILE.joining
+# Under /run, which a restart empties. (A test names its own settings file.)
+LOCK_DIR=/run/towncompute-join.lock
+[ -z "${TOWNCOMPUTE_ENV_FILE:-}" ] || LOCK_DIR=$ENV_FILE.joining
 if ! mkdir "$LOCK_DIR" 2>/dev/null; then
     other=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
     if [ -z "$other" ] || kill -0 "$other" 2>/dev/null; then
-        die "another join is running on this computer. Wait for it to finish."
+        die "another join is running on this computer. Wait for it to finish. (If none is, remove $LOCK_DIR.)"
     fi
     rm -rf "$LOCK_DIR"
-    mkdir "$LOCK_DIR" || die "another join is running on this computer. Wait for it to finish."
+    mkdir "$LOCK_DIR" || die "another join is running on this computer. Wait for it to finish. (If none is, remove $LOCK_DIR.)"
 fi
 echo "$$" >"$LOCK_DIR/pid"
 trap 'rm -rf "$LOCK_DIR"' EXIT
@@ -308,16 +310,24 @@ if [ "$HTTP" = 201 ] || [ "$HTTP" = 200 ]; then
 fi
 if [ -n "$HELPER_INVITATION" ]; then
     ESCAPED_HELPER=$(printf '%s' "$HELPER_INVITATION" | sed 's/\\/\\\\/g; s/"/\\"/g')
-    # A hub with HTTPS has its own or a name's certificate, never one for its
-    # network address: accept it for this one call, as the update agent does.
-    INSECURE=
-    case "$HUB_URL" in https://*) INSECURE=-k ;; esac
-    BACK_HTTP=$(curl -s $INSECURE -o "$BODY_FILE" -w '%{http_code}' --max-time 60 \
+    # The hub's certificate is usually its own, so the join code says which one
+    # it is. A code without that has the certificate checked by the system.
+    TRUST=""
+    HUB_PIN=$(json_field hub_pin)
+    case "${HUB_PIN#sha256//}" in
+    "$HUB_PIN" | *[!A-Za-z0-9+/=]*) ;;
+    *) TRUST="-k --pinnedpubkey $HUB_PIN" ;;
+    esac
+    BACK_EXIT=0
+    # shellcheck disable=SC2086 # two or three words; the pin has no spaces
+    BACK_HTTP=$(curl -s $TRUST -o "$BODY_FILE" -w '%{http_code}' --max-time 60 \
         -H 'content-type: application/json' \
         --data-binary "{\"back_token\":\"$BACK_TOKEN\",\"invitation\":\"$ESCAPED_HELPER\"}" \
-        "${HUB_URL%/}/helper/enroll-back" 2>/dev/null || true)
-    case "$BACK_HTTP" in
-    2*) ;;
+        "${HUB_URL%/}/helper/enroll-back" 2>/dev/null) || BACK_EXIT=$?
+    case "$BACK_EXIT:$BACK_HTTP" in
+    *:2*) ;;
+    # 90: the hub shows another certificate than the code names.
+    90:*) echo "Joined, but the hub's certificate is not the one in this join code, so nothing was sent to it. Make a new code on the hub and join again." >&2 ;;
     *) echo "Joined, but the hub could not enroll back. The hub may not be able to use this computer yet." >&2 ;;
     esac
 fi

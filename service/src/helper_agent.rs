@@ -922,7 +922,9 @@ fn version_verdict(said: &str, errors: &str, expected: &str) -> Result<(), Signa
             "it is version {found}, offered as {expected}"
         ))),
         None if said.starts_with("BAD ") => Err(SignatureProblem::Refused(said.to_string())),
-        None => Err(SignatureProblem::NotChecked(errors.to_string())),
+        None => Err(SignatureProblem::NotChecked(
+            format!("{said} {errors}").trim().to_string(),
+        )),
     }
 }
 
@@ -1087,13 +1089,30 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
 
+    /// A plain `--ignored` run has no installer: it says so and passes.
+    #[cfg(all(windows, not(feature = "test-installers")))]
+    fn released_installer() -> Option<PathBuf> {
+        let path = std::env::var_os("TC_RELEASED_INSTALLER").map(PathBuf::from);
+        if path.is_none() {
+            use std::io::Write;
+            // Not eprintln!: the test runner would hide it.
+            let _ = writeln!(
+                std::io::stderr(),
+                "SKIPPED: TC_RELEASED_INSTALLER is not set"
+            );
+        }
+        path
+    }
+
     /// Against a real released installer (TC_RELEASED_INSTALLER), on Windows.
     /// The file is only read, never run.
     #[cfg(all(windows, not(feature = "test-installers")))]
     #[test]
     #[ignore = "requires a released installer at TC_RELEASED_INSTALLER"]
     fn a_released_installer_is_only_its_own_version() {
-        let released = PathBuf::from(std::env::var("TC_RELEASED_INSTALLER").unwrap());
+        let Some(released) = released_installer() else {
+            return;
+        };
         assert_eq!(check_installer_version(&released, "v0.1.15"), Ok(()));
         assert!(matches!(
             check_installer_version(&released, "v0.2.0"),
@@ -1114,12 +1133,19 @@ mod tests {
             version_verdict("", "no powershell", "v0.2.0"),
             Err(SignatureProblem::NotChecked(_))
         ));
+        assert!(matches!(
+            version_verdict("UNCHECKED the disk is full", "", "v0.2.0"),
+            Err(SignatureProblem::NotChecked(_))
+        ));
     }
 
+    #[cfg(all(windows, not(feature = "test-installers")))]
     #[test]
     #[ignore = "requires a released installer at TC_RELEASED_INSTALLER"]
     fn only_our_signed_installer_passes() {
-        let released = PathBuf::from(std::env::var("TC_RELEASED_INSTALLER").unwrap());
+        let Some(released) = released_installer() else {
+            return;
+        };
         assert_eq!(check_authenticode(&released), Ok(()));
 
         let dir = std::env::temp_dir().join(format!("tc signed '{}", uuid::Uuid::new_v4()));

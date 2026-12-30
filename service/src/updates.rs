@@ -720,6 +720,18 @@ fn check_signature(path: &Path) -> Result<(), String> {
     })
 }
 
+const VERSION_UNCHECKED: &str =
+    "The update's version could not be checked, so it was not started. Try again.";
+
+/// A part file that already is the whole download: kept when its version could
+/// not be checked.
+fn kept_download(part: &Path, expected: &str) -> Option<u64> {
+    if sha256_file(part).ok()? != expected {
+        return None;
+    }
+    std::fs::metadata(part).ok().map(|found| found.len())
+}
+
 /// On Windows the file must also be the version it is offered or recorded as.
 fn check_version(path: &Path, version: &str) -> Result<(), String> {
     if !cfg!(windows) {
@@ -728,10 +740,7 @@ fn check_version(path: &Path, version: &str) -> Result<(), String> {
     check_installer_version(path, version).map_err(|problem| {
         tracing::warn!(file = %path.display(), "{problem}");
         match problem {
-            SignatureProblem::NotChecked(_) => {
-                "The update's version could not be checked, so it was not started. Try again."
-                    .to_string()
-            }
+            SignatureProblem::NotChecked(_) => VERSION_UNCHECKED.to_string(),
             SignatureProblem::Refused(_) => format!(
                 "The update file is not TownCompute version {}, so it was not started.",
                 version.trim_start_matches('v')
@@ -975,10 +984,14 @@ pub async fn download(
     })?;
     let final_path = dir.join(&file_name);
     let part_path = dir.join(format!("{file_name}.part"));
-    let _unfinished = RemoveOnDrop(part_path.clone());
-    let (bytes, actual) = download_to(&state.http, &installer_url, &part_path)
-        .await
-        .map_err(AppError::PlainBadRequest)?;
+    let unfinished = RemoveOnDrop(part_path.clone());
+    let (part, wanted) = (part_path.clone(), expected.clone());
+    let (bytes, actual) = match off_thread(move || kept_download(&part, &wanted)).await? {
+        Some(bytes) => (bytes, expected.clone()),
+        None => download_to(&state.http, &installer_url, &part_path)
+            .await
+            .map_err(AppError::PlainBadRequest)?,
+    };
 
     if actual != expected {
         let _ = tokio::fs::remove_file(&part_path).await;
@@ -991,7 +1004,12 @@ pub async fn download(
     let checked =
         off_thread(move || check_signature(&part).and_then(|()| check_version(&part, &offered)));
     if let Err(message) = checked.await? {
-        let _ = tokio::fs::remove_file(&part_path).await;
+        if message == VERSION_UNCHECKED {
+            // The next try checks this file again without fetching it.
+            std::mem::forget(unfinished);
+        } else {
+            let _ = tokio::fs::remove_file(&part_path).await;
+        }
         return Err(AppError::PlainBadRequest(message));
     }
     // Windows refuses to rename over an existing file; the verified download
@@ -2510,5 +2528,20 @@ mod tests {
         let (installer, checksums) = super::pick_assets(&release).unwrap();
         assert_eq!(checksums.name, "SHA256SUMS.txt");
         assert_ne!(installer.name, "SHA256SUMS.txt.sig");
+    }
+
+    #[test]
+    fn only_a_whole_download_is_used_again() {
+        use super::{kept_download, sha256_file};
+        use uuid::Uuid;
+
+        let part = std::env::temp_dir().join(format!("tc-part-{}", Uuid::new_v4()));
+        std::fs::write(&part, b"whole").unwrap();
+        let whole = sha256_file(&part).unwrap();
+        assert_eq!(kept_download(&part, &whole), Some(5));
+        std::fs::write(&part, b"who").unwrap();
+        assert_eq!(kept_download(&part, &whole), None);
+        std::fs::remove_file(&part).unwrap();
+        assert_eq!(kept_download(&part, &whole), None);
     }
 }

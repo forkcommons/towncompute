@@ -73,10 +73,12 @@ tcp_port_has_rule() {
     fi
 }
 
-# True when the administrator's rule keeps the port closed.
+# True when the administrator's rule keeps the port closed: an incoming one,
+# from anywhere. A rule against one address, or for outgoing traffic, does not.
 tcp_port_denied() {
     command -v ufw >/dev/null 2>&1 &&
-        ufw status 2>/dev/null | grep -Eq "^$1(/tcp)?( \(v6\))?[[:space:]]+(DENY|REJECT)"
+        ufw status 2>/dev/null |
+        grep -Eq "^$1(/tcp)?( \(v6\))?[[:space:]]+(DENY|REJECT)( IN)?[[:space:]]+Anywhere( \(v6\))?[[:space:]]*($|#|\()"
 }
 
 # sync_dashboard_ports RECORD DASHBOARD_PORT [PORT...]: with ports, open them and
@@ -88,6 +90,8 @@ sync_dashboard_ports() {
     shift 2
     noted=$(cat "$record" 2>/dev/null | tr -cd '0-9\n' || true)
     if [ $# -eq 0 ]; then
+        # With no firewall running nothing can be removed: the note stays.
+        tcp_firewall_active || return 0
         # shellcheck disable=SC2046
         close_tcp_ports $(printf '%s\n' "$dashboard" $noted | sort -u -n)
         rm -f "$record"
@@ -101,9 +105,12 @@ sync_dashboard_ports() {
         *) stale="$stale $port" ;;
         esac
     done
-    # shellcheck disable=SC2086
-    [ -z "$stale" ] || close_tcp_ports $stale
-    noted=$keep
+    # With no firewall running a rule cannot be removed: it stays noted.
+    if tcp_firewall_active; then
+        # shellcheck disable=SC2086
+        [ -z "$stale" ] || close_tcp_ports $stale
+        noted=$keep
+    fi
     for wanted in "$@"; do
         ! tcp_firewall_active || tcp_port_denied "$wanted" || tcp_port_has_rule "$wanted" || noted=$(printf '%s\n' $noted "$wanted" | sort -u -n)
     done

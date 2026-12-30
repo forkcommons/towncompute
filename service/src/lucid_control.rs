@@ -770,6 +770,8 @@ async fn build_join_code(
         *SERVED.get().unwrap_or(&(false, dashboard_port())),
     );
 
+    let (hub_pin, hub_cert) = join_code::served_prints(&state.tls);
+
     let mut token_bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut token_bytes);
     let back_token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(token_bytes);
@@ -793,6 +795,8 @@ async fn build_join_code(
         bootstrap,
         hub_url,
         back_token,
+        hub_pin,
+        hub_cert,
     }
     .encode())
 }
