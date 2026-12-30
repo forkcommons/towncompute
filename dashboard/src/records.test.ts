@@ -46,8 +46,8 @@ describe('retentionSummary', () => {
   })
 
   it('names the day limit', () => {
-    expect(retentionSummary(true, 1)).toContain('after 1 day.')
-    expect(retentionSummary(true, 30)).toContain('after 30 days.')
+    expect(retentionSummary(true, 1)).toContain('not been used for 1 day.')
+    expect(retentionSummary(true, 30)).toContain('not been used for 30 days.')
   })
 })
 

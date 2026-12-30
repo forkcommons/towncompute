@@ -11,6 +11,8 @@ export interface AnswerCounts {
 
 export function answerCounts(metric: DailyMetric): AnswerCounts {
   const split = metric.answered_by
+  // `null`: the day's receipts are not all there any more, so no split is known.
+  if (split === null) return { here: 0, peer: 0, group: 0, backup: 0 }
   if (split) {
     return { here: split.this_computer, peer: split.other_computer, group: split.unknown, backup: split.backup }
   }

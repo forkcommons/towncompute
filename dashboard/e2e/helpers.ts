@@ -90,7 +90,8 @@ export async function freshStaff(
 
   const context = await browser.newContext()
   const page = await context.newPage()
-  await page.goto(link)
+  // The link carries whatever public address an earlier spec saved.
+  await page.goto(link.replace(/^https?:\/\/[^/]+/, new URL(adminPage.url()).origin))
   await page.locator('#invite-name').fill(`E2E ${label}`)
   await page.locator('#invite-password').fill(password)
   await page.locator('#invite-confirm').fill(password)

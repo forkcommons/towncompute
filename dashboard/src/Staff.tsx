@@ -483,10 +483,10 @@ export function Staff() {
         >
           <p>
             <strong>{pendingRemove.display_name}</strong> will be signed out and
-            will not be able to sign in again. Their saved chats are kept, as are
-            their usage records; the rule for deleting old chats still applies.
-            Their email address can be invited again, as a new, empty account.
-            You cannot remove yourself or the last admin.
+            will not be able to sign in again. Their chats and usage records are
+            kept; your Records rule still deletes old chats. You can invite the
+            same email address again, which makes a new, empty account. You cannot
+            remove yourself or the last admin.
           </p>
           {removeError ? (
             <p className="form-error" role="alert">

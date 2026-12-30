@@ -655,8 +655,8 @@ function RecordsBody({
           />
           <span className="field-help" id="records-days-help">
             Leave empty to keep chats until someone deletes them. The service
-            checks every hour. Days count from the last time a chat was used, not
-            from when it was started. Minimum 1 day.
+            checks every hour and deletes chats not used for that long. Minimum 1
+            day.
           </span>
           {days === 'invalid' ? (
             <span className="field-error">

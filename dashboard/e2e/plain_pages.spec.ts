@@ -444,7 +444,7 @@ test('staff: removing a staff member says their chats are kept', async ({ page, 
   await page.goto('/staff')
   const row = page.locator('tbody tr').filter({ hasText: staff.email })
   await row.getByRole('button', { name: 'Remove', exact: true }).click()
-  await expect(page.getByRole('dialog')).toContainText('saved chats are kept')
+  await expect(page.getByRole('dialog')).toContainText('chats and usage records are kept')
   await shot(page, 'staff-remove')
 })
 
@@ -477,7 +477,7 @@ test('settings: where the key file is, and what Not now means', async ({ page })
   await expect(page.getByText(/can connect, but without encryption/).first()).toBeVisible()
   await expect(page.getByText('Only this computer can open')).toHaveCount(0)
   await expect(page.getByLabel('Delete chats not used for (days)')).toBeVisible()
-  await expect(page.getByText(/Days count from the last time a chat was used/)).toBeVisible()
+  await expect(page.getByText(/deletes chats not used for that long/)).toBeVisible()
   await axe(page, 'settings')
   await shot(page, 'settings')
 })
@@ -565,6 +565,26 @@ test('two_step_check_failed: says try again and does not send staff to enrolment
   await page.goto('/staff')
   await expect(page.getByText(text)).toBeVisible()
   await expect(page).toHaveURL(/\/staff$/)
+})
+
+test('setup: a refused first setup says where to do it', async ({ page }) => {
+  await signedOut(page)
+  await page.route('**/setup/status', (route) =>
+    route.fulfill(json({ needs_setup: true, org_name: null })),
+  )
+  await page.route('**/setup', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    return route.fulfill({ ...json({ error: 'forbidden' }), status: 403 })
+  })
+  await page.goto('/setup')
+  await page.locator('#setup-org').fill('Riverton')
+  await page.locator('#setup-name').fill('Sam')
+  await page.locator('#setup-email').fill('sam@example.test')
+  await page.locator('#setup-password').fill('password-123456')
+  await page.locator('#setup-confirm').fill('password-123456')
+  await page.getByRole('button', { name: /Create/ }).click()
+  await expect(page.getByRole('alert')).toContainText('same local network')
+  await expect(page.locator('#setup-org')).toBeEditable()
 })
 
 test('helper_setup: a lost page is not called Helper ready', async ({ page }) => {

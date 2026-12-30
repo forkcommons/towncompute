@@ -88,7 +88,7 @@ test('admin_sets_retention', async ({ page }) => {
 
   await page.locator('#records-days').fill('30')
   await expect(page.getByTestId('records-summary')).toContainText(
-    'after 30 days',
+    'not been used for 30 days',
   )
 
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -112,7 +112,7 @@ test('admin_sets_retention', async ({ page }) => {
   await page.reload()
   await expect(page.locator('#records-days')).toHaveValue('30')
   await expect(page.getByTestId('records-summary')).toContainText(
-    'after 30 days',
+    'not been used for 30 days',
   )
 })
 

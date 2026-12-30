@@ -1,0 +1,177 @@
+import { createHmac } from 'node:crypto'
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Page } from '@playwright/test'
+import { browserRequestHeaders, freshStaff } from './helpers'
+import { screens } from './screens'
+
+/**
+ * The same behaviours as plain_pages, where they depend on what the real
+ * service answers: nothing here is stubbed.
+ */
+const SHOTS = screens('plain')
+
+function base32Decode(secret: string): Buffer {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+  let bits = ''
+  for (const character of secret.replace(/[^A-Z2-7]/gi, '').toUpperCase()) {
+    const index = alphabet.indexOf(character)
+    if (index < 0) continue
+    bits += index.toString(2).padStart(5, '0')
+  }
+  const bytes: number[] = []
+  for (let offset = 0; offset + 8 <= bits.length; offset += 8) {
+    bytes.push(Number.parseInt(bits.slice(offset, offset + 8), 2))
+  }
+  return Buffer.from(bytes)
+}
+
+/** The six-digit code an authenticator app would show, optionally one step on. */
+function totp(secret: string, offsetSteps = 0): string {
+  const counter = Math.floor(Date.now() / 1000 / 30) + offsetSteps
+  const message = Buffer.alloc(8)
+  message.writeBigUInt64BE(BigInt(counter))
+  const digest = createHmac('sha1', base32Decode(secret)).update(message).digest()
+  const offset = digest[digest.length - 1] & 0x0f
+  const value =
+    (((digest[offset] & 0x7f) << 24) |
+      (digest[offset + 1] << 16) |
+      (digest[offset + 2] << 8) |
+      digest[offset + 3]) %
+    1_000_000
+  return String(value).padStart(6, '0')
+}
+
+async function shot(page: Page, name: string) {
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.screenshot({ path: `${SHOTS}/real-${name}-${width}.png`, fullPage: true })
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+}
+
+async function post(page: Page, path: string, data: unknown) {
+  const response = await page.request.post(path, { data, headers: browserRequestHeaders() })
+  expect(response.ok(), `${path}: ${response.status()} ${await response.text()}`).toBeTruthy()
+  return response.json()
+}
+
+test('staff invite for a person with two-step sign-in asks for the code', async ({
+  page,
+  browser,
+}) => {
+  const staff = await freshStaff(browser, page, 'twostep')
+  await staff.page.goto('/security')
+  await staff.page.getByRole('button', { name: 'Turn on two-step sign-in' }).click()
+  const secret = (await staff.page.getByTestId('two-step-secret').innerText()).replace(/\s+/g, '')
+  await staff.page.locator('#two-step-confirm').fill(totp(secret))
+  await staff.page.getByRole('button', { name: 'Turn on two-step sign-in' }).click()
+  await expect(staff.page.getByTestId('recovery-codes')).toBeVisible()
+  await staff.page.context().close()
+
+  const invite = await post(page, '/admin/staff', { email: staff.email, role: 'staff' })
+  const context = await browser.newContext()
+  const joining = await context.newPage()
+  await joining.goto(`${new URL(page.url()).origin}/accept-invite/${invite.token}`)
+  await joining.locator('#invite-name').fill('E2E twostep')
+  await joining.locator('#invite-password').fill('another-password-123')
+  await joining.locator('#invite-confirm').fill('another-password-123')
+  await joining.getByRole('button', { name: 'Create my account' }).click()
+  await expect(joining.getByRole('heading', { name: 'Enter your sign-in code' })).toBeVisible()
+  await shot(joining, 'staff-invite-two-step')
+  await joining.locator('#signin-two-step').fill(totp(secret, 1))
+  await joining.getByRole('button', { name: 'Continue' }).click()
+  await expect(joining).toHaveURL(/\/(activity|setup)$/)
+  await context.close()
+})
+
+test('removing a staff member: the dialog, the records log and the People page', async ({
+  page,
+  browser,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  const staff = await freshStaff(browser, page, 'gone')
+  await staff.page.context().close()
+  await page.goto('/staff')
+  const row = page.locator('tbody tr').filter({ hasText: staff.email })
+  await row.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('chats and usage records are kept')
+  await page.getByRole('button', { name: 'Remove staff member' }).click()
+  await expect(row).toHaveCount(0)
+
+  await page.goto('/records')
+  await expect(page.getByRole('cell', { name: 'Staff member removed' }).first()).toBeVisible()
+  await shot(page, 'records-log')
+
+  await page.goto('/people')
+  await page.getByLabel('Show removed').check()
+  const removed = page.locator('tbody tr').filter({ hasText: 'E2E gone' })
+  await expect(removed).toContainText('Removed')
+  await removed.locator('summary').click()
+  await expect(removed.getByRole('button', { name: 'Reset password' })).toHaveCount(0)
+  await shot(page, 'people-removed-staff')
+  const results = await new AxeBuilder({ page }).analyze()
+  expect(results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test('a removed member is not offered a password reset', async ({ page, browser }) => {
+  const email = `e2e-removedmember-${Date.now()}@example.test`
+  await page.goto('/people')
+  const invite = await post(page, '/admin/members/invite', { email })
+  const context = await browser.newContext()
+  const member = await context.newPage()
+  await member.goto(`${new URL(page.url()).origin}/accept-member-invite/${invite.token}`)
+  await member.locator('#member-invite-name').fill('E2E removed member')
+  await member.locator('#member-invite-password').fill('member-password-123')
+  await member.locator('#member-invite-confirm').fill('member-password-123')
+  await member.getByRole('button', { name: 'Create my account' }).click()
+  await expect(member).toHaveURL(/\/(welcome|chat)$/)
+  await context.close()
+
+  await page.reload()
+  const row = page.locator('tbody tr').filter({ hasText: email })
+  await row.locator('summary').click()
+  await expect(row.getByRole('button', { name: 'Reset password' })).toBeVisible()
+  await row.getByRole('button', { name: 'Remove', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
+  await page.getByLabel('Show removed').check()
+  await expect(row).toContainText('Removed')
+  await row.locator('summary').click()
+  await expect(row.getByRole('button', { name: 'Reset password' })).toHaveCount(0)
+})
+
+test('the records rule says days count from the last use', async ({ page }) => {
+  await page.goto('/settings')
+  const days = page.getByLabel('Delete chats not used for (days)')
+  await days.fill('3000')
+  await page.getByRole('button', { name: 'Save records settings' }).click()
+  await expect(page.getByTestId('records-note')).toBeVisible()
+  await expect(page.getByTestId('records-summary')).toContainText(
+    'when they have not been used for 3000 days',
+  )
+  await days.fill('')
+  const saved = page.waitForResponse((response) => response.request().method() === 'PUT')
+  await page.getByRole('button', { name: 'Save records settings' }).click()
+  // Later specs expect no rule, so wait until the hub has it.
+  expect((await saved).ok()).toBeTruthy()
+  await expect(page.getByTestId('records-summary')).toContainText('until a person deletes')
+})
+
+test('activity reads who answered from the real daily totals', async ({ page }) => {
+  await page.goto('/chat')
+  await page.locator('#chat-input').fill('Say hello')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByRole('button', { name: 'Copy reply' }).first()).toBeVisible()
+  const day = new Date().toLocaleDateString('sv')
+  const metric = await post(page, `/admin/metrics/run?day=${day}`, {})
+  expect(metric.answered_by).toMatchObject({ backup: 0 })
+  await page.goto('/activity')
+  await expect(page.getByTestId('daily-totals')).toContainText(
+    /100% (this computer|your computers)/,
+  )
+  await shot(page, 'activity')
+})
