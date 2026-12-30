@@ -800,14 +800,35 @@ fn is_blocked_v4(ip: Ipv4Addr) -> bool {
         || ip.is_link_local()
         || ip.is_unspecified()
         || ip.is_broadcast()
+        || ip.is_multicast()
+        // "This network" 0.0.0.0/8
+        || octets[0] == 0
         // CGNAT 100.64.0.0/10
         || (octets[0] == 100 && (64..=127).contains(&octets[1]))
 }
 
 fn is_blocked_v6(ip: Ipv6Addr) -> bool {
     let segments = ip.segments();
+    // The IPv4 address written into the two groups starting at `at`.
+    let inner = |at: usize| {
+        let [a, b] = segments[at].to_be_bytes();
+        let [c, d] = segments[at + 1].to_be_bytes();
+        is_blocked_v4(Ipv4Addr::new(a, b, c, d))
+    };
+    // Forms that carry an IPv4 address are judged by that address:
+    // NAT64 64:ff9b::/96, 6to4 2002::/16 and IPv4-compatible ::/96.
+    if segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] || segments[..6] == [0; 6] {
+        if inner(6) {
+            return true;
+        }
+    } else if segments[0] == 0x2002 && inner(1) {
+        return true;
+    }
     ip.is_loopback()
         || ip.is_unspecified()
+        || ip.is_multicast()
+        // NAT64 for local use, 64:ff9b:1::/48
+        || segments[..3] == [0x64, 0xff9b, 1]
         // Unique local fc00::/7
         || (segments[0] & 0xfe00) == 0xfc00
         // Link-local fe80::/10
@@ -1393,6 +1414,35 @@ pub fn reset_for_test() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn address_ranges_that_reach_local_networks_are_blocked() {
+        for ip in [
+            "0.1.2.3",
+            "224.0.0.1",
+            "239.255.255.250",
+            "ff02::1",
+            "64:ff9b::7f00:1",
+            "64:ff9b::c0a8:101",
+            "64:ff9b:1::1",
+            "2002:7f00:1::",
+            "2002:c0a8:101::1",
+            "::127.0.0.1",
+            "::192.168.1.1",
+        ] {
+            let ip: IpAddr = ip.parse().expect("address");
+            assert!(is_blocked_ip(ip), "{ip} must be blocked");
+        }
+        for ip in [
+            "1.1.1.1",
+            "64:ff9b::808:808",
+            "2002:808:808::1",
+            "2001:4860:4860::8888",
+        ] {
+            let ip: IpAddr = ip.parse().expect("address");
+            assert!(!is_blocked_ip(ip), "{ip} must be allowed");
+        }
+    }
 
     fn raw(title: &str, url: &str, content: &str) -> RawResult {
         RawResult {
