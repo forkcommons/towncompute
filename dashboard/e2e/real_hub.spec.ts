@@ -341,7 +341,9 @@ test('a removed member is invited again and starts with a new, empty account', a
   const file = readFileSync(await (await download).path())
   expect(file.length).toBeGreaterThan(100)
   const log = await (await page.request.get('/admin/records/log?action=member_removed')).json()
-  expect(log.some((entry: { person_name: string }) => entry.person_name === name)).toBe(true)
+  const entry = log.find((one: { person_name: string }) => one.person_name === name)
+  // The old account's one chat is what the removal entry counts.
+  expect(entry?.chat_count).toBe(1)
   await page.goto('/records')
   await expect(page.getByTestId('records-log-table')).toContainText('Member removed')
   await page.goto('/staff-activity')
