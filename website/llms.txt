@@ -1,0 +1,19 @@
+# TownCompute
+
+> Free, open source software (AGPL-3.0-or-later) for sharing AI across a school, business group, library, co-op, club, town or other organization, on computers you control and under your own rules. A Fork Commons project. The project is early.
+
+## Install
+
+- Price: free
+- [Latest release and all installers](https://github.com/forkcommons/towncompute/releases/latest)
+- Windows 10 or 11, 64-bit: signed .exe installer
+- Linux: Ubuntu 24.04 or Debian 12, x86-64, .deb package
+- macOS: Apple silicon, signed and notarized .pkg
+- After installing, open http://localhost:8090/setup on the main computer and follow the setup wizard.
+- [Install steps and known limits](https://github.com/forkcommons/towncompute#readme)
+
+## Pages
+
+- [Overview](https://forkcommons.github.io/towncompute/)
+- [Governance choices for different kinds of organizations](https://forkcommons.github.io/towncompute/governance.html)
+- [Source code](https://github.com/forkcommons/towncompute)
