@@ -5,8 +5,12 @@ name: Platform tests
 
 on:
   push:
+    # Named so that pushing a tag does not start these jobs.
+    branches: ['**']
     paths: &test-paths
       - 'service/**'
+      # Compiled into the service and read by its tests.
+      - 'deploy/models.lock'
       - '.github/workflows/platform-tests.yml'
       # A change to documentation only never starts these jobs.
       - '!**/*.md'
@@ -28,6 +32,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
