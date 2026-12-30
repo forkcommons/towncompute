@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { api } from './api'
+import { api, ApiError } from './api'
 import { useAuth } from './auth'
 import { LockWarning, useGuestKeyWarning } from './lockWarnings'
 import { LanguageSwitch, serviceErrorText, useT } from './i18n'
@@ -75,7 +75,11 @@ export function AcceptInvite() {
         navigate('/activity', { replace: true })
       }
     } catch (cause) {
-      setError(serviceErrorText(t, cause, 'invite.error'))
+      setError(
+        cause instanceof ApiError && cause.status === 409
+          ? t('invite.shutOut')
+          : serviceErrorText(t, cause, 'invite.error'),
+      )
     } finally {
       setBusy(false)
     }

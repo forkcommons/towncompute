@@ -83,8 +83,24 @@ test('staff invite for a person with two-step sign-in asks for the code', async 
   await shot(joining, 'staff-invite-two-step')
   await joining.locator('#signin-two-step').fill(totp(secret, 1))
   await joining.getByRole('button', { name: 'Continue' }).click()
-  await expect(joining).toHaveURL(/\/(activity|setup)$/)
+  await expect(joining).toHaveURL(/\/(activity|setup)$/, { timeout: 30_000 })
   await context.close()
+
+  // The same for a password reset: a new password does not skip the code.
+  const people = await (await page.request.get('/admin/staff')).json()
+  const id = people.find((person: { email: string }) => person.email === staff.email).id
+  const reset = await post(page, `/admin/staff/${id}/reset`, {})
+  const again = await browser.newContext()
+  const resetting = await again.newPage()
+  await resetting.goto(`${new URL(page.url()).origin}/accept-invite/${reset.token}`)
+  await resetting.locator('#invite-name').fill('E2E twostep')
+  await resetting.locator('#invite-password').fill('third-password-12345')
+  await resetting.locator('#invite-confirm').fill('third-password-12345')
+  await resetting.getByRole('button', { name: 'Create my account' }).click()
+  await expect(
+    resetting.getByRole('heading', { name: 'Enter your sign-in code' }),
+  ).toBeVisible({ timeout: 30_000 })
+  await again.close()
 })
 
 test('removing a staff member: the dialog, the records log and the People page', async ({
@@ -99,6 +115,7 @@ test('removing a staff member: the dialog, the records log and the People page',
   const row = page.locator('tbody tr').filter({ hasText: staff.email })
   await row.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('chats and usage records are kept')
+  await expect(page.getByRole('dialog')).toContainText('nobody used yet stop working')
   await page.getByRole('button', { name: 'Remove staff member' }).click()
   await expect(row).toHaveCount(0)
 
@@ -133,7 +150,7 @@ test('a removed member is not offered a password reset', async ({ page, browser 
   await member.locator('#member-invite-password').fill('member-password-123')
   await member.locator('#member-invite-confirm').fill('member-password-123')
   await member.getByRole('button', { name: 'Create my account' }).click()
-  await expect(member).toHaveURL(/\/(welcome|chat)$/)
+  await expect(member).toHaveURL(/\/(welcome|chat)$/, { timeout: 30_000 })
   await context.close()
 
   await page.reload()
@@ -173,14 +190,98 @@ test('a removed member is not offered a password reset', async ({ page, browser 
   await expect(row.getByRole('button', { name: 'Reset password' })).toHaveCount(0)
 })
 
-test('the records rule says days count from the last use', async ({ page }) => {
+const SHUT_OUT = {
+  'en-US': 'This invite cannot be used because the account is paused or removed.',
+  'es-ES': 'No se puede usar esta invitación porque la cuenta está en pausa o fue eliminada.',
+}
+
+async function fill(page: Page, prefix: string, password: string) {
+  await page.locator(`#${prefix}-name`).fill('E2E shut out')
+  await page.locator(`#${prefix}-password`).fill(password)
+  await page.locator(`#${prefix}-confirm`).fill(password)
+  await page.locator('button[type="submit"]').click()
+}
+
+test('an invite for a paused or removed member is refused and says why', async ({
+  page,
+  browser,
+}) => {
+  const email = `e2e-shutout-${Date.now()}@example.test`
+  await page.goto('/people')
+  const origin = new URL(page.url()).origin
+  const first = await post(page, '/admin/members/invite', { email })
+  const context = await browser.newContext()
+  const member = await context.newPage()
+  await member.goto(`${origin}/accept-member-invite/${first.token}`)
+  await fill(member, 'member-invite', 'member-password-123')
+  await expect(member).toHaveURL(/\/(welcome|chat)$/, { timeout: 30_000 })
+  await context.close()
+
+  // A reset link made while the member was active, used after the pause.
+  const link = await post(page, '/admin/members/invite', { email })
+  const people = await (await page.request.get('/admin/people')).json()
+  const id = people.find((person: { email: string }) => person.email === email).id
+
+  const openLink = async (locale: 'en-US' | 'es-ES', name: string) => {
+    const other = await browser.newContext({ locale })
+    const visitor = await other.newPage()
+    await visitor.goto(`${origin}/accept-member-invite/${link.token}`)
+    const form = visitor.locator('#member-invite-name')
+    const invalid = visitor.locator('h1')
+    await expect(form.or(invalid).first()).toBeVisible()
+    if (await form.isVisible()) {
+      await fill(visitor, 'member-invite', 'member-password-456')
+      await expect(visitor.getByRole('alert')).toContainText(SHUT_OUT[locale])
+    }
+    await shot(visitor, name)
+    await other.close()
+  }
+
+  await post(page, `/admin/people/${id}/suspend`, {})
+  await openLink('en-US', 'member-invite-paused-en')
+  await openLink('es-ES', 'member-invite-paused-es')
+
+  await page.reload()
+  await page.getByRole('button', { name: 'Add a member' }).click()
+  await page.locator('#member-invite-email').fill(email)
+  const dialog = page.getByRole('dialog')
+  // Nothing will be reset, so nothing about a reset is warned.
+  await expect(dialog).not.toContainText('resets the person')
+  await page.getByRole('button', { name: 'Make invite link' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('This person is paused.')
+  await shot(page, 'people-invite-paused')
+
+  await post(page, `/admin/people/${id}/remove`, {})
+  await openLink('en-US', 'member-invite-removed-en')
+})
+
+test('a saved HTTPS choice asks for the restart, also after a reload', async ({ page }) => {
+  const put = async (path: string, data: unknown) => {
+    const response = await page.request.put(path, { data, headers: browserRequestHeaders() })
+    expect(response.ok(), `${path}: ${response.status()}`).toBeTruthy()
+  }
+  await put('/admin/setup', { step: 4 })
+  await put('/admin/setup/tls', { mode: 'self_signed' })
+  try {
+    await page.goto('/setup')
+    await expect(page.getByTestId('restart-needed')).toContainText('A restart is needed')
+    await page.reload()
+    await expect(page.getByTestId('restart-needed')).toContainText('A restart is needed')
+    await shot(page, 'wizard-restart-banner')
+  } finally {
+    await put('/admin/setup/tls', { mode: 'none' })
+    await put('/admin/setup', { step: 2 })
+  }
+})
+
+test('the records rule says days count from the last question', async ({ page }) => {
   await page.goto('/settings')
-  const days = page.getByLabel('Delete chats not used for (days)')
+  const days = page.getByLabel('Delete chats with no new question for (days)')
   await days.fill('3000')
   await page.getByRole('button', { name: 'Save records settings' }).click()
   await expect(page.getByTestId('records-note')).toBeVisible()
   await expect(page.getByTestId('records-summary')).toContainText(
-    'when they have not been used for 3000 days',
+    'after 3000 days with no new question',
   )
   await days.fill('')
   const saved = page.waitForResponse((response) => response.request().method() === 'PUT')

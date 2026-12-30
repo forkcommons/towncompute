@@ -157,7 +157,10 @@ export function Staff() {
   const base = shareBase.data?.base ?? window.location.origin
   const noAddress = shareBase.data ? !shareBase.data.has_address : false
   const { me } = useAuth()
+  // Who has a sign-in an invite would reset. A paused or removed person is
+  // refused by the hub instead, so nothing is reset for them.
   const existingEmails = (allPeople.data ?? [])
+    .filter((person) => person.status !== 'suspended' && person.status !== 'removed')
     .map((person) => (person.email ?? '').trim().toLowerCase())
     .filter((email) => email !== '')
   const [inviting, setInviting] = useState(false)
@@ -484,7 +487,8 @@ export function Staff() {
           <p>
             <strong>{pendingRemove.display_name}</strong> will be signed out and
             will not be able to sign in again. Their chats and usage records are
-            kept; your Records rule still deletes old chats. You can invite the
+            kept; your Records rule still deletes old chats. Invite links and guest
+            codes they made and nobody used yet stop working. You can invite the
             same email address again, which makes a new, empty account. You cannot
             remove yourself or the last admin.
           </p>

@@ -370,6 +370,8 @@ export const en = {
   'error.chat_lock_failed': 'The chat could not be locked, so it was not saved.',
   'error.generic': 'Something went wrong. Please try again.',
   'error.unreachable': 'TownCompute did not answer. Please try again in a moment.',
+  'invite.shutOut':
+    'This invite cannot be used because the account is paused or removed. Ask your organization\u2019s staff.',
   'error.too_many_attempts': 'Too many attempts. Wait a few minutes and try again.',
   'error.allowance_unavailable':
     'We could not check your allowance just now. Please try again in a minute.',
@@ -781,6 +783,8 @@ export const es: Record<MessageKey, string> = {
   'error.chat_lock_failed': 'No se pudo bloquear el chat, así que no se guardó.',
   'error.generic': 'Algo salió mal. Inténtalo de nuevo.',
   'error.unreachable': 'TownCompute no respondió. Inténtalo de nuevo en un momento.',
+  'invite.shutOut':
+    'No se puede usar esta invitación porque la cuenta está en pausa o fue eliminada. Pregunta al personal de tu organización.',
   'error.too_many_attempts': 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.',
   'error.allowance_unavailable':
     'No pudimos revisar tu límite en este momento. Inténtalo de nuevo en un minuto.',

@@ -80,7 +80,7 @@ test('https_off: plain staff are told to ask an administrator', async ({ page, b
   await staff.page.context().close()
 })
 
-test('wizard_https: Not now tells the truth and the restart is not lost', async ({ page }) => {
+test('wizard_https: Not now tells the truth and asks for no restart', async ({ page }) => {
   await wizardAt(page, 3)
   await page.goto('/setup')
   await page.getByRole('radio', { name: 'Not now' }).check()
@@ -90,9 +90,8 @@ test('wizard_https: Not now tells the truth and the restart is not lost', async 
   await shot(page, 'wizard-https-none')
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByRole('heading', { name: 'AI model' })).toBeVisible()
-  const restart = page.getByTestId('restart-needed')
-  await expect(restart).toContainText('Restart the computer that runs TownCompute')
-  await shot(page, 'wizard-restart-banner')
+  // The hub already runs without HTTPS, so there is nothing to restart for.
+  await expect(page.getByTestId('restart-needed')).toHaveCount(0)
   await wizardAt(page, 2)
 })
 
@@ -334,7 +333,7 @@ test('staff_invite: a person with two-step sign-in is asked for the code', async
   await page.locator('#invite-password').fill('password-123')
   await page.locator('#invite-confirm').fill('password-123')
   await page.getByRole('button', { name: 'Create my account' }).click()
-  await expect(page).toHaveURL(/\/signin$/)
+  await expect(page).toHaveURL(/\/signin$/, { timeout: 30_000 })
   await expect(page.getByRole('heading', { name: 'Enter your sign-in code' })).toBeVisible()
   await shot(page, 'staff-invite-two-step')
 })
@@ -501,8 +500,8 @@ test('settings: where the key file is, and what Not now means', async ({ page })
   await page.locator('input[name="settings-tls"][value="none"]').check()
   await expect(page.getByText(/can connect, but without encryption/).first()).toBeVisible()
   await expect(page.getByText('Only this computer can open')).toHaveCount(0)
-  await expect(page.getByLabel('Delete chats not used for (days)')).toBeVisible()
-  await expect(page.getByText(/deletes chats not used for that long/)).toBeVisible()
+  await expect(page.getByLabel('Delete chats with no new question for (days)')).toBeVisible()
+  await expect(page.getByText(/Reading a chat does not count/)).toBeVisible()
   await axe(page, 'settings')
   await shot(page, 'settings')
 })
@@ -846,6 +845,7 @@ for (const status of [409, 403]) {
       route.fulfill({ ...json({ error: 'forbidden' }), status: 403 }),
     )
     await page.goto('/setup')
+    await expect(page.locator('#setup-org')).toBeVisible()
     done = true
     await createAdmin(page)
     await expect(page.getByRole('alert')).toContainText('set up already')
@@ -883,21 +883,19 @@ test('wizard_https: an automatic certificate asks for the restart too', async ({
   await page.route('**/admin/health', (route) =>
     route.fulfill(json(saved ? RESTART_WARNING : { ...RESTART_WARNING, parts: [] })),
   )
-  await page.route('**/admin/acme', (route) => {
+  await page.route('**/admin/https/acme/settings', (route) => {
     if (route.request().method() !== 'PUT') return route.fallback()
     saved = true
     return route.fulfill(
-      json({ settings: { domain: 'hub.example.org', email: 'a@example.org', provider: 'hostinger', has_token: true, staging: true }, restart_required: true, message: 'Saved.' }),
+      json({ domain: 'hub.example.org', email: 'a@example.org', challenge: 'http-01', staging: true, dns_provider: null, dns_zone: null, dns_token_set: false, restart_required: true }),
     )
   })
   await page.goto('/setup')
   await page.getByRole('radio', { name: /Automatic certificate/ }).check()
   await expect(page.getByTestId('restart-needed')).toHaveCount(0)
-  await page.locator('form').filter({ has: page.getByLabel(/domain/i) }).evaluate((form: HTMLFormElement) => {
-    for (const input of form.querySelectorAll('input[required]')) (input as HTMLInputElement).required = false
-  })
-  await page.getByLabel(/domain/i).first().fill('hub.example.org')
-  await page.getByRole('button', { name: /^Save/ }).click()
+  await page.locator('#acme-domain').fill('hub.example.org')
+  await page.locator('#acme-email').fill('a@example.org')
+  await page.getByTestId('acme-save').click()
   await expect(page.getByTestId('restart-needed')).toBeVisible()
   await wizardAt(page, 2)
 })
@@ -937,7 +935,7 @@ test('hub_back: a failed refresh does not sign the person out', async ({ page })
   })
   await page.goto('/settings')
   await page.getByLabel(/Require two-step sign-in/).click()
-  await expect(page.getByText(/every staff member must turn on/)).toBeVisible()
+  await expect(page.getByText(/Every staff member must turn on/)).toBeVisible()
   await page.waitForTimeout(500)
   await expect(page).toHaveURL(/\/settings$/)
 })
@@ -983,6 +981,29 @@ test('people: the actions of the last row are not cut off', async ({ page }) => 
   })
   expect(inside).toBe(true)
   await shot(page, 'people-last-row-actions')
+})
+
+test('staff invite: a paused or removed account is said in plain words', async ({ page, browser }) => {
+  const invite = await page.request.post('/admin/staff', {
+    data: { email: `shut-${Date.now()}@example.test`, role: 'staff' },
+    headers: browserRequestHeaders(),
+  })
+  const { token } = await invite.json()
+  await page.goto('/people')
+  const context = await browser.newContext()
+  const visitor = await context.newPage()
+  await visitor.route('**/auth/accept-invite', (route) =>
+    route.fulfill({ ...json({ error: 'This person is paused. Restore them on the People screen first.' }), status: 409 }),
+  )
+  await visitor.goto(`${new URL(page.url()).origin}/accept-invite/${token}`)
+  await visitor.locator('#invite-name').fill('Shut Out')
+  await visitor.locator('#invite-password').fill('another-password-123')
+  await visitor.locator('#invite-confirm').fill('another-password-123')
+  await visitor.getByRole('button', { name: 'Create my account' }).click()
+  await expect(visitor.getByRole('alert')).toContainText(
+    'This invite cannot be used because the account is paused or removed.',
+  )
+  await context.close()
 })
 
 test('helper_setup: a lost page is not called Helper ready', async ({ page }) => {

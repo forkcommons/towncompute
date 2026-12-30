@@ -314,7 +314,7 @@ export function SetupWizard() {
           setSavedTlsMode('cert')
           await readRestart()
         } else if (tlsChoice === 'none') {
-          const saved = await api.saveTls({ mode: 'none' })
+          await api.saveTls({ mode: 'none' })
           setSavedTlsMode('none')
           await readRestart()
         } else if (tlsChoice === 'acme') {

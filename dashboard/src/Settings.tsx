@@ -641,7 +641,7 @@ function RecordsBody({
           </span>
         </div>
         <div className="field">
-          <label htmlFor="records-days">Delete chats not used for (days)</label>
+          <label htmlFor="records-days">Delete chats with no new question for (days)</label>
           <input
             id="records-days"
             type="number"
@@ -655,8 +655,7 @@ function RecordsBody({
           />
           <span className="field-help" id="records-days-help">
             Leave empty to keep chats until someone deletes them. The service
-            checks every hour and deletes chats not used for that long. Minimum 1
-            day.
+            checks every hour. Reading a chat does not count. Minimum 1 day.
           </span>
           {days === 'invalid' ? (
             <span className="field-error">

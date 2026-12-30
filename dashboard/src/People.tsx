@@ -499,8 +499,7 @@ export function People() {
   const [showRemoved, setShowRemoved] = useState(false)
   const load = useCallback(() => api.people(showRemoved), [showRemoved])
   const { data, error, loading, reload } = useApiData(load)
-  // The invite warning must also cover removed people: accepting an invite for
-  // their email still resets the password and deletes their unlocked chats.
+  // Everyone, whatever "Show removed" says.
   const allPeople = useApiData(useCallback(() => api.people(true), []))
   const emailStatus = useApiData(useCallback(() => api.emailStatus(), []))
   const emailConfigured = emailStatus.data?.configured ?? false
@@ -514,7 +513,10 @@ export function People() {
   const [cancelBusy, setCancelBusy] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
   const [inviteBusy, setInviteBusy] = useState<string | null>(null)
+  // Who has a sign-in an invite would reset. A paused or removed person is
+  // refused by the hub instead, so nothing is reset for them.
   const existingEmails = (allPeople.data ?? [])
+    .filter((person) => person.status !== 'suspended' && person.status !== 'removed')
     .map((person) => (person.email ?? '').trim().toLowerCase())
     .filter((email) => email !== '')
 

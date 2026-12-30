@@ -33,7 +33,7 @@ export function retentionSummary(
   if (days === null) {
     return 'Chats are kept until a person deletes them.'
   }
-  return `Chats are deleted automatically when they have not been used for ${days} ${days === 1 ? 'day' : 'days'}.`
+  return `Chats are deleted automatically after ${days} ${days === 1 ? 'day' : 'days'} with no new question.`
 }
 
 /** Who can read saved chats, and whose chats the next sign-in will lock. */
