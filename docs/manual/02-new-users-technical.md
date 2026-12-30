@@ -129,11 +129,20 @@ Each update or re-run of the installer on a hub writes `hub.env` again. It keeps
 the address of another search server stays. The address in `BIND_ADDR` stays too,
 when it is an IPv4 address or an IPv6 address in square brackets; anything else,
 such as `localhost`, becomes `127.0.0.1`. A hub that listens only on a loopback
-address gets no dashboard firewall rules. Do not put a comment after a value: it
-is not read as a comment. On Windows, write paths in `hub.env` with plain ASCII
-letters only. On macOS, a kept value that cannot be read safely stops the run
-before anything changes; put it in single quotes on one line and run
-`towncompute-configure` again.
+address gets no dashboard firewall rules, and a configure run removes the ones
+TownCompute noted as its own; on Linux a rule for 443 that an earlier version
+made can stay, so remove it yourself. Do not put a comment after a value: Windows
+and Linux read it as part of the value.
+
+Some values stop the run; change the line and run it again:
+
+- **Windows:** a kept value with a letter outside plain ASCII (an accented letter
+  in a path, for example). Write it with plain letters and run the installer.
+- **Linux:** a value with an open quote, or one that ends with a backslash. Put it
+  on one line and run `towncompute-configure`. Nothing is changed.
+- **macOS:** a value that cannot be read safely, such as one with an open quote,
+  `$VAR`, a leading `~` or a command. Put it in single quotes on one line and run
+  `towncompute-configure`. Nothing is changed.
 
 Going back to 0.1.15 on Windows (**Go back to version X**) runs that version's
 setup script, which writes `hub.env` without these settings, except
@@ -341,7 +350,8 @@ waits up to 120 s for approval (re-sending once if a restart drops it back to
 idle), then makes the helper's own invitation and calls the hub's
 `POST /helper/enroll-back` so the hub enrolls back too. Finally it calls
 `/api/lucid/provide` for every local model. Both computers need
-LUCID's peer-to-peer port (TCP 4002) open on the local network.
+LUCID's peer-to-peer port (TCP 4002) open on the local network. A hub whose
+`BIND_ADDR` is a loopback address makes no join code.
 
 In both modes LUCID's HTTP control API stays on `127.0.0.1`; only its
 peer-to-peer listener is on the LAN (`/ip4/0.0.0.0/tcp/4002`). Each installer
@@ -635,7 +645,9 @@ PostgreSQL, keeps only `towncompute-lucid.service`, and rewrites
 database files stay on disk. `--mode hub` converts it back: PostgreSQL and the
 TownCompute service are enabled and started again. On a hub the configure
 script also opens TCP 4002 in `ufw` or `firewalld` when one of them is active;
-a helper opens the same port and nothing else.
+a helper opens the same port and nothing else. It also opens the dashboard port,
+443 and a saved HTTPS port. After you save a new HTTPS port in the dashboard, run
+`sudo towncompute-configure` to open it.
 
 ### What is installed where
 

@@ -830,7 +830,8 @@ plain staff see the same page without the buttons.
     (Linux and macOS). That joins the
     helper, connects the two computers in both directions, and offers the
     helper's models. The code works for a short time and once. Share it only
-    with that person, because anyone who has it can join.
+    with that person, because anyone who has it can join. A hub that is set to be
+    reached only from its own computer makes no code.
   - Each helper listed shows **Offers:** followed by the models the hub can use
     from it.
   - **Join another group** is for joining someone else's group with a code
