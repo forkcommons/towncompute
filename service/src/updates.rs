@@ -552,9 +552,24 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
+/// A release names its files. Only a plain name is used on disk: no folder or
+/// drive, no hidden or trimmed form, and no Windows device name.
 fn safe_file_name(name: &str) -> Result<String, String> {
-    let name = name.trim();
-    if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+    let plain = !name.is_empty()
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-');
+    // Windows reads `nul.exe` as the device NUL.
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(stem.as_bytes(), [b'C', b'O', b'M', n] | [b'L', b'P', b'T', n] if n.is_ascii_digit());
+    if !plain || device {
         return Err("The update server sent a file name TownCompute will not use.".into());
     }
     Ok(name.to_string())
@@ -1737,6 +1752,46 @@ mod tests {
             .position(|arg| arg == name)
             .unwrap_or_else(|| panic!("{name} in the arguments"));
         args[at + 1].clone()
+    }
+
+    /// A release names its files; only a plain name may reach the disk.
+    #[test]
+    fn only_plain_release_file_names_are_used() {
+        for good in [
+            "TownCompute-Setup-0.1.15.exe",
+            "towncompute_0.1.15_amd64.deb",
+            "TownCompute-0.1.15-arm64.pkg",
+            "SHA256SUMS.txt",
+            "SHA256SUMS.txt.sig",
+            "console.exe",
+        ] {
+            assert_eq!(super::safe_file_name(good).as_deref(), Ok(good));
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            ".hidden.exe",
+            "a.exe.",
+            "a.exe ",
+            " a.exe",
+            "a b.exe",
+            "C:name",
+            "name:stream",
+            "dir/a.exe",
+            "dir\\a.exe",
+            "CON",
+            "nul.exe",
+            "Com1.exe",
+            "lpt9.tar.deb",
+            "AUX",
+            "prn.pkg",
+            "a\n.exe",
+            "a*.exe",
+            "caf\u{e9}.exe",
+        ] {
+            assert!(super::safe_file_name(bad).is_err(), "should refuse {bad:?}");
+        }
     }
 
     /// The check of a large file must not stop the other requests.
