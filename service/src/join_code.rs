@@ -16,6 +16,7 @@
 //! Only the token's SHA-256 hash is stored, with the invitation's own expiry.
 
 use base64::Engine;
+use rustls::pki_types::{pem::PemObject, CertificateDer};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -37,8 +38,6 @@ pub struct JoinCode {
     pub hub_cert: Option<String>,
 }
 
-/// `(hub_pin, hub_cert)` of the first certificate in a PEM file: the one that
-/// the server presents.
 /// The prints of the certificate that the hub serves now. With automatic HTTPS
 /// that is its own fallback until the real one has arrived.
 pub fn served_prints(tls: &crate::TlsChoice) -> (Option<String>, Option<String>) {
@@ -48,11 +47,10 @@ pub fn served_prints(tls: &crate::TlsChoice) -> (Option<String>, Option<String>)
         .unzip()
 }
 
-/// The prints of the first certificate of `pem`.
+/// `(hub_pin, hub_cert)` of the first certificate in a PEM file: the one that
+/// the server presents.
 pub fn certificate_prints(pem: &[u8]) -> Option<(String, String)> {
-    let der = rustls_pemfile::certs(&mut std::io::BufReader::new(pem))
-        .next()?
-        .ok()?;
+    let der = CertificateDer::pem_slice_iter(pem).next()?.ok()?;
     let (_, certificate) = x509_parser::parse_x509_certificate(&der).ok()?;
     let key = Sha256::digest(certificate.public_key().raw);
     let pin = base64::engine::general_purpose::STANDARD.encode(key);
