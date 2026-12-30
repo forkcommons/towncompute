@@ -68,7 +68,12 @@ if ((Test-Path $pgPidFile) -and (Test-Path $postmaster)) {
   $procId = [int](Get-Content $pgPidFile | Select-Object -First 1)
   $recorded = [int](Get-Content $postmaster | Select-Object -First 1)
   $info = Get-ProcInfo $procId
-  if ($info -and $info.Name -eq 'postgres.exe' -and $procId -eq $recorded) {
+  # The server's own command line names its database. Both PID files can be left
+  # over from a server that is gone, with the number now used by another one.
+  $folder = ($PgData -replace '\\', '/').TrimEnd('/', '.')
+  $ours = $info -and ($info.CommandLine -replace '\\', '/') -match
+    ('-D\s*"?' + [regex]::Escape($folder) + '/?\.?("|\s|$)')
+  if ($info -and $info.Name -eq 'postgres.exe' -and $procId -eq $recorded -and $ours) {
     if ($PgBin) {
       $pgCtl = Join-Path $PgBin 'pg_ctl.exe'
     } else {
