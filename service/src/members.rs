@@ -771,6 +771,7 @@ pub async fn accept_invite(
                 created_by,
             )
             .await?;
+            crate::accounts::end_guest_stay(&mut tx, person_id, "member").await?;
             person_id
         }
         None => {

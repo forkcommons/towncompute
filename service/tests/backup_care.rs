@@ -498,6 +498,19 @@ mod stand_ins {
                 // What the line already warned about is still said.
                 assert!(status.contains("turned off"), "{status}");
             }
+            // Another folder: what was said about the old one no longer holds.
+            let elsewhere = backups::BackupSettings {
+                folder: Some(folder.join("elsewhere").display().to_string()),
+                keep_days: 14,
+                daily_time: "00:00".into(),
+                enabled: false,
+            };
+            let saved = backups::settings(&pool).await.unwrap();
+            backups::save_settings(&pool, &saved).await.unwrap();
+            assert!(backups::cleanup_problem().is_some(), "same folder");
+            backups::save_settings(&pool, &elsewhere).await.unwrap();
+            assert_eq!(backups::cleanup_problem(), None, "folder changed");
+            backups::save_settings(&pool, &saved).await.unwrap();
             // The next clean-up that works takes the message away.
             let _tools = Tools::new(Some("exit 0"), "exit 0");
             clean_within(&pool).await;

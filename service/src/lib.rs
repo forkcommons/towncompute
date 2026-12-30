@@ -1371,7 +1371,21 @@ pub(crate) async fn chat_precheck(
     // Guests have a hard cap on total spend. When the total cannot be read the
     // question is refused, not let through.
     match guest_over_cap(&state.pool, account_id).await {
-        Ok(false) => {}
+        Ok(false) => {
+            // The cap sees only answered questions, so a guest may have only a
+            // few in the air: that bounds how far the total can go past it.
+            if guest_has_too_many_open(&state.pool, account_id)
+                .await
+                .unwrap_or(true)
+            {
+                reservation.release().await;
+                return Err(error_response_code(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "Wait until your other questions are answered, then ask again.",
+                    "guest_busy",
+                ));
+            }
+        }
         Ok(true) => {
             reservation.release().await;
             return Err(error_response_code(
@@ -1391,6 +1405,21 @@ pub(crate) async fn chat_precheck(
         }
     }
     Ok(reservation)
+}
+
+const GUEST_QUESTIONS_AT_ONCE: i64 = 3;
+
+/// True when this is a guest account with more questions being answered, this
+/// one included, than a guest may have at once. Each holds a reservation.
+async fn guest_has_too_many_open(pool: &PgPool, account_id: Uuid) -> Result<bool, sqlx::Error> {
+    let open: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM allowance_reservations r JOIN accounts a ON a.id = r.account_id \
+         WHERE a.id = $1 AND a.kind = 'guest' AND r.expires_at > now()",
+    )
+    .bind(account_id)
+    .fetch_one(pool)
+    .await?;
+    Ok(open > GUEST_QUESTIONS_AT_ONCE)
 }
 
 /// True when this is a guest account whose total spend has reached the cap.

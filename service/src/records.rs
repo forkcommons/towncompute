@@ -532,7 +532,7 @@ pub struct LogQuery {
     pub action: Option<String>,
 }
 
-const ACTIONS: [&str; 7] = [
+const ACTIONS: [&str; 8] = [
     "retention_delete",
     "export",
     "delete_on_request",
@@ -540,6 +540,7 @@ const ACTIONS: [&str; 7] = [
     "start_over",
     "delete_unlocked",
     "staff_removed",
+    "member_removed",
 ];
 
 /// `GET /admin/records/log` (admin session): newest first, optionally filtered
