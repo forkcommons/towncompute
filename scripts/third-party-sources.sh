@@ -5,8 +5,8 @@
 #   scripts/third-party-sources.sh VERSION OUT_DIR
 #
 # Writes TownCompute-VERSION-third-party-sources.tar.gz, its README.txt and
-# SHA256SUMS. Every file is pinned by SHA-256, and the GNU files are also
-# checked against their signatures with the GNU keyring. Needs curl, gpgv, tar
+# TownCompute-VERSION-third-party-sources.SHA256SUMS for those two. Every file is pinned by SHA-256, and the GNU files are also
+# checked against their signatures with the GNU keyring. Needs curl 7.71 or later, gpgv, tar
 # and sha256sum or shasum. The versions are those in
 # deploy/windows/licenses/INNER-LIBRARIES.md: change both together.
 
@@ -66,8 +66,8 @@ mkdir -p "$top"
 # A transfer that stalls is dropped. A GNU file that ftp.gnu.org does not give
 # is taken from a GNU mirror: the pinned hash and the signature still decide.
 get() {
-    curl -fsSL --connect-timeout 20 --speed-limit 1000 --speed-time 30 \
-        --retry 2 --retry-all-errors -o "$1" "$2"
+    curl -fsSL --connect-timeout 10 --speed-limit 1000 --speed-time 30 \
+        --retry 1 --retry-all-errors -o "$1" "$2"
 }
 fetch() {
     get "$1" "$2" && return
@@ -135,11 +135,6 @@ EOF
 mkdir -p "$out"
 tar -czf "$out/$name.tar.gz" -C "$work" "$name"
 cp "$top/README.txt" "$out/README.txt"
-(
-    cd "$out"
-    {
-        sum "$name.tar.gz"
-        cat "$top/SHA256SUMS"
-    } >SHA256SUMS
-)
+# Its own name, so it cannot overwrite the checksum list of the installers.
+(cd "$out" && sum "$name.tar.gz" README.txt >"$name.SHA256SUMS")
 ls -l "$out"

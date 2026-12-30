@@ -174,9 +174,11 @@ node "$repo_root/scripts/third-party-licenses.mjs" --system linux-x64 \
     --out "$license_dir/THIRD_PARTY_LICENSES.txt"
 
 # The package ships no Berkeley DB: its source duty is one we do not take on.
-if found=$(grep -rlaE --exclude-dir=licenses 'Berkeley DB [0-9]+\.[0-9]+\.[0-9]+' "$pkgroot"); then
-    die "Berkeley DB is inside: ${found//$pkgroot/}"
-fi
+# grep says 1 for "no match"; a match or an unreadable file both stop the build.
+rc=0
+found=$(find "$pkgroot" -name '_dbm.*' &&
+    grep -rlaE --exclude-dir=licenses 'Berkeley DB [0-9]+\.[0-9]+\.[0-9]+' "$pkgroot") || rc=$?
+[ "$rc" -eq 1 ] && [ -z "$found" ] || die "Berkeley DB is inside, or the check failed: ${found//$pkgroot/}"
 
 installed_size=$(du -sk "$pkgroot" | awk '{print $1}')
 
