@@ -41,7 +41,7 @@ pub mod wizard;
 use std::path::PathBuf;
 
 use axum::body::Body;
-use axum::extract::{ConnectInfo, Path, Query, Request, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -422,12 +422,29 @@ pub fn build_app(state: AppState) -> Router {
     };
 
     let header_state = state.clone();
-    app.layer(middleware::from_fn(csrf_guard))
+    app.layer(middleware::from_fn_with_state(state.clone(), two_step_rule))
+        .layer(middleware::from_fn(csrf_guard))
         .layer(middleware::from_fn_with_state(
             header_state,
             security_headers,
         ))
         .with_state(state)
+}
+
+/// Staff routes stay closed until a required second sign-in step is set up.
+/// `StaffSession` holds the rule; asking it here covers every `/admin/` path,
+/// whatever the handler takes. Its other refusals are left to the handler.
+async fn two_step_rule(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    if !request.uri().path().starts_with("/admin/") {
+        return next.run(request).await;
+    }
+    let (mut parts, body) = request.into_parts();
+    match StaffSession::from_request_parts(&mut parts, &state).await {
+        Err(error @ (AuthError::TwoStepSetupRequired | AuthError::Database(_))) => {
+            error.into_response()
+        }
+        _ => next.run(Request::from_parts(parts, body)).await,
+    }
 }
 
 /// Headers every response gets. The CSP suits the built single-page dashboard
