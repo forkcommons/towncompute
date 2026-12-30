@@ -547,27 +547,62 @@ async fn setup_page(State(state): State<AppState>) -> Response {
     static_file(State(state), Uri::from_static("/setup")).await
 }
 
+/// Whether `part` is an ordinary file name on every system. Windows reads a
+/// backslash, a colon, a trailing dot or a device name as something else.
+fn plain_name(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or_default();
+    let stem = stem.to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.ends_with(|c: char| c.is_ascii_digit()));
+    !part.is_empty()
+        && !part.ends_with('.')
+        && part
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        && !device
+}
+
+/// The file a request path names, relative to the dashboard folder. `None` when
+/// any part of the path is not a plain name.
+fn dashboard_file(path: &str) -> Option<PathBuf> {
+    let path = path.trim_start_matches('/');
+    let path = path.strip_suffix('/').unwrap_or(path);
+    if path.is_empty() {
+        return Some(PathBuf::from("index.html"));
+    }
+    path.split('/')
+        .map(|part| plain_name(part).then_some(part))
+        .collect()
+}
+
+/// Read `file` only when it really is inside `dir`, links followed.
+async fn read_inside(dir: &std::path::Path, file: &std::path::Path) -> Option<Vec<u8>> {
+    let root = tokio::fs::canonicalize(dir).await.ok()?;
+    let real = tokio::fs::canonicalize(file).await.ok()?;
+    if !real.starts_with(root) {
+        return None;
+    }
+    tokio::fs::read(real).await.ok()
+}
+
 /// Serve the built dashboard. Unknown paths fall back to `index.html` so the
-/// single-page app can route; missing asset-looking paths return 404.
+/// single-page app can route.
 async fn static_file(State(state): State<AppState>, uri: Uri) -> Response {
     let Some(dir) = state.dashboard_dir.as_deref() else {
         return not_found().await;
     };
-    let raw = uri.path().trim_start_matches('/');
-    let raw = if raw.is_empty() { "index.html" } else { raw };
-    if raw.split('/').any(|part| part == "..") {
+    let Some(relative) = dashboard_file(uri.path()) else {
         return error_response(StatusCode::FORBIDDEN, "bad path");
-    }
-    let candidate = dir.join(raw);
-    match tokio::fs::read(&candidate).await {
-        Ok(bytes) => response_with_type(candidate.to_str().unwrap_or(raw), bytes),
-        Err(_) => {
-            let index = dir.join("index.html");
-            match tokio::fs::read(&index).await {
-                Ok(bytes) => response_with_type("index.html", bytes),
-                Err(_) => not_found().await,
-            }
-        }
+    };
+    let candidate = dir.join(&relative);
+    match read_inside(dir, &candidate).await {
+        Some(bytes) => response_with_type(&candidate.to_string_lossy(), bytes),
+        None => match tokio::fs::read(dir.join("index.html")).await {
+            Ok(bytes) => response_with_type("index.html", bytes),
+            Err(_) => not_found().await,
+        },
     }
 }
 
@@ -1933,6 +1968,48 @@ mod csrf_guard_tests {
             .await
             .unwrap()
             .status()
+    }
+
+    #[test]
+    fn only_plain_names_name_a_dashboard_file() {
+        let file = |path: &str| dashboard_file(path);
+        for (path, relative) in [
+            ("/", "index.html"),
+            ("/setup", "setup"),
+            ("/activity/", "activity"),
+            ("/settings/coop", "settings/coop"),
+            ("/assets/index-11e2_T0w.js", "assets/index-11e2_T0w.js"),
+            ("/accept-invite/AbC-123_x", "accept-invite/AbC-123_x"),
+            ("/console/com10.txt", "console/com10.txt"),
+        ] {
+            assert_eq!(file(path), Some(PathBuf::from(relative)), "{path}");
+        }
+        for path in [
+            "/C:/Windows/win.ini",
+            "/c:win.ini",
+            "//server\\share\\file",
+            "/\\server\\share",
+            "/\\Windows\\win.ini",
+            "/assets\\..\\..\\hub.env",
+            "/index.html::$DATA",
+            "/index.html.",
+            "/index.html%20",
+            "/assets./x.js",
+            "/..",
+            "/../hub.env",
+            "/assets/../../hub.env",
+            "/./x",
+            "/assets//x.js",
+            "/a b",
+            "/nul",
+            "/CON",
+            "/assets/aux.js",
+            "/com1.txt",
+            "/LPT9",
+            "/~1",
+        ] {
+            assert_eq!(file(path), None, "{path}");
+        }
     }
 
     #[test]
