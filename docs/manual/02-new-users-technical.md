@@ -354,13 +354,17 @@ LUCID's peer-to-peer port (TCP 4002) open on the local network. A hub whose
 `BIND_ADDR` is a loopback address makes no join code.
 
 With HTTPS, the code also carries the print of the certificate the hub serves
-(`hub_pin` and `hub_cert`), and the helper checks it before it calls
-`/helper/enroll-back`. A code without them has the certificate checked by the
+(`hub_pin` and `hub_cert`), and the helper checks it before it sends the back
+token to `/helper/enroll-back`. A code without them has the certificate checked by the
 system. If the join command says "Joined, but the hub's certificate is not the
 one in this join code, so nothing was sent to it. Make a new code on the hub and
 join again.", make a new code and run the join command with it. With automatic
 HTTPS, a code made before the real certificate has arrived names the temporary
-one.
+one. When the join runs without a terminal, the message is in a log: Windows
+installer `%ProgramData%\TownCompute-hubctl.log`; Windows setup page
+`%ProgramData%\TownCompute\logs\role-switch.log`; Linux setup page
+`/var/log/towncompute-role.log`; macOS setup page
+`/Library/Logs/TownCompute/role.log`.
 
 One join runs at a time. On Linux and macOS, a second one stops with "another
 join is running on this computer" and names the lock folder
