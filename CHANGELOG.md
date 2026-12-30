@@ -3,9 +3,124 @@
 All notable changes to TownCompute are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [semantic versioning](https://semver.org/). Release notes with download links:
-[docs/releases/v0.1.15.md](docs/releases/v0.1.15.md).
+[docs/releases/v0.2.0.md](docs/releases/v0.2.0.md).
 
 ## [Unreleased]
+
+## [0.2.0] - 2026-12-31
+
+### Security
+
+- This release has security fixes. Please update soon.
+- **Windows hubs: renew stored secrets after updating.** This release tightens
+  who can read files on a Windows hub. The steps are in the
+  [release notes](docs/releases/v0.2.0.md#windows-hubs-renew-these-after-the-update).
+
+### Added
+
+- **Reset a member's password from People** (admins).
+- **The privacy notice says where a question can go.**
+- **HTTPS warnings.** "Not now" says what can be read on your network, and
+  staff pages say so while they are open over plain HTTP.
+- **Licence texts and library sources.** Installers carry
+  `THIRD_PARTY_LICENSES.txt` and the list of libraries inside the bundled parts,
+  with licence texts; Linux and macOS packages also carry those of SearXNG and
+  Python. The release page carries the source code of the LGPL and MPL-2.0
+  libraries.
+- `SECURITY.md` says how to report a weakness in private.
+
+### Changed
+
+- **Removing a staff member keeps their chats and usage records.** The records
+  log gets a line, unused invite links and guest codes they made stop working,
+  and the address can be invited again as a new account.
+- **A removed member or staff member can be invited again** with the same email
+  address and gets a new, empty account. The old chats do not come back. This
+  includes members removed before this version.
+- **A guest who accepts a member or staff invite stops being a guest:** no
+  guest limit and no end date; usage history stays. Guests who had already
+  accepted one now have that account in full and keep their password.
+- **A guest can have 3 questions being answered at once.**
+- **The records log shows member removals.** Administrators see the address a
+  removed person had.
+- **Invite links and guest codes** work only while the person who made them may
+  still make them. Accepting an invite closes the other open invites for that
+  address. An invite cannot leave a hub without an admin.
+- **A paused person must be restored before an invite works.**
+- **First setup** works on the main computer or from the same local network.
+- **Two-step sign-in.** When it is required, it must be set up before staff can
+  act. A staff invite or password reset for a person with two-step sign-in asks
+  for the code.
+- **Behind a reverse proxy**, a trusted proxy must send `X-Forwarded-For`; if it
+  also sends `X-Real-IP`, both must name the same visitor.
+- **Updates.** The Windows hub checks the publisher's signature and the version
+  of an update before it uses it.
+- Planning a web search uses your own AI only, never a backup service.
+- **Automatic deletion** counts from the last new question in a chat.
+- **Backups.** Old copies are cleared once a day, also after a failed backup.
+  Only this hub's own copies are deleted, and the newest readable one and
+  anything newer stay. A backup that stops writing for 10 minutes is stopped.
+  "Back up now" and updates do not wait for the clean-up. System status and the
+  Backups screen say what is and is not deleted.
+- Changing the backup folder clears the warning about old backups.
+- **Updates keep the hub settings an administrator added**, the web search
+  choice and the listening address.
+- **A hub that listens only on its own computer** makes no join code and removes
+  the dashboard firewall rules it made. Status output and join codes show the
+  address the hub listens on.
+- **Activity** says which computers answered and shows every use of a backup
+  service. Answers from Strata on another computer count as another computer.
+  Routing events are kept 90 days.
+- A new admin goes straight to the setup wizard. Setup and Settings say how to
+  restart the hub and where the key file is.
+- Field borders are easier to see, and more member pages are in Spanish.
+- Certificates are read with a maintained library.
+- The Windows installer leaves out PostgreSQL's Stack Builder and its unused
+  libcurl library, and takes the Visual C++ files from Visual Studio's
+  redistributable folder. The Linux package has no Berkeley DB, and its home
+  page is the TownCompute repository.
+- The developer start and stop scripts find PostgreSQL, LUCID and llama.cpp,
+  take other ports, and say what is missing.
+
+### Fixed
+
+- Joining a hub works with HTTPS on.
+- **Join codes name the hub's certificate.** With HTTPS, the helper checks it
+  while it joins. If the join command says "Make a new code on the hub and join
+  again", do that.
+- A join that finds another one running names the lock folder (Linux and macOS).
+- A failed join on Linux leaves the settings as they were.
+- A Windows helper on a new PC can run its update task: the Visual C++ runtime
+  is installed beside the TownCompute program.
+- Only one update download, install or go back runs at a time, and an
+  incomplete download is reported as failed.
+- A failed setup step is shown: by the Windows installer (with the log, exit
+  code 9) and in the update status.
+- The Windows dashboard shortcut works without administrator rights and opens
+  the right page on an HTTPS hub.
+- Linux opens a saved HTTPS port at the next configure run. The Linux firewall
+  step keeps an administrator's deny rule and closes ports TownCompute opened
+  and no longer uses.
+- A certificate on an allowed network share can be saved after it is checked.
+- Downloads, copy buttons, early chat errors and sign-in pages behave correctly,
+  also over plain HTTP and when the hub does not answer. An interrupted model
+  download says so.
+- Settings take no input until the saved values are shown.
+- "I agree" on the welcome page goes to sign-in when the session has ended.
+- Members see "too many questions open" and "the notice changed" in their
+  language.
+- Helper setup does not say "ready" when it has lost contact.
+- A refused first setup or helper join says why.
+- An invite for a paused account is refused in plain words.
+- The HTTPS restart notice stays after a page reload, and a busy hub does not
+  sign you out.
+- Two hubs that share a backup folder never write the same file.
+- Task Scheduler calls and the signature check have time limits.
+- On macOS an update stops on `~` or `$VAR` in a kept `hub.env` line, and `1`
+  with a space after it counts as `1`.
+- Test connection waits until changes are saved.
+- The developer stop script no longer stops a PostgreSQL that was already
+  running.
 
 ## [0.1.15] - 2026-12-27
 

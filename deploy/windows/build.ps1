@@ -41,7 +41,7 @@ $Stage = Join-Path $BuildRoot 'stage'
 $OutDir = Join-Path $BuildRoot 'out'
 $Work = Join-Path $BuildRoot 'work'
 $TargetDir = Join-Path $BuildRoot 'target'
-$Version = '0.1.15'
+$Version = '0.2.0'
 $InstallerName = "TownCompute-Setup-$Version-unsigned"
 
 New-Item -ItemType Directory -Force $OutDir, $Work, $TargetDir | Out-Null

@@ -16,7 +16,7 @@ No. A town, library, co-op, nonprofit or any other organization can run it. The
 product uses the word "organization" and calls non-staff people "members".
 
 **Is it finished?**
-Not fully. Version 0.1.15 is the latest release (0.1.2 was the first public one).
+Not fully. Version 0.2.0 is the latest release (0.1.2 was the first public one).
 The service, staff dashboard, member chat page, setup wizard, nightly backups
 and the installers work. Its [known limits](../../README.md#known-limits)
 are listed in the README, and the [pilot kit](../pilot/README.md) lists what is
@@ -24,11 +24,11 @@ still coming.
 
 **Is there an installer?**
 Yes, for three systems, on the
-[v0.1.15 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.1.15):
-`TownCompute-Setup-0.1.15.exe` for Windows 10 and 11 (signed by Scott Converse;
+[v0.2.0 release page](https://github.com/forkcommons/towncompute/releases/tag/v0.2.0):
+`TownCompute-Setup-0.2.0.exe` for Windows 10 and 11 (signed by Scott Converse;
 it installs PostgreSQL, the service, the dashboard, LUCID and the web search
-server), `towncompute_0.1.15_amd64.deb` for Ubuntu 24.04 and Debian 12 (x86-64),
-and `TownCompute-0.1.15-arm64.pkg` for Apple silicon Macs (Developer ID signed
+server), `towncompute_0.2.0_amd64.deb` for Ubuntu 24.04 and Debian 12 (x86-64),
+and `TownCompute-0.2.0-arm64.pkg` for Apple silicon Macs (Developer ID signed
 and notarized by Apple). `SHA256SUMS.txt` lets you check the download.
 
 **What license is it under?**
