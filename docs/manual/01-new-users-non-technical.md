@@ -214,7 +214,9 @@ The person who looks after the computers can do this for you.
 ## First-run setup screen
 
 The setup screen appears only when the organization has no staff account at all.
-It creates the first admin and signs them in.
+It creates the first admin and signs them in. **Do this right after the
+install:** until that first account exists, anyone on your local network who
+opens the page can make it.
 
 | Field | What to enter |
 | --- | --- |
