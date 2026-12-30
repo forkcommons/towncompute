@@ -139,10 +139,24 @@ fn one_install_at_a_time_and_it_ends_when_the_browser_is_gone() {
             .await
             .expect("go back")
         };
+        // A file changed during the backup is refused directly before the task
+        // that would run it.
+        let holding = updates.join(format!("{name}.holding"));
+        let go = updates.join(format!("{name}.go"));
+        std::fs::write(&go, "").expect("go");
+        let response = ask("install").await.expect("first install");
+        let status = response.status();
+        let body: Value = response.json().await.unwrap_or(Value::Null);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let said = body["error"].as_str().unwrap_or_default();
+        assert!(said.contains("no longer matches its checksum"), "{body}");
+        std::fs::write(&installer, b"installer").expect("installer again");
+        std::fs::remove_file(&go).expect("hold the next backup");
+        std::fs::remove_file(&holding).expect("holding");
+
         let at_start = saved(pool.clone()).await.3;
 
         let first = tokio::spawn(ask("install"));
-        let holding = updates.join(format!("{name}.holding"));
         wait_until(|| holding.is_file()).await;
 
         // While the first one is in its backup, nothing else may start.
@@ -158,7 +172,7 @@ fn one_install_at_a_time_and_it_ends_when_the_browser_is_gone() {
         // The browser is closed; the install still runs to its end.
         first.abort();
         tokio::time::sleep(Duration::from_millis(500)).await;
-        std::fs::write(updates.join(format!("{name}.go")), "").expect("go");
+        std::fs::write(&go, "").expect("go");
 
         // It ends by refusing the changed file and putting "Go back" as it was.
         let mut after = saved(pool.clone()).await;
@@ -187,6 +201,12 @@ fn one_install_at_a_time_and_it_ends_when_the_browser_is_gone() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         let said = body["error"].as_str().unwrap_or_default();
         assert!(said.contains("no longer matches its checksum"), "{body}");
+        // No request got as far as Task Scheduler. A test build does not call
+        // it in any case.
+        assert_eq!(
+            towncompute_service::updates::task_calls_not_made(),
+            Vec::<String>::new()
+        );
         pool.close().await;
         let _ = std::fs::remove_dir_all(&root);
     });

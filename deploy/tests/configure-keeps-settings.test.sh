@@ -157,6 +157,13 @@ for os in linux macos; do
     # The service turns these on only for exactly "1". What it got from the old
     # file through this system's loader, it gets from the new one.
     cr=$(printf '\r')
+    # systemd drops blanks after "=".
+    if [ "$os" = linux ]; then
+        printf '%s\n' 'TOWNCOMPUTE_MODE=hub' 'TOWNCOMPUTE_COOKIE_SECURE= 1' 'BIND_ADDR= 127.0.0.1:8090' >"$dir/hub.env"
+        configure "$script" hub
+        check "linux blank after =: secure cookies" 1 "$(value_of TOWNCOMPUTE_COOKIE_SECURE)"
+        check "linux blank after =: listen" 127.0.0.1:8090 "$(value_of BIND_ADDR)"
+    fi
     for form in '1' '1 ' "1$cr" '1 # pin' '"1"' "'1'" '' '""'; do
         printf '%s\n' 'TOWNCOMPUTE_MODE=hub' "TOWNCOMPUTE_LOCAL_ONLY=$form" "TOWNCOMPUTE_COOKIE_SECURE=$form" >"$dir/hub.env"
         want=0

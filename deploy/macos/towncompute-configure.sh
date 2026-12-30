@@ -285,7 +285,7 @@ NETWORKTIME_PRIOR=off"
     else
         apps="$INSTALL_DIR/lucid/lucidd $INSTALL_DIR/service/towncompute-service"
         # A hub that only this computer reaches gets no incoming rule.
-        if [ "$MODE" = hub ] && [ -z "$(hub_tcp_ports)" ]; then
+        if [ "${MODE:-}" = hub ] && [ -z "$(hub_tcp_ports)" ]; then
             apps="$INSTALL_DIR/lucid/lucidd"
         fi
         fw_apps=

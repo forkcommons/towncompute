@@ -805,9 +805,10 @@ async fn run_inner(os: Os, paths: &Paths, env: &HashMap<String, String>) -> Resu
     }
 }
 
-// A release build never skips the signature check.
-#[cfg(all(feature = "test-installers", not(debug_assertions)))]
-compile_error!("test-installers is for tests only");
+// A release build never skips the signature check or a scheduled task.
+// test-installers turns test-no-tasks on.
+#[cfg(all(feature = "test-no-tasks", not(debug_assertions)))]
+compile_error!("test-installers and test-no-tasks are for tests only");
 
 /// Why an installer may not run.
 #[derive(Debug, PartialEq)]
@@ -933,16 +934,11 @@ fn start_windows_installer(file: &Path, version: &str, work: &Path) -> Result<()
         .to_string();
     let log = work.join(format!("install-{version}.log"));
     let create = installer_task_args(file, &time, &log);
-    let out = quiet(std::process::Command::new("schtasks"))
-        .args(&create)
-        .output()
-        .map_err(|e| format!("schtasks: {e}"))?;
+    let out = crate::updates::schtasks(&create).map_err(|e| format!("schtasks: {e}"))?;
     if !out.status.success() {
         return Err("Windows could not schedule the installer".into());
     }
-    let out = quiet(std::process::Command::new("schtasks"))
-        .args(["/Run", "/TN", "TownComputeHelperUpdate"])
-        .output()
+    let out = crate::updates::schtasks(&["/Run", "/TN", "TownComputeHelperUpdate"])
         .map_err(|e| format!("schtasks: {e}"))?;
     if !out.status.success() {
         return Err("Windows could not start the installer".into());
@@ -950,9 +946,7 @@ fn start_windows_installer(file: &Path, version: &str, work: &Path) -> Result<()
     // Wait until Task Scheduler shows it running; deleting the one-time task
     // too soon would stop the installer before it starts.
     let _ = crate::updates::wait_for_task_start("TownComputeHelperUpdate");
-    let _ = quiet(std::process::Command::new("schtasks"))
-        .args(["/Delete", "/TN", "TownComputeHelperUpdate", "/F"])
-        .output();
+    let _ = crate::updates::schtasks(&["/Delete", "/TN", "TownComputeHelperUpdate", "/F"]);
     Ok(())
 }
 

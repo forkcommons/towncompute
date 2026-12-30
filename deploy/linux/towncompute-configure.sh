@@ -94,6 +94,8 @@ saved_line() {
 unquoted() {
     value=$(saved_line "$1")
     value=${value#*=}
+    # systemd drops blanks after "=".
+    value=${value#"${value%%[![:space:]]*}"}
     case "$value" in
     \'*\') value=${value#\'} value=${value%\'} ;;
     \"*\") value=${value#\"} value=${value%\"} ;;

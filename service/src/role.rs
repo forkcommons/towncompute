@@ -399,32 +399,27 @@ fn start_windows_task(data_dir: &Path) -> Result<(), String> {
         "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{}\" -Root \"{}\"",
         pieces[0], pieces[1]
     );
-    let created = std::process::Command::new("schtasks")
-        .args([
-            "/Create",
-            "/TN",
-            "TownComputeRoleSwitch",
-            "/TR",
-            &command,
-            "/SC",
-            "ONCE",
-            "/ST",
-            "00:00",
-            "/RU",
-            "SYSTEM",
-            "/RL",
-            "HIGHEST",
-            "/F",
-        ])
-        .output();
+    let created = crate::updates::schtasks(&[
+        "/Create",
+        "/TN",
+        "TownComputeRoleSwitch",
+        "/TR",
+        &command,
+        "/SC",
+        "ONCE",
+        "/ST",
+        "00:00",
+        "/RU",
+        "SYSTEM",
+        "/RL",
+        "HIGHEST",
+        "/F",
+    ]);
     match created {
         Ok(out) if out.status.success() => {}
         _ => return Err("Windows could not start the change.".into()),
     }
-    match std::process::Command::new("schtasks")
-        .args(["/Run", "/TN", "TownComputeRoleSwitch"])
-        .output()
-    {
+    match crate::updates::schtasks(&["/Run", "/TN", "TownComputeRoleSwitch"]) {
         Ok(out) if out.status.success() => Ok(()),
         _ => Err("Windows could not start the change.".into()),
     }

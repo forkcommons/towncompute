@@ -1202,6 +1202,50 @@ pub fn task_started(status: Option<&str>) -> bool {
     }
 }
 
+/// Every Task Scheduler call goes through here. A test build never makes one:
+/// its updates and role changes would create real SYSTEM tasks on the computer
+/// that runs the tests, also (and most of all) when the code under test is
+/// wrong. It notes the call and answers as if it could not run.
+#[cfg(not(any(test, feature = "test-no-tasks")))]
+pub(crate) fn schtasks<S: AsRef<std::ffi::OsStr>>(
+    args: &[S],
+) -> std::io::Result<std::process::Output> {
+    let mut command = std::process::Command::new("schtasks");
+    command.args(args);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    command.output()
+}
+
+#[cfg(all(windows, not(any(test, feature = "test-no-tasks"))))]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[cfg(any(test, feature = "test-no-tasks"))]
+pub(crate) fn schtasks<S: AsRef<std::ffi::OsStr>>(
+    args: &[S],
+) -> std::io::Result<std::process::Output> {
+    let line: Vec<_> = args
+        .iter()
+        .map(|arg| arg.as_ref().to_string_lossy())
+        .collect();
+    NOT_MADE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(line.join(" "));
+    Err(std::io::Error::other(
+        "a test build does not use Task Scheduler",
+    ))
+}
+
+#[cfg(any(test, feature = "test-no-tasks"))]
+static NOT_MADE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The Task Scheduler calls a test build was asked for.
+#[cfg(any(test, feature = "test-no-tasks"))]
+pub fn task_calls_not_made() -> Vec<String> {
+    NOT_MADE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// Ask Task Scheduler whether the update task has started. `/Run` only asks
 /// for the task to start, so poll until it shows a running status.
 pub(crate) fn wait_for_task_start(task_name: &str) -> bool {
@@ -1209,9 +1253,7 @@ pub(crate) fn wait_for_task_start(task_name: &str) -> bool {
     // persistent error does not flood the log.
     let mut logged_failure = false;
     let ask = || {
-        let query = std::process::Command::new("schtasks")
-            .args(["/Query", "/TN", task_name, "/FO", "CSV", "/NH"])
-            .output();
+        let query = schtasks(&["/Query", "/TN", task_name, "/FO", "CSV", "/NH"]);
         match query {
             Ok(out) if out.status.success() => {
                 let text = String::from_utf8_lossy(&out.stdout);
@@ -1482,9 +1524,7 @@ async fn run_install(state: AppState) -> Result<Json<InstallResult>, AppError> {
                 .join(format!("install-{}.log", version_for_file(&version)));
             let (create, run) = install_task_args(&path, &time, &log_path);
             off_thread(move || -> Result<(), AppError> {
-                let created = std::process::Command::new("schtasks")
-                    .args(&create)
-                    .output();
+                let created = schtasks(&create);
                 match created {
                     Ok(out) if out.status.success() => {}
                     Ok(out) => {
@@ -1502,7 +1542,7 @@ async fn run_install(state: AppState) -> Result<Json<InstallResult>, AppError> {
                         ));
                     }
                 }
-                let started = std::process::Command::new("schtasks").args(&run).output();
+                let started = schtasks(&run);
                 let mut said = String::new();
                 let start_ok = match started {
                     Ok(out) if out.status.success() => true,
@@ -1521,9 +1561,7 @@ async fn run_install(state: AppState) -> Result<Json<InstallResult>, AppError> {
                 // before it ever starts.
                 let running = start_ok && wait_for_task_start("TownComputeUpdate");
                 // The task is one-time; remove it so it cannot run again later.
-                let _ = std::process::Command::new("schtasks")
-                    .args(["/Delete", "/TN", "TownComputeUpdate", "/F"])
-                    .output();
+                let _ = schtasks(&["/Delete", "/TN", "TownComputeUpdate", "/F"]);
                 if !running {
                     return Err(AppError::PlainBadRequest(format!(
                         "Windows could not start the update. Open the downloaded file by hand.{said}"
@@ -1750,9 +1788,7 @@ async fn run_revert(state: AppState) -> Result<Json<InstallResult>, AppError> {
     }
     let (create, run) = rollback_task_args(&cmd_file, &time);
     off_thread(move || -> Result<(), AppError> {
-        let created = std::process::Command::new("schtasks")
-            .args(&create)
-            .output();
+        let created = schtasks(&create);
         match created {
             Ok(out) if out.status.success() => {}
             Ok(out) => {
@@ -1769,7 +1805,7 @@ async fn run_revert(state: AppState) -> Result<Json<InstallResult>, AppError> {
                 ));
             }
         }
-        let started = std::process::Command::new("schtasks").args(&run).output();
+        let started = schtasks(&run);
         let mut said = String::new();
         let start_ok = match started {
             Ok(out) if out.status.success() => true,
@@ -1785,9 +1821,7 @@ async fn run_revert(state: AppState) -> Result<Json<InstallResult>, AppError> {
         };
         let running = start_ok && wait_for_task_start("TownComputeRollback");
         // One-time task; remove it so it cannot run again later.
-        let _ = std::process::Command::new("schtasks")
-            .args(["/Delete", "/TN", "TownComputeRollback", "/F"])
-            .output();
+        let _ = schtasks(&["/Delete", "/TN", "TownComputeRollback", "/F"]);
         if !running {
             return Err(AppError::PlainBadRequest(format!(
                 "Windows could not start going back.{said}"
@@ -2108,6 +2142,21 @@ mod tests {
 
     const RUNNING: &str = "\"TownComputeUpdate\",\"N/A\",\"Running\"\r\n";
     const READY: &str = "\"TownComputeUpdate\",\"21/12/2026 14:05:00\",\"Ready\"\r\n";
+
+    /// A new direct call would get past the test switch.
+    #[test]
+    fn only_one_place_runs_schtasks() {
+        let direct = concat!("Command::new(\"", "schtasks");
+        let count: usize = [
+            include_str!("updates.rs"),
+            include_str!("role.rs"),
+            include_str!("helper_agent.rs"),
+        ]
+        .iter()
+        .map(|source| source.matches(direct).count())
+        .sum();
+        assert_eq!(count, 1);
+    }
 
     #[test]
     fn a_task_that_stays_ready_did_not_start() {
