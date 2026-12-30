@@ -720,8 +720,9 @@ pub const TEST_CERT_ORG: &str = "TownCompute test certificate";
 
 /// True when `pem` is one of the test certificates the setup wizard makes.
 pub fn is_test_certificate(pem: &str) -> bool {
-    let mut reader = pem.as_bytes();
-    let Ok(certs) = rustls_pemfile::certs(&mut reader).collect::<Result<Vec<_>, _>>() else {
+    use rustls::pki_types::{pem::PemObject, CertificateDer};
+    let Ok(certs) = CertificateDer::pem_slice_iter(pem.as_bytes()).collect::<Result<Vec<_>, _>>()
+    else {
         return false;
     };
     let Some(first) = certs.first() else {

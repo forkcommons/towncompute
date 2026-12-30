@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use axum::extract::State;
 use axum::Json;
+use rustls::pki_types::{pem, pem::PemObject, CertificateDer, PrivateKeyDer};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -276,18 +277,16 @@ pub struct CertInfo {
 /// Certificate details from a PEM pair. Shared with the tests.
 pub fn check_cert_pair(cert_pem: &[u8], key_pem: &[u8], host: &str) -> Result<CertInfo, String> {
     crate::install_crypto_provider();
-    let mut cert_reader = cert_pem;
-    let certs: Vec<rustls::pki_types::CertificateDer<'static>> =
-        rustls_pemfile::certs(&mut cert_reader)
-            .collect::<Result<_, _>>()
-            .map_err(|_| "The certificate file could not be read.".to_string())?;
+    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(cert_pem)
+        .collect::<Result<_, _>>()
+        .map_err(|_| "The certificate file could not be read.".to_string())?;
     if certs.is_empty() {
         return Err("The certificate file has no certificate in it.".to_string());
     }
-    let mut key_reader = key_pem;
-    let key = rustls_pemfile::private_key(&mut key_reader)
-        .map_err(|_| "The private key file could not be read.".to_string())?
-        .ok_or_else(|| "The private key file has no key in it.".to_string())?;
+    let key = PrivateKeyDer::from_pem_slice(key_pem).map_err(|error| match error {
+        pem::Error::NoItemsFound => "The private key file has no key in it.".to_string(),
+        _ => "The private key file could not be read.".to_string(),
+    })?;
 
     let provider = rustls::crypto::ring::default_provider();
     rustls::sign::CertifiedKey::from_der(certs.clone(), key, &provider).map_err(
