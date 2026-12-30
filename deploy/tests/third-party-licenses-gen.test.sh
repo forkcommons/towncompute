@@ -78,6 +78,27 @@ for missing in "$work/crates/dep/LICENSE-MIT" "$work/npm/pkg/LICENSE" "$std_copy
     mv "$work/held" "$missing"
 done
 
+cp "$work/bin/cargo" "$work/cargo.good"
+# An empty licence file counts as missing, even with a vendored text beside it.
+empty() { # label, file
+    cp "$2" "$work/held" && : >"$2"
+    rm -f "$work/out.txt"
+    if gen; then not_ok "fails with an empty $1"
+    elif [ -f "$work/out.txt" ]; then not_ok "writes nothing with an empty $1"
+    else ok "fails with an empty $1"; fi
+    cp "$work/held" "$2"
+}
+empty "licence file of a crate" "$work/crates/dep/LICENSE-MIT"
+empty "licence file of a web package" "$work/npm/pkg/LICENSE"
+mv "$work/crates/dep/LICENSE-MIT" "$work/terms"
+: >"$work/crates/dep/TERMS"
+sed -i.bak 's/"license_file":null,"repository"/"license_file":"TERMS","repository"/' "$work/bin/cargo"
+rm -f "$work/out.txt"
+if gen; then not_ok 'fails when the named licence file is empty'
+else ok 'fails when the named licence file is empty'; fi
+cp "$work/cargo.good" "$work/bin/cargo" 2>/dev/null || not_ok 'no saved cargo stand-in'
+mv "$work/terms" "$work/crates/dep/LICENSE-MIT"
+
 # Only the listed licences ship. A made-up crate with its own LICENSE file is
 # still refused when that licence is not one of them.
 meta_dep() { # licence, version

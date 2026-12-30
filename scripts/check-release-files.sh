@@ -1,7 +1,7 @@
 #!/bin/sh
 # Release gate: the folder of release files carries the source code of the LGPL
 # libraries and MPL-2.0 crates for this version, with every file that
-# scripts/third-party-sources.sh pins.
+# scripts/third-party-sources.sh pins, each one with the pinned content.
 #
 #   sh scripts/check-release-files.sh FOLDER [VERSION]
 #
@@ -30,11 +30,21 @@ for file in "$name.tar.gz" README.txt; do
     awk -v f="$file" '$2 == f || $2 == "*" f { found = 1 } END { exit !found }' "$name.SHA256SUMS" ||
         die "$name.SHA256SUMS does not list $file"
 done
-if command -v sha256sum >/dev/null 2>&1; then sha256sum -c "$name.SHA256SUMS" >/dev/null
-else shasum -a 256 -c "$name.SHA256SUMS" >/dev/null; fi || die 'a checksum does not match'
-# An archive made before a file was added to the list is not enough.
-listed=$(tar -tzf "$name.tar.gz") || die "$name.tar.gz cannot be read"
-for file in $(sed -n 's/^\([a-z0-9_]*\)|\([^|]*\)|[0-9a-f]\{64\}|.*/\1\/\2/p' "$root/scripts/third-party-sources.sh"); do
-    printf '%s\n' "$listed" | grep -qxF "$name/$file" || die "$name.tar.gz does not hold $file"
-done
+sum() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"
+    else shasum -a 256 "$@"; fi
+}
+sum -c "$name.SHA256SUMS" >/dev/null || die 'a checksum does not match'
+# The names are not enough: every pinned file in the archive must be the file
+# that was pinned. An archive made before the list changed fails here too.
+pinned=$(sed -n 's/^\([^|][^|]*\)|\([^|]*\)|\([0-9a-f]\{64\}\)|.*/\3 \1\/\2/p' "$root/scripts/third-party-sources.sh")
+[ -n "$pinned" ] || die 'no pinned source was read from scripts/third-party-sources.sh'
+work=$(mktemp -d) || die 'no temporary folder'
+trap 'rm -rf "$work"' EXIT
+tar -xzf "$name.tar.gz" -C "$work" || die "$name.tar.gz cannot be read"
+printf '%s\n' "$pinned" | while read -r hash file; do
+    [ -f "$work/$name/$file" ] || die "$name.tar.gz does not hold $file"
+    got=$(sum "$work/$name/$file" | cut -d' ' -f1)
+    [ "$got" = "$hash" ] || die "$name.tar.gz: $file is not the pinned file"
+done || exit 1
 echo "release check: the third-party sources for $version are there"
