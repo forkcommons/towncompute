@@ -91,6 +91,27 @@ saved_line() {
 }
 # Copied as written: systemd reads the text and runs none of it.
 KEPT_SETTINGS=$(for key in $KEPT_HUB_SETTINGS; do saved_line "$key"; done)
+# A saved value without the quotes it may have.
+unquoted() {
+    value=$(saved_line "$1")
+    value=${value#*=}
+    case "$value" in
+    \'*\') value=${value#\'} value=${value%\'} ;;
+    \"*\") value=${value#\"} value=${value%\"} ;;
+    esac
+    printf '%s' "$value"
+}
+# Web search is the administrator's choice: an empty address (off) stays empty
+# and another server stays. The bundled address follows the current port, and a
+# missing line gets it too.
+unset SAVED_SEARCH_URL
+if [ -n "$(saved_line TOWNCOMPUTE_SEARCH_URL)" ]; then
+    search_url=$(unquoted TOWNCOMPUTE_SEARCH_URL)
+    search_port=$(unquoted TOWNCOMPUTE_SEARXNG_PORT)
+    if [ "$search_url" != "http://127.0.0.1:${search_port:-18888}" ]; then
+        SAVED_SEARCH_URL=$([ -z "$search_url" ] || saved_line TOWNCOMPUTE_SEARCH_URL | sed 's/^[^=]*=//')
+    fi
+fi
 # Off unless the administrator turned it on.
 COOKIE_SECURE=0
 case "$(saved_line TOWNCOMPUTE_COOKIE_SECURE)" in
@@ -613,7 +634,7 @@ LUCIDD_LLAMA_SERVER_BINARY=$LLAMA_SERVER_BINARY
 TOWNCOMPUTE_INSTALL_DIR=$INSTALL_DIR
 TOWNCOMPUTE_HOME=$ROOT
 TOWNCOMPUTE_SEARXNG_PORT=$SEARXNG_PORT
-TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:$SEARXNG_PORT
+TOWNCOMPUTE_SEARCH_URL=${SAVED_SEARCH_URL-http://127.0.0.1:$SEARXNG_PORT}
 EOF
 if [ -n "$KEPT_SETTINGS" ]; then
     printf '%s\n' "$KEPT_SETTINGS" >>"$tmp"

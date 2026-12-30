@@ -44,7 +44,7 @@ configure() {
         CONFIG_DIR=$dir ENV_FILE=$dir/hub.env
         INSTALL_DIR=/opt/tc ROOT=$dir/root GROUP_NAME=tc
         DB_PASSWORD=db PG_HOST=127.0.0.1 PG_PORT=5432 ENC_KEY=key PG_BIN=/pg PG_MODE=system
-        SERVICE_PORT=8090 LUCID_PORT=11435 LUCID_P2P_PORT=4002 SEARXNG_PORT=18888
+        SERVICE_PORT=8090 LUCID_PORT=11435 LUCID_P2P_PORT=4002 SEARXNG_PORT=${port:-18888}
         LLAMA_RUNTIME_FLAVOR=cpu LLAMA_SERVER_BINARY=/l PG_SUPER_PASSWORD=su
         chown() { :; }
         # As in the scripts: a failing command ends the run.
@@ -123,6 +123,27 @@ for os in linux macos; do
     for key in $kept; do
         check "$os new hub: no $key" 0 "$(written "$key")"
     done
+    check "$os new hub: bundled web search" 'http://127.0.0.1:18888' "$(value_of TOWNCOMPUTE_SEARCH_URL)"
+
+    # search <saved line> <expected> <label> [<port of this run>]
+    search() {
+        printf '%s\n' 'TOWNCOMPUTE_MODE=hub' 'TOWNCOMPUTE_SEARXNG_PORT=18890' "$1" >"$dir/hub.env"
+        for run in first second; do
+            port=${4:-18890}
+            configure "$script" hub
+            check "$os search $run: $3" "$2" "$(value_of TOWNCOMPUTE_SEARCH_URL)"
+            check "$os search $run: $3, one line" 1 "$(written TOWNCOMPUTE_SEARCH_URL)"
+        done
+        port=
+    }
+    search 'TOWNCOMPUTE_SEARCH_URL=' '' 'turned off stays off'
+    search 'TOWNCOMPUTE_SEARCH_URL=""' '' 'off in double quotes'
+    search "TOWNCOMPUTE_SEARCH_URL=''" '' 'off in single quotes'
+    search 'TOWNCOMPUTE_SEARCH_URL=http://10.0.0.5:8888' 'http://10.0.0.5:8888' 'another server stays'
+    search 'TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:9999' 'http://127.0.0.1:9999' 'another local server stays'
+    search 'TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:18890' 'http://127.0.0.1:19000' 'bundled follows the port' 19000
+    search 'TOWNCOMPUTE_SEARCH_URL="http://127.0.0.1:18890"' 'http://127.0.0.1:19000' 'bundled in quotes' 19000
+    search '# no line' 'http://127.0.0.1:18890' 'a missing line gets the default'
 done
 
 echo "$checks checks, $failures failed"

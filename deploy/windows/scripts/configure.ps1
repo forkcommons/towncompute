@@ -486,6 +486,18 @@ if ($Mode -eq 'hub') {
     # Off unless the administrator turned it on.
     $cookieSecure = if ($existing.ContainsKey('TOWNCOMPUTE_COOKIE_SECURE') -and
         ([string]$existing['TOWNCOMPUTE_COOKIE_SECURE']).Trim() -eq '1') { 1 } else { 0 }
+    # Web search is the administrator's choice: an empty address (off) stays
+    # empty and another server stays. The bundled address follows the current
+    # port, and a missing line gets it too.
+    $searchUrl = "http://127.0.0.1:$SearxngPort"
+    if ($existing.ContainsKey('TOWNCOMPUTE_SEARCH_URL')) {
+        $saved = ([string]$existing['TOWNCOMPUTE_SEARCH_URL']).Trim()
+        $bare = $saved -replace '^(["''])(.*)\1$', '$2'
+        $savedPort = '18888'
+        if ($existing.ContainsKey('TOWNCOMPUTE_SEARXNG_PORT')) { $savedPort = ([string]$existing['TOWNCOMPUTE_SEARXNG_PORT']).Trim() }
+        if ($bare -eq '') { $searchUrl = '' }
+        elseif ($bare -ne "http://127.0.0.1:$savedPort") { $searchUrl = $saved }
+    }
     $envLines = @(
         'TOWNCOMPUTE_MODE=hub',
         "DATABASE_URL=postgres://towncompute:$dbPassword@127.0.0.1:$PgPort/towncompute",
@@ -500,7 +512,7 @@ if ($Mode -eq 'hub') {
         "TOWNCOMPUTE_LUCID_URL=http://127.0.0.1:$LucidPort/v1",
         "TOWNCOMPUTE_LUCID_CONTROL_TOKEN_FILE=$(Join-Path $LucidDir 'identity.key.control-token')",
         "TOWNCOMPUTE_MODEL_DIR=$ModelsDir",
-        "TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:$SearxngPort",
+        "TOWNCOMPUTE_SEARCH_URL=$searchUrl",
         "TOWNCOMPUTE_SEARXNG_PORT=$SearxngPort",
         "LUCIDD_PORT=$LucidPort",
         "LUCIDD_P2P_PORT=$P2pPort",

@@ -99,6 +99,23 @@ try {
     Invoke-Configure $hub
     Check 'new hub: cookies as before' '0' (Get-Written 'TOWNCOMPUTE_COOKIE_SECURE')
     foreach ($key in $kept.Keys) { Check "new hub: no $key" 'unset' (Get-Written $key) }
+    Check 'new hub: bundled web search' 'http://127.0.0.1:18888' (Get-Written 'TOWNCOMPUTE_SEARCH_URL')
+
+    function Check-Search([string]$Saved, [string]$Expected, [string]$Label, [int]$Port = 18890) {
+        Set-Content -Path $EnvFile -Encoding ASCII -Value 'TOWNCOMPUTE_MODE=hub', 'TOWNCOMPUTE_SEARXNG_PORT=18890', $Saved
+        $SearxngPort = $Port
+        foreach ($run in 'first', 'second') {
+            Invoke-Configure $hub
+            Check "search $run`: $Label" $Expected (Get-Written 'TOWNCOMPUTE_SEARCH_URL')
+        }
+    }
+    Check-Search 'TOWNCOMPUTE_SEARCH_URL=' '' 'turned off stays off'
+    Check-Search 'TOWNCOMPUTE_SEARCH_URL=""' '' 'off in double quotes'
+    Check-Search "TOWNCOMPUTE_SEARCH_URL=''" '' 'off in single quotes'
+    Check-Search 'TOWNCOMPUTE_SEARCH_URL=http://10.0.0.5:8888' 'http://10.0.0.5:8888' 'another server stays'
+    Check-Search 'TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:9999' 'http://127.0.0.1:9999' 'another local server stays'
+    Check-Search 'TOWNCOMPUTE_SEARCH_URL=http://127.0.0.1:18890' 'http://127.0.0.1:19000' 'bundled follows the port' 19000
+    Check-Search '# no line' 'http://127.0.0.1:18890' 'a missing line gets the default'
 }
 finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
