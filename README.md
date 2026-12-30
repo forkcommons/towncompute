@@ -62,9 +62,9 @@ only small models; 20 GB of free disk is advised.
   address, and is off in local-only mode.
 - Capacity numbers come from one load test with simulated web search, on a hub
   with helper computers: with 72 members each asking one question a minute and a
-  small planner model, 19 of 20 answers arrived within 47 seconds. A hub without
-  helpers, or with slower computers, serves fewer. The hub limit is 30 web
-  searches per minute.
+  small planner model, 19 of 20 answers arrived within 47 seconds. With 96
+  members, 4.5% of questions failed. A hub without helpers was not tested with
+  search. The hub limit is 30 web searches per minute.
 
 | Member chat | Staff dashboard | System status |
 | --- | --- | --- |
