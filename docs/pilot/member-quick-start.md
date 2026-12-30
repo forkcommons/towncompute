@@ -30,8 +30,8 @@ After that, sign in at the same web address with your email and password.
 
 Forgot your password? Click **Forgot your password?** on the sign-in page. If
 email is set up, a reset link arrives by email and works for one hour. If email
-is not set up, ask a staff member; the dashboard has no reset button for members
-yet.
+is not set up, ask a staff member; an admin can make a reset link for you. Open
+it, choose a new password, and have your backup code ready.
 
 ## Ask a question
 

@@ -97,6 +97,9 @@ When it finishes, your web browser opens the setup screen at
 The first screen is the one described in the next section. After that, the wizard
 helps you choose the address, HTTPS, an AI model, and try a test chat.
 
+If a setup step fails, the installer says so, says TownCompute is not ready to
+use, and names the log file with the reason (`TownCompute-configure.log`).
+
 On a computer with an NVIDIA graphics card, the installer uses the faster CUDA
 engine only when the card's driver supports CUDA 13.5 or newer. Otherwise it
 uses the Vulkan engine, which works on most graphics cards. You do not choose;
@@ -125,7 +128,7 @@ Someone technical downloads `towncompute_0.1.15_amd64.deb` from the release page
 run the hub. It sets up everything the same way the
 Windows installer does: the database, the TownCompute service and the local AI
 software (LUCID). When it finishes, open `http://<this computer>:8090/setup` in a
-web browser and follow the setup screen below. Your organization's data stays in
+web browser and follow the setup screen below. Do the first setup on the main computer itself (`http://localhost:8090/setup`) or from a computer on the same local network. From the internet or a VPN such as Tailscale it is refused. Your organization's data stays in
 place if you remove and reinstall; it is removed only if the package is purged.
 
 ## Installing on a Mac
@@ -136,6 +139,9 @@ package, so the Mac opens it without a warning. The package carries its own
 database program (PostgreSQL), so nothing else needs to be installed first.
 After the installer finishes, they open
 `http://<this computer>:8090/setup` in a web browser to reach the setup screen.
+Do the first setup on the main computer itself
+(`http://localhost:8090/setup`) or from a computer on the same local network.
+From the internet or a VPN such as Tailscale it is refused.
 
 ## Adding another computer
 
@@ -216,8 +222,11 @@ It creates the first admin and signs them in.
 | Password | At least 8 characters. |
 | Password again | The same password, typed once more. |
 
-Click **Create my account**. You land on the Activity screen as an admin. New
-staff join by invite afterwards.
+This screen works on the main computer itself or from a computer on the same
+local network. From the internet or a VPN such as Tailscale it is refused.
+
+Click **Create my account**. You are signed in as an admin and the setup wizard
+opens. New staff join by invite afterwards.
 
 ## Setup wizard
 
@@ -235,6 +244,7 @@ and come back: sign in again and you return to the step where you stopped.
 | 6. Members and email | Two optional links: **Add a member** and **Set up email**. |
 | 7. Done | A quick-start sheet with the organization name, the address, how to sign in and who to ask for help. Fill in the help contact, then click **Print this sheet** or **Finish setup**. |
 
+While a dashboard page is open over plain HTTP, every staff page says so.
 HTTPS keeps what members type private on the way to this computer.
 
 After a change on the HTTPS step, TownCompute says **Restart TownCompute to use
@@ -287,11 +297,11 @@ If you forget your password, use **Forgot your password?** on the sign-in page.
 When email is set up, a one-time reset link arrives by email and works for one
 hour. After a reset, the next sign-in asks for your backup code, because the
 new password does not open your old chats. When email is not set up, the
-dashboard has no direct reset button for a
-member. An admin can make a member invite for the member's email instead; when
-the member accepts it, it resets their password. Their locked chats stay: the next
-sign-in asks for the backup code and opens them. Chats that are not locked yet
-are deleted.
+an admin opens **People**, opens **Actions** for the member and clicks **Reset
+password**, then **Make reset link**, and sends the link. The link is a new
+member invite: when the member accepts it, their password changes. Their locked
+chats stay: the next sign-in asks for the backup code and opens them. Chats that
+are not locked yet are deleted. A paused member must be restored first.
 Set up email before the pilot, or decide with staff what to do if someone forgets
 a password.
 
@@ -417,8 +427,8 @@ page. The top bar shows the organization name and your name.
 ### Activity
 
 The top of the screen shows **Daily totals** for the last 14 days: requests,
-tokens, spend, estimated energy, and the share answered by LUCID, peers and
-backup providers. A row is written each day after midnight. The energy figure
+spend and who answered; **Details: tokens and energy** adds tokens, estimated
+energy, and each source's share. A row is written each day after midnight. The energy figure
 is an estimate from published measurements: 0.525 Wh per 1,000 answer tokens
 (Husom et al., arXiv 2407.16893), not a meter reading.
 
@@ -428,7 +438,7 @@ accounts.
 | Column | Meaning |
 | --- | --- |
 | When | When the chat happened. |
-| Answered by | Who answered: LUCID, a named backup provider, or "Backup provider" when the hub could not tell which one. |
+| Answered by | Who answered: this computer, another computer here, several computers together, or a backup service. |
 | Tokens in | How much text was sent to the AI. |
 | Tokens out | How much text the AI wrote back. |
 | Cost | What the chat cost, in dollars. |
@@ -472,6 +482,11 @@ backup code to open them; whoever made the link cannot read them. Chats that are
 not locked yet are deleted, so that a new password never opens them. The action is
 written in the records log as **Invite password reset**, with how many chats were
 deleted and how many were kept.
+
+Only an admin can invite someone who already has an account. A paused member
+must be restored before an invite works. A removed member cannot be invited
+again. An invite link works only while the person who made it may still make it,
+and accepting one closes the other open invites for that email address.
 
 A guest who accepts such a link keeps the guest chats, when they open the link in
 the browser they used as a guest. They then have a password and get a backup code.
@@ -740,7 +755,9 @@ it, chooses a name and password, and joins. If you enter the email of someone
 who already has an account, the screen warns you before you make the link:
 accepting it resets their password. Staff chats, and any chat that is not locked,
 are deleted. A member's locked chats stay; the person can still read them on the
-chat page with the backup code, but not add to them.
+chat page with the backup code, but not add to them. A person with two-step
+sign-in also enters a code when they accept. A paused person must be restored
+before an invite works.
 
 **To reset a staff password:**
 
@@ -756,8 +773,10 @@ and cannot sign in again. You cannot remove yourself or the last admin.
 Their chats and usage receipts are kept, and the records log gets a line with the
 number of chats. The rule under **Settings > Records** still deletes old chats.
 To export or delete their chats, an admin opens **People**, ticks **Show
-removed** and opens **Actions** for that person. Their email address can be used
-again for a new account, which does not get the old chats.
+removed** and opens **Actions** for that person. Invite links and guest codes
+they made and nobody used yet stop working. You can invite the same email
+address again; that makes a new, empty account, which does not get the old
+chats.
 
 ### Staff activity (admins only)
 
@@ -816,7 +835,9 @@ plain staff see the same page without the buttons.
   - Each helper listed shows **Offers:** followed by the models the hub can use
     from it.
   - **Join another group** is for joining someone else's group with a code
-    they gave you.
+    they gave you. After you join, questions can also be answered on that
+    organization's computers, and they can read them. Local-only mode stops
+    this.
 - **AI models**:
   - **On this computer** lists the models that are ready. The model members
     use is marked **In use for members**; click **Use for members** next to
@@ -930,7 +951,7 @@ organization's billing records.
 | Keep chat history | On by default. When off, new chats are not stored at all. Turning it off deletes existing chats when you save, after a confirmation. |
 | Chat locks | One line says how many people still have chats that are not locked yet. They are locked the next time that person signs in and opens the chat page. |
 | Chats nobody will lock | Shown only when there are any: how many people can no longer sign in (removed members, and guests whose access ended) but still have chats without a lock, and how many chats. **Delete these chats** deletes them for good after a confirmation and writes a line in the records log. Check legal holds and open records requests first. TownCompute never deletes them by itself. |
-| Delete chats older than (days) | Empty keeps chats until a person deletes them. A number means the service deletes chats that have not been used for that many days. The days count from the last message, so a chat still in use keeps its older messages. Minimum 1 day. |
+| Delete chats with no new question for (days) | Empty keeps chats until a person deletes them. A number means the service deletes chats with no new question for that many days. Reading a chat does not count. Minimum 1 day. |
 
 The service checks the rule once an hour and deletes old chats in small batches.
 Before saving a rule that would delete chats, the screen shows how many chats
@@ -991,7 +1012,7 @@ on screen so staff can copy them and send them another way. The dashboard says
 | Field | Meaning |
 | --- | --- |
 | Backup folder | A folder on this computer where the copies are written, such as `D:\TownCompute backups`. |
-| Keep backups for (days) | How many days of copies to keep. The default is 14. After each backup, and once a day at the backup time, older copies in that folder are deleted, even when nightly backups are off. The newest good backup is always kept, however old. Copies in a folder you no longer use stay until you delete them. |
+| Keep backups for (days) | How many days of copies to keep. Older copies in that folder are deleted once a day, also when nightly backups are off or the last backup failed. The newest copy that can be read, and any newer one, are always kept. The default is 14. Copies in a folder you no longer use stay until you delete them. |
 | Back up every day at | The time of the nightly copy, in this computer's local time. The default is 02:30. |
 | Nightly backups | Turn the nightly copy on or off. |
 
@@ -1009,7 +1030,8 @@ entered again.
 **Updates** is at the bottom of Settings. **Check for updates** says whether a
 newer TownCompute is published, links to what changed, or says that no releases
 are published. **Download** gets the right installer for this computer and
-checks it before keeping it. **Install update** asks first, then
+checks it before keeping it (on Windows also the publisher's signature, which is
+checked again right before it is installed). **Install update** asks first, then
 warns: "TownCompute will stop for about a minute while it updates. Members'
 chats in progress will stop." On Windows, and on Linux and macOS from version
 0.1.4, TownCompute installs the update itself and the screen
@@ -1018,6 +1040,9 @@ the one command to run instead: run it once, and every later update installs
 from this screen. The daily check switch is on by default and only ever
 looks; nothing is downloaded or installed unless you press the button. A small
 **Update available** line at the top of the page reminds admins when one exists.
+TownCompute works on one download, install or go back at a time; a second
+request is told to wait. If a setup step of an update fails, the update status
+says so.
 
 Helpers update themselves. From version 0.1.5, each helper checks its hub every
 15 minutes and installs the same version the hub runs. There is nothing to press
@@ -1032,7 +1057,9 @@ since the update are lost. It needs a backup folder: choose one in **Settings**
 before you update. The button is normally not offered after the first
 update from this screen, because it needs an older installer that TownCompute
 downloaded itself. The older version cannot read a database that the newer
-version changed, so the backup is restored before the older version starts. On
+version changed, so the backup is restored before the older version starts.
+Going back can also drop settings your technical operator added by hand (see
+the [technical guide](02-new-users-technical.md)). On
 Linux and macOS the screen says going back is only available on Windows for
 now.
 
@@ -1081,7 +1108,7 @@ Library-card sign-in is planned, not built.
 
 Your saved chats are locked with a key only you hold. Staff cannot read them,
 export them or get them from a backup made after they were locked. While the AI
-answers, the organization's computer reads your question.
+answers, the computer that answers reads your question.
 
 - **Your password opens your chats.** Signing in on another computer or phone is
   enough. If a page asks for your password once more, it needs it to open the
@@ -1116,8 +1143,9 @@ answers, the organization's computer reads your question.
 
 **What the lock does not do:**
 
-- The organization's computer reads each question while the AI answers it, and a
-  backup provider or helper computer that answers reads it too.
+- The computer that answers reads each question: the organization's main
+  computer, a helper computer, a backup service, or, if your organization has
+  joined another group, a computer of that organization.
 - It does not hide how many chats you have or their dates.
 - Database backups made before your chats were locked still hold the old text
   until those backups are deleted under the backup setting.

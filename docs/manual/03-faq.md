@@ -51,7 +51,9 @@ the chat page; only staff reach the dashboard.
 **Can staff read a member's chats?**
 Not the saved ones. They are locked with a key only the member holds. Staff
 cannot read them, export them or get them from a backup made after they were
-locked. While the AI answers, the organization's computer reads the question.
+locked. While the AI answers, the computer that answers reads the question: the
+main computer, a helper computer, a backup service, or a computer of another
+organization whose group yours has joined.
 Backups made before the chats were locked still hold the old text until they are
 deleted. Staff chats are not locked: the organization can read and export them.
 See [Your chats are locked](01-new-users-non-technical.md#your-chats-are-locked).
@@ -78,6 +80,11 @@ No. Each person gets their own account, so usage and allowance stay per person.
 **How do I reset a staff password?**
 An admin opens Staff, clicks Reset password, and sends the one-time link to the
 person. No email is sent automatically.
+
+**Can a removed person be invited again?**
+A removed member cannot be invited again. A removed staff member's email address
+can be invited again; that makes a new, empty account. A paused person must be
+restored first.
 
 **How long does a staff invite last?**
 7 days. It works once.
@@ -128,7 +135,7 @@ More private than a public search site, but not secret. The hub's own search
 server sends short phrases taken from the question to public search engines, so
 they see your hub's internet address, not the member's name. Local-only mode turns web
 search off, so nothing is searched then. To run a hub with no web search at all,
-an operator leaves `TOWNCOMPUTE_SEARCH_URL` empty. See the
+an operator keeps a `TOWNCOMPUTE_SEARCH_URL=` line with nothing after it. See the
 [technical guide](02-new-users-technical.md#web-search).
 
 **I updated my NVIDIA driver. Why is the engine still Vulkan?**
@@ -172,8 +179,9 @@ Yes. The chat and its messages are deleted from the database and left out of
 records exports. Two things are kept on purpose: the usage receipt (the
 organization's billing record) and any nightly database backup taken before
 the delete, until that backup is deleted. TownCompute deletes backups older than
-your **Keep backups for** setting once a day. It always keeps the newest good
-backup, however old, and it does not touch a folder you no longer use.
+your **Keep backups for** setting once a day. It always keeps the newest backup
+that can be read, and any newer one, and it does not touch a folder you no
+longer use.
 
 ## Guests
 
@@ -206,7 +214,7 @@ Vite 8 allows one per folder. Start the second with `--bypass-lock`.
 
 **Is it safe to expose the dashboard to the internet?**
 Not without care. The Windows installer listens on port 8090 (443 once HTTPS is
-on). Its firewall rules cover private and domain networks, and also networks
+on) unless the operator set another address. Its firewall rules cover private and domain networks, and also networks
 Windows marks Public, but there only computers on the same local network can
 connect. To reach members beyond your network, turn on HTTPS in the setup wizard
 (a real certificate, not the test one) or set the TLS paths, and do not forward

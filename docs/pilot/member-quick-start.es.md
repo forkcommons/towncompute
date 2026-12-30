@@ -36,8 +36,9 @@ contraseña.
 ¿Olvidaste tu contraseña? Haz clic en **¿Olvidaste tu contraseña?** en la página
 de inicio de sesión. Si el correo está configurado, recibirás un enlace para
 restablecerla, válido por una hora. Si el correo no está configurado, pide ayuda
-a una persona del personal; todavía no hay un botón para restablecer la
-contraseña de un miembro.
+a una persona del personal; un administrador puede crear un enlace para
+restablecerla. Ábrelo, elige una contraseña nueva y ten a mano tu código de
+respaldo.
 
 ## Haz una pregunta
 

@@ -80,14 +80,14 @@ ____________________________________________________________________________
 | Choice | What it means |
 | --- | --- |
 | Keep until deleted by hand | Chats stay until someone deletes them. This is the current default. |
-| Delete after N days unused | Chats not used for N days are removed automatically. A chat still in use keeps all its messages, however old. |
+| Delete after N days with no new question | Chats with no new question for N days are removed automatically. A chat that still gets new questions keeps all its messages, however old. |
 | Keep only for the pilot, then delete all | A clean end to the pilot. |
 
-**Setting that matches:** **Settings > Records > Delete chats older than
-(days)**. Empty keeps chats until someone deletes them; a number is how many
-days a chat may go unused before it is deleted, minimum 1 day. The count starts
-at the last message, not at the first. The service checks every hour and deletes old
-chats in batches of 500. Saving a rule that would delete chats shows the count
+**Setting that matches:** **Settings > Records > Delete chats with no new
+question for (days)**. Empty keeps chats until someone deletes them; a number
+means the service deletes chats with no new question for that many days. Reading
+a chat does not count. Minimum 1 day. The service checks every hour and deletes
+those chats in batches of 500. Saving a rule that would delete chats shows the count
 first and asks you to confirm. Each run writes one line in the records log.
 
 Our choice: ________ days / keep until deleted / delete all at the end
@@ -125,7 +125,9 @@ Names of staff accounts: ______________________________
 **What TownCompute does today:** the saved chats of members and guests are locked
 with a key only that person holds. Staff cannot read them, export them or get
 them from a backup made after they were locked. While the AI answers, the
-organization's computer reads the question.
+computer that answers reads the question: the main computer, a helper computer,
+a backup service, or a computer of another organization whose group yours has
+joined.
 
 Staff chats are not locked. Their text is in the database and in the nightly
 backups, and anyone who can open those can read it. An admin can export it. The
@@ -213,8 +215,9 @@ Decide:
 including accounts, usage, the text of staff chats and the locked chats of
 members and guests. A backup made before a person's chats were locked holds
 their old text until that backup is deleted. Defaults: every day at 02:30, keep 14
-days. Staff can change the folder, the time and the number of days, and can make
-a backup on demand. **Check this backup** tests a copy without touching live
+days. The newest copy that can be read, and any newer one, are always kept.
+Staff can change the folder, the time and the number of days, and can make a
+backup on demand. **Check this backup** tests a copy without touching live
 data.
 
 Backups do not include the secret key `TOWNCOMPUTE_KEY_ENC_KEY`. Keep that key
