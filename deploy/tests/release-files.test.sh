@@ -21,25 +21,37 @@ sum() {
 }
 name=TownCompute-9.8.7-third-party-sources
 sources=$root/scripts/third-party-sources.sh
-# An archive with the files third-party-sources.sh pins, all but those that
-# match $1.
+# The gate runs from a copy of the repository whose pinned list carries the
+# same folders and file names, with the hashes of the small files made here.
+gatedir=$work/root/scripts
+mkdir -p "$gatedir" && cp "$root/scripts/check-release-files.sh" "$gatedir/"
+pin() { # folder, file: adds a line whose pinned content is the file name
+    echo "$2" >"$work/content"
+    echo "$1|$2|$(sum "$work/content" | cut -d' ' -f1)|https://example.invalid/$2" >>"$gatedir/third-party-sources.sh"
+}
+pins() {
+    : >"$gatedir/third-party-sources.sh"
+    sed -n 's/^\([^|][^|]*\)|\([^|]*\)|[0-9a-f]\{64\}|.*/\1 \2/p' "$sources" >"$work/pinned"
+    while read -r folder pinned; do pin "$folder" "$pinned"; done <"$work/pinned"
+}
+pins
+[ -s "$work/pinned" ] || not_ok 'no pinned file was read from third-party-sources.sh'
+# An archive with the pinned files, all but those that match $1.
 archive() {
     rm -rf "${work:?}/tree" && mkdir -p "$work/tree/$name" &&
-        sed -n 's/^\([a-z0-9_]*\)|\([^|]*\)|[0-9a-f]\{64\}|.*/\1 \2/p' "$sources" |
-        while read -r folder file; do
-            case "$file" in "${1:-nothing}"*) continue ;; esac
-            mkdir -p "$work/tree/$name/$folder" && : >"$work/tree/$name/$folder/$file"
-        done &&
+        while read -r folder pinned; do
+            case "$pinned" in "${1:-nothing}"*) continue ;; esac
+            mkdir -p "$work/tree/$name/$folder" && echo "$pinned" >"$work/tree/$name/$folder/$pinned"
+        done <"$work/pinned" &&
         tar -czf "$work/dir/$name.tar.gz" -C "$work/tree" "$name"
 }
+sums() { (cd "$work/dir" && sum $name.tar.gz README.txt >$name.SHA256SUMS); }
 good() {
-    rm -rf "${work:?}/dir" && mkdir "$work/dir" && archive && (
-        cd "$work/dir" &&
-            echo 'TownCompute 9.8.7: source code of the LGPL libraries in the installers' >README.txt &&
-            sum $name.tar.gz README.txt >$name.SHA256SUMS
-    )
+    rm -rf "${work:?}/dir" && mkdir "$work/dir" && archive &&
+        echo 'TownCompute 9.8.7: source code of the LGPL libraries in the installers' >"$work/dir/README.txt" &&
+        sums
 }
-gate() { sh "$root/scripts/check-release-files.sh" "$work/dir" 9.8.7 >"$work/log" 2>&1; }
+gate() { sh "$gatedir/check-release-files.sh" "$work/dir" 9.8.7 >"$work/log" 2>&1; }
 fails() {
     if gate; then not_ok "the gate stops $1"; else ok "the gate stops $1"; fi
 }
@@ -58,8 +70,15 @@ good && (cd "$work/dir" && sed 's/9\.8\.7/9.8.6/' README.txt >r && mv r README.t
 fails 'a README of another version'
 good && echo old >"$work/dir/TownCompute-9.8.6-third-party-sources.tar.gz"
 fails 'an archive of another version beside it'
-good && archive attohttpc && (cd "$work/dir" && sum $name.tar.gz README.txt >$name.SHA256SUMS)
+good && archive attohttpc && sums
 fails 'an archive that leaves a source out'
+# Right names, other content, and checksums made for that archive.
+good && : >"$work/tree/$name/mpl/option-ext-0.2.0.crate" &&
+    tar -czf "$work/dir/$name.tar.gz" -C "$work/tree" "$name" && sums
+fails 'an archive whose file is not the pinned one'
+good && pin Some-Folder_2 extra-1.0.tar.gz
+fails 'an archive that leaves out a source of a folder with a dash or a capital'
+pins
 
 # Versions: third-party-sources.sh against what the installers are built from.
 # The crates decided on one by one in the licence check have their source.

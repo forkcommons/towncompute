@@ -103,6 +103,9 @@ if (-not $needPostgres) {
   if (Test-Path -LiteralPath $postmaster) {
     Set-Content -Path (Join-Path $Run 'postgres.pid') -Value (Get-Content -LiteralPath $postmaster)[0]
   }
+  if (-not (Test-Listening $PgPort)) {
+    throw "postgres did not open port $PgPort; see $(Join-Path $Log 'pg.log')"
+  }
   Write-Output "postgres: started on 127.0.0.1:$PgPort"
 }
 

@@ -108,15 +108,17 @@ function licenseFiles(dir, depth = 0, inLicenseDir = false) {
 // The texts of one package and of the code it vendors. Empty when the package
 // has no licence of its own at its top level.
 function licenseTexts(dir) {
-  const files = licenseFiles(dir)
+  // An empty file counts as missing.
+  const files = licenseFiles(dir).filter((file) => read(path.join(dir, file)))
   if (!files.some((file) => TERMS_NAME.test(file.split(path.sep)[0]))) return []
-  return files.map((file) => read(path.join(dir, file))).filter(Boolean)
+  return files.map((file) => read(path.join(dir, file)))
 }
 
 const packages = []
 const missing = []
 const refused = []
-function add(name, license, url, texts) {
+function add(name, license, url, found) {
+  const texts = found.filter(Boolean)
   if (texts.length === 0) missing.push(`${name} (${license ?? 'no licence'})`)
   else packages.push({ name, license, url: url ?? '', texts })
 }
@@ -163,7 +165,7 @@ function crates(manifest, rootName) {
       else if (override?.file) own.push(read(path.join(textsDir, override.file)))
       else if (override?.mit) own.push(mitFor(override.mit))
       // With its own text found, the vendored ones go with it.
-      if (own.length) texts.push(...own, ...licenseFiles(dir).map((file) => read(path.join(dir, file))))
+      if (own.some(Boolean)) texts.push(...own, ...licenseFiles(dir).map((file) => read(path.join(dir, file))))
     }
     addThirdParty(`${p.name} ${p.version}`, p.license, p.repository, texts)
   }

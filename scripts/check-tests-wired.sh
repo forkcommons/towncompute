@@ -26,17 +26,48 @@ commands=$(awk '
 ' "$root"/.github/workflows/*.yml)
 
 # The lines of the test scripts that are not comments.
-scripts=$(find "$root/deploy/tests" -type f \( -name '*.sh' -o -name '*.ps1' \) -exec cat {} + |
+scripts=$(find "$root/deploy/tests" -type f \( -name '*.sh' -o -name '*.bash' -o -name '*.ps1' \) -exec cat {} + |
     grep -v '^[[:space:]]*#')
 
-# The whole path, so that a longer name does not count for a shorter one.
+# A script is run when a command is the script itself, or a shell or a `for`
+# list that has it as a whole word. Naming it after `echo`, `cat` and the like
+# does not count.
 run_by_ci() {
     printf '%s\n' "$commands" | awk -v f="$1" '
+        function look(segment,    n, w, i, j) {
+            gsub(/["\047)]/, "", segment)
+            n = split(segment, w, /[ \t]+/)
+            for (i = 1; i <= n; i++)
+                if (w[i] != "" && w[i] !~ /^(run|if|then|else|elif|do|while|until|exec|time|nice|sudo|env|!|&|[{(]|[A-Za-z_][A-Za-z0-9_]*=.*)$/) break
+            if (i > n) return
+            sub(/^\.\//, "", w[i])
+            if (w[i] == f) found = 1
+            if (w[i] !~ /^(sh|bash|dash|zsh|pwsh|pwsh\.exe|powershell|powershell\.exe|for)$/) return
+            for (j = i + 1; j <= n; j++) {
+                sub(/^\.\//, "", w[j])
+                if (w[j] == f) found = 1
+            }
+        }
         {
-            line = $0 " "
+            line = line $0
+            if (sub(/\\$/, " ", line)) next
+            count = split(line, segments, /;|&&|[|]|\$\(/)
+            for (k = 1; k <= count; k++) look(segments[k])
+            line = ""
+        }
+        END { exit !found }'
+}
+
+# The name as a whole: data.json is not read by a line about metadata.json.
+named_by_a_test() {
+    printf '%s\n' "$scripts" | awk -v f="$1" '
+        {
+            line = " " $0 " "
             while ((at = index(line, f)) > 0) {
+                before = substr(line, at - 1, 1)
                 line = substr(line, at + length(f))
-                if (substr(line, 1, 1) !~ /[A-Za-z0-9_.-]/) found = 1
+                if (before !~ /[A-Za-z0-9_.-]/ && substr(line, 1, 1) !~ /[A-Za-z0-9_.-]/) found = 1
+                line = " " line
             }
         }
         END { exit !found }'
@@ -45,8 +76,8 @@ run_by_ci() {
 while IFS= read -r path; do
     file=${path#"$root"/}
     case "$file" in
-    *.sh | *.ps1) run_by_ci "$file" && continue ;;
-    *) printf '%s\n' "$scripts" | grep -F "${file##*/}" >/dev/null && continue ;;
+    *.sh | *.bash | *.ps1) run_by_ci "$file" && continue ;;
+    *) named_by_a_test "${file##*/}" && continue ;;
     esac
     echo "not ok - $file is used by no workflow"
     unwired=$((unwired + 1))

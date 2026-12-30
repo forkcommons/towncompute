@@ -135,6 +135,16 @@ foreach ($crate in 'attohttpc', 'option-ext') {
     else { Not-Ok "NOTICE names $crate with MPL-2.0" 'no line' }
 }
 
+# PowerShell variable names ignore case. A loop variable spelled like a variable
+# of the script would leave the script's one changed after the loop.
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($buildPath, [ref]$null, [ref]$null)
+$set = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true) |
+    ForEach-Object { if ($_.Left -is [System.Management.Automation.Language.VariableExpressionAst]) { $_.Left.VariablePath.UserPath } })
+$clash = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.ForEachStatementAst] }, $true) |
+    ForEach-Object { $_.Variable.VariablePath.UserPath } | Where-Object { $set -contains $_ })
+if ($clash.Count -eq 0) { Ok 'no loop in build.ps1 overwrites a variable of the script' }
+else { Not-Ok 'no loop in build.ps1 overwrites a variable of the script' ($clash -join ', ') }
+
 if ($failures -ne 0) {
     Write-Output "$failures test(s) failed"
     exit 1

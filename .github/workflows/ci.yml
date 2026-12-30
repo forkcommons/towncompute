@@ -140,6 +140,7 @@ jobs:
           failed=0
           run() { echo "== $*"; "$@" || { echo "::error::failed: $*"; failed=1; }; }
           run sh deploy/tests/apply-role.test.sh
+          run sh deploy/tests/check-tests-wired.test.sh
           run sh deploy/tests/apply-update.test.sh linux
           run sh deploy/tests/apply-update.test.sh macos
           run sh deploy/tests/configure-keeps-settings.test.sh
@@ -176,6 +177,7 @@ jobs:
           failed=0
           for t in \
             deploy/tests/configure-keeps-settings-windows.ps1 \
+            deploy/tests/dev-gateway-windows.ps1 \
             deploy/tests/hardware-check-windows.ps1 \
             deploy/tests/hub-host-supervisor.ps1 \
             deploy/tests/hubctl-powershell.ps1 \
@@ -212,7 +214,7 @@ jobs:
         working-directory: service
     services:
       postgres:
-        image: postgres:18
+        image: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
         env:
           POSTGRES_USER: towncompute
           POSTGRES_PASSWORD: towncompute_ci
@@ -261,14 +263,14 @@ jobs:
       - name: Check the database-backed suite ran
         # A plain `cargo test` runs almost nothing, so a renamed or deleted
         # step above could silently drop the suite. Fail if the count falls.
-        # The suite had 265 tests here when this number was set; raise it as
+        # The suite had 331 tests here when this number was set; raise it as
         # the suite grows.
         run: |
           passed=$(grep -oE '[0-9]+ passed' ignored-tests.log |
             awk '{ total += $1 } END { print total + 0 }')
           echo "database-backed tests passed: $passed"
-          if [ "$passed" -lt 255 ]; then
-            echo "::error::only $passed database-backed tests ran; expected at least 255"
+          if [ "$passed" -lt 325 ]; then
+            echo "::error::only $passed database-backed tests ran; expected at least 325"
             exit 1
           fi
 
@@ -389,7 +391,7 @@ jobs:
         working-directory: dashboard
     services:
       postgres:
-        image: postgres:18
+        image: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
         env:
           POSTGRES_USER: towncompute
           POSTGRES_PASSWORD: towncompute_ci
@@ -470,7 +472,7 @@ jobs:
         working-directory: dashboard
     services:
       postgres:
-        image: postgres:18
+        image: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
         env:
           POSTGRES_USER: towncompute
           POSTGRES_PASSWORD: towncompute_ci

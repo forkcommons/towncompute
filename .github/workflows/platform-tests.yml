@@ -85,13 +85,14 @@ jobs:
           -- --include-ignored
       - name: Check the suites ran
         # A renamed or deleted step, or a filter that matches nothing, would
-        # otherwise pass. The database floor is the one in ci.yml.
+        # otherwise pass. The database floor is the one in ci.yml. Counts when set:
+        # Windows 238 and 330, macOS 235 and 331.
         run: |
           count() { grep -oE '[0-9]+ passed' "$1" | awk '{ total += $1 } END { print total + 0 }'; }
           plain=$(count plain-tests.log)
           database=$(count ignored-tests.log)
           echo "tests passed: $plain plain, $database database-backed"
-          if [ "$plain" -lt 215 ] || [ "$database" -lt 255 ]; then
-            echo "::error::expected at least 215 plain and 255 database-backed tests"
+          if [ "$plain" -lt 230 ] || [ "$database" -lt 325 ]; then
+            echo "::error::expected at least 230 plain and 325 database-backed tests"
             exit 1
           fi
