@@ -147,6 +147,13 @@ prints the address to open:
 TownCompute configured. Open http://<this computer>:8090/setup
 ```
 
+Do the first setup on the main computer itself (`http://localhost:8090/setup`)
+or from a computer on the same local network. From the internet or over
+Tailscale it is refused.
+
+A re-configure (every update runs one) keeps the settings listed under
+[Settings that updates keep](../../docs/manual/02-new-users-technical.md#settings-that-updates-keep).
+
 The database password and encryption key are generated on the machine and never
 printed. If you installed a package you built yourself, it is unsigned, and macOS may
 refuse it until you allow it in **System Settings > Privacy & Security**, or
@@ -162,8 +169,10 @@ The easy way is in the browser. Install the package the normal way, then open
 `http://localhost:8090/setup` on this computer. On the first page choose **Make
 this computer a helper for an existing hub**, paste the code from the hub's
 **Your computers** page, and choose **Make this computer a helper**. The page
-says "This computer is now a helper. You can close this page." No terminal
-command is needed.
+says "This computer is now a helper. You can close this page." If it says
+instead that it lost contact with this computer, open **Your computers** on the
+main hub and check that the computer appears there. No terminal command is
+needed.
 
 Advanced: to choose at install time instead, the macOS installer does not
 forward the caller's environment, so choose the mode with a file written just
@@ -202,7 +211,8 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/org.towncompute.service.p
 ```
 
 Both jobs restart on a failed exit with a five-second throttle. LUCID listens on
-127.0.0.1:11435; the service listens on `0.0.0.0:8090`. The service retries if
+127.0.0.1:11435; the service listens on `0.0.0.0:8090` by default
+(another `BIND_ADDR` in `hub.env` is kept). The service retries if
 PostgreSQL or LUCID is not ready yet; launchd has no cross-job ordering.
 
 ## Uninstall
@@ -310,7 +320,8 @@ its sources. The service plans each search with one model line (`NO_SEARCH` or
 lines. The technical manual's
 [Web search](../../docs/manual/02-new-users-technical.md#web-search) section has
 the details. Local-only mode turns web search off (no plan call, no search, no page
-fetch); leave `TOWNCOMPUTE_SEARCH_URL` empty to run without it at all.
+fetch). To run without it at all, set `TOWNCOMPUTE_SEARCH_URL=` with nothing
+after it in `hub.env` and keep the line.
 
 ## Make web search lighter
 

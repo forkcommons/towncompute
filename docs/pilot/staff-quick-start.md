@@ -12,7 +12,8 @@ Print this page. Keep it near the computer that runs the hub.
 3. Wait while it installs the database, the TownCompute service and the local AI
    software. This can take a few minutes.
 4. Your browser opens `http://localhost:8090/setup`. If it does not, open that
-   address yourself.
+   address yourself. The first setup works on this computer or from the same
+   local network, not from the internet or over Tailscale.
 
 Program files go in `C:\Program Files\TownCompute`. Your data, settings and logs
 go in `C:\ProgramData\TownCompute` and stay there if you uninstall.
@@ -31,7 +32,7 @@ The wizard has seven steps. You can stop after any step and sign in again later.
 | 6. Members and email | Optional: **Add a member** and **Set up email**. You can do both later. |
 | 7. Done | Fill in the help contact, then **Print this sheet** for members. |
 
-After a change on the HTTPS step, restart TownCompute to use it.
+After a change on the HTTPS step, restart the computer that runs TownCompute.
 
 **Web search.** A hub made with the installer can search the web for a member's
 question when it needs current facts, and shows the sources under the answer.
@@ -55,7 +56,8 @@ browser, or when their sign-in ends after 8 hours.
 
 To stop someone at once, open **Actions → Pause**. To let them back in, use
 **Restore**. **Remove** takes away their sign-in but keeps their chats and usage
-records.
+records; a removed member cannot be invited again. A paused member must be
+restored before an invite works.
 
 ## 4. Read System status
 
@@ -92,6 +94,8 @@ Open **Settings → Backups**.
 Click **Save backup settings**. Click **Back up now** to make one at once. Click
 **Check this backup** to test a copy. It restores into a temporary database,
 counts the people and chats, and throws it away. Your live data is not touched.
+Old copies that this hub made are deleted once a day; the newest copy that can
+be read, and any newer one, are always kept. Give each hub its own backup folder.
 
 Backups do not include the secret key `TOWNCOMPUTE_KEY_ENC_KEY`. Keep a copy of
 that key somewhere safe. Without it, a restored system needs the backup-provider

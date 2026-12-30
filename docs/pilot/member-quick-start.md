@@ -30,8 +30,8 @@ After that, sign in at the same web address with your email and password.
 
 Forgot your password? Click **Forgot your password?** on the sign-in page. If
 email is set up, a reset link arrives by email and works for one hour. If email
-is not set up, ask a staff member; the dashboard has no reset button for members
-yet.
+is not set up, ask a staff member; an admin can make a reset link for you. Open
+it, choose a new password, and have your backup code ready.
 
 ## Ask a question
 
@@ -88,7 +88,9 @@ Do not type or paste:
 Your saved chats are locked with a key only you hold. Staff cannot read them,
 export them or get them from a backup made after they were locked. While the AI
 answers, the computer that answers reads your question. That can be a helper
-computer of the organization, or a backup AI service if staff turned one on.
+computer of the organization, a backup AI service if staff turned one on, or a
+computer of another organization whose group staff have joined, or an extra AI
+server on another computer that staff have set up.
 Your organization decides whether chats are saved and for how long. Chats saved
 before the lock was added can still be in older backups; ask staff if you are not
 sure.

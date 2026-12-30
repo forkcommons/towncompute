@@ -51,7 +51,10 @@ the chat page; only staff reach the dashboard.
 **Can staff read a member's chats?**
 Not the saved ones. They are locked with a key only the member holds. Staff
 cannot read them, export them or get them from a backup made after they were
-locked. While the AI answers, the organization's computer reads the question.
+locked. While the AI answers, the computer that answers reads the question: the
+main computer, a helper computer, a backup service, a computer of another
+organization whose group yours has joined, or an extra AI server (Strata) on
+another computer.
 Backups made before the chats were locked still hold the old text until they are
 deleted. Staff chats are not locked: the organization can read and export them.
 See [Your chats are locked](01-new-users-non-technical.md#your-chats-are-locked).
@@ -128,7 +131,7 @@ More private than a public search site, but not secret. The hub's own search
 server sends short phrases taken from the question to public search engines, so
 they see your hub's internet address, not the member's name. Local-only mode turns web
 search off, so nothing is searched then. To run a hub with no web search at all,
-an operator leaves `TOWNCOMPUTE_SEARCH_URL` empty. See the
+an operator keeps a `TOWNCOMPUTE_SEARCH_URL=` line with nothing after it. See the
 [technical guide](02-new-users-technical.md#web-search).
 
 **I updated my NVIDIA driver. Why is the engine still Vulkan?**
@@ -171,9 +174,10 @@ OpenAI-compatible servers do not.
 Yes. The chat and its messages are deleted from the database and left out of
 records exports. Two things are kept on purpose: the usage receipt (the
 organization's billing record) and any nightly database backup taken before
-the delete, until that backup is deleted. TownCompute deletes backups older than
-your **Keep backups for** setting once a day. It always keeps the newest good
-backup, however old, and it does not touch a folder you no longer use.
+the delete, until that backup is deleted. Once a day TownCompute deletes the
+backups it made that are older than your **Keep backups for** setting. It always keeps the newest backup
+that can be read, and any newer one, and it does not touch a folder you no
+longer use.
 
 ## Guests
 
@@ -182,7 +186,8 @@ Yes. A staff member makes a code, and the guest redeems it on the sign-in page.
 Each staff member can make one invite every 30 days.
 
 **How long does a guest code last?**
-The code works for 30 days. It is shown once. After it is redeemed, the guest
+The code works for 30 days, as long as the person who made it is still staff. It
+is shown once. After it is redeemed, the guest
 gets up to $2.00 (200 credits) for 60 days.
 
 ## Operations
@@ -198,7 +203,8 @@ technical guide.
 **How do I back up?**
 Open **Settings → Backups**, choose a folder, and turn on nightly backups. Click
 **Back up now** for a copy at once, and **Check this backup** to test one. Keep a
-copy of `TOWNCOMPUTE_KEY_ENC_KEY` and the `.env` file separately. See the
+copy of the key file `hub.env` separately; it holds `TOWNCOMPUTE_KEY_ENC_KEY`, and
+backups do not include it. See the
 technical guide to restore.
 
 **Can I run two dashboard dev servers?**
@@ -206,7 +212,7 @@ Vite 8 allows one per folder. Start the second with `--bypass-lock`.
 
 **Is it safe to expose the dashboard to the internet?**
 Not without care. The Windows installer listens on port 8090 (443 once HTTPS is
-on). Its firewall rules cover private and domain networks, and also networks
+on) unless the operator set another address. Its firewall rules cover private and domain networks, and also networks
 Windows marks Public, but there only computers on the same local network can
 connect. To reach members beyond your network, turn on HTTPS in the setup wizard
 (a real certificate, not the test one) or set the TLS paths, and do not forward
