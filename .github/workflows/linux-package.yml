@@ -16,6 +16,8 @@ on:
       - 'deploy/searxng/**'
       - 'deploy/models.lock'
       - 'deploy/model-tools.sh'
+      - 'deploy/towncompute-apply-role.sh'
+      - 'deploy/node-toml-update.sh'
       - 'deploy/third-party.lock'
       - 'deploy/third-party-fetch.sh'
       - '.github/workflows/linux-package.yml'
@@ -48,9 +50,12 @@ jobs:
     # The oldest system library (glibc) wins: a program built on 24.04 does not
     # start on Debian 12.
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch, 2026-12-10
+        with:
+          toolchain: stable
 
       - name: Build the TownCompute service
         run: cargo build --release --locked --manifest-path service/Cargo.toml --target-dir target/service
@@ -124,6 +129,7 @@ jobs:
     name: Install, test and remove
     needs: build
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
