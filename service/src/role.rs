@@ -226,10 +226,21 @@ async fn needs_setup(state: &AppState) -> Result<bool, AppError> {
     Ok(count == 0)
 }
 
-fn peer_ip(state: &AppState, peer: SocketAddr, headers: &HeaderMap) -> Option<IpAddr> {
-    lockout::request_ip(headers, Some(peer.ip()), &state.trusted_proxies)
-        .parse::<IpAddr>()
-        .ok()
+/// [`gate`] for the address this request came from.
+fn gate_request(
+    state: &AppState,
+    needs_setup: bool,
+    peer: SocketAddr,
+    headers: &HeaderMap,
+) -> Result<(), AppError> {
+    let visitor = lockout::request_ip(headers, Some(peer.ip()), &state.trusted_proxies);
+    gate(needs_setup, visitor.parse::<IpAddr>().ok()).map_err(|refusal| {
+        if needs_setup {
+            lockout::local_refusal(&visitor)
+        } else {
+            refusal
+        }
+    })
 }
 
 /// `POST /setup/role`: hand a checked join code to the root trigger.
@@ -239,7 +250,7 @@ pub async fn become_helper(
     headers: HeaderMap,
     Json(body): Json<RoleBody>,
 ) -> Result<Json<RoleProgress>, AppError> {
-    gate(needs_setup(&state).await?, peer_ip(&state, peer, &headers))?;
+    gate_request(&state, needs_setup(&state).await?, peer, &headers)?;
     let code = validate_code(&body.join_code).map_err(AppError::PlainBadRequest)?;
     if !trigger_present() {
         return Err(AppError::PlainBadRequest(
@@ -273,7 +284,7 @@ pub async fn status(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
 ) -> Result<Json<Option<RoleProgress>>, AppError> {
-    gate(needs_setup(&state).await?, peer_ip(&state, peer, &headers))?;
+    gate_request(&state, needs_setup(&state).await?, peer, &headers)?;
     Ok(Json(read_progress(
         &status_dir(&state.data_dir),
         &setup_dir(&state.data_dir),

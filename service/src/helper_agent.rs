@@ -114,7 +114,7 @@ fn require_local_caller(
     let key = crate::lockout::request_ip(headers, Some(peer.ip()), &state.trusted_proxies);
     match key.parse::<IpAddr>() {
         Ok(ip) if is_local_network(ip) => Ok(key),
-        _ => Err(AppError::Forbidden),
+        _ => Err(crate::lockout::local_refusal(&key)),
     }
 }
 
