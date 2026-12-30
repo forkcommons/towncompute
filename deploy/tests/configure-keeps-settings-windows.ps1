@@ -60,8 +60,8 @@ try {
         return $found[0].Substring($Key.Length + 1)
     }
 
-    # Text a shell would act on, and a letter outside ASCII.
-    $dirs = 'D:\town certs\' + [char]0xE9 + ';C:\a & b\$(x) "y"'
+    # Text a shell would act on.
+    $dirs = 'D:\town certs\;C:\a & b\$(x) "y"'
     $kept = [ordered]@{
         TOWNCOMPUTE_TRUSTED_PROXIES   = '127.0.0.1,10.0.0.2'
         TOWNCOMPUTE_TLS_DIRS          = $dirs
@@ -72,7 +72,7 @@ try {
         TOWNCOMPUTE_SEARCH_PLAN_MODEL = 'phi4-mini:latest'
         TOWNCOMPUTE_RELEASES_URL      = 'https://example.org/latest'
     }
-    Set-Content -Path $EnvFile -Encoding Default -Value (@('TOWNCOMPUTE_MODE=hub',
+    Set-Content -Path $EnvFile -Encoding ASCII -Value (@('TOWNCOMPUTE_MODE=hub',
             'TOWNCOMPUTE_TRUSTED_PROXIES=10.0.0.9') +
         @($kept.Keys | ForEach-Object { "$_=$($kept[$_])" }) +
         @('TOWNCOMPUTE_COOKIE_SECURE=1', 'TOWNCOMPUTE_OLD_THING=left over', 'a broken line'))
@@ -87,6 +87,13 @@ try {
 
     Invoke-Configure $helper
     foreach ($key in @($kept.Keys) + 'TOWNCOMPUTE_COOKIE_SECURE') { Check "helper: $key is hub only" 'unset' (Get-Written $key) }
+
+    # A known limit: hub.env is written as ASCII, so a letter such as an
+    # accented one in a kept path becomes '?'. The service reads the file as
+    # UTF-8 and the scripts as the ANSI code page; only ASCII suits both.
+    Set-Content -Path $EnvFile -Encoding Default -Value 'TOWNCOMPUTE_MODE=hub', ('TOWNCOMPUTE_TLS_DIRS=D:\' + [char]0xE9)
+    Invoke-Configure $hub
+    Check 'the file stays plain ASCII' 0 @([System.IO.File]::ReadAllBytes($EnvFile) | Where-Object { $_ -gt 127 }).Count
 
     Set-Content -Path $EnvFile -Value 'TOWNCOMPUTE_MODE=hub' -Encoding ASCII
     Invoke-Configure $hub

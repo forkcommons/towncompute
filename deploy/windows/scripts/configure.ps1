@@ -553,7 +553,7 @@ else {
     if ($HubUrlLine) { $envLines += $HubUrlLine }
     if ($OfferModelsLine) { $envLines += $OfferModelsLine }
 }
-Set-Content -Path $EnvFile -Value $envLines -Encoding Default
+Set-Content -Path $EnvFile -Value $envLines -Encoding ASCII
 
 # Pin the shipped llama.cpp runtime in LUCID's node config. hub-host.ps1 passes
 # this file with --node-config, so LUCID reports the binary it will run on
