@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api, ApiError } from './api'
+import { api, ApiError, UnauthorizedError } from './api'
 import { useAuth } from './auth'
 import { useLeave } from './lockWarnings'
 import { ChatMarkdown } from './ChatMarkdown'
@@ -13,7 +13,7 @@ import { useApiData } from './useApiData'
  */
 export function Welcome() {
   const { lang, t } = useT()
-  const { refresh } = useAuth()
+  const { refresh, expire } = useAuth()
   const leaving = useLeave()
   const navigate = useNavigate()
   // A refusal or a fault the hub answered is not the same as no answer at all.
@@ -40,6 +40,11 @@ export function Welcome() {
       await refresh()
       navigate('/chat', { replace: true })
     } catch (cause) {
+      // The session ended: go to sign-in; this page comes back after it.
+      if (cause instanceof UnauthorizedError) {
+        expire()
+        return
+      }
       // A version change between loading and agreeing is caught here; the
       // page asks the person to read the new text.
       setSaveError(

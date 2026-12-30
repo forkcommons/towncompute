@@ -1267,6 +1267,8 @@ function HttpsSection() {
   const [formError, setFormError] = useState<string | null>(null)
   const [confirmOff, setConfirmOff] = useState(false)
   const [savedOff, setSavedOff] = useState(false)
+  // No choice before the saved one is shown: it would replace the person's.
+  const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -1281,6 +1283,9 @@ function HttpsSection() {
       })
       .catch(() => {
         if (live) setFormError('The saved HTTPS setting could not be read.')
+      })
+      .finally(() => {
+        if (live) setLoaded(true)
       })
     return () => {
       live = false
@@ -1316,7 +1321,7 @@ function HttpsSection() {
         HTTPS keeps what members type private on the way to this computer. A
         certificate is a file that lets browsers trust it.
       </p>
-      <fieldset className="field">
+      <fieldset className="field" disabled={!loaded}>
         <legend>How should members reach TownCompute?</legend>
         <label className="choice choice-block">
           <span className="choice-line">
@@ -1440,7 +1445,7 @@ function HttpsSection() {
           <button
             type="button"
             className="btn btn-secondary"
-            disabled={busy || savedOff}
+            disabled={busy || !loaded || savedOff}
             onClick={() => setConfirmOff(true)}
           >
             Turn HTTPS off

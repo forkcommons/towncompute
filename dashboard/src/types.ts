@@ -139,6 +139,8 @@ export interface Person {
   staff_role: 'admin' | 'staff' | null
   /** active | suspended | removed */
   status: 'active' | 'suspended' | 'removed'
+  /** The address a removed person had, once it is free for a new account. */
+  former_email?: string | null
   account_id: string | null
   has_active_key: boolean
   key_created_at: string | null

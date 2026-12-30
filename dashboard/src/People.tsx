@@ -733,10 +733,13 @@ export function People() {
                 {invites.data.map((invite) => (
                   <tr key={invite.id}>
                     <td data-label="Name">
-                      {invite.display_name ?? '—'}
-                      <span className="muted small block">
-                        {invite.emailed ? 'Emailed' : 'Link copied, not emailed'}
-                      </span>
+                      {/* One block, so a phone does not pull the two lines apart. */}
+                      <div>
+                        {invite.display_name ?? '—'}
+                        <span className="muted small block">
+                          {invite.emailed ? 'Emailed' : 'Link copied, not emailed'}
+                        </span>
+                      </div>
                     </td>
                     <td data-label="Email">{invite.email}</td>
                     <td data-label="Sent">{when(invite.sent_at)}</td>
@@ -821,15 +824,20 @@ export function People() {
                       className={person.status === 'removed' ? 'removed-row' : undefined}
                     >
                       <td data-label="Name">
-                        {person.display_name}
-                        <span className="muted small"> · {roleLabel(person)}</span>
-                        {person.status === 'removed' ? (
-                          <span className="muted small block">
-                            Old account, removed. It cannot sign in.
-                          </span>
-                        ) : null}
+                        {/* One block, so a phone does not pull the parts apart. */}
+                        <div>
+                          <span className="person-name">{person.display_name}</span>
+                          <span className="muted small person-role"> · {roleLabel(person)}</span>
+                          {person.status === 'removed' ? (
+                            <span className="muted small block">
+                              Old account, removed. It cannot sign in.
+                            </span>
+                          ) : null}
+                        </div>
                       </td>
-                      <td data-label="Email">{person.email ?? '—'}</td>
+                      <td data-label="Email">
+                        {person.former_email ? `was ${person.former_email}` : (person.email ?? '—')}
+                      </td>
                       <td data-label="Status">
                         <StatusChip status={person.status} />
                       </td>

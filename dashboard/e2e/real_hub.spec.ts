@@ -185,6 +185,9 @@ test('a removed member is not offered a password reset', async ({ page, browser 
   await expect(row.getByRole('button', { name: 'Reset password' })).toBeVisible()
   await row.getByRole('button', { name: 'Remove', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click()
+  // Box empty: the removed row is gone from the list.
+  await expect(page.getByLabel('Show removed')).not.toBeChecked()
+  await expect(row).toHaveCount(0)
   await page.getByLabel('Show removed').check()
   await expect(row).toContainText('Removed')
   await row.locator('summary').click()
@@ -276,6 +279,37 @@ test('a saved HTTPS choice asks for the restart, also after a reload', async ({ 
     await put('/admin/setup/tls', { mode: 'none' })
     await put('/admin/setup', { step: 2 })
   }
+})
+
+test('a session that ended on the welcome page leads to sign-in, and agreeing then works', async ({
+  page,
+  browser,
+}) => {
+  const email = `e2e-welcome-${Date.now()}@example.test`
+  await page.goto('/people')
+  const origin = new URL(page.url()).origin
+  const invite = await post(page, '/admin/members/invite', { email })
+  const context = await browser.newContext()
+  const member = await context.newPage()
+  await member.goto(`${origin}/accept-member-invite/${invite.token}`)
+  await member.locator('#member-invite-name').fill('E2E welcome')
+  await member.locator('#member-invite-password').fill('member-password-123')
+  await member.locator('#member-invite-confirm').fill('member-password-123')
+  await member.getByRole('button', { name: 'Create my account' }).click()
+  await expect(member).toHaveURL(/\/welcome$/, { timeout: 30_000 })
+  const agree = member.getByRole('button', { name: 'I agree' })
+  await expect(agree).toBeEnabled()
+
+  await context.clearCookies()
+  await agree.click()
+  await expect(member).toHaveURL(/\/signin$/)
+  await member.locator('#signin-email').fill(email)
+  await member.locator('#signin-password').fill('member-password-123')
+  await member.locator('form').getByRole('button', { name: 'Sign in' }).click()
+  await expect(member).toHaveURL(/\/welcome$/, { timeout: 30_000 })
+  await agree.click()
+  await expect(member).toHaveURL(/\/chat$/)
+  await context.close()
 })
 
 test('the records rule says days count from the last question', async ({ page }) => {

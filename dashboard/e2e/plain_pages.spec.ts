@@ -978,6 +978,8 @@ test('settings: HTTPS that is already off is not offered to turn off', async ({ 
     await route.fulfill(json({ ...(await response.json()), tls_mode: 'none' }))
   })
   await page.goto('/settings')
+  // The choices open once the saved setting is in.
+  await expect(page.getByRole('radio', { name: /Not now/ })).toBeEnabled()
   await expect(page.getByRole('radio', { name: /Not now/ })).toBeChecked()
   await expect(page.getByRole('button', { name: 'Turn HTTPS off' })).toBeDisabled()
 })
@@ -1116,17 +1118,39 @@ test('people: a removed account and the new one with the same address are told a
   await page.route('**/admin/people*', async (route) => {
     const response = await route.fetch()
     const rows = await response.json()
-    await route.fulfill(
-      json([...rows, { ...person, id: 'new1', status: 'active' }, { ...person, id: 'old1', status: 'removed', email: null }]),
-    )
+    const old = { ...person, id: 'old1', status: 'removed', email: null, former_email: 'rae@example.test' }
+    // As the hub does: removed people only when they are asked for.
+    const all = route.request().url().includes('include_removed=true')
+    await route.fulfill(json([...rows, { ...person, id: 'new1', status: 'active' }, ...(all ? [old] : [])]))
   })
   await page.goto('/people')
   const rows = page.getByTestId('people-table').locator('tbody tr').filter({ hasText: 'Rae Return' })
+  await expect(rows).toHaveCount(1)
+  await page.getByLabel('Show removed').check()
   await expect(rows).toHaveCount(2)
   const old = rows.filter({ hasText: 'Old account, removed' })
   await expect(old).toHaveCount(1)
   await expect(old).toHaveClass(/removed-row/)
+  await expect(old).toContainText('was rae@example.test')
+  const colour = (element: Element) => getComputedStyle(element).backgroundColor
+  // The whole row, the actions cell too.
+  const cells = await old.locator('td').evaluateAll((all) => all.map((cell) => getComputedStyle(cell).backgroundColor))
+  expect(new Set(cells).size).toBe(1)
   await shot(page, 'people-removed-and-new')
+  await page.setViewportSize({ width: 390, height: 844 })
+  // The whole card on a phone.
+  expect(await old.evaluate(colour)).toBe(cells[0])
+  // Name and role together, the note below them.
+  for (const row of [old, rows.filter({ hasNotText: 'Old account' })]) {
+    const name = await row.locator('.person-name').boundingBox()
+    const role = await row.locator('.person-role').boundingBox()
+    expect(Math.abs(role!.y - name!.y)).toBeLessThan(8)
+    expect(role!.x - (name!.x + name!.width)).toBeLessThan(12)
+  }
+  const role = await old.locator('.person-role').boundingBox()
+  const note = await old.getByText('Old account, removed').boundingBox()
+  expect(note!.y).toBeGreaterThanOrEqual(role!.y + role!.height - 2)
+  await page.setViewportSize({ width: 1440, height: 900 })
   await rows.filter({ hasNotText: 'Old account, removed' }).locator('summary').click()
   await page.getByRole('button', { name: 'Remove', exact: true }).click()
   const dialog = page.getByRole('dialog')
@@ -1134,6 +1158,48 @@ test('people: a removed account and the new one with the same address are told a
   await expect(dialog).toContainText('new, empty account')
   await expect(dialog).toContainText('old chats do not come back')
   await shot(page, 'people-remove-dialog')
+})
+
+/** Hold back one read until the test lets it through. */
+async function heldBack(page: Page, url: string, values: (saved: object) => object) {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route(url, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const response = await route.fetch()
+    await held
+    await route.fulfill({ response, json: { ...(await response.json()), ...values({}) } })
+  })
+  return () => release()
+}
+
+test('settings: the automatic certificate form takes no typing until its saved values are there', async ({ page }) => {
+  const release = await heldBack(page, '**/admin/https/acme/settings', () => ({
+    domain: 'saved.example.org', email: 'saved@example.org', challenge: 'http-01', staging: true, dns_zone: null, dns_token_set: false,
+  }))
+  await page.goto('/settings')
+  await page.getByRole('radio', { name: /Automatic certificate/ }).check()
+  await expect(page.locator('#acme-domain')).toBeDisabled()
+  await expect(page.locator('#acme-email')).toBeDisabled()
+  await expect(page.locator('#acme-challenge')).toBeDisabled()
+  await expect(page.getByTestId('acme-save')).toBeDisabled()
+  release()
+  await expect(page.locator('#acme-domain')).toBeEnabled()
+  await expect(page.locator('#acme-domain')).toHaveValue('saved.example.org')
+  await page.locator('#acme-domain').fill('typed.example.org')
+  await expect(page.locator('#acme-domain')).toHaveValue('typed.example.org')
+})
+
+test('settings: the HTTPS choice cannot be made before the saved one is shown', async ({ page }) => {
+  const release = await heldBack(page, '**/admin/setup', () => ({ tls_mode: 'self_signed' }))
+  await page.goto('/settings')
+  await expect(page.getByRole('radio', { name: 'Not now' })).toBeDisabled()
+  await expect(page.getByRole('radio', { name: /I already have a certificate/ })).toBeDisabled()
+  release()
+  await expect(page.getByRole('radio', { name: 'Make a test certificate' })).toBeChecked()
+  await expect(page.getByRole('radio', { name: 'Not now' })).toBeEnabled()
 })
 
 test('helper_setup: a lost page is not called Helper ready', async ({ page }) => {
