@@ -35,6 +35,9 @@ pub enum AuthError {
     /// not turned it on yet. Everything except the setup screen is refused.
     #[error("two-step sign-in must be set up first")]
     TwoStepSetupRequired,
+    /// Whether that rule applies could not be read, so the request is refused.
+    #[error("could not check two-step sign-in: {0}")]
+    TwoStepUnknown(sqlx::Error),
     #[error("password hashing failed")]
     Hash,
     #[error("database error: {0}")]
@@ -62,6 +65,17 @@ impl IntoResponse for AuthError {
                 })),
             )
                 .into_response(),
+            AuthError::TwoStepUnknown(error) => {
+                tracing::error!(%error, "two-step rule check failed");
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(serde_json::json!({
+                        "error": "We could not check two-step sign-in just now. Please try again in a minute.",
+                        "code": "two_step_check_failed",
+                    })),
+                )
+                    .into_response()
+            }
             AuthError::Hash => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({ "error": "internal error" })),
@@ -274,7 +288,10 @@ impl FromRequestParts<AppState> for StaffSession {
         }
         // When an administrator requires two-step sign-in, a staff member who
         // has not turned it on yet reaches nothing but the setup screen.
-        if crate::two_step::setup_required(&state.pool, session.id).await {
+        if crate::two_step::setup_check(&state.pool, session.id)
+            .await
+            .map_err(AuthError::TwoStepUnknown)?
+        {
             return Err(AuthError::TwoStepSetupRequired);
         }
         Ok(StaffSession {

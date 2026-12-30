@@ -29,6 +29,7 @@ async fn test_pool() -> PgPool {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn the_default_is_replaced_with_the_installer_port() {
     let pool = test_pool().await;
     assert_eq!(saved_url(&pool).await, OLD_DEFAULT, "migration default");
@@ -42,6 +43,7 @@ async fn the_default_is_replaced_with_the_installer_port() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn an_empty_saved_value_is_filled_in() {
     let pool = test_pool().await;
     sqlx::query("UPDATE org_settings SET lucid_base_url = '' WHERE id")
@@ -58,6 +60,7 @@ async fn an_empty_saved_value_is_filled_in() {
 }
 
 #[tokio::test]
+#[ignore = "requires Postgres at TEST_DATABASE_URL"]
 async fn a_staff_chosen_url_is_kept() {
     let pool = test_pool().await;
     sqlx::query("UPDATE org_settings SET lucid_base_url = $1 WHERE id")
