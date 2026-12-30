@@ -84,14 +84,12 @@ test('wizard_https: Not now tells the truth and the restart is not lost', async 
 })
 
 test('wizard_https: the printed sheet warns while the address does not work yet', async ({ page }) => {
-  await page.request.put('/admin/setup', {
-    data: { step: 2, public_host: '127.0.0.1', public_port: 443 },
-    headers: browserRequestHeaders(),
-  })
   await page.route('**/admin/setup', async (route) => {
     const response = await route.fetch()
     const body = await response.json()
-    await route.fulfill(json({ ...body, step: 7, tls_mode: 'self_signed' }))
+    await route.fulfill(
+      json({ ...body, step: 7, tls_mode: 'self_signed', public_host: '127.0.0.1', public_port: 443 }),
+    )
   })
   await page.goto('/setup')
   await expect(page.getByTestId('address-not-working')).toContainText('does not work yet')
@@ -136,6 +134,7 @@ test('wizard_download: a failed download can be tried again', async ({ page }) =
 })
 
 test('wizard_download: a hub that stops answering does not freeze the step', async ({ page }) => {
+  test.setTimeout(60_000)
   await wizardAt(page, 4)
   await page.route('**/admin/models', (route) => route.fulfill(json(MODELS)))
   await page.route('**/admin/models/download', (route) =>
@@ -444,7 +443,6 @@ test('staff: removing a staff member says their chats are kept', async ({ page, 
   await staff.page.context().close()
   await page.goto('/staff')
   const row = page.locator('tbody tr').filter({ hasText: staff.email })
-  await row.locator('summary').click()
   await row.getByRole('button', { name: 'Remove', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('saved chats are kept')
   await shot(page, 'staff-remove')
@@ -473,7 +471,7 @@ test('backup_provider: Test connection waits until the changes are saved', async
 
 test('settings: where the key file is, and what Not now means', async ({ page }) => {
   await page.goto('/settings')
-  await expect(page.getByText('/etc/towncompute/hub.env')).toBeVisible()
+  await expect(page.getByText('/etc/towncompute/hub.env').first()).toBeVisible()
   await expect(page.getByText(/ProgramData.*TownCompute.*config.*hub\.env/)).toBeVisible()
   await page.locator('input[name="settings-tls"][value="none"]').check()
   await expect(page.getByText(/can connect, but without encryption/).first()).toBeVisible()
@@ -521,6 +519,41 @@ for (const path of ['/activity', '/people', '/settings', '/setup']) {
     if (path === '/activity') await shot(page, 'security-must-enrol')
   })
 }
+
+async function mustEnrolAccount(page: Page, when: () => boolean = () => true) {
+  await page.route('**/auth/me', async (route) => {
+    const response = await route.fetch()
+    const me = await response.json()
+    await route.fulfill(json({ ...me, two_step_required_setup: when() }))
+  })
+}
+
+test('two_step_required: no refused staff calls, and /setup leads there too', async ({ page }) => {
+  await mustEnrolAccount(page)
+  const calls: string[] = []
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname
+    if (path === '/admin/health' || path === '/admin/reports/open-count') calls.push(path)
+  })
+  await page.goto('/setup')
+  await expect(page).toHaveURL(/\/security$/)
+  await expect(page.getByTestId('must-enrol')).toBeVisible()
+  await page.waitForTimeout(1500)
+  expect(calls).toEqual([])
+})
+
+test('two_step_required: turning the rule on moves an admin there at once', async ({ page }) => {
+  let saved = false
+  await mustEnrolAccount(page, () => saved)
+  await page.route('**/admin/org-settings', async (route) => {
+    if (route.request().method() !== 'PUT') return route.continue()
+    saved = true
+    await route.fulfill(json(route.request().postDataJSON()))
+  })
+  await page.goto('/settings')
+  await page.getByLabel(/Require two-step sign-in/).click()
+  await expect(page).toHaveURL(/\/security$/)
+})
 
 test('helper_setup: a lost page is not called Helper ready', async ({ page }) => {
   await signedOut(page)

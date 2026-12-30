@@ -56,6 +56,7 @@ describe('i18n dictionary', () => {
       'chat_lock_failed',
       'too_many_attempts',
       'two_step_setup_required',
+      'allowance_unavailable',
     ]
     for (const code of codes) {
       expect(en[`error.${code}` as keyof typeof en], `en error.${code}`).toBeTruthy()

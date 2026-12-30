@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from './api'
+import { useAuth } from './auth'
 import { RESTART_HOW } from './restart'
 import { NO_HTTPS_WARNING } from './setupSteps'
 import { AutomaticHttpsForm } from './AutomaticHttps'
@@ -1487,6 +1488,7 @@ function HttpsSection() {
 
 /** One organization-wide switch: every staff member must use two-step sign-in. */
 function StaffSecuritySection() {
+  const { refresh } = useAuth()
   const load = useCallback(() => api.orgSettings(), [])
   const { data, error, loading, reload } = useApiData(load)
   const [busy, setBusy] = useState(false)
@@ -1523,6 +1525,8 @@ function StaffSecuritySection() {
           : 'Saved. Two-step sign-in is now optional for staff.',
       )
       reload()
+      // An admin without two-step goes to the screen that turns it on at once.
+      await refresh()
     } catch (cause) {
       setFormError(
         cause instanceof Error ? cause.message : 'The setting could not be saved',
