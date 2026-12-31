@@ -18,12 +18,11 @@
 
 - [Overview](https://forkcommons.github.io/towncompute/)
 - [Governance choices for different kinds of organizations](https://forkcommons.github.io/towncompute/governance.html)
-- [Install manifest (Agent-Ready Standard v1.0)](https://raw.githubusercontent.com/forkcommons/towncompute/main/install-manifest.json)
-- [Agent API & MCP reference (post-0.2.0 main)](https://github.com/forkcommons/towncompute/blob/main/docs/AGENT-API.md)
+- [Install manifest for release 0.2.0](https://raw.githubusercontent.com/forkcommons/towncompute/main/install-manifest.json)
+- [Agent API reference (not in release 0.2.0)](https://github.com/forkcommons/towncompute/blob/main/docs/AGENT-API.md)
 - [Source code](https://github.com/forkcommons/towncompute)
 
-## Agent-Ready Runtime
+## Installing with an agent
 
-- Published release `v0.2.0` is Level 1 (agent-installable via `install-manifest.json`, signed installers, `SHA256SUMS.txt`, and `GET /health`).
-- Unreleased `main` (next release) adds Level 3 runtime support: `/robots.txt`, `/llms.txt`, `/api/public/info`, `/api/public/openapi.json`, operator-controlled `POST /agent/mcp`, `Settings -> Agent access`, and `towncompute-service doctor --json`.
-- Defaults: public live-agent read access ON, AI training crawlers OFF (`ai-train=no`), delegated MCP tokens OFF until enabled by an admin.
+- The install manifest lists the signed 0.2.0 installers, checksums, silent install commands and the command for the first administrator. A running hub answers `GET /health`.
+- Release 0.2.0 has no agent endpoints. `/robots.txt`, `/llms.txt`, `/api/public/*`, `/agent/mcp`, the Agent access setting and `doctor` are work on `main` for a later release.

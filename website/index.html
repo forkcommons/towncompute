@@ -604,21 +604,21 @@
   <section class="section" id="agent-ready">
     <div class="wrap">
       <header class="section-head">
-        <h2 class="blade plate green">Agent-ready, under your rules</h2>
-        <p class="section-sub">Easy for AI harnesses to install cleanly, open for public discovery, and locked down for everything private.</p>
+        <h2 class="blade plate green">Installing with an agent</h2>
+        <p class="section-sub">A script or an AI harness can install release 0.2.0 without clicking through a wizard.</p>
       </header>
       <ul class="cards-three" role="list">
         <li class="plate green involved-card">
-          <h3>Install cleanly (v0.2.0)</h3>
-          <p>Release 0.2.0 publishes <a href="https://raw.githubusercontent.com/forkcommons/towncompute/main/install-manifest.json">install-manifest.json</a> with signed installers, checksums, silent commands, and <code>/health</code>.</p>
+          <h3>Install cleanly (0.2.0)</h3>
+          <p>The <a href="https://raw.githubusercontent.com/forkcommons/towncompute/main/install-manifest.json">install manifest</a> lists the signed 0.2.0 installers, checksums and silent commands.</p>
         </li>
         <li class="plate green involved-card">
-          <h3>Open discovery (next release)</h3>
-          <p>On <code>main</code>, TownCompute serves <code>/robots.txt</code> (with <code>Content-Signal</code>), <code>/llms.txt</code>, and a public-only OpenAPI schema with training crawlers off by default.</p>
+          <h3>Check that it runs (0.2.0)</h3>
+          <p>A running hub answers <code>/health</code>. The manifest also gives the command that creates the first administrator.</p>
         </li>
         <li class="plate green involved-card">
-          <h3>Operator-controlled MCP</h3>
-          <p>Admins can turn on scoped, revocable <code>tc_agent_</code> tokens for <code>/agent/mcp</code> under Settings. Staff, member, and chat routes stay human-only. <a href="https://github.com/forkcommons/towncompute/blob/main/docs/AGENT-API.md">Read the API guide</a>.</p>
+          <h3>Agent access (not in 0.2.0)</h3>
+          <p>Release 0.2.0 has no agent endpoints. They are being worked on for a later release. <a href="https://github.com/forkcommons/towncompute/blob/main/docs/AGENT-API.md">Read the draft guide</a>.</p>
         </li>
       </ul>
     </div>

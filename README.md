@@ -220,12 +220,16 @@ database named `towncompute_test`; see
 
 ## Agent-Ready Access
 
-TownCompute implements the [ForkCommons Agent-Ready Standard v1.0](https://github.com/forkcommons/.github/blob/main/docs/AGENT-READY-STANDARD.md):
+[install-manifest.json](install-manifest.json) tells an agent or a script how to
+install release `0.2.0`: the signed installers, `SHA256SUMS.txt`, the silent
+install commands, the command for the first administrator and `GET /health`. The
+levels it names come from the
+[ForkCommons Agent-Ready Standard v1.0](https://github.com/forkcommons/.github/blob/main/docs/AGENT-READY-STANDARD.md).
 
-- **Downloadable release `v0.2.0` (Level 1):** Agent-installable via [install-manifest.json](install-manifest.json), signed installers, `SHA256SUMS.txt`, and `GET /health`. All installer download links above remain pinned to `v0.2.0`.
-- **Post-0.2.0 `main` (Level 3, ships in the next release):** Adds `/robots.txt` (with `Content-Signal`), `/llms.txt`, `/api/public/info`, `/api/public/openapi.json` (public and health routes only), operator-controlled `POST /agent/mcp` (off by default; scoped `tc_agent_` Bearer tokens), **Settings → Agent access**, and `towncompute-service doctor --json`.
-- **Hard human-only gates:** Agent Bearer tokens are blocked (`403 human_only_gate`) from `/admin/*`, `/auth/*`, `/me/*`, and `/setup*` (and every other path outside `/agent/mcp`).
-- See [docs/AGENT-API.md](docs/AGENT-API.md) for endpoint details, rate limits, and MCP examples.
+Release `0.2.0` has no agent endpoints: no `/robots.txt`, `/llms.txt`,
+`/api/public/*` or `/agent/mcp`, no **Agent access** setting and no `doctor`
+command. That work is on `main` for a later release and is described in
+[docs/AGENT-API.md](docs/AGENT-API.md).
 
 ## Quick links
 

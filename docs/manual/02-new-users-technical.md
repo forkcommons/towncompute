@@ -1689,35 +1689,52 @@ The code default is `127.0.0.1:8080`; the dashboard dev proxy expects 8090. Set
   `Secure` when TLS is on, and cookie-authenticated POSTs with an `Origin` must
   match the request's `Host`.
 
-## Agent-Ready install, `doctor --json`, and MCP
+## Install with an agent or a script
 
-TownCompute implements the
-[ForkCommons Agent-Ready Standard v1.0](https://github.com/forkcommons/.github/blob/main/docs/AGENT-READY-STANDARD.md).
-Downloadable release `v0.2.0` is **Level 1** (`install-manifest.json`, signed
-installers, `SHA256SUMS.txt`, and `GET /health`). Post-`0.2.0` `main` adds
-**Level 3** runtime support:
+[install-manifest.json](../../install-manifest.json) in the repository lists the
+`0.2.0` downloads for a program that installs without clicking. These commands
+are for release `0.2.0`.
 
-- **Silent hub install (Windows):**
+Silent install, main hub:
+
+- Windows, from a command prompt run as administrator, in the download folder:
   `TownCompute-Setup-0.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MODE=hub`
-- **Silent install (Linux):**
-  `sudo apt-get install -y ./towncompute_0.2.0_amd64.deb`
-- **Silent install (macOS):**
-  `sudo installer -pkg TownCompute-0.2.0-arm64.pkg -target /`
-- **Headless first admin:** set `TOWNCOMPUTE_NEW_STAFF_PASSWORD` and run
-  `towncompute-service create-staff --email <email> --name <name>`.
-- **Diagnostics (`main`):** `towncompute-service doctor --json` checks
-  `BIND_ADDR`, encryption-key presence, 3-second Postgres reachability (skip with
-  `--skip-db`), and `agent-access.json` integrity without printing secrets.
-- **Sidecar file (`main`):** `<TOWNCOMPUTE_DATA_DIR>/agent-access.json`
-  (override via `TOWNCOMPUTE_AGENT_ACCESS_PATH`). Protected with a cross-process
-  lock file (`agent-access.json.lock`), strict schema validation, and
-  fail-closed quarantine on corruption
-  (`agent-access.json.corrupt-<unix_ms>-<hash12>`). Mutating writes refuse to
-  overwrite a corrupt file if the backup fails.
-- **Reverse proxies:** Public discovery rate limits reuse
-  `lockout::request_ip`, which ignores `X-Forwarded-For` / `X-Real-IP` unless the
-  peer IP is listed in `TOWNCOMPUTE_TRUSTED_PROXIES`.
-- **Full endpoint & MCP reference:** [docs/AGENT-API.md](../AGENT-API.md).
+- Linux: `sudo apt-get install -y ./towncompute_0.2.0_amd64.deb`
+- macOS: `sudo installer -pkg TownCompute-0.2.0-arm64.pkg -target /`
+
+First administrator without the setup screen. `create-staff` needs
+`DATABASE_URL` and `TOWNCOMPUTE_KEY_ENC_KEY` from the hub's `hub.env`; each
+command below loads only those two and prints neither. An existing person with
+the same email becomes an administrator.
+
+Windows (PowerShell run as administrator):
+
+```powershell
+$env:TOWNCOMPUTE_NEW_STAFF_PASSWORD = '<a strong password>'
+Get-Content "$env:ProgramData\TownCompute\config\hub.env" | Where-Object { $_ -match '^(DATABASE_URL|TOWNCOMPUTE_KEY_ENC_KEY)=' } | ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }; & "$env:ProgramFiles\TownCompute\service\towncompute-service.exe" create-staff --email you@example.org --name "Your Name"
+Remove-Item env:TOWNCOMPUTE_NEW_STAFF_PASSWORD, env:DATABASE_URL, env:TOWNCOMPUTE_KEY_ENC_KEY
+```
+
+Linux:
+
+```sh
+read -rs TOWNCOMPUTE_NEW_STAFF_PASSWORD && export TOWNCOMPUTE_NEW_STAFF_PASSWORD
+sudo --preserve-env=TOWNCOMPUTE_NEW_STAFF_PASSWORD sh -c 'for k in DATABASE_URL TOWNCOMPUTE_KEY_ENC_KEY; do export "$k=$(sed -n "s/^$k=//p" /etc/towncompute/hub.env)"; done; exec /opt/towncompute/service/towncompute-service create-staff --email you@example.org --name "Your Name"'
+unset TOWNCOMPUTE_NEW_STAFF_PASSWORD
+```
+
+macOS:
+
+```sh
+read -rs TOWNCOMPUTE_NEW_STAFF_PASSWORD && export TOWNCOMPUTE_NEW_STAFF_PASSWORD
+sudo --preserve-env=TOWNCOMPUTE_NEW_STAFF_PASSWORD sh -c 'for k in DATABASE_URL TOWNCOMPUTE_KEY_ENC_KEY; do export "$k=$(sed -n "s/^$k=//p" /usr/local/etc/towncompute/hub.env)"; done; exec /usr/local/towncompute/service/towncompute-service create-staff --email you@example.org --name "Your Name"'
+unset TOWNCOMPUTE_NEW_STAFF_PASSWORD
+```
+
+`GET /health` on a running hub answers `{"status":"ok"}`.
+
+Release `0.2.0` has no `doctor` command and no agent endpoints. The work for a
+later release is described in [docs/AGENT-API.md](../AGENT-API.md).
 
 ## Licensing
 

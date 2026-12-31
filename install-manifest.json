@@ -1,13 +1,12 @@
 {
   "schema_version": "1.0",
   "product": "TownCompute",
-  "summary": "Free, open-source (AGPL-3.0-or-later) community AI utility hub that lets an organization share private local AI across its members, with monthly allowances, receipts, staff dashboard, and operator-controlled agent access.",
+  "summary": "Free, open-source (AGPL-3.0-or-later) community AI utility hub that lets an organization share private local AI across its members, with monthly allowances, receipts and a staff dashboard. Release 0.2.0 has no agent endpoints: the robots_txt and llms_txt paths are listed only because the manifest schema requires them, and 0.2.0 does not serve those files.",
   "version": "0.2.0",
   "license": "AGPL-3.0-or-later",
   "homepage": "https://forkcommons.github.io/towncompute/",
   "repository": "https://github.com/forkcommons/towncompute",
   "agent_readiness_level": 1,
-  "unreleased_main_level": 3,
   "platforms": [
     {
       "os": "windows",
@@ -17,7 +16,7 @@
       "checksums_url": "https://github.com/forkcommons/towncompute/releases/download/v0.2.0/SHA256SUMS.txt",
       "signature_note": "Authenticode-signed by Scott Converse; verify SHA256SUMS.txt with Get-FileHash before installing.",
       "silent_install": "TownCompute-Setup-0.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MODE=hub",
-      "headless_bootstrap": "Set TOWNCOMPUTE_NEW_STAFF_PASSWORD in the environment and run towncompute-service.exe create-staff --email <email> --name <name> (see docs/manual/02-new-users-technical.md)."
+      "headless_bootstrap": "In a PowerShell run as administrator, set $env:TOWNCOMPUTE_NEW_STAFF_PASSWORD, then: Get-Content \"$env:ProgramData\\TownCompute\\config\\hub.env\" | Where-Object { $_ -match '^(DATABASE_URL|TOWNCOMPUTE_KEY_ENC_KEY)=' } | ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item \"env:$name\" $value }; & \"$env:ProgramFiles\\TownCompute\\service\\towncompute-service.exe\" create-staff --email you@example.org --name \"Your Name\""
     },
     {
       "os": "linux",
@@ -27,7 +26,7 @@
       "checksums_url": "https://github.com/forkcommons/towncompute/releases/download/v0.2.0/SHA256SUMS.txt",
       "signature_note": "Verify SHA256SUMS.txt with sha256sum -c SHA256SUMS.txt --ignore-missing (SHA256SUMS.txt.sig also published).",
       "silent_install": "sudo apt-get install -y ./towncompute_0.2.0_amd64.deb",
-      "headless_bootstrap": "Set TOWNCOMPUTE_NEW_STAFF_PASSWORD in the environment and run /opt/towncompute/service/towncompute-service create-staff --email <email> --name <name> (with DATABASE_URL and TOWNCOMPUTE_KEY_ENC_KEY from /etc/towncompute/hub.env)."
+      "headless_bootstrap": "Set and export TOWNCOMPUTE_NEW_STAFF_PASSWORD, then: sudo --preserve-env=TOWNCOMPUTE_NEW_STAFF_PASSWORD sh -c 'for k in DATABASE_URL TOWNCOMPUTE_KEY_ENC_KEY; do export \"$k=$(sed -n \"s/^$k=//p\" /etc/towncompute/hub.env)\"; done; exec /opt/towncompute/service/towncompute-service create-staff --email you@example.org --name \"Your Name\"'"
     },
     {
       "os": "macos",
@@ -37,7 +36,7 @@
       "checksums_url": "https://github.com/forkcommons/towncompute/releases/download/v0.2.0/SHA256SUMS.txt",
       "signature_note": "Apple Developer ID signed and notarized; verify SHA256SUMS.txt with shasum -a 256 -c SHA256SUMS.txt --ignore-missing.",
       "silent_install": "sudo installer -pkg TownCompute-0.2.0-arm64.pkg -target /",
-      "headless_bootstrap": "Set TOWNCOMPUTE_NEW_STAFF_PASSWORD in the environment and run /usr/local/towncompute/service/towncompute-service create-staff --email <email> --name <name> (with DATABASE_URL and TOWNCOMPUTE_KEY_ENC_KEY from /usr/local/etc/towncompute/hub.env)."
+      "headless_bootstrap": "Set and export TOWNCOMPUTE_NEW_STAFF_PASSWORD, then: sudo --preserve-env=TOWNCOMPUTE_NEW_STAFF_PASSWORD sh -c 'for k in DATABASE_URL TOWNCOMPUTE_KEY_ENC_KEY; do export \"$k=$(sed -n \"s/^$k=//p\" /usr/local/etc/towncompute/hub.env)\"; done; exec /usr/local/towncompute/service/towncompute-service create-staff --email you@example.org --name \"Your Name\"'"
     }
   ],
   "health_endpoints": [
@@ -47,25 +46,20 @@
   "public_endpoints": {
     "robots_txt": "/robots.txt",
     "llms_txt": "/llms.txt",
-    "openapi_public": "/api/public/openapi.json",
-    "api_base": "/api/public",
+    "openapi_public": null,
+    "api_base": null,
     "mcp_public": null,
-    "mcp_agent": "/agent/mcp"
+    "mcp_agent": null
   },
   "operator_controls": {
-    "public_agents_default": true,
+    "public_agents_default": false,
     "ai_training_default": false,
     "delegated_agents_default": false,
-    "token_auth": "scoped-bearer",
-    "policy_endpoints": [
-      "/admin/agent-access",
-      "/admin/agent-access/policy",
-      "/admin/agent-access/tokens"
-    ],
-    "audit_endpoint": "/admin/agent-access/audit"
+    "token_auth": "none",
+    "policy_endpoints": []
   },
   "human_only_gates": [
-    "/admin/* (staff administration, settings, backups, updates, and agent-access policy controls)",
+    "/admin/* (staff administration, settings, backups and updates)",
     "/auth/* (human sign-in, invites, password resets, and two-step verification)",
     "/me/* (member and guest chat history, encryption keys, and profile)",
     "/setup* (first-run installation and hub/helper role selection)"

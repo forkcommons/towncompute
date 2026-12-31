@@ -2,8 +2,13 @@
 
 TownCompute implements the [ForkCommons Agent-Ready Standard v1.0](https://github.com/forkcommons/.github/blob/main/docs/AGENT-READY-STANDARD.md).
 
-- **Published release `v0.2.0`:** Level **1** (agent-installable via `install-manifest.json`, signed installers, checksums, and `/health`).
-- **Unreleased `main` (next release):** Level **3** (adds `/robots.txt`, `/llms.txt`, `/api/public/*`, `/agent/mcp`, `Settings -> Agent access`, and `doctor --json`).
+**Not in release `0.2.0`.** Of everything on this page, `0.2.0` has only
+`GET /health`. The rest is on `main` for a later release.
+
+- **Release `v0.2.0`:** `install-manifest.json` in this repository describes its
+  downloads (Level **1**, agent-installable).
+- **`main` (a later release):** adds `/robots.txt`, `/llms.txt`,
+  `/api/public/*`, `/agent/mcp`, `Settings -> Agent access` and `doctor --json`.
 
 ## Public Discovery Endpoints (Unauthenticated, Read-Only)
 
