@@ -905,3 +905,61 @@ export interface HardwareCheck {
   message?: string
   check?: HardwareCheckFacts
 }
+
+export type AgentScope = 'read:health' | 'read:models' | 'read:usage'
+
+export interface AgentPolicy {
+  public_agents: boolean
+  ai_training: boolean
+  delegated_agents: boolean
+}
+
+export interface AgentTokenRecord {
+  id: string
+  label: string
+  prefix: string
+  scopes: string[]
+  rate_limit_rpm: number
+  created_at: string
+  expires_at: string
+  revoked_at: string | null
+  created_by: string
+}
+
+export interface AgentTokenMintResponse {
+  token: string
+  record: AgentTokenRecord
+}
+
+export interface AgentAuditEntry {
+  id: string
+  timestamp: string
+  token_id: string
+  token_name: string
+  method: string
+  path_or_tool: string
+  outcome: string
+  status_code: number
+}
+
+export interface AgentRejectedSummary {
+  invalid_token: number
+  revoked_token: number
+  expired_token: number
+  scope_denied: number
+  delegated_disabled: number
+  rate_limited: number
+  human_only_gate: number
+  bad_request: number
+  audit_write_failures: number
+}
+
+export interface AgentAccessSnapshot {
+  policy: AgentPolicy
+  corrupt_state: boolean
+  tokens: AgentTokenRecord[]
+  audit: AgentAuditEntry[]
+  rejected_summary: AgentRejectedSummary
+  ping_count: number
+  scopes: string[]
+}

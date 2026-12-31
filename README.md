@@ -218,6 +218,15 @@ End-to-end tests start their own service and need `TEST_DATABASE_URL` with a
 database named `towncompute_test`; see
 [dashboard/README.md](dashboard/README.md).
 
+## Agent-Ready Access
+
+TownCompute implements the [ForkCommons Agent-Ready Standard v1.0](https://github.com/forkcommons/.github/blob/main/docs/AGENT-READY-STANDARD.md):
+
+- **Downloadable release `v0.2.0` (Level 1):** Agent-installable via [install-manifest.json](install-manifest.json), signed installers, `SHA256SUMS.txt`, and `GET /health`. All installer download links above remain pinned to `v0.2.0`.
+- **Post-0.2.0 `main` (Level 3, ships in the next release):** Adds `/robots.txt` (with `Content-Signal`), `/llms.txt`, `/api/public/info`, `/api/public/openapi.json` (public and health routes only), operator-controlled `POST /agent/mcp` (off by default; scoped `tc_agent_` Bearer tokens), **Settings → Agent access**, and `towncompute-service doctor --json`.
+- **Hard human-only gates:** Agent Bearer tokens are blocked (`403 human_only_gate`) from `/admin/*`, `/auth/*`, `/me/*`, and `/setup*` (and every other path outside `/agent/mcp`).
+- See [docs/AGENT-API.md](docs/AGENT-API.md) for endpoint details, rate limits, and MCP examples.
+
 ## Quick links
 
 - **Release:** [v0.2.0 notes](docs/releases/v0.2.0.md) · [CHANGELOG](CHANGELOG.md)

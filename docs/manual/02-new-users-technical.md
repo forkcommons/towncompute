@@ -1689,6 +1689,36 @@ The code default is `127.0.0.1:8080`; the dashboard dev proxy expects 8090. Set
   `Secure` when TLS is on, and cookie-authenticated POSTs with an `Origin` must
   match the request's `Host`.
 
+## Agent-Ready install, `doctor --json`, and MCP
+
+TownCompute implements the
+[ForkCommons Agent-Ready Standard v1.0](https://github.com/forkcommons/.github/blob/main/docs/AGENT-READY-STANDARD.md).
+Downloadable release `v0.2.0` is **Level 1** (`install-manifest.json`, signed
+installers, `SHA256SUMS.txt`, and `GET /health`). Post-`0.2.0` `main` adds
+**Level 3** runtime support:
+
+- **Silent hub install (Windows):**
+  `TownCompute-Setup-0.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /MODE=hub`
+- **Silent install (Linux):**
+  `sudo apt-get install -y ./towncompute_0.2.0_amd64.deb`
+- **Silent install (macOS):**
+  `sudo installer -pkg TownCompute-0.2.0-arm64.pkg -target /`
+- **Headless first admin:** set `TOWNCOMPUTE_NEW_STAFF_PASSWORD` and run
+  `towncompute-service create-staff --email <email> --name <name>`.
+- **Diagnostics (`main`):** `towncompute-service doctor --json` checks
+  `BIND_ADDR`, encryption-key presence, 3-second Postgres reachability (skip with
+  `--skip-db`), and `agent-access.json` integrity without printing secrets.
+- **Sidecar file (`main`):** `<TOWNCOMPUTE_DATA_DIR>/agent-access.json`
+  (override via `TOWNCOMPUTE_AGENT_ACCESS_PATH`). Protected with a cross-process
+  lock file (`agent-access.json.lock`), strict schema validation, and
+  fail-closed quarantine on corruption
+  (`agent-access.json.corrupt-<unix_ms>-<hash12>`). Mutating writes refuse to
+  overwrite a corrupt file if the backup fails.
+- **Reverse proxies:** Public discovery rate limits reuse
+  `lockout::request_ip`, which ignores `X-Forwarded-For` / `X-Real-IP` unless the
+  peer IP is listed in `TOWNCOMPUTE_TRUSTED_PROXIES`.
+- **Full endpoint & MCP reference:** [docs/AGENT-API.md](../AGENT-API.md).
+
 ## Licensing
 
 TownCompute is licensed under the **GNU Affero General Public License v3.0 or

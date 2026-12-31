@@ -381,6 +381,20 @@ export const en = {
     'We could not check your allowance just now. Please try again in a minute.',
   'error.two_step_check_failed':
     'We could not check two-step sign-in just now. Please try again in a minute.',
+  'error.agent_access_storage_unavailable':
+    'Could not save agent access settings right now. Please try again.',
+  'error.delegated_agents_disabled':
+    'Delegated agent access is disabled by the operator.',
+  'error.human_only_gate':
+    'Agent tokens cannot access human-only endpoints.',
+  'error.public_agents_disabled':
+    'Public agent access is disabled by the operator.',
+  'error.rate_limited': 'Too many requests. Please try again shortly.',
+  'error.render_error': 'Could not build the response right now.',
+  'error.token_expired': 'This agent token has expired.',
+  'error.token_not_found': 'Agent token not found.',
+  'error.token_revoked': 'This agent token has been revoked.',
+  'error.unauthorized': 'Sign in or provide a valid token to continue.',
   'error.proxy_visitor_unknown':
     'TownCompute could not tell whether you are on the local network, because a trusted proxy did not say who you are. Open this page through the proxy’s address, or remove the TOWNCOMPUTE_TRUSTED_PROXIES setting for the first setup.',
   'activity.energyEstimate':
@@ -798,6 +812,21 @@ export const es: Record<MessageKey, string> = {
     'No pudimos revisar tu límite en este momento. Inténtalo de nuevo en un minuto.',
   'error.two_step_check_failed':
     'No pudimos revisar la verificación en dos pasos. Inténtalo de nuevo en un minuto.',
+  'error.agent_access_storage_unavailable':
+    'No pudimos guardar los ajustes de acceso para agentes en este momento. Inténtalo de nuevo.',
+  'error.delegated_agents_disabled':
+    'El acceso para agentes delegados está desactivado por el operador.',
+  'error.human_only_gate':
+    'Los tokens de agente no pueden usar pantallas solo para personas.',
+  'error.public_agents_disabled':
+    'El acceso público para agentes está desactivado por el operador.',
+  'error.rate_limited':
+    'Demasiadas solicitudes. Inténtalo de nuevo en un momento.',
+  'error.render_error': 'No pudimos preparar la respuesta en este momento.',
+  'error.token_expired': 'Este token de agente ha vencido.',
+  'error.token_not_found': 'No se encontró el token de agente.',
+  'error.token_revoked': 'Este token de agente fue revocado.',
+  'error.unauthorized': 'Inicia sesión o usa un token válido para continuar.',
   'error.proxy_visitor_unknown':
     'TownCompute no pudo saber si estás en la red local, porque un proxy de confianza no dijo quién eres. Abre esta página con la dirección del proxy, o quita el ajuste TOWNCOMPUTE_TRUSTED_PROXIES durante la primera configuración.',
   'activity.energyEstimate':
