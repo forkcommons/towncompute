@@ -33,6 +33,10 @@ You run commands, edit `.env` files, or install and repair the parts.
   the Linux `.deb`, the macOS `.pkg`, the developer setup, web search, the
   engine choice (CUDA, Vulkan or Metal), HTTPS, backups and restore, updates,
   troubleshooting and the security model.
+- **Agent-Ready API & MCP:** [docs/AGENT-API.md](../AGENT-API.md) documents
+  `install-manifest.json` (`v0.2.0` Level 1), and the post-`0.2.0` `main`
+  Level 3 public discovery routes, `Settings -> Agent access`, `/agent/mcp`,
+  and `doctor --json`.
 - **How the parts fit together:** the [architecture document](../architecture.md)
   has diagrams of the parts, web search and its plan step, the engine choice,
   the data model and request flows. The technical guide has a short

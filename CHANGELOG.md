@@ -7,6 +7,16 @@ All notable changes to TownCompute are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **ForkCommons Agent-Ready Standard v1.0 (Level 3 on `main`).**
+  - Public read-only discovery endpoints (`/robots.txt` with `Content-Signal`, `/llms.txt`, `/api/public/info`, and `/api/public/openapi.json` covering only the five public and health routes).
+  - Hard human-only gate middleware rejecting `tc_agent_` Bearer tokens (including repeated whitespace and case variants) with `403 human_only_gate` on every endpoint outside `/agent/mcp`.
+  - Streamable HTTP JSON-RPC 2.0 delegated MCP endpoint (`POST /agent/mcp`, disabled by default) with scoped, expirable, revocable `tc_agent_` Bearer tokens (`read:health`, `read:models`, `read:usage`), constant-time SHA-256 verification, 64 KiB body cap, monotonic 4096-key bounded rate limits, unattributed in-memory `ping_count`, and zero-disk-churn in-memory `rejected_summary`.
+  - Admin-only operator API (`/admin/agent-access*`) and dashboard UI (**Settings → Agent access**) with locked, atomic, fail-closed `<data_dir>/agent-access.json` storage (copy-before-write quarantine on corruption, transient I/O protection).
+  - Non-mutating `towncompute-service doctor --json` diagnostic CLI command.
+  - Root `install-manifest.json` (honestly declaring `agent_readiness_level: 1` for downloadable `v0.2.0` and `unreleased_main_level: 3` for `main`), CI validation workflow (`.github/workflows/agent-manifest.yml`), and API reference (`docs/AGENT-API.md`).
+
 ## [0.2.0] - 2026-12-31
 
 ### Security

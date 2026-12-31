@@ -601,6 +601,29 @@
     </div>
   </section>
 
+  <section class="section" id="agent-ready">
+    <div class="wrap">
+      <header class="section-head">
+        <h2 class="blade plate green">Agent-ready, under your rules</h2>
+        <p class="section-sub">Easy for AI harnesses to install cleanly, open for public discovery, and locked down for everything private.</p>
+      </header>
+      <ul class="cards-three" role="list">
+        <li class="plate green involved-card">
+          <h3>Install cleanly (v0.2.0)</h3>
+          <p>Release 0.2.0 publishes <a href="https://raw.githubusercontent.com/forkcommons/towncompute/main/install-manifest.json">install-manifest.json</a> with signed installers, checksums, silent commands, and <code>/health</code>.</p>
+        </li>
+        <li class="plate green involved-card">
+          <h3>Open discovery (next release)</h3>
+          <p>On <code>main</code>, TownCompute serves <code>/robots.txt</code> (with <code>Content-Signal</code>), <code>/llms.txt</code>, and a public-only OpenAPI schema with training crawlers off by default.</p>
+        </li>
+        <li class="plate green involved-card">
+          <h3>Operator-controlled MCP</h3>
+          <p>Admins can turn on scoped, revocable <code>tc_agent_</code> tokens for <code>/agent/mcp</code> under Settings. Staff, member, and chat routes stay human-only. <a href="https://github.com/forkcommons/towncompute/blob/main/docs/AGENT-API.md">Read the API guide</a>.</p>
+        </li>
+      </ul>
+    </div>
+  </section>
+
   <section class="cta-band" aria-labelledby="cta-title">
     <div class="wrap">
       <div class="plate green exit-sign">

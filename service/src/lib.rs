@@ -4,6 +4,7 @@ pub mod accounts;
 pub mod acme;
 pub mod acme_dns;
 pub mod admin;
+pub mod agent_access;
 pub mod allowance;
 pub mod audit;
 pub mod auth;
@@ -412,6 +413,38 @@ pub fn build_app(state: AppState) -> Router {
             "/admin/https/acme/settings",
             get(acme::get_settings).put(acme::put_settings),
         )
+        // Agent-Ready Standard v1.0: public discovery (Levels 0 & 2),
+        // operator controls and delegated MCP (Level 3).
+        .route("/robots.txt", get(agent_access::robots_txt))
+        .route("/llms.txt", get(agent_access::llms_txt))
+        .route("/api/public/info", get(agent_access::public_info))
+        .route(
+            "/api/public/openapi.json",
+            get(agent_access::public_openapi),
+        )
+        .route(
+            "/agent/mcp",
+            post(agent_access::mcp_handler).layer(axum::extract::DefaultBodyLimit::max(
+                agent_access::MAX_MCP_BODY_BYTES,
+            )),
+        )
+        .route("/admin/agent-access", get(agent_access::admin_get))
+        .route(
+            "/admin/agent-access/policy",
+            axum::routing::put(agent_access::admin_put_policy),
+        )
+        .route(
+            "/admin/agent-access/tokens",
+            get(agent_access::admin_list_tokens).post(agent_access::admin_mint_token),
+        )
+        .route(
+            "/admin/agent-access/tokens/{id}",
+            axum::routing::delete(agent_access::admin_revoke_token),
+        )
+        .route(
+            "/admin/agent-access/audit",
+            get(agent_access::admin_get_audit),
+        )
         .route("/v1/chat/completions", post(injector_chat))
         .route("/v1/models", get(injector_models));
 
@@ -421,9 +454,12 @@ pub fn build_app(state: AppState) -> Router {
         app.fallback(not_found)
     };
 
+    let agent_access = agent_access::AgentAccess::for_data_dir(&state.data_dir);
     let header_state = state.clone();
     app.layer(middleware::from_fn_with_state(state.clone(), two_step_rule))
         .layer(middleware::from_fn(csrf_guard))
+        .layer(middleware::from_fn(agent_access::agent_token_gate))
+        .layer(axum::Extension(agent_access))
         .layer(middleware::from_fn_with_state(
             header_state,
             security_headers,

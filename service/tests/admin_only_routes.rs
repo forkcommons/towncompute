@@ -49,6 +49,11 @@ const NOT_STAFF_ROUTES: &[&str] = &[
     "/me/chats/{id}/messages",
     "/feedback",
     "/guest/redeem",
+    "/robots.txt",
+    "/llms.txt",
+    "/api/public/info",
+    "/api/public/openapi.json",
+    "/agent/mcp",
     "/v1/chat/completions",
     "/v1/models",
 ];
@@ -255,6 +260,28 @@ fn staff_who_are_not_admins_cannot_delete_or_replace() {
             (Method::POST, "/admin/updates/install".into(), None),
             (Method::POST, "/admin/updates/revert".into(), None),
             (Method::POST, "/admin/lucid/restart".into(), None),
+            (
+                Method::PUT,
+                "/admin/agent-access/policy".into(),
+                Some(json!({
+                    "public_agents": true,
+                    "ai_training": false,
+                    "delegated_agents": false
+                })),
+            ),
+            (
+                Method::POST,
+                "/admin/agent-access/tokens".into(),
+                Some(json!({
+                    "label": "denied",
+                    "scopes": ["read:health"]
+                })),
+            ),
+            (
+                Method::DELETE,
+                format!("/admin/agent-access/tokens/{id}"),
+                None,
+            ),
         ];
         for (method, path, body) in cases {
             let (status, answer) = call(addr, &cookie, method.clone(), &path, body).await;

@@ -820,3 +820,36 @@ The design follows the plan in
   version works on Windows only.
 - Web search runs only on the chat page's own route, not for `tc_` key clients,
   and not when the organization keeps no chat history.
+
+## 13. Agent-Ready architecture (post-0.2.0 `main`)
+
+TownCompute implements the [ForkCommons Agent-Ready Standard v1.0](https://github.com/forkcommons/.github/blob/main/docs/AGENT-READY-STANDARD.md) in `service/src/agent_access.rs` (Level 1 in downloadable `v0.2.0` via `install-manifest.json`; Level 3 on `main` ahead of the next release).
+
+```mermaid
+flowchart LR
+    PublicAgent["Public AI Agent / Crawler"]
+    DelegatedAgent["Delegated MCP Agent<br/>(tc_agent_ Bearer token)"]
+    AdminBrowser["Human Admin Browser<br/>(tc_session cookie + CSRF + 2FA)"]
+    Gate["agent_token_gate middleware<br/>blocks tc_agent_ outside /agent/mcp"]
+    Discovery["Public discovery<br/>/robots.txt, /llms.txt,<br/>/api/public/info, /api/public/openapi.json"]
+    MCP["POST /agent/mcp<br/>JSON-RPC 2.0, 64 KiB cap,<br/>monotonic rate limit"]
+    AdminAPI["/admin/agent-access*<br/>policy, mint, revoke, audit"]
+    Sidecar[("agent-access.json<br/>locked, atomic, fail-closed")]
+    Mem["In-memory counters<br/>ping_count & rejected_summary"]
+
+    PublicAgent --> Discovery
+    DelegatedAgent --> Gate
+    Gate -->|"POST /agent/mcp"| MCP
+    Gate -.->|"403 human_only_gate<br/>every other route"| AdminAPI
+    AdminBrowser --> AdminAPI
+    Discovery --> Sidecar
+    MCP --> Sidecar
+    MCP --> Mem
+    AdminAPI --> Sidecar
+```
+
+- **Public discovery** obeys `public_agents` (on by default) and `ai_training` (off by default, emitting `ai-train=no`), with polite 60 rpm per-IP rate limiting using `lockout::request_ip`.
+- **Hard human-only gate** (`agent_token_gate`) runs before CSRF and two-step checks and rejects any `tc_agent_` Bearer header (case-insensitive, allowing repeated spaces/tabs) on every path except `/agent/mcp`.
+- **Delegated MCP** stays off until an admin enables it and mints a scoped token. Only SHA-256 hashes are stored, verified in constant time; reads and writes use an in-process mutex plus cross-process `agent-access.json.lock`.
+- **Fail-closed storage:** Corrupt or wrong-typed `agent-access.json` files are copied once to `agent-access.json.corrupt-<unix_ms>-<hash12>` and fail closed (all access off). Mutating writes refuse to overwrite a corrupt file if the backup fails. Transient I/O or metadata errors fail closed and never overwrite valid state from stale memory.
+- **No disk-churn floods:** `ping` increments an unattributed in-memory counter, and rejected probes update bounded in-memory counters only.

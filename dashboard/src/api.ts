@@ -1,6 +1,10 @@
 import type {
   AcmeSettings,
   AcmeStatus,
+  AgentAccessSnapshot,
+  AgentPolicy,
+  AgentTokenMintResponse,
+  AgentTokenRecord,
   AlertEvent,
   AllowanceRow,
   AuditPage,
@@ -839,6 +843,27 @@ export const api = {
       body: '{}',
     }),
   hardwareCheck: () => request<HardwareCheck>('/admin/hardware-check'),
+
+  agentAccess: () => request<AgentAccessSnapshot>('/admin/agent-access'),
+  saveAgentPolicy: (policy: AgentPolicy) =>
+    request<AgentPolicy>('/admin/agent-access/policy', {
+      method: 'PUT',
+      body: JSON.stringify(policy),
+    }),
+  mintAgentToken: (input: {
+    label: string
+    scopes: string[]
+    ttl_seconds: number
+    rate_limit_rpm: number
+  }) =>
+    request<AgentTokenMintResponse>('/admin/agent-access/tokens', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  revokeAgentToken: (id: string) =>
+    request<AgentTokenRecord>(`/admin/agent-access/tokens/${id}`, {
+      method: 'DELETE',
+    }),
 
   /** The support bundle is a file, not JSON. */
   supportBundle: async (): Promise<{ blob: Blob; filename: string }> => {

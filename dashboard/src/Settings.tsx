@@ -18,6 +18,7 @@ import {
 } from './records'
 import { strataFormValid } from './strata'
 import { Modal, PageHead, Pill } from './ui'
+import { AgentAccessSection } from './AgentAccess'
 import { SupportSection } from './Support'
 import { UpdatesSection } from './Updates'
 import { useApiData } from './useApiData'
@@ -1601,6 +1602,7 @@ export function Settings() {
       <HttpsSection />
       <StrataSection />
       <StaffSecuritySection />
+      <AgentAccessSection />
       {data ? <EmailSection initial={data} /> : null}
       <NoticeLoader />
       <RecordsSection />

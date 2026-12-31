@@ -1188,6 +1188,27 @@ answers, the computer that answers reads your question.
 - Someone with a copy of the database can try to guess a weak password. Choose a
   long one.
 
+## Agent access (post-0.2.0 `main`)
+
+Downloadable release **0.2.0** supports agent-friendly installation through
+`install-manifest.json`. The next release (already on `main`) adds a new
+**Agent access** card under **Settings** (admins only) with three simple
+switches:
+
+1. **Allow public AI agents** (on by default) — lets helpful public tools read
+   basic hub info (`/llms.txt`, `/api/public/info`, `/api/public/openapi.json`)
+   with polite rate limits and no member data.
+2. **Allow AI model training crawlers** (off by default) — tells bulk training
+   bots not to copy pages (`ai-train=no` in `/robots.txt`).
+3. **Allow delegated agent tokens (MCP)** (off by default) — lets you create
+   named, expiring, revocable tokens for trusted monitoring tools using
+   `/agent/mcp`. Each token is shown **once** when created and can be revoked
+   immediately.
+
+**What agent tokens can never touch:** Staff screens, Settings, sign-ins,
+member accounts, and private chat history are permanently off-limits to agent
+tokens.
+
 ## Common questions
 
 **A member says the chat is not working. What do I check?**

@@ -12,6 +12,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("helper-agent") {
         std::process::exit(towncompute_service::helper_agent::run().await);
     }
+    // Machine-readable diagnostic check for agents and operators.
+    if std::env::args().nth(1).as_deref() == Some("doctor") {
+        let extra: Vec<String> = std::env::args().skip(2).collect();
+        std::process::exit(doctor_command(&extra).await);
+    }
     dotenvy::dotenv().ok();
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -201,6 +206,142 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+/// `towncompute-service doctor [--json] [--skip-db]`
+///
+/// Non-mutating readiness and sidecar integrity check. Never prints secrets.
+async fn doctor_command(args: &[String]) -> i32 {
+    let as_json = args.iter().any(|arg| arg == "--json");
+    let skip_db = args.iter().any(|arg| arg == "--skip-db");
+    if let Some(unknown) = args
+        .iter()
+        .find(|arg| arg.as_str() != "--json" && arg.as_str() != "--skip-db")
+    {
+        let msg = format!("unexpected argument {unknown}");
+        if as_json {
+            println!("{}", serde_json::json!({ "ok": false, "error": msg }));
+        } else {
+            eprintln!("doctor: {msg}");
+        }
+        return 2;
+    }
+
+    dotenvy::dotenv().ok();
+    let data_dir = std::env::var("TOWNCOMPUTE_DATA_DIR")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("./data"));
+    let access = towncompute_service::agent_access::AgentAccess::for_data_dir(&data_dir);
+    let agent_check = access.doctor_status();
+    let agent_ok = agent_check
+        .get("ok")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+
+    let db_url = std::env::var("DATABASE_URL")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let key_configured = std::env::var("TOWNCOMPUTE_KEY_ENC_KEY")
+        .ok()
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false);
+    let bind_addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into());
+    let bind_addr_ok = bind_addr.parse::<SocketAddr>().is_ok();
+
+    let (db_status, db_ok) = if skip_db {
+        (
+            serde_json::json!({ "checked": false, "configured": db_url.is_some(), "reachable": serde_json::Value::Null }),
+            true,
+        )
+    } else if let Some(url) = db_url.as_deref() {
+        let connect = async {
+            let pool = PgPoolOptions::new()
+                .max_connections(1)
+                .acquire_timeout(std::time::Duration::from_secs(3))
+                .connect(url)
+                .await?;
+            let _: i32 = sqlx::query_scalar("SELECT 1").fetch_one(&pool).await?;
+            Ok::<(), sqlx::Error>(())
+        };
+        match tokio::time::timeout(std::time::Duration::from_secs(3), connect).await {
+            Ok(Ok(())) => (
+                serde_json::json!({ "checked": true, "configured": true, "reachable": true }),
+                true,
+            ),
+            _ => (
+                serde_json::json!({ "checked": true, "configured": true, "reachable": false }),
+                false,
+            ),
+        }
+    } else {
+        (
+            serde_json::json!({ "checked": true, "configured": false, "reachable": false }),
+            false,
+        )
+    };
+
+    let ok = agent_ok && bind_addr_ok && key_configured && db_ok;
+    let report = serde_json::json!({
+        "ok": ok,
+        "product": "TownCompute",
+        "version": env!("CARGO_PKG_VERSION"),
+        "agent_ready_standard": towncompute_service::agent_access::STANDARD_VERSION,
+        "bind_addr_valid": bind_addr_ok,
+        "encryption_key_configured": key_configured,
+        "database": db_status,
+        "agent_access": agent_check,
+    });
+
+    if as_json {
+        println!("{report}");
+    } else {
+        println!(
+            "TownCompute {} doctor: {}",
+            env!("CARGO_PKG_VERSION"),
+            if ok { "OK" } else { "FAILED" }
+        );
+        println!(
+            "  bind_addr valid: {}",
+            if bind_addr_ok { "yes" } else { "no" }
+        );
+        println!(
+            "  encryption key configured: {}",
+            if key_configured { "yes" } else { "no" }
+        );
+        println!(
+            "  database: {}",
+            if skip_db {
+                "skipped (--skip-db)"
+            } else {
+                match (
+                    db_status["configured"].as_bool().unwrap_or(false),
+                    db_status["reachable"].as_bool().unwrap_or(false),
+                ) {
+                    (true, true) => "reachable",
+                    (true, false) => "configured, not reachable",
+                    _ => "not configured",
+                }
+            }
+        );
+        println!(
+            "  agent-access sidecar: {}",
+            if agent_ok {
+                "ok"
+            } else {
+                "corrupt or unreadable"
+            }
+        );
+    }
+
+    if ok {
+        0
+    } else {
+        1
+    }
 }
 
 /// `towncompute-service reset-test-db`
